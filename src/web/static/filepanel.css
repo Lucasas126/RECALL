@@ -145,3 +145,5 @@ html.resizing-filepanel iframe { pointer-events: none; }
 .attachment-audio:has(> .attachment-open) > audio { grid-column: 1; grid-row: 1; }
 .attachment-audio:has(> .attachment-open) > .attachment-open { grid-column: 2; grid-row: 1; }
 .attachment-audio:has(> .attachment-open) > .attachment-label { grid-row: 2; }
+/* Both header buttons push to the right with an auto margin; side by side they would split the free space and drift apart. */
+#chat-make-disposable:not([hidden]) + #filepanel-toggle { margin-left: 0; }
