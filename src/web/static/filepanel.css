@@ -134,3 +134,11 @@ html.resizing-filepanel iframe { pointer-events: none; }
 
 .fp-agent { margin: 0; padding: 6px 12px 0; color: var(--muted); font-size: var(--s-2); }
 .fp-agent::first-line { font-weight: 600; }
+
+/* In a media attachment the open button shares a row instead of adding one: a player has it on its right, a picture or video
+   on the right of its label. */
+.attachment-image:has(> .attachment-open), .attachment-video:has(> .attachment-open) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.attachment-image:has(> .attachment-open) > img, .attachment-video:has(> .attachment-open) > video { grid-column: 1 / -1; }
+.attachment-audio:has(> .attachment-open) { display: grid; grid-template-columns: auto auto; grid-template-rows: auto auto; align-items: center; justify-content: start; column-gap: 4px; }
+.attachment-audio:has(> .attachment-open) > .attachment-label { grid-column: 1 / -1; grid-row: 2; }
+.attachment-audio:has(> .attachment-open) > .attachment-open { grid-column: 2; grid-row: 1; }
