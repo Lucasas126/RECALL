@@ -110,6 +110,8 @@ Skills imported from other agent systems:
 - **Per-skill platform/compatibility tag**: mark which platform a skill is written for, so an agent knows whether its commands and tools exist here.
 - **Agents should not see foreign frontmatter keys**: strip or ignore them in imported skills so they do not confuse the model.
 
+- **Usage, cache and token metrics and monitoring**: keep the usage-report plumbing (`usage_report` in the history and the `usage` stream event); build per-chat charts and cache/token statistics for users. The web UI no longer shows the raw usage panel (the approval mode selector took its place).
+
 - **Saved copies of uploads**: a per-user quota, hiding the `[FILE]` line from the chat bubble in the web UI, and a way to delete a chat's copies with the chat.
 
 
