@@ -3,6 +3,11 @@
 The notes of each release are on the GitHub Releases page. This file groups what changed by topic, starting with 0.4.0, which
 sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases between 5 and 15 November.
 
+## Unreleased
+
+- Approval modes: every chat has an approval mode (`manual`, `normal`, `smart`, `unrestricted`), chosen with the selector under the message box, with your default for new chats in Settings > Chats. In `smart` a reviewer model may approve what clearly fits your request; you can write its instructions (Settings > Chats, or the opt-in `reviewer` tool group). See [approval modes](../user-guide/terminal.md#approval-modes).
+- **Migration:** the per-backend shorthand `approvals: smart` of agent files was renamed `approvals: dangerous` (same behaviour). The value `smart` is no longer valid there: an agent file that still has it fails to load until you change it to `dangerous`. `smart` now only names a chat approval mode.
+
 ## 0.7.5 (29 November 2026)
 
 - File panel: the explorer names the agent whose files it shows and the locations have clear names (Mind palace, Conversations, Agent files, Uploads); the open button of a chat attachment now opens the stored file, sits beside the audio player and stays inside it on narrow screens; the panel button keeps next to the disposable chat button; text wraps by default and JSON Lines files are highlighted.

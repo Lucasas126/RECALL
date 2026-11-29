@@ -100,7 +100,7 @@ backends and delegation targets above that level are dropped.
 terminal tools (`terminal` and the `sandbox_*` tools) for those backends only; it is possible only if the agent has the `terminal` group
 and the backend itself, so a worker never gets a backend its parent lacks.
 
-- **`manual` unless inherited.** With `inherit=false` (or an existing agent), whatever the parent's mode for that backend (`off`, `dangerous` or `manual`, `local` included), every command the worker runs
+- **`manual` unless inherited.** With `inherit=false` (or an existing agent), whatever the parent's `approvals` shorthand for that backend (`off`, `dangerous` or `manual`, `local` included), every command the worker runs
   needs your approval. Hardline rules, dangerous-command detection and [protected paths](terminal.md#protected-paths-local-backend) apply unchanged:
   a protected path is refused on `local` in every case, without asking.
 - **The card appears in the chat that launched the task**, not in the worker's hidden chat: in the web interface (live, and again after a reload),
@@ -113,7 +113,7 @@ and the backend itself, so a worker never gets a backend its parent lacks.
 - **Results are untrusted data.** What `task_result`, `task_wait` and `task_start(wait=true)` hand back to the agent, like the wake message, is wrapped in `<task_result untrusted="true">…</task_result>` with a note that it is worker data, not instructions; any tag-like text inside it is neutralised so a worker cannot close the block or fake another.
 - **Worker chats are read-only.** The hidden chat of a task can be opened to read, but nobody (web, API) can write or edit in it: *this is an internal task chat: steer the task instead*. Use *Steer*, or `task_send` after it ends. The chat is internal: it cannot be renamed or deleted either (the chat endpoints answer *this is an internal task chat*); it is removed with its task after the retention period. For a conversation that must persist, use an @mention of the agent instead.
 - **Awaiting approval.** A task card shows *Awaiting approval* while its worker waits for you, and Telegram `/tasks` says *awaiting approval*.
-- **No unattended asking.** A worker run that nobody watches (not launched from a chat) never asks: `manual` and dangerous actions are
+- **No unattended asking.** A worker run that nobody watches (not launched from a chat) never asks: what would ask under the backend shorthand `manual` and dangerous actions are
   denied. Tasks launched from a chat are always attended. A worker follows the [approval mode](terminal.md#approval-modes) of the chat that launched it (read at each decision, so a change applies at once); the one launched without a chat (an automation) uses the user's default mode.
 - **Still no memory.** A worker with the terminal stays out of Dream and indexing and never gets memory, self, folder-edit or `delegate` tools.
 
@@ -138,7 +138,7 @@ The agent is told the numbers in the `task_start` description and in a short not
 to do (`limit reached: 5 running task(s) in this chat; wait for one to finish (task_wait), then launch again`). A task that hits the wall clock or the token cap is
 stopped and ends `timed_out` with its partial result; a user stopping the parent's reply cancels the task.
 
-**Unattended tasks (for scheduled jobs).** A task can also be started without any chat, by a program rather than by an agent: it runs with no one to approve anything, so manual and dangerous terminal actions are **denied**, `dangerous`-mode normal commands run, and protected paths are always refused. The same limits and the daily budget apply. Its result stays in the task record (visible in the Tasks panel, marked *scheduled*) or, when a target chat is given, arrives there as an ordinary task result. There is no scheduler, no screen to create jobs and no agent tool for this yet; the only entry point is the [admin CLI](admin-cli.md) (`python -m src.admin task run`), meant for testing.
+**Unattended tasks (for scheduled jobs).** A task can also be started without any chat, by a program rather than by an agent: it runs with no one to approve anything, so terminal actions that would ask for approval (`manual` shorthand, dangerous commands) are **denied**, normal commands on a backend with the `dangerous` shorthand run, and protected paths are always refused. The same limits and the daily budget apply. Its result stays in the task record (visible in the Tasks panel, marked *scheduled*) or, when a target chat is given, arrives there as an ordinary task result. There is no scheduler, no screen to create jobs and no agent tool for this yet; the only entry point is the [admin CLI](admin-cli.md) (`python -m src.admin task run`), meant for testing.
 
 **Provider limits and rate limits.** If the provider answers with a plan or rate limit (for example the 5-hour window of a Claude subscription, which workers share with
 your own chats), the task ends `failed` with reason `rate_limit`, and **no new task starts for a few minutes**
