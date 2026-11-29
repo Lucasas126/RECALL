@@ -5,6 +5,8 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+## 0.8.3 (29 November 2026)
+
 - Mobile: the approval mode button now has the same measures as the Claude usage button (smaller touch margin), so its pressed state no longer overlaps the message box.
 
 ## 0.8.2 (29 November 2026)
