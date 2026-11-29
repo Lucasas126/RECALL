@@ -3687,7 +3687,10 @@ class ChatService:
 
         Context: the chat's stored turns. The user's messages are saved before the reply starts, and the actions of the
         reply in progress are saved as a checkpoint after each tool round, so the steps of earlier rounds of this turn
-        are readable here; calls of the round that is deciding now are not (they are not stored until the round ends).
+        are readable here. The finished calls of the round that is deciding now are not stored until it ends: the run
+        brings them in `payload["round_steps"]` and `reviewer.current_steps` appends them. A subagent task's run asks
+        for its parent chat's turns, so its own earlier rounds (saved in its own chat) are not visible, only its
+        current round.
         """
         config = APPROVAL_REVIEW
         try:

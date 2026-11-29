@@ -143,11 +143,12 @@ def user_messages(turns: list[dict]) -> list[str]:
     return [t for t in texts if t][-USER_MESSAGES:]
 
 
-def current_steps(turns: list[dict]) -> list[dict]:
-    """The tool actions of the turn in progress: those of the assistant turns after the last real user message.
+def current_steps(turns: list[dict], pending: list[dict] | None = None) -> list[dict]:
+    """The tool actions of the turn in progress: those of the assistant turns after the last real user message,
+    then `pending` (the finished calls of the round that is deciding now, which are not saved until the round ends).
 
-    A running reply is stored as a checkpoint turn after each tool round, so a step is visible here once its round
-    ended; the other calls of the round that is deciding now are not (see `ChatService.review_approval`).
+    A running reply is stored as a checkpoint turn after each tool round. A pending call that the saved steps already
+    end with (a checkpoint landed meanwhile) is not repeated.
     """
     start = 0
     for position, turn in enumerate(turns):
@@ -157,19 +158,27 @@ def current_steps(turns: list[dict]) -> list[dict]:
     for turn in turns[start:]:
         if turn.get("role") == "assistant" and isinstance(turn.get("actions"), list):
             steps.extend(a for a in turn["actions"] if isinstance(a, dict))
-    return steps[-STEPS:]
+    extra = [p for p in (pending or []) if isinstance(p, dict)]
+    key = lambda a: (a.get("name"), _flat(_args_text(a), STEP_ARGS_CHARS))  # noqa: E731
+    if extra and steps[-len(extra):] and [key(a) for a in steps[-len(extra):]] == [key(p) for p in extra]:
+        extra = []
+    return (steps + extra)[-STEPS:]
+
+
+def _args_text(step: dict) -> str:
+    args = step.get("arguments")
+    return (args if isinstance(args, str) else json.dumps(args, ensure_ascii=False, default=str)) or ""
 
 
 def _step_line(step: dict) -> str:
-    args = step.get("arguments")
-    args = args if isinstance(args, str) else json.dumps(args, ensure_ascii=False, default=str)
+    args = _args_text(step)
     return f"- {step.get('name', '?')} {_flat(args or '', STEP_ARGS_CHARS)} -> {_flat(str(step.get('result', '')), STEP_RESULT_CHARS)}"
 
 
 def build_context(payload: dict, turns: list[dict], max_chars: int) -> str:
     """The user message sent to the reviewer; oldest steps, then oldest messages, are dropped when it exceeds `max_chars`."""
     messages = user_messages(turns)
-    steps = [_step_line(s) for s in current_steps(turns)]
+    steps = [_step_line(s) for s in current_steps(turns, payload.get("round_steps"))]
     action = [f"tool: {payload.get('tool', '')}", f"backend: {payload.get('backend', '')}", f"working dir: {payload.get('cwd', '')}"]
     if task := payload.get("task"):
         action.append(f"run by a subagent task: {task.get('title', '')}")

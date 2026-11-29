@@ -8,11 +8,44 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+import json
+import threading
+from dataclasses import dataclass, field
 from typing import Any, Callable, Iterator
 
 from src.config.models import ApprovalMode
 from src.providers.cancellation import CancellationToken
+
+
+class RoundSteps:
+    """The tool calls of the round in progress, in memory: name, arguments, result (bounded; safe across threads).
+
+    The saved conversation only gets them when the round ends (the checkpoint), so the smart-mode reviewer reads them
+    from here to see what the siblings of the call it is judging did. Cleared by the agent after each checkpoint.
+    """
+
+    MAX_STEPS = 12
+    ARGS_CHARS = 400
+    RESULT_CHARS = 400
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._steps: list[dict] = []
+
+    def add(self, name: str, arguments: Any, result: Any) -> None:
+        args = arguments if isinstance(arguments, str) else json.dumps(arguments, ensure_ascii=False, default=str)
+        step = {"name": str(name), "arguments": args[: self.ARGS_CHARS], "result": str(result)[: self.RESULT_CHARS]}
+        with self._lock:
+            self._steps.append(step)
+            del self._steps[: -self.MAX_STEPS]
+
+    def snapshot(self) -> list[dict]:
+        with self._lock:
+            return [dict(s) for s in self._steps]
+
+    def clear(self) -> None:
+        with self._lock:
+            self._steps.clear()
 
 
 @dataclass
@@ -58,6 +91,9 @@ class RunContext:
     agents: Any = None
     # the `automations` tools' port (src/service/automations.AutomationService); None where it is not available
     automations: Any = None
+
+    # the calls of the tool round in progress (filled by the agent as each call ends, cleared at each checkpoint)
+    round_steps: RoundSteps = field(default_factory=RoundSteps)
 
     def mode(self) -> ApprovalMode:
         """The approval mode in force now."""
