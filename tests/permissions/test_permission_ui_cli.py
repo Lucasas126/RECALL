@@ -53,6 +53,14 @@ class UiCliParityTests(AdminFixture):
         code, out, _ = self.run_cli(["user", "set", "--user", "user-a", "--set", "max_level=operator"])
         self.assertEqual(code, 0, out)
 
+    def test_user_set_and_show_the_default_approval_mode(self) -> None:
+        code, out, err = self.run_cli(["user", "set", "--user", "user-a", "--set", "approval_mode=smart"])
+        self.assertEqual(code, 0, out + err)
+        code, out, _ = self.run_cli(["user", "show", "--user", "user-a"])
+        self.assertIn("approval_mode: smart", out)
+        code, _, err = self.run_cli(["user", "set", "--user", "user-a", "--set", "approval_mode=yolo"])
+        self.assertEqual(code, 1)
+
 
 if __name__ == "__main__":
     unittest.main()
