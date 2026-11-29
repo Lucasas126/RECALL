@@ -10,9 +10,10 @@ JS = (STATIC / "app.js").read_text(encoding="utf-8")
 
 
 class UsagePopoverTests(unittest.TestCase):
-    def test_dots_sit_in_the_row_under_the_composer_beside_the_debug_usage(self) -> None:
-        row = re.search(r'<div id="under-composer">(.*?)\n      </div>', HTML, re.S).group(1)
-        self.assertLess(row.index('id="usage"'), row.index('id="claude-usage"'))
+    def test_dots_sit_in_the_row_under_the_composer_beside_the_approval_mode(self) -> None:
+        row = re.search(r'<div id="under-composer">(.*?)\n      </div>\n      </div>', HTML, re.S).group(1)
+        self.assertLess(row.index('id="approval-mode"'), row.index('id="claude-usage"'))
+        self.assertNotIn('id="usage"', HTML)
         self.assertIn('id="claude-usage-toggle"', row)
         self.assertIn('id="claude-usage-body"', row)
         self.assertLess(HTML.index('id="composer-row"'), HTML.index('id="under-composer"'))
