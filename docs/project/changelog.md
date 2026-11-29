@@ -5,6 +5,8 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+## 0.8.2 (29 November 2026)
+
 - Mobile: the approval mode and Claude usage buttons no longer paint their hover/open background over the invisible touch area around them (it looked far taller than the button and overlapped the message box).
 
 ## 0.8.1 (29 November 2026)
