@@ -5,6 +5,8 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+## 0.8.1 (29 November 2026)
+
 - Shared agents: `notify_telegram` takes an optional `to` (a member's user id) to message one member instead of all of them; a non-member is refused.
 - **Migration:** the old per-backend shorthand `approvals: smart` of agent files no longer loads (it was accepted as `dangerous` during 0.8.0). A file that still says `smart` fails to load: change it to `approvals: dangerous`. Valid values: `manual`, `dangerous`, `off`.
 - Approval badge: a tool step that ran without an approval card shows a small badge saying how it was approved (by the reviewer, in unrestricted mode, by a rule or by the `dangerous` shorthand). See [approval modes](../user-guide/terminal.md#approval-modes).
