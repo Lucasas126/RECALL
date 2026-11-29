@@ -3,6 +3,10 @@
 The notes of each release are on the GitHub Releases page. This file groups what changed by topic, starting with 0.4.0, which
 sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases between 5 and 15 November.
 
+## 0.7.5 (29 November 2026)
+
+- File panel: the explorer names the agent whose files it shows and the locations have clear names (Mind palace, Conversations, Agent files, Uploads); the open button of a chat attachment now opens the stored file, sits beside the audio player and stays inside it on narrow screens; the panel button keeps next to the disposable chat button; text wraps by default and JSON Lines files are highlighted.
+
 ## 0.7.4 (28 November 2026)
 
 - File panel: a panel on the right of the chat, opened from the header, with tabs. It shows Markdown, code and text (highlighted, lines wrapped), images, CSV tables, HTML (sandboxed) and PDFs page by page, and has a read-only file explorer for an agent's sources and terminal backends. Backends listed in `file_panel.open_backends` open freely; any other asks once per session. Files you attach open in it too. The opt-in tool group `viewer` (`show_file`) lets an agent open a file for you with a card in the chat. See [file panel](../user-guide/file-panel.md).
