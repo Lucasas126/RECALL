@@ -146,6 +146,24 @@ The per-backend `approvals` of the agent file is a shorthand for that backend:
 | `dangerous` | only the *dangerous* actions listed below |
 | `off` | nothing asks while a person is attached to the chat; the floor still applies. When nobody is attached it is **not** a free pass: see [unattended runs](#unattended-runs). On a real machine (`kind: machine`, or `local`) it needs an `admin` agent |
 
+## approval modes
+
+On top of that, every chat has an **approval mode**. It is a chat setting: a new chat starts in the user's default (`approval_mode` in
+`user.yaml`, or the `approval_mode` preference, factory `normal`), and changing it in a chat affects only that chat. It is read again at every decision, so a
+change made while a reply runs applies to the next action. The older per-backend `approvals` above is a different setting and stays as it is.
+
+| mode | what happens where the policy would allow or ask |
+| --- | --- |
+| `normal` | today's behaviour: the backend shorthand and the approval rules decide |
+| `manual` | every action asks for a card, even one a rule or the shorthand allows (`allow` is ignored; `deny` rules still deny). The card does not offer *always for this agent* |
+| `smart` | like `normal`, but where a card would appear the reviewer model (`approval_review` in `settings.yaml`) decides first: it approves (the command runs, audit `approved:reviewer`) or escalates (the card appears with the reviewer's explanation; if the review could not run, the card says why). It never runs for an `allow` or a session grant and can never deny. Unattended, an escalation is a denial |
+| `unrestricted` | nothing asks: an `ask` runs (audit `auto:unrestricted`, the model sees `[ran without approval: unrestricted mode]`). A `deny` rule still shows a card, flagged as explicitly denied by the rules (`approved:unrestricted-deny-card` when the user approves); unattended it stays denied. There is no level limit: the UI must warn on activation |
+
+The floor (hardline commands and protected paths) is refused in every mode and every attendance. [Subagent workers](#subagent-workers) follow the
+mode of the chat that launched them; an automation has no chat and uses the user's default mode when it fires (so it is `unrestricted` only if the user's default is).
+`file` tools and background processes go through the same decision; the `permissions`, `agents` and `secrets` tools always ask for their own card, whatever the mode.
+`GET .../chats/<chat_id>/models` carries `approval_mode: {override, default, effective}`; `PUT .../chats/<chat_id>/approval-mode` with `{"mode": "smart"}` sets it and `{"mode": null}` clears it.
+
 ## approval rules
 
 Rules replace the fixed modes as the decision source. There are three lists, from least to most specific: installation

@@ -38,6 +38,10 @@ On a `local` backend, `terminal` and the `sandbox_*` tools refuse, in every appr
 3. Offer a safer alternative (a read-only inspection, a path inside the working directory) and let the user decide.
 4. If the user wants it automated, tell them the setting: a narrow allow rule in `approval_rules` (an exact command and a backend), or the backend's `approvals`. Never suggest `off` or an allow-everything rule for a real machine.
 
+## Chat approval modes
+
+Each chat has an approval mode (new chats start in the user's `approval_mode`, factory `normal`; the user changes it per chat): `normal` is the behaviour above; `manual` asks for every action, even rule-allowed ones (`deny` rules still deny); `smart` lets the reviewer model approve or escalate where a card would appear (it never denies; unattended, an escalation is a denial); `unrestricted` runs what would ask and shows a flagged card for a `deny` rule. Hardline and protected paths are refused in every mode. Workers follow the launching chat's mode; automations the user's default. The `permissions`, `agents` and `secrets` tools always ask. Audit decisions: `approved:reviewer`, `auto:unrestricted`, `approved:unrestricted-deny-card`.
+
 ## Unattended runs
 
 When nobody can answer (no attached client, and every dream session) the policy never waits: every `ask` becomes a denial, `allow` still runs. So `manual` denies everything, `dangerous` runs normal actions and denies dangerous ones, and `off` acts like `dangerous` and also denies file writes. Dreams never get the terminal.

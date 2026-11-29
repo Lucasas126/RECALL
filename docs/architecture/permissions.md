@@ -115,6 +115,7 @@ Code: `src/terminal/rules.py` (pure: `RuleSet`, `evaluate`, `blanket_allows`), `
 - **Audit** (`terminal_audit.jsonl`): `verdict` stays the policy assessment (`normal`, `dangerous`, `hardline`, `protected`); new keys
   `layer` (`installation`, `user`, `agent`, `builtin`, `floor`), `rule` (`agent:2`, `user:<id>`, `approvals:dangerous`; absent for a layer
   default), `rule_verdict` (`allow`, `ask`, `deny`) and `approval_id` (the card that was answered). The card's `reason` names the rule.
+- **Approval modes** (chat setting, `ApprovalMode` in `src/config/models.py`, stored in `<chat>.approval.json`, resolved by `ChatService.approval_mode`, applied in `TerminalSession.decide` after the floor and `evaluate`): `manual` turns an allow into a card, `smart` calls `RunContext.review` before the card, `unrestricted` turns an ask into a run and a rule `deny` into a flagged card. Audit decisions `approved:reviewer`, `auto:unrestricted`, `approved:unrestricted-deny-card`. Tasks follow the launching chat; automations the user's default. See the [terminal guide](../user-guide/terminal.md#approval-modes).
 - **Workers** keep `approvals` pinned to `manual` (or `dangerous` when unattended), and the rules of the agent still apply to them.
 
 Not routed through the engine yet (backlog): destructive folder operations (`folder_delete`, `folder_move`, memory delete/move on
