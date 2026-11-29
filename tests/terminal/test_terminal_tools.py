@@ -60,7 +60,7 @@ class TerminalToolTests(ToolFixture):
         config = resolved_agent().model_copy(update={"terminal_backends": {}})
         self.assertEqual(build_terminal_tools(config), [])
         self.assertIsNone(terminal_notice(config))
-        self.assertIn("`box` (default)", terminal_notice(resolved_agent("smart")))
+        self.assertIn("`box` (default)", terminal_notice(resolved_agent("dangerous")))
 
     def test_result_format_and_cwd(self) -> None:
         backend = FakeBackend(lambda c, cwd, t, s: Result(2, "out\n", "boom\n"))
@@ -85,11 +85,11 @@ class TerminalToolTests(ToolFixture):
 
     def test_result_starts_with_the_approval_outcome(self) -> None:
         self.assertTrue(self.build(FakeBackend(), "off")["terminal"]("ls").startswith("[approvals off]\nexit code: 0"))
-        smart = self.build(FakeBackend(), "smart")["terminal"]
-        self.assertTrue(smart("ls").startswith("[ran without approval: smart mode, nobody attached to approve]\n"))
+        dangerous = self.build(FakeBackend(), "dangerous")["terminal"]
+        self.assertTrue(dangerous("ls").startswith("[ran without approval: dangerous mode, nobody attached to approve]\n"))
         responder = Responder(ApprovalBroker())
         with run_context(responder.context()):
-            self.assertTrue(smart("ls").startswith("[ran without approval: smart mode, normal command]\n"))
+            self.assertTrue(dangerous("ls").startswith("[ran without approval: dangerous mode, normal command]\n"))
         manual = self.build(FakeBackend(), "manual")["terminal"]
         with run_context(Responder(ApprovalBroker(), "approve").context()):
             text = manual("ls")
@@ -135,11 +135,11 @@ class FileToolTests(ToolFixture):
         self.assertNotIn("touch y", call.command)
         self.assertEqual(self.box.files["notes/a.txt"], content)
 
-    def test_write_into_a_system_path_asks_even_in_smart_mode_and_a_device_is_hardline(self) -> None:
-        tools = self.sandbox(approvals="smart")
+    def test_write_into_a_system_path_asks_even_in_dangerous_mode_and_a_device_is_hardline(self) -> None:
+        tools = self.sandbox(approvals="dangerous")
         self.assertIn("hardline", tools["sandbox_write"]("/dev/sda", "x"))
         self.assertEqual(self.box.calls, [])
-        # unattended smart mode: dangerous (system path) is denied, a workspace file is fine
+        # unattended dangerous mode: dangerous (system path) is denied, a workspace file is fine
         self.assertIn("Denied", tools["sandbox_write"]("/etc/hosts", "x"))
         self.assertEqual(self.box.calls, [])
         self.assertIn("wrote", tools["sandbox_write"]("/srv/w/ok.txt", "x"))
@@ -331,7 +331,7 @@ class ResolveAndConfigTests(unittest.TestCase):
         entry = term.backends["box"]
         self.assertEqual((entry.approvals, entry.workdir, entry.timeout_seconds), ("manual", "~", None))
         self.assertEqual((term.default_backend, term.timeout_seconds), ("box", 60))
-        two = {"sandbox": {"approvals": "smart", "timeout_seconds": 5}, "pc": {}}
+        two = {"sandbox": {"approvals": "dangerous", "timeout_seconds": 5}, "pc": {}}
         self.assertEqual(AgentTerminalConfig(backends=two, default_backend="pc").timeout_for_backend("sandbox"), 5)
         self.assertEqual(AgentTerminalConfig(backends=two, default_backend="pc").timeout_for_backend("pc"), 60)
         for bad in ({"backends": {}}, {"backends": {"Bad Name": {}}}, {"backends": {"box": {"approvals": "always"}}},

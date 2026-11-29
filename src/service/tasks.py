@@ -745,7 +745,7 @@ class TaskManager:
         `agent_id` is one of the user's agents. Without `instructions` it runs the task as itself (its own SOUL; only
         the web group and its own terminal are kept, memory stays read-only); with `instructions` an ephemeral worker
         written by the caller runs on that agent's model. The run is `unattended`: manual and dangerous terminal actions
-        and dangerous terminal actions are denied; in `smart` mode non-dangerous commands run on their own, protected and
+        and dangerous terminal actions are denied; in `dangerous` mode non-dangerous commands run on their own, protected and
         hardline ones are always refused. The same
         limits and the rate-limit cooldown apply. With `notify_chat=(agent_id, chat_id)` the
         result is delivered there as a wake (the normal path); without it the result only stays in the record and the

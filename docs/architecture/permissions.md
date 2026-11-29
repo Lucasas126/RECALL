@@ -64,7 +64,7 @@ Notes:
 
 ## Approval rules
 
-They replace the fixed per-backend modes `manual | smart | off`.
+They replace the fixed per-backend modes `manual | dangerous | off`.
 
 | Layer (least to most specific) | Defined by | Holds |
 | --- | --- | --- |
@@ -80,7 +80,7 @@ They replace the fixed per-backend modes `manual | smart | off`.
 - **"Always" rules are as narrow as possible** (the exact command, or the exact path of a file operation), never a prefix or a
   wildcard. A blanket allow on a real machine can only be set by an admin.
 - **Unattended runs** (dreams, scheduled tasks) deny whatever would ask.
-- **Equivalence with today:** `manual` = ask always; `smart` = ask only the dangerous list; `off` = allow all except the floor.
+- **Equivalence with today:** `manual` = ask always; `dangerous` = ask only the dangerous list; `off` = allow all except the floor.
 
 The command parser stays best effort. The boundaries are the level, the backend kind and the approval, not the parser.
 
@@ -103,7 +103,7 @@ Code: `src/terminal/rules.py` (pure: `RuleSet`, `evaluate`, `blanket_allows`), `
   `ls`. `command` without glob characters is a word prefix; with `*`, `?` or `[` it is a full `fnmatch`. `path` is an `fnmatch` on the
   resolved target (relative paths hang from the workdir, `~` is kept as typed). `dangerous` follows `policy.assess` for the whole action.
 - **Legacy shorthand.** A backend's `approvals` is the most specific default for that backend, only when the agent file sets it
-  (absent: the layer defaults decide): `manual` = ask, `smart` = allow and ask for dangerous, `off` = allow. Matching rules apply
+  (absent: the layer defaults decide): `manual` = ask, `dangerous` = allow and ask for dangerous, `off` = allow. Matching rules apply
   on top (deny and ask from any layer beat its allow; an allow rule lifts `manual`). The web form always writes the key.
 - **Unattended** (dreams, tasks, no client): `allow` runs, every `ask` becomes `deny`. `off` additionally asks (so denies) dangerous actions
   and file writes, as before.
@@ -113,9 +113,9 @@ Code: `src/terminal/rules.py` (pure: `RuleSet`, `evaluate`, `blanket_allows`), `
   `admin` (`ApprovalRuleNotAllowed`, raised by `check_agent_level`, so on load, create, update and `agent check`). On a `sandbox`
   backend it is allowed from operator.
 - **Audit** (`terminal_audit.jsonl`): `verdict` stays the policy assessment (`normal`, `dangerous`, `hardline`, `protected`); new keys
-  `layer` (`installation`, `user`, `agent`, `builtin`, `floor`), `rule` (`agent:2`, `user:<id>`, `approvals:smart`; absent for a layer
+  `layer` (`installation`, `user`, `agent`, `builtin`, `floor`), `rule` (`agent:2`, `user:<id>`, `approvals:dangerous`; absent for a layer
   default), `rule_verdict` (`allow`, `ask`, `deny`) and `approval_id` (the card that was answered). The card's `reason` names the rule.
-- **Workers** keep `approvals` pinned to `manual` (or `smart` when unattended), and the rules of the agent still apply to them.
+- **Workers** keep `approvals` pinned to `manual` (or `dangerous` when unattended), and the rules of the agent still apply to them.
 
 Not routed through the engine yet (backlog): destructive folder operations (`folder_delete`, `folder_move`, memory delete/move on
 user folders) and non-read-only MCP tools. Today they never ask; routing them needs per-call plumbing and cards for actions with

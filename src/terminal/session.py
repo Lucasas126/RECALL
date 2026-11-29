@@ -178,7 +178,7 @@ class TerminalSession:
         decision = evaluate(self.rules, action, shorthand=self.shorthand, attended=attended)
         if decision.verdict == "allow":
             if decision.source == "shorthand":
-                label = "auto:off" if decision.rule == "approvals:off" else "auto:smart"
+                label = "auto:off" if decision.rule == "approvals:off" else "auto:dangerous"
             else:
                 label = "auto:rule" if decision.source == "rule" else "auto:default"
             return Ruling(True, "", label, decision, decision.layer, decision.rule)
@@ -239,7 +239,7 @@ class TerminalSession:
             return f"Denied: approvals are manual and nobody is attached to approve actions here. {DENIED_HINT}"
         if mode == "off":
             return f"Denied: {decision.reason} and nobody is attached to approve it, whatever the approval mode. {DENIED_HINT}"
-        if mode == "smart":
+        if mode == "dangerous":
             return f"Denied: this action is dangerous ({decision.reason}) and nobody is attached to approve it. {DENIED_HINT}"
         return f"Denied: this action needs approval ({decision.reason}) and nobody is attached to approve it. {DENIED_HINT}"
 
@@ -251,11 +251,11 @@ class TerminalSession:
             return "[approved by the user]"
         if decision == "auto:off":
             return "[approvals off]"
-        if decision == "auto:smart":
+        if decision == "auto:dangerous":
             run = current_run()
             if self.unattended or run is None or not run.interactive:
-                return "[ran without approval: smart mode, nobody attached to approve]"
-            return "[ran without approval: smart mode, normal command]"
+                return "[ran without approval: dangerous mode, nobody attached to approve]"
+            return "[ran without approval: dangerous mode, normal command]"
         if decision in ("auto:rule", "auto:default"):
             by = ruling.rule if ruling is not None and ruling.rule else (ruling.layer + " default" if ruling and ruling.layer else "approval rules")
             return f"[ran without approval: allowed by {by}]"

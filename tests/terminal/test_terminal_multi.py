@@ -25,7 +25,7 @@ class MultiBackendFixture(unittest.TestCase):
         patcher = patch("src.agent.toolsets.terminal.DATA_DIR", self.data_dir)
         patcher.start()
         self.addCleanup(patcher.stop)
-        policies = policies or {"sandbox": ("smart", "~/workspace"), "pc": ("manual", "~")}
+        policies = policies or {"sandbox": ("dangerous", "~/workspace"), "pc": ("manual", "~")}
         self.backends = {name: FakeBackend() for name in policies}
         self.config = resolved_multi(**policies)
         tools = build_terminal_tools(self.config, unattended=unattended, backends=self.backends)
@@ -98,7 +98,7 @@ class SchemaTests(MultiBackendFixture):
         self.assertIn("unknown backend", self.tools["terminal"]("ls", backend="pc"))
 
     def test_a_backend_that_did_not_resolve_is_not_offered(self) -> None:
-        config = resolved_multi(sandbox=("smart", "~"), pc=("manual", "~"))
+        config = resolved_multi(sandbox=("dangerous", "~"), pc=("manual", "~"))
         config = config.model_copy(update={"terminal_backends": {"sandbox": config.terminal_backends["sandbox"]}})
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -110,7 +110,7 @@ class SchemaTests(MultiBackendFixture):
 
 
 class ApprovalPerBackendTests(MultiBackendFixture):
-    def test_same_command_runs_in_smart_sandbox_but_asks_on_manual_pc(self) -> None:
+    def test_same_command_runs_in_dangerous_sandbox_but_asks_on_manual_pc(self) -> None:
         self.build()
         text, responder = self.run_attended("ls", answer="approve")
         self.assertEqual((responder.kinds(), len(self.backends["sandbox"].calls)), ([], 1))
@@ -131,7 +131,7 @@ class ApprovalPerBackendTests(MultiBackendFixture):
         responder = Responder(broker, "approve")
         with run_context(responder.context()):
             self.tools["terminal"]("ls", backend="pc")
-            self.tools["terminal"]("rm -rf build")  # dangerous in smart mode: asks, on the sandbox
+            self.tools["terminal"]("rm -rf build")  # dangerous in dangerous mode: asks, on the sandbox
         payloads = [data for kind, data in responder.events if kind == "approval"]
         self.assertEqual([p["backend"] for p in payloads], ["pc", "sandbox"])
         self.assertEqual([d["backend"] for d in broker.recent_decisions("u")], ["pc", "sandbox"])
@@ -144,7 +144,7 @@ class ApprovalPerBackendTests(MultiBackendFixture):
 
     def test_unattended_policy_uses_each_backends_mode(self) -> None:
         self.build(unattended=True)
-        self.assertIn("exit code: 0", self.tools["terminal"]("ls"))  # smart: normal command runs
+        self.assertIn("exit code: 0", self.tools["terminal"]("ls"))  # dangerous: normal command runs
         self.assertIn("nobody is attached", self.tools["terminal"]("ls", backend="pc"))  # manual: denied
         self.assertEqual((len(self.backends["sandbox"].calls), len(self.backends["pc"].calls)), (1, 0))
 
@@ -168,7 +168,7 @@ class AuditAndLogTests(MultiBackendFixture):
 class NoticeTests(unittest.TestCase):
     def test_lists_each_backend_with_workdir_description_mode_and_default(self) -> None:
         config = resolved_multi(
-            sandbox=("smart", "~/workspace"), pc=("manual", "~"),
+            sandbox=("dangerous", "~/workspace"), pc=("manual", "~"),
             descriptions={"pc": "User A's Windows PC, real files, Git Bash"},
         )
         notice = terminal_notice(config)

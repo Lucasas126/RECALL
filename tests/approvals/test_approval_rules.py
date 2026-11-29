@@ -295,17 +295,17 @@ class MatchingTests(unittest.TestCase):
 
 
 class ShorthandTests(unittest.TestCase):
-    """manual = default ask; smart = default allow + ask for dangerous; off = default allow (floor wins elsewhere)."""
+    """manual = default ask; dangerous = default allow + ask for dangerous; off = default allow (floor wins elsewhere)."""
 
     def test_manual_asks_everything(self) -> None:
         for action in (cmd("ls"), cmd("rm -rf x", dangerous=True), files("file_read", "/x"), files("file_write", "/x")):
             decision = evaluate(RuleSet(), action, shorthand="manual")
             self.assertEqual((decision.verdict, decision.rule), ("ask", "approvals:manual"))
 
-    def test_smart_asks_only_dangerous(self) -> None:
-        self.assertEqual(evaluate(RuleSet(), cmd("ls"), shorthand="smart").verdict, "allow")
-        self.assertEqual(evaluate(RuleSet(), files("file_write", "/x"), shorthand="smart").verdict, "allow")
-        decision = evaluate(RuleSet(), cmd("rm -rf x", dangerous=True, why="recursive delete"), shorthand="smart")
+    def test_dangerous_asks_only_dangerous(self) -> None:
+        self.assertEqual(evaluate(RuleSet(), cmd("ls"), shorthand="dangerous").verdict, "allow")
+        self.assertEqual(evaluate(RuleSet(), files("file_write", "/x"), shorthand="dangerous").verdict, "allow")
+        decision = evaluate(RuleSet(), cmd("rm -rf x", dangerous=True, why="recursive delete"), shorthand="dangerous")
         self.assertEqual(decision.verdict, "ask")
         self.assertEqual(decision.reason, "recursive delete")
 
@@ -318,8 +318,8 @@ class ShorthandTests(unittest.TestCase):
             return evaluate(RuleSet(), action, shorthand=mode, attended=False)
 
         self.assertEqual(verdict(cmd("ls"), "manual").verdict, "deny")
-        self.assertEqual(verdict(cmd("ls"), "smart").verdict, "allow")
-        self.assertEqual(verdict(cmd("rm -rf x", dangerous=True), "smart").verdict, "deny")
+        self.assertEqual(verdict(cmd("ls"), "dangerous").verdict, "allow")
+        self.assertEqual(verdict(cmd("rm -rf x", dangerous=True), "dangerous").verdict, "deny")
         self.assertEqual(verdict(cmd("ls"), "off").verdict, "allow")
         self.assertEqual(verdict(files("file_read", "/x"), "off").verdict, "allow")
         self.assertEqual(verdict(cmd("rm -rf x", dangerous=True), "off").verdict, "deny")  # off never widens unattended
@@ -333,7 +333,7 @@ class ShorthandTests(unittest.TestCase):
         allow = rules(user=[rule("allow", command="ls")])
         self.assertEqual(evaluate(deny, cmd("git push -f"), shorthand="off").verdict, "deny")
         self.assertEqual(evaluate(ask, cmd("deploy now"), shorthand="off").verdict, "ask")
-        self.assertEqual(evaluate(ask, cmd("deploy now"), shorthand="smart").verdict, "ask")
+        self.assertEqual(evaluate(ask, cmd("deploy now"), shorthand="dangerous").verdict, "ask")
         self.assertEqual(evaluate(allow, cmd("ls"), shorthand="manual").verdict, "allow")
         self.assertEqual(evaluate(allow, cmd("uname"), shorthand="manual").verdict, "ask")
 
@@ -398,7 +398,7 @@ class BlanketAllowTests(unittest.TestCase):
         self.assertEqual(len(problems(rules(installation={"default": "allow"}), only=["pc"])), 1)
         self.assertEqual(problems(rules(installation={"default": "allow"}, user={"default": "ask"})), [])  # overridden
         self.assertEqual(len(problems(rules(user={"default": "allow"}), {"pc": None})), 2)  # pc and here
-        self.assertEqual(problems(rules(user={"default": "allow"}), {"pc": "manual", "here": "smart"}, only=["pc", "here"]), [])
+        self.assertEqual(problems(rules(user={"default": "allow"}), {"pc": "manual", "here": "dangerous"}, only=["pc", "here"]), [])
         self.assertEqual(len(problems(rules(), {"pc": "off"}, only=["pc"])), 1)
         self.assertEqual(problems(rules(), {"sandbox": "off"}, only=["sandbox"]), [])
 
@@ -423,9 +423,9 @@ class BlanketAllowTests(unittest.TestCase):
         self.check(agent_config(level="operator", approvals={"sandbox": "off"}), user)
         self.check(agent_config(level="operator", rules_={"default": "allow", "rules": [rule("allow")]}), user)
 
-    def test_narrow_rules_smart_and_manual_are_fine_on_a_machine(self) -> None:
+    def test_narrow_rules_dangerous_and_manual_are_fine_on_a_machine(self) -> None:
         user = user_config(approval_rules={"rules": [rule("allow", command="ls", backend_kind="machine")]})
-        self.check(agent_config(backends=("pc",), level="operator", approvals={"pc": "smart"},
+        self.check(agent_config(backends=("pc",), level="operator", approvals={"pc": "dangerous"},
                                 rules_={"rules": [rule("allow", tool="file_read", path="/srv/*")]}), user)
         self.check(agent_config(backends=("pc",), level="operator", approvals={"pc": "manual"}), user)
 
@@ -452,11 +452,11 @@ class BlanketAllowTests(unittest.TestCase):
 
 
 class ProductionShapeTests(unittest.TestCase):
-    """sandbox smart, machine manual, local smart: the setup the project runs with."""
+    """sandbox dangerous, machine manual, local dangerous: the setup the project runs with."""
 
     def test_each_backend_keeps_its_own_mode(self) -> None:
         layers = RuleSet.build(ApprovalRuleList(default="ask"))
-        shape = {"sandbox": ("smart", "sandbox"), "pc": ("manual", "machine"), "here": ("smart", "local")}
+        shape = {"sandbox": ("dangerous", "sandbox"), "pc": ("manual", "machine"), "here": ("dangerous", "local")}
         for name, (mode, kind) in shape.items():
             with self.subTest(backend=name):
                 normal = evaluate(layers, cmd("ls", kind=kind, backend=name), shorthand=mode)  # type: ignore[arg-type]
@@ -467,10 +467,10 @@ class ProductionShapeTests(unittest.TestCase):
     def test_the_shape_is_a_valid_operator_configuration_except_local(self) -> None:
         user = user_config()
         check_approval_rules(
-            agent_config(backends=("sandbox", "pc"), level="operator", approvals={"sandbox": "smart", "pc": "manual"}), user,
+            agent_config(backends=("sandbox", "pc"), level="operator", approvals={"sandbox": "dangerous", "pc": "manual"}), user,
         )
         check_approval_rules(
-            agent_config(backends=("sandbox", "pc", "here"), level="admin", approvals={"sandbox": "smart", "pc": "manual", "here": "smart"}),
+            agent_config(backends=("sandbox", "pc", "here"), level="admin", approvals={"sandbox": "dangerous", "pc": "manual", "here": "dangerous"}),
             user,
         )
 

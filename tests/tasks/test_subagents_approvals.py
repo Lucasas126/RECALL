@@ -134,16 +134,16 @@ class ChildApprovalBrokerTests(unittest.TestCase):
         self.assertEqual([kind for kind, _ in routed], ["approval", "approval_resolved"])
         self.assertEqual(self.responder.events, [], "the worker's own stream does not carry them")
 
-    def test_unattended_denies_manual_and_dangerous_but_smart_auto_stays_auto(self) -> None:
+    def test_unattended_denies_manual_and_dangerous_but_dangerous_auto_stays_auto(self) -> None:
         context = child_context(self.broker, self.responder, interactive=False)
         with run_context(context):
             result, denial = make_session(approvals="manual").run("terminal", "ls", "ls")
             self.assertIsNone(result)
             self.assertIn("nobody is attached", denial)
-            result, denial = make_session(approvals="smart").run("terminal", "ls", "ls")
+            result, denial = make_session(approvals="dangerous").run("terminal", "ls", "ls")
             self.assertIsNone(denial)
             self.assertIn("nobody attached", result.approval)
-            result, denial = make_session(approvals="smart").run("terminal", "rm -rf build", "rm -rf build")
+            result, denial = make_session(approvals="dangerous").run("terminal", "rm -rf build", "rm -rf build")
             self.assertIsNone(result)
             self.assertIn("dangerous", denial)
         self.assertEqual(self.broker.pending("u", "a", "parent"), [])
@@ -154,7 +154,7 @@ class ProtectedPathTests(unittest.TestCase):
         broker = ApprovalBroker(2)
         self.addCleanup(broker.close)
         responder = Responder(broker, answer="approve")  # even a user who would approve cannot get past it
-        for mode in ("manual", "smart", "off"):
+        for mode in ("manual", "dangerous", "off"):
             for interactive in (True, False):
                 with self.subTest(mode=mode, interactive=interactive):
                     session = TerminalSession(
@@ -204,7 +204,7 @@ class TimerPauseTests(unittest.TestCase):
 
 
 class TerminalGrantFixture(SubagentFixture):
-    """A parent with the terminal (`box` on off, `lab` on smart, `local` on smart) and a worker that runs `ls`."""
+    """A parent with the terminal (`box` on off, `lab` on dangerous, `local` on dangerous) and a worker that runs `ls`."""
 
     groups = ["delegate", "web", "terminal"]
 
@@ -235,7 +235,7 @@ class TerminalGrantFixture(SubagentFixture):
 
     def _factory(self, user, agent, chat_id):
         instance = super()._factory(user, agent, chat_id)
-        template = resolved_multi(box=("off", "~/workspace"), lab=("smart", "~/workspace"))
+        template = resolved_multi(box=("off", "~/workspace"), lab=("dangerous", "~/workspace"))
         instance.config.terminal = template.terminal
         instance.config.terminal_backends = template.terminal_backends
         instance.config.tool_groups = list(self.groups)
@@ -249,7 +249,7 @@ class TerminalGrantFixture(SubagentFixture):
         return instance
 
     def parent_config(self):
-        config = resolved_multi(box=("off", "~/workspace"), lab=("smart", "~/workspace"))
+        config = resolved_multi(box=("off", "~/workspace"), lab=("dangerous", "~/workspace"))
         return config.model_copy(update={"user_id": "user-one", "id": "agent-one", "tool_groups": ["delegate", "terminal"],
                                          "delegation": AgentDelegationConfig()})
 
@@ -299,19 +299,19 @@ class GrantTests(TerminalGrantFixture):
         child = source.create(origin="task", task=mark("aaaaaaaaaaaa", ["terminal"]).model_copy(update={"backends": ["box", "lab", "prod"]}))
         worker = self._factory("user-one", "agent-one", child)
         modes = {name: entry.approvals for name, entry in worker.config.terminal.backends.items()}
-        self.assertEqual(modes, {"box": "manual", "lab": "manual"}, "off and smart become manual; `prod` (not the parent's) is dropped")
+        self.assertEqual(modes, {"box": "manual", "lab": "manual"}, "off and dangerous become manual; `prod` (not the parent's) is dropped")
         self.assertEqual(sorted(worker.config.terminal_backends), ["box", "lab"])
         self.assertEqual(worker.config.terminal.default_backend, "box")
         # the parent's own configuration is untouched
         parent = self._factory("user-one", "agent-one", self.chat)
-        self.assertEqual({n: e.approvals for n, e in parent.config.terminal.backends.items()}, {"box": "off", "lab": "smart"})
+        self.assertEqual({n: e.approvals for n, e in parent.config.terminal.backends.items()}, {"box": "off", "lab": "dangerous"})
 
     def test_an_inherit_worker_keeps_the_parents_mode_except_off(self) -> None:
         source = self.sources[("user-one", "agent-one")]
         mark_ = mark("cccccccccccc", ["terminal"]).model_copy(update={"backends": ["box", "lab"], "inherit": True})
         worker = self._factory("user-one", "agent-one", source.create(origin="task", task=mark_))
         modes = {name: entry.approvals for name, entry in worker.config.terminal.backends.items()}
-        self.assertEqual(modes, {"box": "manual", "lab": "smart"}, "smart is kept, off is never inherited")
+        self.assertEqual(modes, {"box": "manual", "lab": "dangerous"}, "dangerous is kept, off is never inherited")
 
     def test_inherit_adds_the_parents_backends_and_is_recorded(self) -> None:
         live = self.launch(inherit=True, inherit_groups=["web", "memory_read"], grantable_backends=["box", "lab"])

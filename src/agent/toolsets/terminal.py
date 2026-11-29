@@ -41,7 +41,7 @@ TERMINAL_NOTICE = (
 
 APPROVAL_MODES = {
     "manual": "every command and file operation asks first",
-    "smart": "only dangerous actions ask first",
+    "dangerous": "only dangerous actions ask first",
     "off": "approval prompts are off, but blocked actions stay blocked",
 }
 

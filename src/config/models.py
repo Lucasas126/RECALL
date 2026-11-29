@@ -437,7 +437,7 @@ class ModelsConfig(BaseModel):
 _BACKEND_NAME = r"^[a-z][a-z0-9_-]{0,31}$"
 SPACE_ID_PATTERN = r"^space-[0-9a-f]{8}$"
 _USER_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-TerminalApprovals = Literal["manual", "smart", "off"]
+TerminalApprovals = Literal["manual", "dangerous", "off"]
 
 
 class SshBackendConfig(BaseModel):

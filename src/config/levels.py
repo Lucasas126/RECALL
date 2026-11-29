@@ -107,7 +107,7 @@ class ApprovalRuleNotAllowed(InputError):
 
 APPROVAL_RULE_NOT_ALLOWED = (
     "Agent '{agent_id}' has the level '{level}', but {problem}. Allowing everything on a real machine needs the level "
-    "'admin'. Narrow the rule (add a command, path or dangerous condition), use approvals 'manual' or 'smart', set "
+    "'admin'. Narrow the rule (add a command, path or dangerous condition), use approvals 'manual' or 'dangerous', set "
     "kind: sandbox on the backend if it is a disposable sandbox, or ask for the level 'admin'."
 )
 LEVEL_EXCEEDS_MAX = (

@@ -2491,7 +2491,7 @@ function buildTerminalBackendRow(row) {
   const approvals = document.createElement("select");
   approvals.className = "terminal-approvals";
   for (const [value, label] of [
-    ["manual", tr("Manual: ask for everything")], ["smart", tr("Smart: ask for dangerous actions")],
+    ["manual", tr("Manual: ask for everything")], ["dangerous", tr("Dangerous only: ask for dangerous actions")],
     ["off", tr("Off: never ask (risky)")],
   ]) approvals.append(Object.assign(document.createElement("option"), { value, textContent: label }));
   approvals.value = row.approvals;
@@ -7642,7 +7642,7 @@ function resetApprovals() {
 
 function terminalApprovalHint(value) {
   switch (value) {
-    case "smart": return tr("Only dangerous actions wait for your approval; the rest run on their own.");
+    case "dangerous": return tr("Only dangerous actions wait for your approval; the rest run on their own.");
     case "off": return tr("Nothing asks. Everything runs without approval, except what the hardline always refuses.");
     default: return tr("Every command and file operation waits for your approval.");
   }
