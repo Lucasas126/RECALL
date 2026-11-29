@@ -6,7 +6,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 ## Unreleased
 
 - Approval modes: every chat has an approval mode (`manual`, `normal`, `smart`, `unrestricted`), chosen with the selector under the message box, with your default for new chats in Settings > Chats. In `smart` a reviewer model may approve what clearly fits your request; you can write its instructions (Settings > Chats, or the opt-in `reviewer` tool group). See [approval modes](../user-guide/terminal.md#approval-modes).
-- **Migration:** the per-backend shorthand `approvals: smart` of agent files was renamed `approvals: dangerous` (same behaviour). The value `smart` is no longer valid there: an agent file that still has it fails to load until you change it to `dangerous`. `smart` now only names a chat approval mode.
+- **Migration:** the per-backend shorthand `approvals: smart` of agent files was renamed `approvals: dangerous` (same behaviour). For this one release a file that still says `smart` keeps loading (as `dangerous`) with a deprecation warning in the log; from the next release the value `smart` is no longer valid there and such a file fails to load, so change it to `dangerous` now. `smart` now only names a chat approval mode.
 
 ## 0.7.5 (29 November 2026)
 
