@@ -125,6 +125,7 @@ Enabling a server for an agent is one of three steps (catalog, user connection, 
 | `password_hash` | web login (Argon2); set with `python -m src.admin set-password` |
 | `language` | two-letter code such as `en` or `es` (optionally `en-US`), default `en` |
 | `require_zdr` | zero data retention policy (false) |
+| `approval_mode` | approval mode new chats start in: normal (default), manual, smart or unrestricted |
 | `provider` | main provider: `name` (`openrouter` or `ollama`) and `api_key` (NAME of the env var) |
 | `embeddings_provider` | optional; falls back to `provider` |
 | `agents` | the user's agent ids |
