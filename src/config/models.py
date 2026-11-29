@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 from typing import Annotated, Literal, Optional, Union
 
@@ -509,6 +510,17 @@ class AgentTerminalBackend(BaseModel):
     # shorthand scoped to this backend: the most specific default of the approval rules (see `shorthand`)
     approvals: TerminalApprovals = "manual"
     timeout_seconds: Optional[int] = Field(default=None, ge=1, le=600, strict=True)  # overrides the agent-wide one
+
+    @field_validator("approvals", mode="before")
+    @classmethod
+    def _deprecated_smart(cls, value):
+        """TEMPORARY (remove in the next release): the shorthand `smart` was renamed `dangerous`; old files still load."""
+        if value == "smart":
+            logging.getLogger("recall.config").warning(
+                "agent terminal `approvals: smart` is deprecated and will stop loading in the next release: use `approvals: dangerous`"
+            )
+            return "dangerous"
+        return value
 
 
 class AgentTerminalConfig(BaseModel):
