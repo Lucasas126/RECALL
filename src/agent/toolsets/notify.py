@@ -52,8 +52,8 @@ def build_notify_tools(
 ) -> list[Callable[..., str]]:
     """The `notify` group: one tool that writes to the Telegram chat of the user who owns the agent.
 
-    The recipient is never a parameter: the message always goes to the owner's linked chats, so the agent cannot
-    write to anyone else.
+    The recipient is only ever the owner or, in a shared agent, a member: `to` is checked against the members, so the
+    agent cannot write to anyone else.
     """
     factory = notifier_factory or (lambda: TelegramNotifier.from_env(TELEGRAM_ALLOWED_USERS_ENV))
     user_id, agent_id = agent.config.user_id, agent.config.id
@@ -61,9 +61,11 @@ def build_notify_tools(
     @tool
     def notify_telegram(
         text: Annotated[str, "the message, short and in Markdown; it goes to the user's own Telegram chat"],
+        to: Annotated[str, "shared agents only: the user id of one member to write to; empty = every member"] = "",
     ) -> str:
         """Send the user a short message on Telegram, for example when a long task is done or something needs them.
         It goes only to the user's own chat. Send it last: do not announce a file or a result you have not delivered yet.
+        In a shared agent it goes to every member, or only to the member whose user id you give in `to`.
         At most 30 a hour; do not use it for chatter."""
         text = (text or "").strip()
         if not text:
@@ -73,7 +75,13 @@ def build_notify_tools(
         notifier = factory()
         if notifier is None:
             return "error: Telegram is not set up on this server (no bot token), so nothing was sent"
-        people = [person for person in notification_targets(user_id, CONFIG_DIR) if notifier.linked(person)]
+        members = notification_targets(user_id, CONFIG_DIR)
+        to = (to or "").strip().lstrip("@")
+        if to:
+            if to not in members:
+                return f"error: '{to}' is not a member of this agent; members: {', '.join(members)}"
+            members = [to]
+        people = [person for person in members if notifier.linked(person)]
         if not people:
             return "error: this user has no Telegram account linked, so nothing was sent"
         delivered, errors = 0, []

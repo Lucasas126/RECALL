@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from src.agent.toolsets import notify
 from src.agent.toolsets.notify import MAX_PER_HOUR, build_notify_tools
@@ -32,9 +32,22 @@ class NotifyToolTests(unittest.TestCase):
     def test_sends_only_to_the_owner_and_has_no_recipient_parameter(self) -> None:
         notifier = _notifier()
         send = self.tool(notifier)
-        self.assertEqual(set(send.tool_spec["function"]["parameters"]["properties"]), {"text"})
+        self.assertEqual(set(send.tool_spec["function"]["parameters"]["properties"]), {"text", "to"})
         self.assertIn("sent", send("Done: **report** ready"))
         notifier.send_markdown.assert_called_once_with("user-a", "Done: **report** ready")
+
+    def test_to_picks_one_member_and_refuses_strangers(self) -> None:
+        notifier = _notifier()
+        send = self.tool(notifier)
+        with patch.object(notify, "notification_targets", return_value=["user-a", "user-b"]):
+            self.assertIn("sent", send("hi", to="@user-b"))
+            notifier.send_markdown.assert_called_once_with("user-b", "hi")
+            self.assertIn("not a member", send("hi", to="stranger"))
+            notifier.send_markdown.reset_mock()
+            self.assertIn("sent", send("all"))
+            self.assertEqual(notifier.send_markdown.call_count, 2)
+        with patch.object(notify, "notification_targets", return_value=["user-a"]):
+            self.assertIn("not a member", self.tool(notifier)("hi", to="user-b"))
 
     def test_errors_the_agent_can_read(self) -> None:
         self.assertIn("no bot token", self.tool(None)("hi"))
