@@ -51,3 +51,7 @@ test("each mode has its own icon: padlock, shield, brain, warning triangle", () 
 test("with no chat the button shows the neutral shield", () => {
   assert.equal(context.approvalModeIcon(undefined), context.ICONS.shield);
 });
+
+test("the menu marks the user's default mode, whichever mode the chat has", () => {
+  assert.match(source, /if \(mode\?\.default === item\.id\) title\.append\(element\("span", \{ className: "approval-mode-tag"/);
+});

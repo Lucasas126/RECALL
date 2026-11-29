@@ -41,6 +41,18 @@ class ApprovalModeStaticTests(unittest.TestCase):
         self.assertIn('.approval-mode-item[data-mode="unrestricted"] .approval-mode-icon { color: var(--danger); }', CSS)
         self.assertIn('toggle.setAttribute("aria-label"', JS)
 
+    def test_icon_and_text_are_centred_on_the_same_line(self) -> None:
+        # measured in the browser lab: the icon sat 0.8px (button) and 0.3px (rows) below the text centre before this rule
+        self.assertRegex(CSS, r"\.approval-mode-icon \{[^}]*display: inline-flex;[^}]*align-items: center;[^}]*line-height: 0;")
+        self.assertRegex(CSS, r"\.approval-mode-icon \.icon \{ display: block;")
+        self.assertIn("#approval-mode-label { display: block; line-height: 1; }", CSS)
+        self.assertRegex(CSS, r"\.approval-mode-item \{[^}]*align-items: center;")
+
+    def test_menu_tags_the_default_mode(self) -> None:
+        self.assertIn('mode?.default === item.id', JS)
+        self.assertIn('className: "approval-mode-tag", textContent: tr("Default")', JS)
+        self.assertIn("Default", messages("es"))
+
     def test_texts_are_translated(self) -> None:
         catalog = messages("es")
         for text in re.findall(r'\{ id: "\w+", label: "([^"]+)", hint: "([^"]+)" \}', JS):

@@ -4955,8 +4955,11 @@ function drawApprovalModeMenu() {
   const items = APPROVAL_MODES.map((item) => {
     const icon = element("span", { className: "approval-mode-icon" });
     icon.innerHTML = approvalModeIcon(item.id);
+    // the tag marks the user's default mode whatever the chat has selected
+    const title = element("strong", { className: "approval-mode-title" }, element("span", { className: "approval-mode-name", textContent: tr(item.label) }));
+    if (mode?.default === item.id) title.append(element("span", { className: "approval-mode-tag", textContent: tr("Default") }));
     const button = element("button", { type: "button", className: "approval-mode-item", title: tr(item.hint) },
-      icon, element("strong", { textContent: tr(item.label) }), element("small", { textContent: tr(item.hint) }));
+      icon, title, element("small", { textContent: tr(item.hint) }));
     button.dataset.mode = item.id;
     button.setAttribute("role", "menuitemradio");
     button.setAttribute("aria-checked", String(mode?.effective === item.id));
