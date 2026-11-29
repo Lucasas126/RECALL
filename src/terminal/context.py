@@ -40,6 +40,9 @@ class RunContext:
     learn_rules: Callable[[str, list], object] | None = None
     # returns a short explanation of an approval payload (or None); called off the tool thread after the card is out
     explain: Callable[[dict], str | None] | None = None
+    # smart approval mode: decides an approval payload before its card (returns a src.terminal.reviewer.ReviewResult;
+    # never raises, escalates on any failure); None where there is no reviewer
+    review: Callable[[dict], Any] | None = None
     # the `permissions` tools' port (src/service/agent_permissions.AgentPermissions); None where the service does not
     # own the agent files, and then those tools refuse
     permissions: Any = None

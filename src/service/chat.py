@@ -45,7 +45,7 @@ from src.config.zdr import chat_zdr, zdr_required
 from src.service.invitations import ACCEPTED, DECLINED, PENDING, REVOKED, InvitationStore
 from src.config.spaces import SpaceError, agent_id_conflict, is_space_id, member_names, resolve_owner, scaled_user_chars, spaces_of
 from src.config.settings import (
-    AGENT_MAX_TOOL_HOPS, APPROVAL_EXPLAIN, ASSOC, CHAT_NAMING, CONFIG_DIR, DATA_DIR, ORCHESTRATOR, PDF, SPEECH_TO_TEXT, TAVILY, TELEGRAM_ALLOWED_USERS_ENV, current_mcp_settings,
+    AGENT_MAX_TOOL_HOPS, APPROVAL_EXPLAIN, APPROVAL_REVIEW, ASSOC, CHAT_NAMING, CONFIG_DIR, DATA_DIR, ORCHESTRATOR, PDF, SPEECH_TO_TEXT, TAVILY, TELEGRAM_ALLOWED_USERS_ENV, current_mcp_settings,
     SUBAGENTS, TERMINAL, UPLOADS, VIDEO_DECOMPOSITION, WEB_PUBLIC_URL, memory_limits,
 )
 from src.core.index import VectorIndex
@@ -82,6 +82,7 @@ from src.agent.toolsets.delegate import TaskError
 from src.service.agent_admin import AgentAdmin
 from src.service.agent_permissions import AgentPermissions
 from src.service.tasks import FINAL_STATES, TaskManager
+from src.terminal import reviewer
 from src.service.mentions import MENTION_CONTEXT_CHARS, chat_excerpt, mention_chat_title, mention_prompt, find_mentions, strip_start_mention
 from src.agent.toolsets.processes import process_registry, process_wake_block, process_wake_frame
 from src.terminal.approvals import ApprovalBroker, ApprovalNotFound
@@ -3392,6 +3393,7 @@ class ChatService:
                 run.cancellation, tasks=self._tasks, interactive=True,
                 learn_rules=lambda target, rules, chat=chat_id: self.learn_approval_rules(user_id, target, rules, chat_id=chat),
                 explain=(lambda payload: self.explain_approval(user_id, payload)) if APPROVAL_EXPLAIN.enabled else None,
+                review=lambda payload: self.review_approval(user_id, payload),
                 permissions=self._permissions, agents=self._agent_admin, automations=self._automations,
             )
             if (mark := self._conversations(user_id, agent_id).task_mark(chat_id)) is not None:
@@ -3608,6 +3610,45 @@ class ChatService:
                 messages, model=config.model, api_key=api_key, zdr=zdr_required(user.require_zdr, config.zdr),
             )
         return " ".join((reply.get("response") or "").split())[:400] or None
+
+    def review_approval(self, user_id: str, payload: dict) -> reviewer.ReviewResult:
+        """Smart mode: the `approval_review` model decides approve or escalate for an approval payload. Never raises.
+
+        Context: the chat's stored turns. The user's messages are saved before the reply starts, and the actions of the
+        reply in progress are saved as a checkpoint after each tool round, so the steps of earlier rounds of this turn
+        are readable here; calls of the round that is deciding now are not (they are not stored until the round ends).
+        """
+        config = APPROVAL_REVIEW
+        try:
+            conversations = self._conversations(user_id, str(payload.get("agent_id", "")))
+            try:
+                turns = conversations.load(str(payload.get("chat_id", "")))
+            except (FileNotFoundError, ValueError):
+                turns = []
+            user = self._user(user_id)
+            if is_claude_subscription(config.model):
+                provider = claude_subscription_provider(user.claude_subscription, user_id=user.claude_owner, purpose="approval_review.model")
+
+                def ask(messages: list[dict]) -> dict:
+                    return provider.invoke(messages, config.model, stream=False, tools=[reviewer.TOOL])
+            else:
+                api_key = get_secret(config.api_key).strip()
+                if not api_key:
+                    return reviewer.ReviewResult("escalate", "", False, 0, f"env var {config.api_key} is not set")
+                openrouter = OpenRouterProvider(api_key=api_key)
+                zdr = zdr_required(user.require_zdr, config.zdr)
+
+                def ask(messages: list[dict]) -> dict:
+                    return openrouter.invoke_sync(
+                        messages, model=config.model, api_key=api_key, zdr=zdr, tools=[reviewer.TOOL], tool_choice=reviewer.TOOL_CHOICE,
+                    )
+            return reviewer.review(
+                payload, turns, ask, language=_LANGUAGE_NAMES.get(self.language(user_id), "English"),
+                timeout_seconds=config.timeout_seconds, max_attempts=config.max_attempts, max_input_chars=config.max_input_chars,
+            )
+        except Exception as e:  # setup gaps (no own Claude login, unknown agent): the user is asked as usual
+            logger.warning("approval review unavailable for %s: %s", user_id, e)
+            return reviewer.ReviewResult("escalate", "", False, 0, f"review unavailable: {type(e).__name__}: {e}"[:300])
 
     # ------------------------------------------------------------------ manual compaction
 
