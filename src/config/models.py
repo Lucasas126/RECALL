@@ -12,6 +12,8 @@ from src.config.model_refs import (
     CAPABILITIES, CLAUDE_SUBSCRIPTION, MAIN_PROVIDERS, OPENROUTER, prefix_of, validate_reference,
 )
 ReasoningEffort = Literal["minimal", "low", "medium", "high", "xhigh", "max"]
+# a chat's approval mode (docs/architecture/permissions.md): not the per-backend `approvals` shorthand
+ApprovalMode = Literal["manual", "normal", "smart", "unrestricted"]
 
 _ENV_NAME = r"^[A-Za-z_][A-Za-z0-9_]*$"
 # a bare file name inside the user's private MCP folder; no separators, so it cannot escape it
@@ -682,6 +684,8 @@ class UserConfig(BaseModel):
     billing_user: Optional[str] = None  # space only: a member whose keys and Claude login the space uses
     # approval rules for all of the user's agents (the `user` layer; see docs/architecture/permissions.md)
     approval_rules: Optional[ApprovalRuleList] = None
+    # the approval mode new chats start in (the user's own `preferences.json` choice wins); see ApprovalMode
+    approval_mode: ApprovalMode = "normal"
 
     @model_validator(mode="before")
     @classmethod
