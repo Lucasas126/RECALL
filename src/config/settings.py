@@ -7,7 +7,7 @@ from pathlib import Path
 import yaml
 
 from src.config.models import (
-    ApprovalExplainConfig, AssociativeMemoryConfig, ChatNamingConfig, ClaudeLoginSettings, FilePanelSettings, IndexConfig, McpSettings, MemoryLimits, OrchestratorConfig, PdfConfig, PromptCacheConfig, SpeechToTextConfig, TavilyConfig, TerminalSettings, UploadsConfig,
+    ApprovalExplainConfig, ApprovalReviewConfig, AssociativeMemoryConfig, ChatNamingConfig, ClaudeLoginSettings, FilePanelSettings, IndexConfig, McpSettings, MemoryLimits, OrchestratorConfig, PdfConfig, PromptCacheConfig, SpeechToTextConfig, TavilyConfig, TerminalSettings, UploadsConfig,
     SubagentSettings, VideoDecompositionConfig,
 )
 
@@ -132,6 +132,7 @@ CHAT_NAMING = ChatNamingConfig.model_validate(_raw.get("chat_naming", {}))
 
 # ------------------------------------------------------------------ approval explanations
 APPROVAL_EXPLAIN = ApprovalExplainConfig.model_validate(_raw.get("approval_explain", {}))
+APPROVAL_REVIEW = ApprovalReviewConfig.model_validate(_raw.get("approval_review", {}))
 
 # ------------------------------------------------------------------ mcp servers
 # The installation can add servers without editing the tracked settings.yaml: CONFIG_DIR/mcp_servers.yaml

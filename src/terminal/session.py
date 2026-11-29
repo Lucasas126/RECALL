@@ -224,7 +224,10 @@ class TerminalSession:
             if result is not None and getattr(result, "approved", False):
                 return Ruling(True, "", "approved:reviewer", decision, decision.layer, decision.rule,
                               explanation=str(getattr(result, "explanation", "") or ""))
-            explanation = str(getattr(result, "explanation", "") or "") if result is not None else ""
+            if result is not None:  # when the review failed (no key, no login) its reason tells why the card appears
+                explanation = str(getattr(result, "explanation", "") or "") or (
+                    f"The reviewer could not decide: {getattr(result, 'reason', '')}" if getattr(result, "reason", "") else ""
+                )
             if not attended:  # the reviewer could not approve and nobody can be asked
                 return Ruling(False, self._denial(decision, assessment), "denied:unattended", decision, decision.layer,
                               decision.rule, explanation=explanation)

@@ -208,6 +208,25 @@ class ApprovalExplainConfig(BaseModel):
         return value
 
 
+class ApprovalReviewConfig(BaseModel):
+    """Framework-wide small model that reviews an action before an approval card is shown (smart approval mode)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    model: str = Field(default="claude_subscription:haiku", strict=True, min_length=1, max_length=256)
+    api_key: str = Field(default="OPENROUTER_API_KEY", pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    zdr: Optional[bool] = Field(default=None, strict=True)  # OpenRouter only; None follows the user's require_zdr
+    timeout_seconds: float = Field(default=20, gt=0, le=300)  # all attempts together; past it the action escalates
+    max_attempts: int = Field(default=3, ge=1, le=5, strict=True)
+    max_input_chars: int = Field(default=12_000, ge=1000, le=60_000, strict=True)
+
+    @field_validator("model")
+    @classmethod
+    def _valid_model(cls, value: str) -> str:
+        validate_reference(value)
+        return value
+
+
 class PromptCacheConfig(BaseModel):
     """Framework-wide OpenRouter prompt-caching settings for Claude models."""
 
