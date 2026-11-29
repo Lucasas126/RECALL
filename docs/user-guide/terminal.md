@@ -138,7 +138,12 @@ Every action is decided in this order: (1) the fixed floor, [hardline](#hardline
 [protected paths](#protected-paths-local-backend), refused in every case; (2) the [approval rules](#approval-rules); (3) the person,
 when the verdict is `ask`.
 
-The per-backend `approvals` of the agent file is a shorthand for that backend:
+Two settings take part, and they are different things:
+
+- the **backend shorthand** `approvals: manual | dangerous | off`, set per backend in the agent file (this section);
+- the **chat approval mode** `manual | normal | smart | unrestricted`, set per chat or as your default for new chats ([next section](#approval-modes)).
+
+The per-backend `approvals` of the agent file is a shorthand for that backend (the old value `smart` was renamed `dangerous`; `smart` is now only a chat approval mode):
 
 | mode | what asks for approval |
 | --- | --- |
@@ -148,21 +153,26 @@ The per-backend `approvals` of the agent file is a shorthand for that backend:
 
 ## approval modes
 
-On top of that, every chat has an **approval mode**. It is a chat setting: a new chat starts in the user's default (`approval_mode` in
-`user.yaml`, or the `approval_mode` preference, factory `normal`), and changing it in a chat affects only that chat. It is read again at every decision, so a
-change made while a reply runs applies to the next action. The older per-backend `approvals` above is a different setting and stays as it is.
+On top of the backend shorthand, every chat has an **approval mode**. It is a chat setting: a new chat starts in the user's default (the
+`approval_mode` preference, else `approval_mode` in `user.yaml`, factory `normal`), and changing it in a chat affects only that chat. It is read again at every
+decision, so a change made while a reply runs applies to the next action. The backend shorthand above is a different setting and keeps working in every mode.
 
 | mode | what happens where the policy would allow or ask |
 | --- | --- |
-| `normal` | today's behaviour: the backend shorthand and the approval rules decide |
-| `manual` | every action asks for a card, even one a rule or the shorthand allows (`allow` is ignored; `deny` rules still deny). The card does not offer *always for this agent* |
+| `normal` | the behaviour described above: the backend shorthand and the approval rules decide |
+| `manual` | every action asks for a card, even one a rule or the backend shorthand allows (`allow` is ignored; `deny` rules still deny). The card does not offer *always for this agent* |
 | `smart` | like `normal`, but where a card would appear the reviewer model (`approval_review` in `settings.yaml`) decides first: it approves (the command runs, audit `approved:reviewer`) or escalates (the card appears with the reviewer's explanation; if the review could not run, the card says why). It never runs for an `allow` or a session grant and can never deny. Unattended, an escalation is a denial |
 | `unrestricted` | nothing asks: an `ask` runs (audit `auto:unrestricted`, the model sees `[ran without approval: unrestricted mode]`). A `deny` rule still shows a card, flagged as explicitly denied by the rules (`approved:unrestricted-deny-card` when the user approves); unattended it stays denied. There is no level limit: the UI must warn on activation |
 
-The floor (hardline commands and protected paths) is refused in every mode and every attendance. [Subagent workers](#subagent-workers) follow the
-mode of the chat that launched them; an automation has no chat and uses the user's default mode when it fires (so it is `unrestricted` only if the user's default is).
-`file` tools and background processes go through the same decision; the `permissions`, `agents`, `reviewer` and `secrets` tools always ask for their own card, whatever the mode.
-`GET .../chats/<chat_id>/models` carries `approval_mode: {override, default, effective}`; `PUT .../chats/<chat_id>/approval-mode` with `{"mode": "smart"}` sets it and `{"mode": null}` clears it.
+Rules that apply in every mode:
+
+- **The floor always wins.** Hardline commands and protected paths are refused in every mode, attended or not.
+- **Deny rules.** In `unrestricted`, an action that a `deny` rule refuses shows a card flagged "Denied by your rules" (approving it is audited as `approved:unrestricted-deny-card`); unattended it stays denied. In the other modes a `deny` rule denies.
+- **Reviewer (`smart`).** It runs only where a card would otherwise appear (never for an `allow`, a session grant or a denial) and can only approve or escalate. It gets up to 3 attempts to make its single `decide` tool call (`max_attempts`); an error, a timeout or no valid call means the card appears and says why the review did not decide. It sees the last 4 messages you wrote, the last 8 tool steps of the current reply and the action itself. Settings: [`approval_review`](../reference/settings-yaml.md#approval-review). Your own instructions: [below](#reviewer-instructions).
+- **Always a card.** The `permissions`, `agents`, `secrets` and `reviewer` tools ask for their own card whatever the mode (even `unrestricted`); the `file` tools and background processes follow the mode like commands.
+- **Inheritance.** [Subagent workers](#subagent-workers) follow the mode of the chat that launched them, read at each decision. An automation has no chat and uses your default mode when it fires (so it is `unrestricted` only if your default is); there nobody can answer, so a `smart` escalation is a denial.
+- **Audit.** The `decision` of the [audit](#audit) is `approved:reviewer` (the reviewer approved), `auto:unrestricted` (ran without asking) or `approved:unrestricted-deny-card` (you approved a flagged card); the model sees `[approved by the reviewer]`, `[ran without approval: unrestricted mode]` or `[approved by the user although a rule denied it]`.
+- **Where to change it.** The selector under the message box (per chat) and **Settings > Chats > Approval mode for new chats** (your default); see [in the web UI](#in-the-web-ui). API: `GET .../chats/<chat_id>/models` carries `approval_mode: {override, default, effective}`; `PUT .../chats/<chat_id>/approval-mode` with `{"mode": "smart"}` sets it and `{"mode": null}` returns the chat to your default.
 
 ### reviewer instructions
 
@@ -354,7 +364,7 @@ is `denied:protected`. No approval card is shown: nobody can approve it from the
 it; the file tools cannot be bypassed this way. The approval card (`manual`) stays the second barrier, and the real boundary is
 separation: see the ideas in the [backlog](../project/backlog.md) (a separate OS user or container for local backends).
 
-### dangerous: asks in `manual` and `dangerous`
+### dangerous: asks with the backend shorthands `manual` and `dangerous`
 
 - privilege: `sudo`, `doas`, `pkexec`, `su`; account tools `passwd`, `usermod`, `useradd`, `userdel`, `groupdel`, `visudo`,
   `chpasswd`;
@@ -382,17 +392,17 @@ safety net, not a security boundary: the boundary is the sandbox itself.
 ## unattended runs
 
 Nobody can answer when there is no attached client, so the policy never waits: every `ask` becomes a denial and `allow` runs. So with `approvals: manual` (or no rule that allows) everything is denied;
-with `dangerous` normal actions run and dangerous ones are denied; with `off` the behaviour is that of `dangerous` (dangerous actions are denied) and `sandbox_write`/`sandbox_patch` are denied too, so `off` never widens what runs unattended. The hardline and protected paths apply as always. A run counts as attended only when the chat path says so explicitly (`RunContext.interactive` defaults to `False`). The mode is
-that of the backend the call targets. The denial text tells the model so. This applies to runs without an interactive client and to dream sessions.
+with the backend shorthand `dangerous` normal actions run and dangerous ones are denied; with `off` the behaviour is that of `dangerous` (dangerous actions are denied) and `sandbox_write`/`sandbox_patch` are denied too, so `off` never widens what runs unattended. The hardline and protected paths apply as always. A run counts as attended only when the chat path says so explicitly (`RunContext.interactive` defaults to `False`). The shorthand
+is that of the backend the call targets; the chat approval mode of an unattended run is described [above](#approval-modes). The denial text tells the model so. This applies to runs without an interactive client and to dream sessions.
 
 ## subagent workers
 
 An agent with the `delegate` group can grant a [worker task](delegation.md#terminal-and-approvals) some of its backends (`task_start(backends=[...])`).
-For the worker those backends are always on `manual`, whatever mode the agent has for them (`off` and `dangerous` become `manual`, `local` included),
+For the worker the backend shorthand of those backends is always `manual`, whatever the agent has for them (`off` and `dangerous` become `manual`, `local` included),
 and it only gets backends the agent itself has. The approval rules still apply to it, so an `allow` rule lifts `manual` for the worker too. Hardline rules, dangerous-command detection and protected paths apply unchanged. The approval card
 is shown in the chat that launched the task (web card or Telegram message), labelled *Task <title> (ephemeral) wants to run:*, and answering it
 resumes the worker; the task's timeout is paused while it waits. A worker run nobody watches follows the [unattended](#unattended-runs) rules:
-`manual` and dangerous actions are denied. The audit records those commands under the agent like any other.
+`manual` and dangerous actions are denied. The chat [approval mode](#approval-modes) of the launching chat applies on top. The audit records those commands under the agent like any other.
 
 ## dream mode
 
@@ -445,9 +455,9 @@ Every executed or refused action appends one JSON line (`backend` is the configu
 {"ts": 1767225600.123, "user": "user-a", "agent": "aria", "backend": "sandbox", "tool": "terminal", "command": "ls -la", "cwd": "~/workspace", "decision": "approved", "exit_code": 0, "duration_ms": 412, "timed_out": false, "verdict": "normal", "layer": "user", "rule": "user:0", "rule_verdict": "ask", "approval_id": "3f9c0a1b7d2e"}
 ```
 
-The `terminal` result starts with one line telling the agent how the command was authorized (`[approved by the user]`, `[ran without approval: dangerous mode, normal command]` or `[approvals off]`).
+The `terminal` result starts with one line telling the agent how the command was authorized (`[approved by the user]`, `[approved by the reviewer]`, `[ran without approval: unrestricted mode]`, `[ran without approval: dangerous mode, normal command]` for the backend shorthand `dangerous`, or `[approvals off]`).
 
-`decision` is one of `approved`, `approved:same-operation`, `auto:dangerous`, `auto:off`, `auto:rule` (allowed by a rule), `auto:default` (allowed by a layer default), `denied:rule` (denied by a rule), `hardline`, `denied:protected`, `denied:unattended`, `denied:invalid` (NUL byte, too long, bad path),
+`decision` is one of `approved`, `approved:same-operation`, `approved:reviewer`, `auto:unrestricted`, `approved:unrestricted-deny-card`, `auto:dangerous` (backend shorthand `dangerous`), `auto:off`, `auto:rule` (allowed by a rule), `auto:default` (allowed by a layer default), `denied:rule` (denied by a rule), `hardline`, `denied:protected`, `denied:unattended`, `denied:invalid` (NUL byte, too long, bad path),
 `denied:<reason>` (`denied by user`, `timed out`, `cancelled`, `service shutdown`) or `cancelled`. The command is redacted
 for known secret formats and cut at 2000 characters; the output is not recorded. The agent's own tools cannot read or edit
 this file: the memory/palace/folder tools only reach their sources, and the sandbox tools only reach the sandbox. Records carry the `verdict` (`normal`, `dangerous`, `hardline`, `protected`) of refused and executed actions, and which rule decided: `layer` (`installation`, `user`, `agent`, `builtin` when no layer defines a default, `floor` for hardline and protected), `rule` (`agent:2`, or `user:<id>` for a rule with an `id`; `approvals:dangerous` for the shorthand; absent when a layer default decided), `rule_verdict` (`allow`, `ask` or `deny`: what the engine said before the person answered) and, when a card was shown, its `approval_id` and the `scope` of the answer (`once`, `session`, `agent`, or `deny`; an action allowed by a "for this session" grant is `decision: approved:session` with no `approval_id`). Changes to the agent's learned rules are lines of their own: `event: approval_rule`, `action` (`add` | `remove`), `actor` (`user`, or `admin` from the CLI), `user`, `agent`, the `rule`, and `index`, `chat` or `via: reset` where they apply. The approval card shows the rule that asked in its reason. **The audit trail fails closed:** when it cannot be written (full disk, bad permissions) the action is refused with an error instead of running unrecorded. The approval card of `sandbox_write`/`sandbox_patch` shows a truncated preview (400 characters) of the content, or of the old and new text; the preview is not written to the audit trail. Each

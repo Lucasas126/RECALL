@@ -171,7 +171,7 @@ The `delegate` tool group (async `task_start`, the wake, task tools; see [delega
   pending approval by (user, parent agent, parent chat), so `ChatService.list_approvals`/`resolve_approval` and the owner check work unchanged; `pending_for_task` feeds `awaiting_approval` in
   `TaskManager.view` (task card and `/tasks`). The web polls the chat's approvals while a task with backends runs (`taskPoll` → `syncApprovals`); Telegram handles the two task events in
   `_handle_task_event` and registers the card under the parent chat. Approvals are shown only in the channel of the parent chat (no relay between channels). Unattended (`interactive=False`, for phase 7):
-  the existing policy denies `manual` and dangerous, `dangerous` stays auto.
+  the existing policy denies what the backend shorthand `manual` asks for and the dangerous actions, and runs normal actions on a backend with the shorthand `dangerous`.
 - **Not built yet** (later phases): other agents as workers, cross-process commands.
 
 ## @mentions of another agent

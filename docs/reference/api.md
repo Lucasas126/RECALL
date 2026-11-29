@@ -229,7 +229,7 @@ event: approval_resolved
 data: {"id": "9f2c1a7be034", "decision": "approved", "reason": "approved", "scope": "once"}
 ```
 
-`backend` is the name of the user's terminal backend the action targets (the `approvals` mode of that backend decided to ask). `risk` is `dangerous` (flagged by the policy) or `manual` (the backend's approvals are `manual`). `tool` is `terminal`,
+`backend` is the name of the user's terminal backend the action targets (the approval rules, the backend `approvals` shorthand or the chat approval mode decided to ask). `risk` is `dangerous` (flagged by the policy) or `manual` (any other reason to ask: the backend shorthand `manual`, a rule, or the chat approval mode). A card may also carry `explanation` (the reviewer's text in `smart` mode) and `denied_by_rule: true` (shown although a rule denies it, `unrestricted` mode). `tool` is `terminal`,
 `sandbox_read`, `sandbox_write`, `sandbox_patch` or `sandbox_search`, or one of the `permissions` or `agents` tools (`agent_set_level`, `agent_set_tool_groups`, `agent_add_rule`, `agent_remove_rule`, `agent_reset_rules`, `agent_create`, `agent_update`, `agent_rename`, `agent_delete`: `backend` and `cwd` are empty, `command` is the multi-line diff, `options` is always `["once"]` and a `session` or `agent` answer is refused); `command` is the command line or a short description of the
 file operation. `decision` is `approved` or `denied`; `reason` is `approved`, `denied by user`, `timed out`, `cancelled` or
 `service shutdown`. `options` lists the approve scopes the card offers: `once` always, `session` and `agent` when

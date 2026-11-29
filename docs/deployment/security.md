@@ -33,8 +33,8 @@ documents and images the user attaches, and the output of its own commands. Any 
 
 1. **The sandbox is the boundary.** Commands run on a different machine/container that holds no RECALL data, no `.env`, no
    provider keys and no credentials for anything else. Assume anything inside can be destroyed or read by the model.
-2. **Approvals.** In `manual` mode the user sees every command before it runs; this is the mode that stops a prompt injection
-   from acting. `dangerous` only stops the dangerous list, which is a heuristic, not a guarantee; `off` trusts the model entirely.
+2. **Approvals.** With the backend shorthand `manual` (or the chat approval mode `manual`) the user sees every command before it runs; this is what stops a prompt injection
+   from acting. The shorthand `dangerous` only stops the dangerous list, which is a heuristic, not a guarantee; `off` trusts the model entirely. The chat modes `smart` (a small model may approve what clearly fits the request) and `unrestricted` (nothing asks, only the floor and deny rules remain) trade review for convenience: use them only on a disposable sandbox.
    Read the command in the approval before tapping *Approve*; only the chat's owner can answer, and an unanswered approval is
    denied after the timeout. *Always in this session* and *Always for this agent* trade that review for convenience: the first lasts
    until the chat ends, the second writes an exact-command (or exact-path) `allow` rule to the agent file. Neither is offered for a dangerous
@@ -51,7 +51,7 @@ any machine that is not a throwaway sandbox), the sandbox boundary above does no
 that gets a command approved acts on real files and credentials. So: keep that backend on `approvals: manual` (or no rule that allows more than narrow read-only commands) and read each
 command before approving; use a dedicated key pair that is used for nothing else and a dedicated, preferably unprivileged,
 account; allow inbound SSH only from the RECALL host with a firewall rule; disable password login on the PC; pin its host key.
-Approvals are per backend, so a `dangerous` or `off` sandbox next to a `manual` PC does not loosen the PC. [Approval rules](../user-guide/terminal.md#approval-rules) (installation, user, agent) can allow, ask or deny by command, path, backend and backend `kind` (`sandbox` or `machine`; mark disposable machines `kind: sandbox`); deny beats ask beats allow, and allowing everything on a machine or the local backend (a blanket rule, `default: allow` or `approvals: off`) is refused unless the agent is `admin`. Hardline and protected paths come first and no rule changes them. Setup:
+Approvals are per backend, so a sandbox with `approvals: dangerous` or `off` next to a `manual` PC does not loosen the PC. [Approval rules](../user-guide/terminal.md#approval-rules) (installation, user, agent) can allow, ask or deny by command, path, backend and backend `kind` (`sandbox` or `machine`; mark disposable machines `kind: sandbox`); deny beats ask beats allow, and allowing everything on a machine or the local backend (a blanket rule, `default: allow` or `approvals: off`) is refused unless the agent is `admin`. Hardline and protected paths come first and no rule changes them. Setup:
 [using your own PC as a backend](../user-guide/terminal.md#using-your-own-pc-as-a-backend).
 
 **Local backend.** `type: local` runs commands on the RECALL host as the RECALL user, with an environment
