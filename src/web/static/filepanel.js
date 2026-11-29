@@ -62,6 +62,12 @@
     return parts.join("/");
   }
   // [{ label, path }] from the root down to `path`; the first crumb is the root itself.
+  // A location is locked while it needs the person's approval (a backend that is neither open nor granted yet).
+  const isLockedRoot = (r) => r.kind === "backend" && !(r.open || r.granted);
+  // Locked locations always come last; inside each group the order the server gave is kept.
+  function orderRoots(roots) {
+    return [...roots.filter((r) => !isLockedRoot(r)), ...roots.filter(isLockedRoot)];
+  }
   function breadcrumbs(rootLabel, path) {
     const crumbs = [{ label: rootLabel, path: "" }];
     let current = "";
@@ -264,7 +270,7 @@
   }
 
   const api = {
-    parseCsv, normalizePath, joinPath, parentPath, breadcrumbs, baseName, formatSize, formatDate, sortEntries, guessKind,
+    parseCsv, normalizePath, joinPath, parentPath, breadcrumbs, baseName, formatSize, formatDate, sortEntries, guessKind, orderRoots, isLockedRoot,
     codeLanguageFor, extension, tabKey, createTabStore, createFilesClient, FilesError, CSV_MAX_ROWS, TEXT_MAX_CHARS,
   };
 
@@ -521,7 +527,7 @@
     const rootLabel = (rootId) => { const r = explorer.roots.find((x) => x.id === rootId); return r ? nameOfRoot(r) : rootId || ""; };
     // The display name of an agent: sources such as the mind palace belong to one agent, so the panel says which.
     const agentName = (id) => (typeof state !== "undefined" && state.user?.agents?.find((a) => a.id === id)?.name) || id || "";
-    const isLocked = (r) => r.kind === "backend" && !(r.open || r.granted);
+    const isLocked = isLockedRoot;
 
     function renderExplorer() {
       if (!filesBody) return;
@@ -529,7 +535,9 @@
       const rootsBar = el("div", "fp-roots");
       rootsBar.setAttribute("role", "toolbar");
       rootsBar.setAttribute("aria-label", t("Locations"));
-      for (const r of explorer.roots) {
+      // locations that need approval (the lock) always come last; each group keeps the order the server gave
+      const ordered = orderRoots(explorer.roots);
+      for (const r of ordered) {
         const button = el("button", "fp-root");
         button.type = "button";
         button.setAttribute("aria-pressed", String(r.id === explorer.root));
