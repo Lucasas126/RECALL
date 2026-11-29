@@ -83,9 +83,9 @@ class ProcessPanelApiTests(base.AsyncFixture):
 
 
 class ProcessPanelStaticTests(unittest.TestCase):
-    def test_panel_sits_above_the_box_and_debug_info_below_it(self) -> None:
+    def test_panel_sits_above_the_box_and_the_approval_mode_below_it(self) -> None:
         html = (_STATIC / "index.html").read_text(encoding="utf-8")
-        panel, row, usage = html.index('id="processes"'), html.index('id="composer-row"'), html.index('id="usage"')
+        panel, row, usage = html.index('id="processes"'), html.index('id="composer-row"'), html.index('id="approval-mode"')
         self.assertLess(panel, row)
         self.assertGreater(usage, row)
         self.assertLess(usage, html.index('id="agents-view"'))
