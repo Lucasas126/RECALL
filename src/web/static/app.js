@@ -6279,6 +6279,21 @@ function toolStepFinish(step, payload) {
   return { ...step, phase: payload?.error ? "failed" : "done", action };
 }
 
+// How a tool step that ran WITHOUT an approval card was approved (`action.approval`, saved with the chat): the text of its
+// small badge and, for the reviewer, its explanation as the tooltip. null for a step that asked the user or predates this.
+function autoApprovalBadge(approval, translate = (text) => text) {
+  if (!approval || typeof approval !== "object") return null;
+  const rule = typeof approval.rule === "string" ? approval.rule : "";
+  switch (approval.kind) {
+    case "reviewer": return { text: translate("Auto-approved by the reviewer"), title: typeof approval.explanation === "string" ? approval.explanation : "" };
+    case "unrestricted": return { text: translate("Ran in unrestricted mode"), title: "" };
+    case "rule": return { text: rule ? translate("Allowed by rule {rule}").replace("{rule}", rule) : translate("Allowed by the agent rules"), title: "" };
+    case "default": return { text: translate("Allowed by the agent rules"), title: rule };
+    case "dangerous": case "off": return { text: translate("Auto-approved"), title: "" };
+    default: return null;
+  }
+}
+
 // A `task_started` event ({task_id, goal}) names the task a still-running `task_start` step launched: binds it to the
 // oldest running, unbound task_start step with the same goal (else the oldest unbound one). {steps, index}; index -1 = none.
 function toolStepBindTask(steps, payload) {
@@ -6678,6 +6693,12 @@ function actionStep(action) {
   }
   summary.append(Object.assign(document.createElement("span"), { className: "action-name", textContent: info.name }));
   if (info.backend) summary.append(Object.assign(document.createElement("span"), { className: "action-backend", textContent: info.backend }));
+  const auto = autoApprovalBadge(action.approval, tr);
+  if (auto) {
+    const badge = element("span", { className: "action-auto", textContent: auto.text });
+    if (auto.title) badge.title = auto.title;
+    summary.append(badge);
+  }
   summary.append(Object.assign(document.createElement("span"), { className: "action-args", textContent: info.line }));
   if (action.pending) {
     // running indicator at the end of the line: pulsing dot, "Running" and the seconds so far

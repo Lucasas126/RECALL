@@ -303,6 +303,23 @@ class TerminalSession:
             return f"Denied: this action is dangerous ({decision.reason}) and nobody is attached to approve it. {DENIED_HINT}"
         return f"Denied: this action needs approval ({decision.reason}) and nobody is attached to approve it. {DENIED_HINT}"
 
+    @staticmethod
+    def approval_info(decision: str, ruling: Ruling | None = None) -> dict | None:
+        """How an action that ran WITHOUT a card was approved, for the UI: {kind, rule?, explanation?}; None when a card was answered."""
+        kinds = {"approved:reviewer": "reviewer", "auto:unrestricted": "unrestricted", "auto:rule": "rule",
+                 "auto:default": "default", "auto:dangerous": "dangerous", "auto:off": "off"}
+        kind = kinds.get(decision)
+        if kind is None:
+            return None
+        info: dict = {"kind": kind}
+        if kind in ("rule", "default") and ruling is not None:
+            by = ruling.rule or ""
+            if by:
+                info["rule"] = by
+        if kind == "reviewer" and ruling is not None and ruling.explanation:
+            info["explanation"] = ruling.explanation
+        return info
+
     def approval_note(self, decision: str, ruling: Ruling | None = None) -> str:
         """One short line for the model: how a command that ran was authorized (so it knows whether the user saw it)."""
         if decision == "approved:session":
@@ -363,6 +380,9 @@ class TerminalSession:
         if not audit_writable(self.audit_file):  # fail closed: nothing runs that cannot be recorded
             logger.error("terminal %s/%s not run: the audit file is not writable", self.agent_id, self.name)
             return None, AUDIT_FAILED
+        info = self.approval_info(decision, ruling)
+        if info is not None and (run := current_run()) is not None and run.auto_approval is None:
+            run.auto_approval = info  # the first approval of a tool call is the one shown
         return (cwd, ruling, verdict, decision), None
 
     def run(

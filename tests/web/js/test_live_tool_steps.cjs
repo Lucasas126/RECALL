@@ -10,7 +10,7 @@ const live = source.slice(source.indexOf("function toolStepStart("), source.inde
 const tasks = source.slice(source.indexOf("// ---- task cards: pure helpers"), source.indexOf("// A wake turn: a subagent result"));
 const context = vm.createContext({});
 vm.runInContext(
-  `${live}\n${tasks}\nthis.apply = toolStepsApply; this.stop = toolStepStop; this.elapsed = toolStepElapsed; this.cardState = taskCardState; this.bind = toolStepBindTask; this.match = taskUnboundMatch;`,
+  `${live}\n${tasks}\nthis.apply = toolStepsApply; this.badge = autoApprovalBadge; this.stop = toolStepStop; this.elapsed = toolStepElapsed; this.cardState = taskCardState; this.bind = toolStepBindTask; this.match = taskUnboundMatch;`,
   context,
 );
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -109,4 +109,22 @@ test("a running task_start step without an id matches the newest free running ta
   assert.equal(context.match(records, new Set(), action).id, "new");
   assert.equal(context.match(records, new Set(["new"]), action).id, "old");
   assert.equal(context.match(records, new Set(["new", "old"]), action), null);
+});
+
+test("the approval of a step that ran without a card becomes a small badge", () => {
+  const badge = (a) => plain(context.badge(a));
+  assert.deepEqual(badge({ kind: "reviewer", explanation: "fits" }), { text: "Auto-approved by the reviewer", title: "fits" });
+  assert.deepEqual(badge({ kind: "unrestricted" }), { text: "Ran in unrestricted mode", title: "" });
+  assert.deepEqual(badge({ kind: "rule", rule: "agent:x" }), { text: "Allowed by rule agent:x", title: "" });
+  assert.equal(badge({ kind: "rule" }).text, "Allowed by the agent rules");
+  assert.equal(badge({ kind: "default" }).text, "Allowed by the agent rules");
+  assert.equal(badge({ kind: "dangerous" }).text, "Auto-approved");
+  assert.equal(context.badge(undefined), null);
+  assert.equal(context.badge({ kind: "other" }), null);
+});
+
+test("the approval stays on the action through start and finish", () => {
+  const started = context.apply([], "tool_start", start("a"), 0);
+  const r = context.apply(started.steps, "tool", final("a", "terminal", { approval: { kind: "unrestricted" } }), 5);
+  assert.deepEqual(plain(r.steps[0].action.approval), { kind: "unrestricted" });
 });

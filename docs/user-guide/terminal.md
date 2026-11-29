@@ -174,6 +174,8 @@ Rules that apply in every mode:
 - **Audit.** The `decision` of the [audit](#audit) is `approved:reviewer` (the reviewer approved), `auto:unrestricted` (ran without asking) or `approved:unrestricted-deny-card` (you approved a flagged card); the model sees `[approved by the reviewer]`, `[ran without approval: unrestricted mode]` or `[approved by the user although a rule denied it]`.
 - **Where to change it.** The selector under the message box (per chat) and **Settings > Chats > Approval mode for new chats** (your default); see [in the web UI](#in-the-web-ui). API: `GET .../chats/<chat_id>/models` carries `approval_mode: {override, default, effective}`; `PUT .../chats/<chat_id>/approval-mode` with `{"mode": "smart"}` sets it and `{"mode": null}` returns the chat to your default.
 
+- **What you see.** An action that ran without a card (approved by the reviewer, in `unrestricted`, by a rule or by the `dangerous` shorthand) carries a small blue badge in its tool step saying how it was approved; for the reviewer, hover it to read its explanation. Telegram does not show it.
+
 ### reviewer instructions
 
 In `smart` mode you can tell the reviewer how to judge. **Settings > Chats > Reviewer instructions** is a text box (up to 4000 characters) whose text
