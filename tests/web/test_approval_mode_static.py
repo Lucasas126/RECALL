@@ -30,7 +30,7 @@ class ApprovalModeStaticTests(unittest.TestCase):
     def test_default_setting_is_a_preference_with_four_options(self) -> None:
         select = re.search(r'<select id="settings-approval-mode">(.*?)</select>', HTML, re.S).group(1)
         self.assertEqual(re.findall(r'<option value="(\w+)"', select), ["manual", "normal", "smart", "unrestricted"])
-        self.assertIn('"disposable_retention_days", "approval_mode"]', JS)
+        self.assertIn('"disposable_retention_days", "approval_mode", "approval_review_prompt"]', JS)
 
     def test_each_mode_has_an_icon_on_the_button_and_in_the_menu(self) -> None:
         for name in ("lock", "shield", "brain", "warning"):
@@ -64,6 +64,18 @@ class ApprovalModeStaticTests(unittest.TestCase):
             "This chat follows your default mode.", "Set for this chat only.", "Chat setting",
         ):
             self.assertIn(text, catalog, text)
+
+    def test_reviewer_instructions_field_is_wired_and_translated(self) -> None:
+        area = re.search(r'<textarea id="settings-reviewer-prompt"[^>]*>', HTML).group(0)
+        self.assertIn('maxlength="4000"', area)
+        self.assertEqual(len(re.findall(r'id="settings-reviewer-prompt-count"', HTML)), 1)
+        self.assertIn('registerRow("settings-reviewer-prompt"', JS)
+        self.assertIn('approval_review_prompt: $("settings-reviewer-prompt").value.trim()', JS)
+        catalog = messages("es")
+        for text in ("Reviewer instructions", "{count} / {max} characters", "the built-in guidance"):
+            self.assertIn(text, catalog, text)
+        hint = re.search(r'\["settings-reviewer-prompt-hint", "([^"]+)"\]', JS).group(1)
+        self.assertIn(hint, catalog)
 
 
 if __name__ == "__main__":

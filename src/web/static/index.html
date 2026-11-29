@@ -975,6 +975,18 @@
               </div>
               <p class="setting-default model-note"></p>
             </div>
+            <div class="setting-row wide">
+              <div class="setting-main">
+                <label for="settings-reviewer-prompt" id="settings-reviewer-prompt-label">Reviewer instructions</label>
+                <p id="settings-reviewer-prompt-hint" class="model-note">In Smart mode a small reviewer model decides which actions it may approve for you. Your text replaces its default guidance; its fixed safety rules always stay, and it can only approve or ask you. Empty uses the default guidance, shown here in grey.</p>
+              </div>
+              <div class="setting-control">
+                <textarea id="settings-reviewer-prompt" rows="6" maxlength="4000" spellcheck="false"></textarea>
+                <button type="button" class="icon-btn setting-reset">↺</button>
+              </div>
+              <p id="settings-reviewer-prompt-count" class="setting-count model-note" aria-live="polite"></p>
+              <p class="setting-default model-note"></p>
+            </div>
           </section>
           <section id="settings-section-telegram" class="settings-section" aria-labelledby="settings-tab-telegram" hidden>
             <div class="setting-row">

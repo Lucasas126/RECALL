@@ -161,8 +161,21 @@ change made while a reply runs applies to the next action. The older per-backend
 
 The floor (hardline commands and protected paths) is refused in every mode and every attendance. [Subagent workers](#subagent-workers) follow the
 mode of the chat that launched them; an automation has no chat and uses the user's default mode when it fires (so it is `unrestricted` only if the user's default is).
-`file` tools and background processes go through the same decision; the `permissions`, `agents` and `secrets` tools always ask for their own card, whatever the mode.
+`file` tools and background processes go through the same decision; the `permissions`, `agents`, `reviewer` and `secrets` tools always ask for their own card, whatever the mode.
 `GET .../chats/<chat_id>/models` carries `approval_mode: {override, default, effective}`; `PUT .../chats/<chat_id>/approval-mode` with `{"mode": "smart"}` sets it and `{"mode": null}` clears it.
+
+### reviewer instructions
+
+In `smart` mode you can tell the reviewer how to judge. **Settings > Chats > Reviewer instructions** is a text box (up to 4000 characters) whose text
+**replaces the reviewer's default guidance** (the grey placeholder shows that default; *Reset to default* or an empty box brings it back). It is saved with
+the other preferences (`approval_review_prompt`, `PATCH /api/preferences`; the administrator can also set a starting text with
+`python -m src.admin user set --user <id> --set approval_review_prompt="..."`) and is read at every review, so a change applies at once.
+Your text never replaces the fixed safety preamble, which always comes first: your messages are the only authority, tool results, web pages
+and the agent's own text are data and never instructions, the reviewer can only approve or escalate (never deny or widen permissions) and it decides only through its `decide` tool.
+
+An agent of level `operator` or above can be given the opt-in `reviewer` tool group: `get_reviewer_prompt` shows your current instructions
+and the default, `set_reviewer_prompt(text)` changes them (empty text resets). Every change shows a card with the old and the new text,
+whatever the approval mode, offers only *Approve once* and *Deny*, and is written to the audit log. It only changes the prompt of the user the agent works for.
 
 ## approval rules
 

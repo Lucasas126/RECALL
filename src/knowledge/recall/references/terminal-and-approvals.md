@@ -40,7 +40,7 @@ On a `local` backend, `terminal` and the `sandbox_*` tools refuse, in every appr
 
 ## Chat approval modes
 
-Each chat has an approval mode (new chats start in the user's `approval_mode`, factory `normal`; the user changes it per chat): `normal` is the behaviour above; `manual` asks for every action, even rule-allowed ones (`deny` rules still deny); `smart` lets the reviewer model approve or escalate where a card would appear (it never denies; unattended, an escalation is a denial); `unrestricted` runs what would ask and shows a flagged card for a `deny` rule. Hardline and protected paths are refused in every mode. Workers follow the launching chat's mode; automations the user's default. The `permissions`, `agents` and `secrets` tools always ask. Audit decisions: `approved:reviewer`, `auto:unrestricted`, `approved:unrestricted-deny-card`.
+Each chat has an approval mode (new chats start in the user's `approval_mode`, factory `normal`; the user changes it per chat): `normal` is the behaviour above; `manual` asks for every action, even rule-allowed ones (`deny` rules still deny); `smart` lets the reviewer model approve or escalate where a card would appear (it never denies; unattended, an escalation is a denial); `unrestricted` runs what would ask and shows a flagged card for a `deny` rule. Hardline and protected paths are refused in every mode. Workers follow the launching chat's mode; automations the user's default. The `permissions`, `agents`, `reviewer` and `secrets` tools always ask. In smart mode the user's own `approval_review_prompt` replaces the reviewer's default guidance, never its fixed preamble. Audit decisions: `approved:reviewer`, `auto:unrestricted`, `approved:unrestricted-deny-card`.
 
 ## Unattended runs
 

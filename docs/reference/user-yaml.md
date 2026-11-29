@@ -15,7 +15,7 @@ Agent files are described in [agent.yaml](agent-yaml.md); framework-wide values 
 The `id` must equal the name of the folder (`.config/<user_id>/`); a file whose `id` differs is refused with an error naming both,
 and `python -m src.admin agent check` reports it.
 
-Keys of `user.yaml`: `id`, `name`, `kind`, `members`, `billing_user` (the last two only for spaces, below), `password_hash` (optional), `language`, `require_zdr`, `approval_mode` (`normal` default, `manual`, `smart` or `unrestricted`: the [approval mode](../user-guide/terminal.md#approval-modes) new chats start in; the `approval_mode` preference overrides it), `max_level`, `provider`, `embeddings_provider`
+Keys of `user.yaml`: `id`, `name`, `kind`, `members`, `billing_user` (the last two only for spaces, below), `password_hash` (optional), `language`, `require_zdr`, `approval_mode` (`normal` default, `manual`, `smart` or `unrestricted`: the [approval mode](../user-guide/terminal.md#approval-modes) new chats start in; the `approval_mode` preference overrides it), `approval_review_prompt` (the user's own [reviewer instructions](../user-guide/terminal.md#reviewer-instructions), at most 4000 characters, empty = built-in guidance; the preference of the same name overrides it), `max_level`, `provider`, `embeddings_provider`
 (optional, falls back to `provider`), `agents`, `models`, `openrouter`, `ollama`, `claude_subscription`, `terminal_backends` and `approval_rules`. Unknown keys inside
 the provider blocks are rejected.
 
