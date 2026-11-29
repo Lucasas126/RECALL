@@ -152,6 +152,32 @@ class ContextTests(unittest.TestCase):
         line = next(l for l in text.splitlines() if l.startswith("- tool9"))
         self.assertLessEqual(len(line), len("- tool9 ") + 220 + len(" -> ") + 160)
 
+    def test_pending_round_steps_follow_the_saved_ones_without_duplicates(self) -> None:
+        saved = {"role": "assistant", "content": "", "actions": [{"name": "earlier", "arguments": {}, "result": "r0"}], "checkpoint": True}
+        turns = [_user("do it"), saved]
+        pending = [{"name": "sibling", "arguments": '{"q": 1}', "result": "found it"}]
+        text = reviewer.build_context({**PAYLOAD, "round_steps": pending}, turns, 10_000)
+        self.assertLess(text.index("- earlier"), text.index("- sibling"))
+        self.assertIn("found it", text)
+        saved["actions"].append({"name": "sibling", "arguments": {"q": 1}, "result": "found it"})  # a checkpoint landed
+        text = reviewer.build_context({**PAYLOAD, "round_steps": pending}, turns, 10_000)
+        self.assertEqual(text.count("- sibling"), 1)
+        self.assertEqual(len(reviewer.current_steps(turns, [{"name": f"p{i}", "arguments": {}, "result": ""} for i in range(20)])), reviewer.STEPS)
+
+    def test_round_steps_are_bounded_and_thread_safe(self) -> None:
+        from src.terminal.context import RoundSteps
+        steps = RoundSteps()
+        threads = [threading.Thread(target=lambda n=n: [steps.add(f"t{n}", {"a": "x" * 5000}, "y" * 5000) for _ in range(20)]) for n in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        got = steps.snapshot()
+        self.assertEqual(len(got), RoundSteps.MAX_STEPS)
+        self.assertLessEqual(len(got[0]["result"]), RoundSteps.RESULT_CHARS)
+        steps.clear()
+        self.assertEqual(steps.snapshot(), [])
+
     def test_command_is_cut_and_action_fields_present(self) -> None:
         payload = dict(PAYLOAD, command="c" * 3000, task={"title": "Fix"})
         text = reviewer.build_context(payload, [], 10_000)

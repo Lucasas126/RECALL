@@ -220,6 +220,7 @@ class TerminalSession:
             result = self._review(run, {
                 "tool": tool, "command": shown, "cwd": cwd, "reason": reason, "risk": risk, "backend": self.name,
                 "agent_id": target_agent, "chat_id": target_chat, **({"task": dict(run.task)} if run.task else {}),
+                "round_steps": run.round_steps.snapshot(),
             })
             if result is not None and getattr(result, "approved", False):
                 return Ruling(True, "", "approved:reviewer", decision, decision.layer, decision.rule,

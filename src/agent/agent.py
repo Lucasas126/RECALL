@@ -26,6 +26,7 @@ from src.agent.toolsets.permissions import permissions_notice
 from src.agent.toolsets.reviewer import reviewer_notice
 from src.agent.toolsets.secrets import secrets_notice
 from src.agent.toolsets.terminal import terminal_notice
+from src.terminal.context import current_run
 from src.agent.toolsets.mcp import build_mcp_tools
 from src.config.ceiling import refusal as level_refusal, restrict_config, tool_allowed
 from src.config.loader import load_agent, load_user
@@ -1012,13 +1013,22 @@ class Agent:
                 text = text[:_ACTION_RESULT_CHARS] + "…"
             actions.append({"name": name, "arguments": args, "result": text, "error": failed})
             self.last_actions.append(actions[-1])
+            self._note_round_step(name, args, text)
             files, self.outbox = self.outbox, []
             self._turn_files.extend(files)
             yield "tool", {**actions[-1], "id": call_id, **({"files": files} if files else {})}
         self._flush_tool_images()
         self._checkpoint()
+        if (run := current_run()) is not None:
+            run.round_steps.clear()  # the round is saved now (or the chat keeps no memory): the saved steps carry it
         if cancellation is not None:
             cancellation.raise_if_cancelled()
+
+    @staticmethod
+    def _note_round_step(name: str, args: Any, result: str) -> None:
+        """Tell the run's reviewer about a call of the round in progress (it is not saved until the round ends)."""
+        if (run := current_run()) is not None:
+            run.round_steps.add(name, args, result)
 
     def _checkpoint(self) -> None:
         """Save what this reply has done so far (text, reasoning, tool actions) after each tool round.
