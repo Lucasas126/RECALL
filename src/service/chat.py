@@ -2071,7 +2071,10 @@ class ChatService:
         if mark is not None:
             if mark.unattended:
                 return self._default_approval_mode(user)
-            return self.approval_mode(user_id, mark.parent_agent_id, mark.parent_chat_id)
+            try:
+                return self.approval_mode(user_id, mark.parent_agent_id, mark.parent_chat_id)
+            except FileNotFoundError:  # the launching chat is gone
+                return self._default_approval_mode(user)
         return conversations.approval_mode_selection(chat_id) or self._default_approval_mode(user)
 
     def set_chat_approval_mode(self, user_id: str, agent_id: str, chat_id: str, mode: ApprovalMode | None) -> dict:
