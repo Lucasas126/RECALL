@@ -6187,12 +6187,12 @@ function approvalScopeSuffix(scope) {
 
 function approvalOutcomeLabel(kind) {
   switch (kind) {
-    case "approved": return tr("Approved");
-    case "denied": return tr("Denied");
-    case "timed_out": return tr("Timed out");
-    case "cancelled": return tr("Cancelled");
-    case "expired": return tr("Expired");
-    default: return tr("Resolved");
+    case "approved": return tr("approved");
+    case "denied": return tr("denied");
+    case "timed_out": return tr("timed out");
+    case "cancelled": return tr("cancelled");
+    case "expired": return tr("expired");
+    default: return tr("resolved");
   }
 }
 
@@ -6285,11 +6285,11 @@ function autoApprovalBadge(approval, translate = (text) => text) {
   if (!approval || typeof approval !== "object") return null;
   const rule = typeof approval.rule === "string" ? approval.rule : "";
   switch (approval.kind) {
-    case "reviewer": return { text: translate("Auto-approved by the reviewer"), title: typeof approval.explanation === "string" ? approval.explanation : "" };
-    case "unrestricted": return { text: translate("Ran in unrestricted mode"), title: "" };
-    case "rule": return { text: rule ? translate("Allowed by rule {rule}").replace("{rule}", rule) : translate("Allowed by the agent rules"), title: "" };
-    case "default": return { text: translate("Allowed by the agent rules"), title: rule };
-    case "dangerous": case "off": return { text: translate("Auto-approved"), title: "" };
+    case "reviewer": return { text: translate("auto-approved"), title: typeof approval.explanation === "string" && approval.explanation ? `${translate("Auto-approved by the reviewer")}: ${approval.explanation}` : translate("Auto-approved by the reviewer") };
+    case "unrestricted": return { text: translate("auto-approved"), title: translate("Ran in unrestricted mode") };
+    case "rule": return { text: translate("auto-approved"), title: rule ? translate("Allowed by rule {rule}").replace("{rule}", rule) : translate("Allowed by the agent rules") };
+    case "default": return { text: translate("auto-approved"), title: rule ? `${translate("Allowed by the agent rules")}: ${rule}` : translate("Allowed by the agent rules") };
+    case "dangerous": case "off": return { text: translate("auto-approved"), title: translate("Auto-approved") };
     default: return null;
   }
 }
