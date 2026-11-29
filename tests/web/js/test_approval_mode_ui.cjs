@@ -7,8 +7,10 @@ const vm = require("node:vm");
 const source = readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", "app.js"), "utf8");
 const modes = source.match(/const APPROVAL_MODES = \[[\s\S]*?\r?\n\];/)[0];
 const summary = source.match(/function approvalModeSummary\([\s\S]*?\r?\n\}\r?\n/)[0];
+const icons = source.match(/const ICONS = \{[\s\S]*?\r?\n\};/)[0];
+const iconOf = source.match(/function approvalModeIcon\([\s\S]*?\r?\n\}\r?\n/)[0];
 const context = vm.createContext({});
-vm.runInContext(`${modes}\n${summary}\nthis.APPROVAL_MODES = APPROVAL_MODES; this.approvalModeSummary = approvalModeSummary;`, context);
+vm.runInContext(`${icons}\n${modes}\n${iconOf}\n${summary}\nthis.ICONS = ICONS; this.approvalModeIcon = approvalModeIcon; this.APPROVAL_MODES = APPROVAL_MODES; this.approvalModeSummary = approvalModeSummary;`, context);
 const tr = (text) => text;
 
 test("the selector offers the four modes in order", () => {
@@ -37,4 +39,15 @@ test("Unrestricted is confirmed before the request, in the selector and in the s
 test("the approval card flags an action denied by a rule", () => {
   assert.match(source, /approval\.denied_by_rule/);
   assert.match(source, /Denied by your rules - asking because this chat is Unrestricted/);
+});
+
+test("each mode has its own icon: padlock, shield, brain, warning triangle", () => {
+  const icons = context.APPROVAL_MODES.map((m) => m.icon);
+  assert.deepEqual([...icons], ["lock", "shield", "brain", "warning"]);
+  assert.equal(new Set(context.APPROVAL_MODES.map((m) => context.approvalModeIcon(m.id))).size, 4);
+  for (const mode of context.APPROVAL_MODES) assert.match(context.approvalModeIcon(mode.id), /^<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"/);
+});
+
+test("with no chat the button shows the neutral shield", () => {
+  assert.equal(context.approvalModeIcon(undefined), context.ICONS.shield);
 });

@@ -1,6 +1,10 @@
 const $ = (id) => document.getElementById(id);
 // inline line icons (currentColor); constants only, never built from user data
 const ICONS = {
+  lock: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><rect x=\"4\" y=\"11\" width=\"16\" height=\"10\" rx=\"2\"/><path d=\"M8 11V7a4 4 0 0 1 8 0v4\"/></svg>",
+  shield: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z\"/></svg>",
+  brain: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 5 3 3 0 0 0 2 5 3 3 0 0 0 6 1V5a2 2 0 0 0-3-1Z\"/><path d=\"M15 4a3 3 0 0 1 3 3 3 3 0 0 1 2 5 3 3 0 0 1-2 5 3 3 0 0 1-6 1V5a2 2 0 0 1 3-1Z\"/></svg>",
+  warning: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z\"/><path d=\"M12 9v4\"/><path d=\"M12 17h.01\"/></svg>",
   clock: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7v5l3 2\"/></svg>",
   alert: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7.5v5.5\"/><path d=\"M12 16.5h.01\"/></svg>",
   send: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M12 19V5\"/><path d=\"m5 12 7-7 7 7\"/></svg>",
@@ -4911,10 +4915,10 @@ function updateReasoningEffortControls() {
 
 // ---- approval mode selector (under the composer)
 const APPROVAL_MODES = [
-  { id: "manual", label: "Manual", hint: "Asks before every action, even ones your rules would allow." },
-  { id: "normal", label: "Normal", hint: "Asks only for actions your rules do not allow." },
-  { id: "smart", label: "Smart", hint: "A reviewer model approves actions that clearly fit your request and asks you about the rest." },
-  { id: "unrestricted", label: "Unrestricted", hint: "Runs everything without asking, except the always-blocked commands and paths." },
+  { id: "manual", icon: "lock", label: "Manual", hint: "Asks before every action, even ones your rules would allow." },
+  { id: "normal", icon: "shield", label: "Normal", hint: "Asks only for actions your rules do not allow." },
+  { id: "smart", icon: "brain", label: "Smart", hint: "A reviewer model approves actions that clearly fit your request and asks you about the rest." },
+  { id: "unrestricted", icon: "warning", label: "Unrestricted", hint: "Runs everything without asking, except the always-blocked commands and paths." },
 ];
 
 // The text of the selector button and where the mode comes from (pure: `mode` is the chat's approval_mode object or null).
@@ -4927,8 +4931,14 @@ function approvalModeSummary(mode, translate) {
 
 let approvalModeBusy = false;
 
+// The icon of a mode (constant markup from ICONS); the neutral shield while no chat is open.
+function approvalModeIcon(id) {
+  return ICONS[APPROVAL_MODES.find((entry) => entry.id === id)?.icon ?? "shield"];
+}
+
 function updateApprovalModeControls() {
   const mode = state.chatId ? state.approvalMode : null;
+  $("approval-mode-icon").innerHTML = approvalModeIcon(mode?.effective);
   const { label, source } = approvalModeSummary(mode, tr);
   const toggle = $("approval-mode-toggle");
   $("approval-mode-label").textContent = mode ? `${label}${mode.override == null ? ` · ${tr("default")}` : ""}` : label;
@@ -4943,8 +4953,10 @@ function updateApprovalModeControls() {
 function drawApprovalModeMenu() {
   const mode = state.approvalMode;
   const items = APPROVAL_MODES.map((item) => {
+    const icon = element("span", { className: "approval-mode-icon" });
+    icon.innerHTML = approvalModeIcon(item.id);
     const button = element("button", { type: "button", className: "approval-mode-item", title: tr(item.hint) },
-      element("strong", { textContent: tr(item.label) }), element("small", { textContent: tr(item.hint) }));
+      icon, element("strong", { textContent: tr(item.label) }), element("small", { textContent: tr(item.hint) }));
     button.dataset.mode = item.id;
     button.setAttribute("role", "menuitemradio");
     button.setAttribute("aria-checked", String(mode?.effective === item.id));

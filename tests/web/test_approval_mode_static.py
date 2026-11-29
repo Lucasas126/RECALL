@@ -32,6 +32,15 @@ class ApprovalModeStaticTests(unittest.TestCase):
         self.assertEqual(re.findall(r'<option value="(\w+)"', select), ["manual", "normal", "smart", "unrestricted"])
         self.assertIn('"disposable_retention_days", "approval_mode"]', JS)
 
+    def test_each_mode_has_an_icon_on_the_button_and_in_the_menu(self) -> None:
+        for name in ("lock", "shield", "brain", "warning"):
+            self.assertRegex(JS, rf"\n  {name}: \"<svg class=")
+        self.assertIn('id="approval-mode-icon"', HTML)
+        self.assertIn('$("approval-mode-icon").innerHTML = approvalModeIcon(', JS)
+        self.assertIn('className: "approval-mode-icon"', JS)
+        self.assertIn('.approval-mode-item[data-mode="unrestricted"] .approval-mode-icon { color: var(--danger); }', CSS)
+        self.assertIn('toggle.setAttribute("aria-label"', JS)
+
     def test_texts_are_translated(self) -> None:
         catalog = messages("es")
         for text in re.findall(r'\{ id: "\w+", label: "([^"]+)", hint: "([^"]+)" \}', JS):
