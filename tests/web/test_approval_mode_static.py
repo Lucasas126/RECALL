@@ -80,9 +80,11 @@ class ApprovalModeStaticTests(unittest.TestCase):
     def test_touch_tap_area_and_menu_height_are_bounded(self) -> None:
         css = CSS
         coarse = re.search(r"@media \(pointer: coarse\) \{ #approval-mode-toggle \{([^}]*)\}", css).group(1)
-        # 3px padding + 11px transparent border on each side: a tap area of at least 40px around one text line
-        self.assertIn("border-top: 11px solid transparent", coarse)
-        self.assertIn("margin: -11px 0", coarse)
+        # the same measures as the usage button: 3px padding + 6px transparent border, pulled back by the margin
+        self.assertIn("border-top: 6px solid transparent", coarse)
+        self.assertIn("margin: -6px 0", coarse)
+        self.assertIn("min-height: 0", coarse)
+        self.assertIn("background-clip: padding-box", coarse)
         menu = re.search(r"#approval-mode-menu \{([^}]*)\}", css).group(1)
         self.assertIn("max-height: calc(100dvh - 140px)", menu)
         self.assertIn("overflow-y: auto", menu)
