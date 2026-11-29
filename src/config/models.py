@@ -14,6 +14,7 @@ from src.config.model_refs import (
 ReasoningEffort = Literal["minimal", "low", "medium", "high", "xhigh", "max"]
 # a chat's approval mode (docs/architecture/permissions.md): not the per-backend `approvals` shorthand
 ApprovalMode = Literal["manual", "normal", "smart", "unrestricted"]
+APPROVAL_REVIEW_PROMPT_MAX = 4000  # characters of a user's own reviewer instructions
 
 _ENV_NAME = r"^[A-Za-z_][A-Za-z0-9_]*$"
 # a bare file name inside the user's private MCP folder; no separators, so it cannot escape it
@@ -705,6 +706,9 @@ class UserConfig(BaseModel):
     approval_rules: Optional[ApprovalRuleList] = None
     # the approval mode new chats start in (the user's own `preferences.json` choice wins); see ApprovalMode
     approval_mode: ApprovalMode = "normal"
+    # the user's own instructions for the smart-mode reviewer (replace its default guidance, never its fixed safety
+    # preamble); "" = the default guidance. The `approval_review_prompt` preference overrides it.
+    approval_review_prompt: str = Field(default="", max_length=APPROVAL_REVIEW_PROMPT_MAX)
 
     @model_validator(mode="before")
     @classmethod

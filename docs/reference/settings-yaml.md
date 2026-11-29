@@ -326,6 +326,10 @@ messages, the last eight tool steps of the current reply and the action. The dec
 tool call; text in tool results, files and web pages is data and never counts as authorisation. Any failure (provider
 error, `timeout_seconds` for all attempts together, no valid call after `max_attempts`) escalates: the card is shown.
 
+The prompt is a fixed safety preamble plus a guidance part. Each user can replace the guidance with their own text (the
+`approval_review_prompt` preference or `user.yaml` key, at most 4000 characters, empty = the built-in guidance); the preamble can
+not be edited. See [reviewer instructions](../user-guide/terminal.md#reviewer-instructions).
+
 ## chat naming
 
 The root `settings.yaml` holds a framework-wide small model used to generate chat

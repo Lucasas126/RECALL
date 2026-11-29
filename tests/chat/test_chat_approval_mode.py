@@ -124,5 +124,42 @@ class HttpTests(ModelFixture):
         self.assertEqual(self.client.patch("/api/preferences", json={"approval_mode": "yolo"}).status_code, 422)
 
 
+class ReviewerPromptPreferenceTests(ModelFixture):
+    def setUp(self) -> None:
+        super().setUp()
+        self.client = TestClient(create_app(self.service))
+        self.client.__enter__()
+        self.addCleanup(self.client.__exit__, None, None, None)
+        login(self.client, "user-one")
+
+    def test_patch_saves_trims_resets_and_reports_the_default(self) -> None:
+        body = self.client.get("/api/preferences").json()
+        info = body["defaults"]["approval_review_prompt"]
+        self.assertEqual((info["default"], info["max"]), ("", 4000))
+        self.assertIn("Escalate", info["builtin"])
+        saved = self.client.patch("/api/preferences", json={"approval_review_prompt": "  Approve builds.  "}).json()
+        self.assertEqual(saved["approval_review_prompt"], "Approve builds.")
+        self.assertEqual(self.service.reviewer_guidance("user-one"), "Approve builds.")
+        for reset in (None, "   "):
+            self.client.patch("/api/preferences", json={"approval_review_prompt": "x"})
+            self.client.patch("/api/preferences", json={"approval_review_prompt": reset})
+            self.assertIsNone(self.client.get("/api/preferences").json()["approval_review_prompt"])
+            self.assertEqual(self.service.reviewer_guidance("user-one"), "")
+
+    def test_over_the_limit_or_not_text_is_refused(self) -> None:
+        self.assertEqual(self.client.patch("/api/preferences", json={"approval_review_prompt": "x" * 4001}).status_code, 422)
+        self.assertEqual(self.client.patch("/api/preferences", json={"approval_review_prompt": 5}).status_code, 422)
+
+    def test_the_review_reads_the_saved_text_at_each_review(self) -> None:
+        from unittest.mock import patch
+
+        seen = []
+        with patch("src.service.chat.reviewer.review", side_effect=lambda *a, **k: seen.append(k["guidance"])):
+            self.service.review_approval("user-one", {"agent_id": "agent-one", "chat_id": self.chat})
+            self.client.patch("/api/preferences", json={"approval_review_prompt": "Be strict."})
+            self.service.review_approval("user-one", {"agent_id": "agent-one", "chat_id": self.chat})
+        self.assertEqual(seen, ["", "Be strict."])
+
+
 if __name__ == "__main__":
     unittest.main()

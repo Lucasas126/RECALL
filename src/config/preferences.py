@@ -4,9 +4,9 @@ import re
 from pathlib import Path
 from typing import Annotated, Callable, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from src.config.models import ApprovalMode
+from src.config.models import APPROVAL_REVIEW_PROMPT_MAX, ApprovalMode
 from src.utils.files import atomic_write_text, exclusive_file_lock
 from src.utils.i18n import UserMessageError
 
@@ -51,11 +51,18 @@ class UserPreferences(BaseModel):
     avatar_style: Literal["circle", "free"] = "circle"
     # approval mode of new chats; None follows user.yaml `approval_mode` (factory: normal)
     approval_mode: ApprovalMode | None = None
+    # the user's own instructions for the smart-mode reviewer; None (or blank) follows user.yaml, then the built-in guidance
+    approval_review_prompt: Annotated[str, Field(strict=True, max_length=APPROVAL_REVIEW_PROMPT_MAX)] | None = None
     # appearance, synced across the user's devices (each browser keeps a local copy to paint before the first load);
     # None means no choice yet: the theme follows the system and the accent is the default one
     theme: Literal["light", "dark"] | None = None
     accent: Literal["pink", "blue", "gold", "green", "violet", "cyan", "custom"] | None = None
     accent_color: Annotated[str, Field(strict=True, pattern=r"^#[0-9a-fA-F]{6}$")] | None = None
+
+    @field_validator("approval_review_prompt")
+    @classmethod
+    def _blank_prompt_is_none(cls, value: str | None) -> str | None:
+        return (value.strip() or None) if value is not None else None
 
     def language_for(self, configured: str) -> Literal["en", "es"]:
         """Resolve an explicit language override or the language configured in YAML."""

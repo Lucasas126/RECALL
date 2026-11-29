@@ -32,6 +32,7 @@ GROUP_MIN_LEVEL: dict[str, Level] = {
     "delegate": SERVICE_MIN_LEVEL["delegate"],
     "permissions": SERVICE_MIN_LEVEL["permissions"],
     "agents": SERVICE_MIN_LEVEL["agents"],
+    "reviewer": SERVICE_MIN_LEVEL["reviewer"],
     "secrets": SERVICE_MIN_LEVEL["secrets"],
     "terminal": SERVICE_MIN_LEVEL["terminal_ssh"],
 }
@@ -100,6 +101,11 @@ def permissions_allowed(level: Level) -> bool:
 def agents_allowed(level: Level) -> bool:
     """Creating, editing, renaming and deleting the same user's agents (the `agents` group)."""
     return group_allowed(level, "agents")
+
+
+def reviewer_allowed(level: Level) -> bool:
+    """Reading and changing the user's own approval-reviewer instructions (the `reviewer` group)."""
+    return group_allowed(level, "reviewer")
 
 
 def secrets_allowed(level: Level) -> bool:

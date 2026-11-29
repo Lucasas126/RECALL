@@ -21,7 +21,7 @@ Addresses are `source:path`, e.g. `mind_palace:notes/pets.md`.
 | `edit` | memory_edit | replace one unique fragment |
 | `move` | memory_edit | move or rename within the allowed sources; errors on an existing destination unless `overwrite=true` |
 | `delete` | memory_edit | delete a file |
-| `make_pdf` | memory_edit | build a PDF from a structured spec (`title`, `elements`: heading, paragraph, bullets, numbered, table, image, spacer, pagebreak; `**bold**`, `*italic*`) and save it: `path` (`<source>:<path>.pdf`, any writable source; default `mind_palace:documents/<title>.pdf`; a taken name gets a number unless `overwrite=true`); not sent, use `send_file` |
+| `make_pdf` | memory_edit | build a PDF from a structured spec (`title`, `elements`) and save it at `path` (`<source>:<path>.pdf`; a taken name gets a number unless `overwrite=true`) |
 | `render_chart` | charts | Vega-Lite spec to a PNG file; see `references/charts.md` |
 | `render_diagram` | charts | Graphviz or Mermaid to a PNG file (`charts.md`) |
 | `web_search` | web | public web search (Tavily); 1-10 results, untrusted; never send secrets |
@@ -77,9 +77,11 @@ Addresses are `source:path`, e.g. `mind_palace:notes/pets.md`.
 | `agent_get` | agents | one agent's configuration (never keys) and its SOUL |
 | `agent_templates` | agents | the templates, what each sets, and whether you may use it |
 | `agent_create` | agents | new agent from a template; level default lowest, at most yours and the user's max |
-| `agent_update` | agents | name, description, model, SOUL and any config key (also yourself) with a card; never above your level or the user's max, never your own level up |
+| `agent_update` | agents | name, description, model, SOUL and any config key (also yourself) with a card; never above your level or the user's max |
 | `agent_rename` | agents | new id; data and picture move; never yourself |
 | `agent_delete` | agents | remove the configuration (data stays); never yourself or the last agent |
+| `get_reviewer_prompt` | reviewer | your reviewer text + default |
+| `set_reviewer_prompt` | reviewer | set it, empty = default (card, old vs new) |
 | `secret_list` | secrets | NAMES in secrets.env, never a value |
 | `secret_copy` | secrets | copy a value to another name, unseen (card) |
 | `secret_rename` | secrets | move a value to a new name (card) |
@@ -107,6 +109,7 @@ Addresses are `source:path`, e.g. `mind_palace:notes/pets.md`.
 | `delegate` | `task_start`, `task_list`, `task_result`, `task_steer`, `task_send`, `task_stop`, `task_wait` (opt-in; needs the agent's `delegation` block, which gets defaults) |
 | `permissions` | `agents_list`, `agent_get_permissions`, `permission_levels_help`, `agent_set_level`, `agent_set_tool_groups`, `agent_add_rule`, `agent_remove_rule`, `agent_reset_rules` (operator; opt-in; each change needs the user's approval once; see `references/permissions.md`) |
 | `agents` | `agent_list`, `agent_get`, `agent_templates`, `agent_create`, `agent_update`, `agent_rename`, `agent_delete` (operator; opt-in; same user's agents; each change asks once and is audited; agents above your level are read-only; see `references/permissions.md`) |
+| `reviewer` | `get_reviewer_prompt`, `set_reviewer_prompt` (operator; opt-in) |
 | `secrets` | `secret_list`, `secret_copy`, `secret_rename`, `secret_delete` (admin; opt-in; names only, never a value; each change asks once and is audited; new values: `set-secret` or Settings) |
 
 ## Dream-only tools

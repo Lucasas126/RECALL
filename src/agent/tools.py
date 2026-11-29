@@ -16,6 +16,7 @@ from src.agent.toolsets.pdf import build_pdf_tools
 from src.agent.toolsets.notify import build_notify_tools
 from src.agent.toolsets.memory import build_memory_tools
 from src.agent.toolsets.permissions import build_permission_tools
+from src.agent.toolsets.reviewer import build_reviewer_tools
 from src.agent.toolsets.self_files import build_self_tools
 from src.agent.toolsets.sessions import build_session_tools
 from src.agent.toolsets.tags import build_tag_tools
@@ -49,6 +50,7 @@ _ORDER = (
     "agents_list", "agent_get_permissions", "permission_levels_help",
     "agent_set_level", "agent_set_tool_groups", "agent_add_rule", "agent_remove_rule", "agent_reset_rules",
     "agent_list", "agent_get", "agent_templates", "agent_create", "agent_update", "agent_rename", "agent_delete",
+    "get_reviewer_prompt", "set_reviewer_prompt",
     "secret_list", "secret_copy", "secret_rename", "secret_delete",
 )
 
@@ -133,6 +135,8 @@ def build_tools(
         base_tools.extend(build_permission_tools(restrict_config(agent.config)))
     if "agents" in selected:  # same: DISPOSABLE_BLOCKED_TOOLS
         base_tools.extend(build_agent_tools(restrict_config(agent.config)))
+    if "reviewer" in selected:  # same: DISPOSABLE_BLOCKED_TOOLS
+        base_tools.extend(build_reviewer_tools(restrict_config(agent.config)))
     if "secrets" in selected:  # same: DISPOSABLE_BLOCKED_TOOLS
         base_tools.extend(build_secrets_tools(restrict_config(agent.config)))
     tools_by_name = {

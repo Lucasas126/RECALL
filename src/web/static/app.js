@@ -344,14 +344,14 @@ function renderVersion() {
 const SETTINGS_SECTIONS = {
   general: ["show_thinking", "show_agent_avatar", "language", "default_agent_id"],
   models: ["default_llm_model", "default_stt_model", "stt_language"],
-  chats: ["associative_max_matches", "associative_palace_slots", "disposable_retention_days", "approval_mode"],
+  chats: ["associative_max_matches", "associative_palace_slots", "disposable_retention_days", "approval_mode", "approval_review_prompt"],
   telegram: ["orchestrator", "core_agent_id"],
   connections: [],
 };
 // Saving null for these means "follow the default"; the others always hold a value.
 const NULLABLE_PREFERENCES = new Set([
   "default_llm_model", "default_stt_model", "stt_language", "associative_max_matches", "associative_palace_slots",
-  "disposable_retention_days", "orchestrator", "core_agent_id", "default_agent_id", "approval_mode",
+  "disposable_retention_days", "orchestrator", "core_agent_id", "default_agent_id", "approval_mode", "approval_review_prompt",
 ]);
 
 // The agent new chats open with when none is picked: the saved default if the user still has it, else the first
@@ -857,6 +857,8 @@ function translateInterface() {
     ["settings-core-agent-hint", "The agent that answers greetings and general talk when no agent is clearly the best fit."],
     ["settings-approval-mode-label", "Approval mode for new chats"],
     ["settings-approval-mode-hint", "How new chats handle actions that need your approval. Each chat can change it from the selector under the message box."],
+    ["settings-reviewer-prompt-label", "Reviewer instructions"],
+    ["settings-reviewer-prompt-hint", "In Smart mode a small reviewer model decides which actions it may approve for you. Your text replaces its default guidance; its fixed safety rules always stay, and it can only approve or ask you. Empty uses the default guidance, shown here in grey."],
     ["settings-disposable-days-label", "Days to keep disposable chats"],
     ["settings-disposable-days-hint", "Disposable chats are deleted after this many days without activity."],
     ["settings-language-label", "Alerts and errors"], ["settings-theme-label", "Theme"],
@@ -3413,6 +3415,7 @@ function settingsOriginalValues() {
     associative_palace_slots: saved.associative_palace_slots ?? prefDefault("associative_palace_slots"),
     disposable_retention_days: saved.disposable_retention_days ?? prefDefault("disposable_retention_days"),
     approval_mode: saved.approval_mode ?? prefDefault("approval_mode"),
+    approval_review_prompt: saved.approval_review_prompt ?? prefDefault("approval_review_prompt") ?? "",
     orchestrator: saved.orchestrator ?? saved.orchestrator_default ?? false,
     core_agent_id: saved.core_agent_id ?? null,
     default_agent_id: saved.default_agent_id ?? null,
@@ -3432,6 +3435,7 @@ function settingsCurrentValues() {
     associative_palace_slots: number("settings-assoc-palace", "associative_palace_slots"),
     disposable_retention_days: number("settings-disposable-days", "disposable_retention_days"),
     approval_mode: $("settings-approval-mode").value,
+    approval_review_prompt: $("settings-reviewer-prompt").value.trim(),
     orchestrator: $("settings-orchestrator").checked, core_agent_id: $("settings-core-agent").value || null,
     default_agent_id: $("settings-default-agent").value || null,
   };
@@ -3500,6 +3504,9 @@ function fillSettings() {
   setNumberValue($("settings-disposable-days"), original.disposable_retention_days);
   $("settings-approval-mode").value = original.approval_mode;
   $("settings-approval-mode").dataset.last = original.approval_mode;
+  $("settings-reviewer-prompt").value = original.approval_review_prompt;
+  $("settings-reviewer-prompt").placeholder = state.preferences?.defaults?.approval_review_prompt?.builtin ?? "";
+  updateReviewerPromptCount();
   $("settings-orchestrator").checked = original.orchestrator;
   const core = $("settings-core-agent");
   core.replaceChildren(new Option(tr("Same as default agent"), ""), ...selectableAgents(state.user?.agents, state.preferences.core_agent_id).map((a) => new Option(a.name, a.id)));
@@ -3566,6 +3573,18 @@ $("settings-nav").addEventListener("click", (event) => {
 });
 for (const type of ["input", "change"]) $("settings-form").addEventListener(type, updateSettingsUi);
 $("settings-theme").addEventListener("change", (e) => applyTheme(e.target.value));
+// the character counter under the reviewer instructions (turns red over the limit)
+function reviewerPromptCountText(length, max, translate) {
+  return translate("{count} / {max} characters", { count: length, max });
+}
+function updateReviewerPromptCount() {
+  const max = state.preferences?.defaults?.approval_review_prompt?.max ?? 4000;
+  const length = $("settings-reviewer-prompt").value.length;
+  const count = $("settings-reviewer-prompt-count");
+  count.textContent = reviewerPromptCountText(length, max, tr);
+  count.classList.toggle("over", length > max);
+}
+$("settings-reviewer-prompt").addEventListener("input", updateReviewerPromptCount);
 // choosing Unrestricted as the default for new chats asks first; Cancel puts the previous choice back
 $("settings-approval-mode").addEventListener("change", async (event) => {
   const select = event.target;
@@ -10265,6 +10284,10 @@ numberRow("settings-assoc-palace", () => state.preferences?.defaults?.associativ
 registerRow("settings-approval-mode", {
   getDefault: () => prefDefault("approval_mode"), describe: (value) => optionText("settings-approval-mode", value),
   read: () => $("settings-approval-mode").value, write: (value) => { $("settings-approval-mode").value = value; $("settings-approval-mode").dataset.last = value; },
+});
+registerRow("settings-reviewer-prompt", {
+  getDefault: () => prefDefault("approval_review_prompt") ?? "", describe: (value) => (value ? String(value).slice(0, 80) : tr("the built-in guidance")),
+  read: () => $("settings-reviewer-prompt").value.trim(), write: (value) => { $("settings-reviewer-prompt").value = value ?? ""; updateReviewerPromptCount(); },
 });
 numberRow("settings-disposable-days", () => state.preferences?.defaults?.disposable_retention_days, () => "");
 checkboxRow("settings-orchestrator", () => prefDefault("orchestrator"));
