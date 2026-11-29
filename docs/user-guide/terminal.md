@@ -161,7 +161,7 @@ decision, so a change made while a reply runs applies to the next action. The ba
 | --- | --- |
 | `normal` | the behaviour described above: the backend shorthand and the approval rules decide |
 | `manual` | every action asks for a card, even one a rule or the backend shorthand allows (`allow` is ignored; `deny` rules still deny). The card does not offer *always for this agent* |
-| `smart` | like `normal`, but where a card would appear the reviewer model (`approval_review` in `settings.yaml`) decides first: it approves (the command runs, audit `approved:reviewer`) or escalates (the card appears with the reviewer's explanation; if the review could not run, the card says why). It never runs for an `allow` or a session grant and can never deny. Unattended, an escalation is a denial |
+| `smart` | like `normal`, but where a card would appear the reviewer model (`approval_review` in `settings.yaml`) decides first: it approves (the command runs, audit `approved:reviewer`) or escalates (the card appears with the reviewer's explanation; if the review could not run, the card shows a **Reviewer unavailable** line with the reason). It never runs for an `allow` or a session grant and can never deny. Unattended, an escalation is a denial |
 | `unrestricted` | nothing asks: an `ask` runs (audit `auto:unrestricted`, the model sees `[ran without approval: unrestricted mode]`). A `deny` rule still shows a card, flagged as explicitly denied by the rules (`approved:unrestricted-deny-card` when the user approves); unattended it stays denied. There is no level limit: the UI must warn on activation |
 
 Rules that apply in every mode:

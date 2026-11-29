@@ -10,7 +10,7 @@ const live = source.slice(source.indexOf("function toolStepStart("), source.inde
 const tasks = source.slice(source.indexOf("// ---- task cards: pure helpers"), source.indexOf("// A wake turn: a subagent result"));
 const context = vm.createContext({});
 vm.runInContext(
-  `${live}\n${tasks}\nthis.apply = toolStepsApply; this.badge = autoApprovalBadge; this.stop = toolStepStop; this.elapsed = toolStepElapsed; this.cardState = taskCardState; this.bind = toolStepBindTask; this.match = taskUnboundMatch;`,
+  `${live}\n${tasks}\nthis.apply = toolStepsApply; this.badge = autoApprovalBadge; this.reason = reviewFailureReason; this.stop = toolStepStop; this.elapsed = toolStepElapsed; this.cardState = taskCardState; this.bind = toolStepBindTask; this.match = taskUnboundMatch;`,
   context,
 );
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -127,4 +127,12 @@ test("the approval stays on the action through start and finish", () => {
   const started = context.apply([], "tool_start", start("a"), 0);
   const r = context.apply(started.steps, "tool", final("a", "terminal", { approval: { kind: "unrestricted" } }), 5);
   assert.deepEqual(plain(r.steps[0].action.approval), { kind: "unrestricted" });
+});
+
+test("the reviewer's failure reasons are translated and unknown ones stay as they are", () => {
+  assert.equal(context.reason("timed out after 20s"), "The review timed out after 20s");
+  assert.equal(context.reason("no valid decide call after 3 attempts"), "The reviewer gave no valid answer after 3 attempts");
+  assert.equal(context.reason("env var KEY is not set"), "The reviewer's API key is not set (KEY)");
+  assert.equal(context.reason("review failed: ValueError: x"), "The review failed: ValueError: x");
+  assert.equal(context.reason("something else"), "something else");
 });

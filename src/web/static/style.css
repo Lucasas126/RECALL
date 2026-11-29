@@ -1366,4 +1366,6 @@ html.resizing-sidebar #app { transition: none; }
 .approval-mode-item[data-mode="unrestricted"] .approval-mode-icon { color: var(--danger); }
 .approval-mode-item small { grid-column: 2; color: var(--muted); font-size: 11px; line-height: 1.35; }
 .approval-mode-source { padding: 4px 8px 2px; color: var(--muted); font-size: 11px; border-top: 1px solid var(--line); margin-top: 2px; }
+.approval-review-failed { margin: 0; padding: 4px 8px; border: 1px solid var(--warn-line); border-radius: 6px; background: var(--warn-bg); color: var(--warn); font-size: .9em; overflow-wrap: anywhere; }
+.approval-review-failed[hidden] { display: none; }
 .approval-denied { margin: 0; padding: 4px 8px; border: 1px solid var(--danger); border-radius: 6px; color: var(--danger); font-size: .9em; font-weight: 600; overflow-wrap: anywhere; }

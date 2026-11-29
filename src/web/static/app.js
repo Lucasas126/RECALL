@@ -6294,6 +6294,24 @@ function autoApprovalBadge(approval, translate = (text) => text) {
   }
 }
 
+// The reviewer's failure reason (fixed English texts of the server with a variable tail) in the user's language.
+function reviewFailureReason(reason, translate = (text) => text) {
+  const text = String(reason ?? "");
+  const rules = [
+    [/^timed out after (\S+)s$/, "The review timed out after {value}s"],
+    [/^no valid decide call after (\d+) attempts$/, "The reviewer gave no valid answer after {value} attempts"],
+    [/^env var (\S+) is not set$/, "The reviewer's API key is not set ({value})"],
+    [/^review crashed: (.*)$/, "The review crashed: {value}"],
+    [/^review failed: (.*)$/, "The review failed: {value}"],
+    [/^review unavailable: (.*)$/, "The review is unavailable: {value}"],
+  ];
+  for (const [pattern, template] of rules) {
+    const found = pattern.exec(text);
+    if (found) return translate(template).replace("{value}", found[1]);
+  }
+  return text;
+}
+
 // A `task_started` event ({task_id, goal}) names the task a still-running `task_start` step launched: binds it to the
 // oldest running, unbound task_start step with the same goal (else the oldest unbound one). {steps, index}; index -1 = none.
 function toolStepBindTask(steps, payload) {
@@ -7556,8 +7574,14 @@ function buildApprovalCard(entry) {
   explanation.hidden = !approval.explanation;
   const denied = make("p", "approval-denied", tr("Denied by your rules - asking because this chat is Unrestricted"));
   denied.hidden = !approval.denied_by_rule;
-  if (attribution) detail.append(head, make("p", "approval-task", attribution), denied, explanation, command);
-  else detail.append(head, denied, explanation, command);
+  const failed = make("p", "approval-review-failed");
+  failed.hidden = !approval.review_failed;
+  if (approval.review_failed) {
+    failed.append(make("strong", null, tr("Reviewer unavailable")));
+    if (approval.review_reason) failed.append(document.createTextNode(`: ${reviewFailureReason(approval.review_reason, tr)}`));
+  }
+  if (attribution) detail.append(head, make("p", "approval-task", attribution), denied, failed, explanation, command);
+  else detail.append(head, denied, failed, explanation, command);
   card.append(summary, detail);
   for (const [label, value] of [[tr("Working directory"), approval.cwd], [tr("Reason"), approval.reason]]) {
     if (!value) continue;
