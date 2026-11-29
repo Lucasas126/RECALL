@@ -52,6 +52,7 @@ class Ruling:
     rule: str | None = None
     approval_id: str = ""
     scope: str = ""  # once | session | agent when the user approved, deny when the user was asked and refused, else ''
+    explanation: str = ""  # the smart-mode reviewer's words, when it decided or escalated
 
 
 class TerminalSession:
@@ -171,18 +172,32 @@ class TerminalSession:
         run = current_run()
         dangerous = assessment.level == "dangerous"
         attended = not self.unattended and run is not None and run.interactive
+        mode = run.mode() if run is not None else "normal"
         kind = tool_kind(tool)
         action = Action(
             kind, command if kind == "terminal" else "", path, self.name, self.kind, dangerous, assessment.reason,
         )
-        decision = evaluate(self.rules, action, shorthand=self.shorthand, attended=attended)
+        # unrestricted never asks: it needs the verdict as if somebody could answer, to tell `ask` (runs) from `deny`
+        decision = evaluate(self.rules, action, shorthand=self.shorthand, attended=attended or mode == "unrestricted")
+        if mode == "manual" and decision.verdict == "allow":  # nothing runs on its own: the rule's allow becomes a card
+            decision = Decision("ask", decision.layer, decision.rule, decision.source, "this chat's approval mode is manual")
+            if not attended:
+                decision = Decision("deny", decision.layer, decision.rule, "unattended", decision.reason, asked="ask")
         if decision.verdict == "allow":
             if decision.source == "shorthand":
                 label = "auto:off" if decision.rule == "approvals:off" else "auto:dangerous"
             else:
                 label = "auto:rule" if decision.source == "rule" else "auto:default"
             return Ruling(True, "", label, decision, decision.layer, decision.rule)
-        if decision.verdict == "deny":
+        denied_by_rule = False
+        if mode == "unrestricted":
+            if decision.verdict == "ask":
+                return Ruling(True, "", "auto:unrestricted", decision, decision.layer, decision.rule)
+            if decision.source == "rule" and attended:  # ask even so: the user wrote that rule, so they see it overridden
+                denied_by_rule = True
+        # smart: where a card would appear (an `ask`, or an `ask` that became a deny because nobody is attached)
+        review = mode == "smart" and (decision.verdict == "ask" or decision.source == "unattended")
+        if decision.verdict == "deny" and not denied_by_rule and not review:
             return Ruling(False, self._denial(decision, assessment), "denied:unattended" if decision.source == "unattended" else "denied:rule",
                           decision, decision.layer, decision.rule)
         risk = "dangerous" if dangerous else "manual"
@@ -190,35 +205,76 @@ class TerminalSession:
         target_agent, target_chat = run.approval_target or (self.agent_id, run.chat_id)
         signature = action_signature(action)
         grants = getattr(run.broker, "session_allows", None)
-        if not dangerous and grants is not None and grants(self.user_id, target_agent, target_chat, signature):
+        if not dangerous and not denied_by_rule and grants is not None and grants(self.user_id, target_agent, target_chat, signature):
             return Ruling(True, "", "approved:session", decision, decision.layer, decision.rule, scope="session")
         # a rule's reason says which rule asked; the policy's reason says why the action is dangerous
-        if decision.source == "shorthand":
+        if denied_by_rule:
+            reason = f"explicitly denied by {decision.rule or 'the rules'}; asking because this chat is unrestricted"
+        elif decision.source == "shorthand":
             reason = assessment.reason or decision.reason
         else:
             reason = decision.reason + (f"; {assessment.reason}" if dangerous and assessment.reason else "")
-        options, learn = self._offer(run, action, decision, signature)
+        shown = display + (f"\n{detail}" if detail else "")
+        explanation = ""
+        if review:
+            result = self._review(run, {
+                "tool": tool, "command": shown, "cwd": cwd, "reason": reason, "risk": risk, "backend": self.name,
+                "agent_id": target_agent, "chat_id": target_chat, **({"task": dict(run.task)} if run.task else {}),
+            })
+            if result is not None and getattr(result, "approved", False):
+                return Ruling(True, "", "approved:reviewer", decision, decision.layer, decision.rule,
+                              explanation=str(getattr(result, "explanation", "") or ""))
+            explanation = str(getattr(result, "explanation", "") or "") if result is not None else ""
+            if not attended:  # the reviewer could not approve and nobody can be asked
+                return Ruling(False, self._denial(decision, assessment), "denied:unattended", decision, decision.layer,
+                              decision.rule, explanation=explanation)
+        options, learn = self._offer(run, action, decision, signature, mode)
+        if denied_by_rule:
+            options, learn = ("once",), None
         outcome = run.broker.request(
-            self.user_id, target_agent, target_chat, run, tool, display + (f"\n{detail}" if detail else ""), cwd,
-            reason, risk, backend=self.name, task=run.task, **({"options": options, "learn": learn} if learn else {}),
+            self.user_id, target_agent, target_chat, run, tool, shown, cwd, reason, risk, backend=self.name, task=run.task,
+            **({"options": options, "learn": learn} if learn else {}),
+            **({"explanation": explanation} if explanation else {}), **({"denied_by_rule": True} if denied_by_rule else {}),
         )
         approval_id = getattr(outcome, "approval_id", "") or ""
         if outcome.reason == "cancelled" and run.cancellation is not None:
             run.cancellation.raise_if_cancelled()  # the user interrupted: end the turn, not just this tool
         if outcome.approved:
-            return Ruling(True, "", "approved", decision, decision.layer, decision.rule, approval_id,
-                          getattr(outcome, "scope", "") or "once")
+            return Ruling(True, "", "approved:unrestricted-deny-card" if denied_by_rule else "approved", decision, decision.layer,
+                          decision.rule, approval_id, getattr(outcome, "scope", "") or "once", explanation)
         return Ruling(
             False, f"Denied: the user did not approve this action ({outcome.reason}). {DENIED_HINT}",
-            f"denied:{outcome.reason}", decision, decision.layer, decision.rule, approval_id, "deny",
+            f"denied:{outcome.reason}", decision, decision.layer, decision.rule, approval_id, "deny", explanation,
         )
 
-    def _offer(self, run, action: Action, decision: Decision, signature: str) -> tuple[tuple[str, ...], Learn | None]:
+    @staticmethod
+    def _review(run, payload: dict):
+        """The smart-mode reviewer's verdict on an action that would need a card; None when the run has no reviewer.
+
+        The reviewer's contract is to never raise; a break of it escalates (the user is asked) and is logged.
+        """
+        if run.review is None:
+            return None
+        try:
+            result = run.review(payload)
+        except GenerationCancelled:
+            raise
+        except Exception:
+            logger.exception("approval reviewer failed; escalating")
+            return None
+        if run.cancellation is not None:
+            run.cancellation.raise_if_cancelled()
+        logger.info("approval review: %s (%s)", getattr(result, "verdict", "?"), getattr(result, "reason", "") or getattr(result, "explanation", ""))
+        return result
+
+    def _offer(self, run, action: Action, decision: Decision, signature: str, mode: str = "normal") -> tuple[tuple[str, ...], Learn | None]:
         """The approve scopes the card offers and what they remember. Only a plain chat run offers more than `once`
         (a subagent task asks in its parent's chat and is never remembered); `agent` needs the service's writer."""
         if run.task is not None or getattr(run, "approval_target", None) is not None:
             return ("once",), None
         scopes = offered_scopes(self.rules, action, shorthand=self.shorthand, decision=decision)
+        if mode == "manual":  # a learned allow rule would never take effect in this mode
+            scopes = tuple(scope for scope in scopes if scope != "agent")
         writer = getattr(run, "learn_rules", None)
         if "agent" in scopes and writer is None:
             scopes = tuple(scope for scope in scopes if scope != "agent")
@@ -247,6 +303,12 @@ class TerminalSession:
         """One short line for the model: how a command that ran was authorized (so it knows whether the user saw it)."""
         if decision == "approved:session":
             return "[approved by the user earlier in this session]"
+        if decision == "approved:reviewer":
+            return "[approved by the reviewer]"
+        if decision == "approved:unrestricted-deny-card":
+            return "[approved by the user although a rule denied it]"
+        if decision == "auto:unrestricted":
+            return "[ran without approval: unrestricted mode]"
         if decision.startswith("approved"):
             return "[approved by the user]"
         if decision == "auto:off":
@@ -352,6 +414,8 @@ class TerminalSession:
                 extra["approval_id"] = ruling.approval_id
             if ruling.scope:
                 extra["scope"] = ruling.scope
+            if ruling.explanation:
+                extra["explanation"] = ruling.explanation
         return write_audit(
             self.audit_file, user=self.user_id, agent=self.agent_id, backend=self.name,
             tool=tool, command=command, cwd=cwd, decision=decision, exit_code=exit_code,
