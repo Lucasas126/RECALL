@@ -74,6 +74,30 @@ class ServiceTests(ModelFixture):
         self.assertEqual(self.service.approval_mode("user-one", "agent-one", unattended), "normal")
 
 
+    def test_a_worker_run_carries_the_launchers_mode_and_the_reviewer(self) -> None:
+        from unittest.mock import patch
+
+        from src.core.sources.conversations import ChatTask
+        from src.terminal.context import current_run
+
+        source = self.sources[("user-one", "agent-one")]
+        self.service.set_chat_approval_mode("user-one", "agent-one", self.chat, "smart")
+        child = source.create(task=ChatTask(task_id="abc123abc123", parent_agent_id="agent-one", parent_chat_id=self.chat), origin="task")
+        seen: list = []
+
+        def capture(*args, **kwargs):
+            run = current_run()
+            seen.append((run.mode(), run.review is not None, run.approval_target))
+            self.service.set_chat_approval_mode("user-one", "agent-one", self.chat, "manual")  # changed mid-run
+            seen.append(run.mode())
+            return iter(())
+
+        with patch.object(type(self.service), "_run", side_effect=capture):
+            list(self.service.send("user-one", "agent-one", child, "work", internal_task=True))
+        self.assertEqual(seen[0], ("smart", True, ("agent-one", self.chat)))
+        self.assertEqual(seen[1], "manual")
+
+
 class HttpTests(ModelFixture):
     def setUp(self) -> None:
         super().setUp()
