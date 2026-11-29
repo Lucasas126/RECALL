@@ -106,7 +106,7 @@ class ApprovalBroker:
         self, user_id: str, agent_id: str, chat_id: str, run: Any, tool: str, command: str, cwd: str,
         reason: str, risk: Risk, *, backend: str = "", timeout_seconds: float | None = None, task: dict | None = None,
         options: tuple[str, ...] = ("once",), learn: Learn | None = None, explanation: str = "",
-        denied_by_rule: bool = False,
+        denied_by_rule: bool = False, review_reason: str = "",
     ) -> Outcome:
         """Emit an approval event and block until it is decided; `run` has `.emit(kind, data)` and `.cancellation`.
 
@@ -115,7 +115,8 @@ class ApprovalBroker:
         `session`, `agent`; `learn` carries what the last two remember). A run may route its events elsewhere (`approval_emit`) and
         be told while it waits (`approval_wait`), which a task uses to pause its wall-clock timeout.
         A given `explanation` (the smart-mode reviewer's) is on the card from the start and replaces the separate
-        explainer; `denied_by_rule` flags a card asked although a rule denies the action (unrestricted mode).
+        explainer; a `review_reason` says the reviewer FAILED to decide (the card shows it apart from any explanation);
+        `denied_by_rule` flags a card asked although a rule denies the action (unrestricted mode).
         """
         timeout = self.timeout_seconds if timeout_seconds is None else timeout_seconds
         gate = getattr(run, "approval_gate", None)
@@ -132,6 +133,9 @@ class ApprovalBroker:
             payload["task"] = dict(task)
         if explanation:
             payload["explanation"] = explanation
+        if review_reason:
+            payload["review_failed"] = True
+            payload["review_reason"] = review_reason
         if denied_by_rule:
             payload["denied_by_rule"] = True
         item = _Pending(approval_id, user_id, agent_id, chat_id, payload, run, options=tuple(options), learn=learn)

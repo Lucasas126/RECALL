@@ -94,6 +94,9 @@ class RunContext:
 
     # the calls of the tool round in progress (filled by the agent as each call ends, cleared at each checkpoint)
     round_steps: RoundSteps = field(default_factory=RoundSteps)
+    # how the tool call in progress was approved when it ran without a card (see TerminalSession.note_auto_approval);
+    # the agent reads and clears it around each tool call and puts it on the action it emits
+    auto_approval: dict | None = None
 
     def mode(self) -> ApprovalMode:
         """The approval mode in force now."""

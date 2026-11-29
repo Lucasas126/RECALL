@@ -42,18 +42,18 @@ test("remaining seconds come from expires_at and bottom out at zero", () => {
 
 test("every resolution reason maps to an outcome and a label", () => {
   const cases = [
-    ["approved", "approved", "approved", "Approved"],
-    ["denied", "denied by user", "denied", "Denied"],
-    ["denied", "timed out", "timed_out", "Timed out"],
-    ["denied", "cancelled", "cancelled", "Cancelled"],
-    ["denied", "service shutdown", "cancelled", "Cancelled"],
+    ["approved", "approved", "approved", "approved"],
+    ["denied", "denied by user", "denied", "denied"],
+    ["denied", "timed out", "timed_out", "timed out"],
+    ["denied", "cancelled", "cancelled", "cancelled"],
+    ["denied", "service shutdown", "cancelled", "cancelled"],
   ];
   for (const [decision, reason, kind, label] of cases) {
     assert.equal(f.approvalOutcome(decision, reason), kind, reason);
     assert.equal(f.approvalOutcomeLabel(kind), label);
   }
-  assert.equal(f.approvalOutcomeLabel("expired"), "Expired");
-  assert.equal(f.approvalOutcomeLabel("unknown"), "Resolved");
+  assert.equal(f.approvalOutcomeLabel("expired"), "expired");
+  assert.equal(f.approvalOutcomeLabel("unknown"), "resolved");
 });
 
 test("a card goes pending -> submitting -> resolved", () => {
@@ -171,10 +171,10 @@ test("isTerminalError spots save errors about the terminal block", () => {
 });
 
 test("a settled card summarises as one line with the outcome, tool, backend and the first 60 characters", () => {
-  assert.equal(f.approvalSummary({ tool: "terminal", backend: "local", command: "ls -la" }, "approved"), "Approved: terminal [local] ls -la");
+  assert.equal(f.approvalSummary({ tool: "terminal", backend: "local", command: "ls -la" }, "approved"), "approved: terminal [local] ls -la");
   const long = f.approvalSummary({ tool: "terminal", backend: "ssh", command: `echo   ${"x".repeat(100)}\nnext` }, "denied");
-  assert.equal(long, `Denied: terminal [ssh] echo ${"x".repeat(55)}…`);
-  assert.equal(f.approvalSummary({ tool: "terminal", command: "pwd" }, "timed_out"), "Timed out: terminal pwd");
+  assert.equal(long, `denied: terminal [ssh] echo ${"x".repeat(55)}…`);
+  assert.equal(f.approvalSummary({ tool: "terminal", command: "pwd" }, "timed_out"), "timed out: terminal pwd");
 });
 
 test("a restored approval matches the tool step with the same tool and command, else none", () => {

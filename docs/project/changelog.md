@@ -3,6 +3,12 @@
 The notes of each release are on the GitHub Releases page. This file groups what changed by topic, starting with 0.4.0, which
 sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases between 5 and 15 November.
 
+## Unreleased
+
+- **Migration:** the old per-backend shorthand `approvals: smart` of agent files no longer loads (it was accepted as `dangerous` during 0.8.0). A file that still says `smart` fails to load: change it to `approvals: dangerous`. Valid values: `manual`, `dangerous`, `off`.
+- Approval badge: a tool step that ran without an approval card shows a small badge saying how it was approved (by the reviewer, in unrestricted mode, by a rule or by the `dangerous` shorthand). See [approval modes](../user-guide/terminal.md#approval-modes).
+- Reviewer failures: when the `smart` reviewer cannot decide (no key, timeout, no valid answer), the card shows a separate **Reviewer unavailable** line with the reason instead of passing it off as an explanation.
+
 ## 0.8.0 (29 November 2026)
 
 - Approval modes: every chat has an approval mode (`manual`, `normal`, `smart`, `unrestricted`), chosen with the selector under the message box, with your default for new chats in Settings > Chats. In `smart` a reviewer model may approve what clearly fits your request; you can write its instructions (Settings > Chats, or the opt-in `reviewer` tool group). See [approval modes](../user-guide/terminal.md#approval-modes).

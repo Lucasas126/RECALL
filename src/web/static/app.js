@@ -6187,12 +6187,12 @@ function approvalScopeSuffix(scope) {
 
 function approvalOutcomeLabel(kind) {
   switch (kind) {
-    case "approved": return tr("Approved");
-    case "denied": return tr("Denied");
-    case "timed_out": return tr("Timed out");
-    case "cancelled": return tr("Cancelled");
-    case "expired": return tr("Expired");
-    default: return tr("Resolved");
+    case "approved": return tr("approved");
+    case "denied": return tr("denied");
+    case "timed_out": return tr("timed out");
+    case "cancelled": return tr("cancelled");
+    case "expired": return tr("expired");
+    default: return tr("resolved");
   }
 }
 
@@ -6277,6 +6277,39 @@ function toolStepFinish(step, payload) {
   const { id: _id, ...action } = payload ?? {};
   if (step.action?.taskId && !action.taskId) action.taskId = step.action.taskId;  // bound by a `task_started` event
   return { ...step, phase: payload?.error ? "failed" : "done", action };
+}
+
+// How a tool step that ran WITHOUT an approval card was approved (`action.approval`, saved with the chat): the text of its
+// small badge and, for the reviewer, its explanation as the tooltip. null for a step that asked the user or predates this.
+function autoApprovalBadge(approval, translate = (text) => text) {
+  if (!approval || typeof approval !== "object") return null;
+  const rule = typeof approval.rule === "string" ? approval.rule : "";
+  switch (approval.kind) {
+    case "reviewer": return { text: translate("auto-approved"), title: typeof approval.explanation === "string" && approval.explanation ? `${translate("Auto-approved by the reviewer")}: ${approval.explanation}` : translate("Auto-approved by the reviewer") };
+    case "unrestricted": return { text: translate("auto-approved"), title: translate("Ran in unrestricted mode") };
+    case "rule": return { text: translate("auto-approved"), title: rule ? translate("Allowed by rule {rule}").replace("{rule}", rule) : translate("Allowed by the agent rules") };
+    case "default": return { text: translate("auto-approved"), title: rule ? `${translate("Allowed by the agent rules")}: ${rule}` : translate("Allowed by the agent rules") };
+    case "dangerous": case "off": return { text: translate("auto-approved"), title: translate("Auto-approved") };
+    default: return null;
+  }
+}
+
+// The reviewer's failure reason (fixed English texts of the server with a variable tail) in the user's language.
+function reviewFailureReason(reason, translate = (text) => text) {
+  const text = String(reason ?? "");
+  const rules = [
+    [/^timed out after (\S+)s$/, "The review timed out after {value}s"],
+    [/^no valid decide call after (\d+) attempts$/, "The reviewer gave no valid answer after {value} attempts"],
+    [/^env var (\S+) is not set$/, "The reviewer's API key is not set ({value})"],
+    [/^review crashed: (.*)$/, "The review crashed: {value}"],
+    [/^review failed: (.*)$/, "The review failed: {value}"],
+    [/^review unavailable: (.*)$/, "The review is unavailable: {value}"],
+  ];
+  for (const [pattern, template] of rules) {
+    const found = pattern.exec(text);
+    if (found) return translate(template).replace("{value}", found[1]);
+  }
+  return text;
 }
 
 // A `task_started` event ({task_id, goal}) names the task a still-running `task_start` step launched: binds it to the
@@ -6678,6 +6711,12 @@ function actionStep(action) {
   }
   summary.append(Object.assign(document.createElement("span"), { className: "action-name", textContent: info.name }));
   if (info.backend) summary.append(Object.assign(document.createElement("span"), { className: "action-backend", textContent: info.backend }));
+  const auto = autoApprovalBadge(action.approval, tr);
+  if (auto) {
+    const badge = element("span", { className: "action-auto", textContent: auto.text });
+    if (auto.title) badge.title = auto.title;
+    summary.append(badge);
+  }
   summary.append(Object.assign(document.createElement("span"), { className: "action-args", textContent: info.line }));
   if (action.pending) {
     // running indicator at the end of the line: pulsing dot, "Running" and the seconds so far
@@ -7535,8 +7574,14 @@ function buildApprovalCard(entry) {
   explanation.hidden = !approval.explanation;
   const denied = make("p", "approval-denied", tr("Denied by your rules - asking because this chat is Unrestricted"));
   denied.hidden = !approval.denied_by_rule;
-  if (attribution) detail.append(head, make("p", "approval-task", attribution), denied, explanation, command);
-  else detail.append(head, denied, explanation, command);
+  const failed = make("p", "approval-review-failed");
+  failed.hidden = !approval.review_failed;
+  if (approval.review_failed) {
+    failed.append(make("strong", null, tr("Reviewer unavailable")));
+    if (approval.review_reason) failed.append(document.createTextNode(`: ${reviewFailureReason(approval.review_reason, tr)}`));
+  }
+  if (attribution) detail.append(head, make("p", "approval-task", attribution), denied, failed, explanation, command);
+  else detail.append(head, denied, failed, explanation, command);
   card.append(summary, detail);
   for (const [label, value] of [[tr("Working directory"), approval.cwd], [tr("Reason"), approval.reason]]) {
     if (!value) continue;

@@ -161,7 +161,7 @@ decision, so a change made while a reply runs applies to the next action. The ba
 | --- | --- |
 | `normal` | the behaviour described above: the backend shorthand and the approval rules decide |
 | `manual` | every action asks for a card, even one a rule or the backend shorthand allows (`allow` is ignored; `deny` rules still deny). The card does not offer *always for this agent* |
-| `smart` | like `normal`, but where a card would appear the reviewer model (`approval_review` in `settings.yaml`) decides first: it approves (the command runs, audit `approved:reviewer`) or escalates (the card appears with the reviewer's explanation; if the review could not run, the card says why). It never runs for an `allow` or a session grant and can never deny. Unattended, an escalation is a denial |
+| `smart` | like `normal`, but where a card would appear the reviewer model (`approval_review` in `settings.yaml`) decides first: it approves (the command runs, audit `approved:reviewer`) or escalates (the card appears with the reviewer's explanation; if the review could not run, the card shows a **Reviewer unavailable** line with the reason). It never runs for an `allow` or a session grant and can never deny. Unattended, an escalation is a denial |
 | `unrestricted` | nothing asks: an `ask` runs (audit `auto:unrestricted`, the model sees `[ran without approval: unrestricted mode]`). A `deny` rule still shows a card, flagged as explicitly denied by the rules (`approved:unrestricted-deny-card` when the user approves); unattended it stays denied. There is no level limit: the UI must warn on activation |
 
 Rules that apply in every mode:
@@ -173,6 +173,8 @@ Rules that apply in every mode:
 - **Inheritance.** [Subagent workers](#subagent-workers) follow the mode of the chat that launched them, read at each decision. An automation has no chat and uses your default mode when it fires (so it is `unrestricted` only if your default is); there nobody can answer, so a `smart` escalation is a denial.
 - **Audit.** The `decision` of the [audit](#audit) is `approved:reviewer` (the reviewer approved), `auto:unrestricted` (ran without asking) or `approved:unrestricted-deny-card` (you approved a flagged card); the model sees `[approved by the reviewer]`, `[ran without approval: unrestricted mode]` or `[approved by the user although a rule denied it]`.
 - **Where to change it.** The selector under the message box (per chat) and **Settings > Chats > Approval mode for new chats** (your default); see [in the web UI](#in-the-web-ui). API: `GET .../chats/<chat_id>/models` carries `approval_mode: {override, default, effective}`; `PUT .../chats/<chat_id>/approval-mode` with `{"mode": "smart"}` sets it and `{"mode": null}` returns the chat to your default.
+
+- **What you see.** An action that ran without a card (approved by the reviewer, in `unrestricted`, by a rule or by the `dangerous` shorthand) carries a small blue badge in its tool step saying how it was approved; for the reviewer, hover it to read its explanation. Telegram does not show it.
 
 ### reviewer instructions
 

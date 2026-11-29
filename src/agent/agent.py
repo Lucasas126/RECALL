@@ -986,6 +986,8 @@ class Agent:
             yield "tool_start", {"id": call_id, "name": name, "arguments": args}
             handler = self._tool_handlers.get(name)
             failed = False
+            if (run := current_run()) is not None:
+                run.auto_approval = None
             if self._disposable and (name in self._blocked_tools() or name in self._mcp_tool_names):  # defence in depth: the specs already omit these
                 result, failed = f"error: '{name}' is not available in a disposable chat", True
             elif handler is not None and not tool_allowed(self.config.level, name, self._mcp_tool_names):
@@ -1012,6 +1014,9 @@ class Agent:
             if len(text) > _ACTION_RESULT_CHARS:
                 text = text[:_ACTION_RESULT_CHARS] + "…"
             actions.append({"name": name, "arguments": args, "result": text, "error": failed})
+            if (run := current_run()) is not None and run.auto_approval is not None:
+                actions[-1]["approval"] = run.auto_approval  # how it ran without a card (reviewer, unrestricted, rule...)
+                run.auto_approval = None
             self.last_actions.append(actions[-1])
             self._note_round_step(name, args, text)
             files, self.outbox = self.outbox, []

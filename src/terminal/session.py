@@ -53,6 +53,7 @@ class Ruling:
     approval_id: str = ""
     scope: str = ""  # once | session | agent when the user approved, deny when the user was asked and refused, else ''
     explanation: str = ""  # the smart-mode reviewer's words, when it decided or escalated
+    review_reason: str = ""  # why the reviewer FAILED to decide (no key, timeout...): never mixed into `explanation`
 
 
 class TerminalSession:
@@ -216,6 +217,7 @@ class TerminalSession:
             reason = decision.reason + (f"; {assessment.reason}" if dangerous and assessment.reason else "")
         shown = display + (f"\n{detail}" if detail else "")
         explanation = ""
+        review_reason = ""
         if review:
             result = self._review(run, {
                 "tool": tool, "command": shown, "cwd": cwd, "reason": reason, "risk": risk, "backend": self.name,
@@ -225,30 +227,30 @@ class TerminalSession:
             if result is not None and getattr(result, "approved", False):
                 return Ruling(True, "", "approved:reviewer", decision, decision.layer, decision.rule,
                               explanation=str(getattr(result, "explanation", "") or ""))
-            if result is not None:  # when the review failed (no key, no login) its reason tells why the card appears
-                explanation = str(getattr(result, "explanation", "") or "") or (
-                    f"The reviewer could not decide: {getattr(result, 'reason', '')}" if getattr(result, "reason", "") else ""
-                )
+            if result is not None:  # a model explanation stays an explanation; a failure (no key, timeout...) has its own reason
+                explanation = str(getattr(result, "explanation", "") or "")
+                review_reason = "" if explanation else str(getattr(result, "reason", "") or "")
             if not attended:  # the reviewer could not approve and nobody can be asked
                 return Ruling(False, self._denial(decision, assessment), "denied:unattended", decision, decision.layer,
-                              decision.rule, explanation=explanation)
+                              decision.rule, explanation=explanation, review_reason=review_reason)
         options, learn = self._offer(run, action, decision, signature, mode)
         if denied_by_rule:
             options, learn = ("once",), None
         outcome = run.broker.request(
             self.user_id, target_agent, target_chat, run, tool, shown, cwd, reason, risk, backend=self.name, task=run.task,
             **({"options": options, "learn": learn} if learn else {}),
-            **({"explanation": explanation} if explanation else {}), **({"denied_by_rule": True} if denied_by_rule else {}),
+            **({"explanation": explanation} if explanation else {}), **({"review_reason": review_reason} if review_reason else {}),
+            **({"denied_by_rule": True} if denied_by_rule else {}),
         )
         approval_id = getattr(outcome, "approval_id", "") or ""
         if outcome.reason == "cancelled" and run.cancellation is not None:
             run.cancellation.raise_if_cancelled()  # the user interrupted: end the turn, not just this tool
         if outcome.approved:
             return Ruling(True, "", "approved:unrestricted-deny-card" if denied_by_rule else "approved", decision, decision.layer,
-                          decision.rule, approval_id, getattr(outcome, "scope", "") or "once", explanation)
+                          decision.rule, approval_id, getattr(outcome, "scope", "") or "once", explanation, review_reason)
         return Ruling(
             False, f"Denied: the user did not approve this action ({outcome.reason}). {DENIED_HINT}",
-            f"denied:{outcome.reason}", decision, decision.layer, decision.rule, approval_id, "deny", explanation,
+            f"denied:{outcome.reason}", decision, decision.layer, decision.rule, approval_id, "deny", explanation, review_reason,
         )
 
     @staticmethod
@@ -302,6 +304,23 @@ class TerminalSession:
         if mode == "dangerous":
             return f"Denied: this action is dangerous ({decision.reason}) and nobody is attached to approve it. {DENIED_HINT}"
         return f"Denied: this action needs approval ({decision.reason}) and nobody is attached to approve it. {DENIED_HINT}"
+
+    @staticmethod
+    def approval_info(decision: str, ruling: Ruling | None = None) -> dict | None:
+        """How an action that ran WITHOUT a card was approved, for the UI: {kind, rule?, explanation?}; None when a card was answered."""
+        kinds = {"approved:reviewer": "reviewer", "auto:unrestricted": "unrestricted", "auto:rule": "rule",
+                 "auto:default": "default", "auto:dangerous": "dangerous", "auto:off": "off"}
+        kind = kinds.get(decision)
+        if kind is None:
+            return None
+        info: dict = {"kind": kind}
+        if kind in ("rule", "default") and ruling is not None:
+            by = ruling.rule or ""
+            if by:
+                info["rule"] = by
+        if kind == "reviewer" and ruling is not None and ruling.explanation:
+            info["explanation"] = ruling.explanation
+        return info
 
     def approval_note(self, decision: str, ruling: Ruling | None = None) -> str:
         """One short line for the model: how a command that ran was authorized (so it knows whether the user saw it)."""
@@ -363,6 +382,9 @@ class TerminalSession:
         if not audit_writable(self.audit_file):  # fail closed: nothing runs that cannot be recorded
             logger.error("terminal %s/%s not run: the audit file is not writable", self.agent_id, self.name)
             return None, AUDIT_FAILED
+        info = self.approval_info(decision, ruling)
+        if info is not None and (run := current_run()) is not None and run.auto_approval is None:
+            run.auto_approval = info  # the first approval of a tool call is the one shown
         return (cwd, ruling, verdict, decision), None
 
     def run(
@@ -420,6 +442,8 @@ class TerminalSession:
                 extra["scope"] = ruling.scope
             if ruling.explanation:
                 extra["explanation"] = ruling.explanation
+            if ruling.review_reason:
+                extra["review_failed"] = ruling.review_reason
         return write_audit(
             self.audit_file, user=self.user_id, agent=self.agent_id, backend=self.name,
             tool=tool, command=command, cwd=cwd, decision=decision, exit_code=exit_code,

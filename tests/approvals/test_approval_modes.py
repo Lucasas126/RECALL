@@ -176,6 +176,24 @@ class SmartTests(ModeCase):
         _, _, responder, decision = self.go("echo asked", "smart", review=None)
         self.assertEqual((decision, len(self.cards(responder))), ("approved", 1))
 
+    def test_a_failed_review_flags_the_card_apart_from_the_explanation(self) -> None:
+        def failed(payload):
+            return SimpleNamespace(verdict="escalate", approved=False, explanation="", reason="timed out after 20s")
+
+        _, _, responder, decision = self.go("echo asked", "smart", review=failed)
+        card = self.cards(responder)[0]
+        self.assertEqual(decision, "approved")
+        self.assertEqual((card["review_failed"], card["review_reason"]), (True, "timed out after 20s"))
+        self.assertNotIn("explanation", card)
+        self.assertEqual(json.loads(self.audit.read_text().splitlines()[-1])["review_failed"], "timed out after 20s")
+
+    def test_a_real_explanation_is_not_a_failure(self) -> None:
+        review = reviewer("escalate", "not what you asked")
+        _, _, responder, _ = self.go("echo asked", "smart", review=review)
+        card = self.cards(responder)[0]
+        self.assertEqual(card["explanation"], "not what you asked")
+        self.assertNotIn("review_failed", card)
+
     def test_a_reviewer_that_raises_escalates(self) -> None:
         def broken(payload):
             raise RuntimeError("boom")
