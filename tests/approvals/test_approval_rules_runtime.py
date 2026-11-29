@@ -125,7 +125,7 @@ class RuleDecisionTests(SessionCase):
 
     def test_the_shorthand_is_explicit_only_when_the_config_sets_it(self) -> None:
         self.assertIsNone(self.session().shorthand)
-        self.assertEqual(self.session(approvals="smart").shorthand, "smart")
+        self.assertEqual(self.session(approvals="dangerous").shorthand, "dangerous")
         entry = AgentTerminalBackend()
         self.assertNotIn("approvals", entry.model_fields_set)
         copied = entry.model_copy(update={"approvals": "manual"})  # how a worker task pins its backends
@@ -135,7 +135,7 @@ class RuleDecisionTests(SessionCase):
     def test_the_shorthand_audit_label_and_notes_are_the_legacy_ones(self) -> None:
         for mode, command, decision, note in (
             ("off", "ls", "auto:off", "[approvals off]"),
-            ("smart", "ls", "auto:smart", "[ran without approval: smart mode, normal command]"),
+            ("dangerous", "ls", "auto:dangerous", "[ran without approval: dangerous mode, normal command]"),
         ):
             with self.subTest(mode=mode):
                 self.audit.unlink(missing_ok=True)
@@ -359,10 +359,10 @@ class BuildToolsTests(unittest.TestCase):
         self.assertEqual([l["layer"] for l in lines], ["user", "installation", "agent", "builtin"])
 
     def test_the_legacy_shorthand_still_pins_the_backend(self) -> None:
-        agent = self.agent(approvals="smart", user_approval_rules=ApprovalRuleList(default="deny"))
+        agent = self.agent(approvals="dangerous", user_approval_rules=ApprovalRuleList(default="deny"))
         tools = self.build(agent)
         text, responder = self.run_tool(tools, "ls")
-        self.assertTrue(text.startswith("[ran without approval: smart mode, normal command]"), text)
+        self.assertTrue(text.startswith("[ran without approval: dangerous mode, normal command]"), text)
         self.assertEqual(responder.events, [])
 
     def test_without_a_shorthand_the_defaults_decide(self) -> None:

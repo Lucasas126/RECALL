@@ -164,7 +164,7 @@ class WriteProtectionTests(ProtectedCase):
         self.assertNotIn("protected path", files.sandbox_write(session, str(self.user_yaml), "x"))
 
     def test_protected_wins_over_off_and_unattended(self) -> None:
-        for mode in ("manual", "smart", "off"):
+        for mode in ("manual", "dangerous", "off"):
             session = self.session(mode, unattended=True)
             self.assertDenied(session, f"echo x > {self.user_yaml.as_posix()}")
 

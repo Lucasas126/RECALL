@@ -138,9 +138,9 @@ class UnattendedTests(unittest.TestCase):
     def test_matrix(self) -> None:
         cases = [  # (mode, command, runs?)
             ("manual", "ls", False), ("manual", RM, False),
-            ("smart", "ls", True), ("smart", RM, False),
+            ("dangerous", "ls", True), ("dangerous", RM, False),
             ("off", "ls", True), ("off", RM, False),  # `off` never widens what runs unattended
-            ("manual", HARDLINE, False), ("smart", HARDLINE, False), ("off", HARDLINE, False),
+            ("manual", HARDLINE, False), ("dangerous", HARDLINE, False), ("off", HARDLINE, False),
         ]
         for how in ("flag", "no-context", "non-interactive"):
             for mode, command, runs in cases:
@@ -168,24 +168,24 @@ class SessionPolicyTests(unittest.TestCase):
         _, broker, _, _ = self.run_in_mode("manual", "ls")
         self.assertEqual(broker.requests[0]["backend"], "box")
 
-    def test_smart_asks_only_for_dangerous_commands(self) -> None:
-        _, broker, result, _ = self.run_in_mode("smart", "ls")
+    def test_dangerous_asks_only_for_dangerous_commands(self) -> None:
+        _, broker, result, _ = self.run_in_mode("dangerous", "ls")
         self.assertEqual(broker.requests, [])
         self.assertIsNotNone(result)
-        backend, broker, result, _ = self.run_in_mode("smart", RM)
+        backend, broker, result, _ = self.run_in_mode("dangerous", RM)
         self.assertEqual([r["risk"] for r in broker.requests], ["dangerous"])
         self.assertTrue(broker.requests[0]["reason"])
         self.assertIsNotNone(result)
 
     def test_denied_approval_means_the_command_never_runs(self) -> None:
-        backend, broker, result, denial = self.run_in_mode("smart", RM, approved=False)
+        backend, broker, result, denial = self.run_in_mode("dangerous", RM, approved=False)
         self.assertIsNone(result)
         self.assertIn("Denied", denial)
         self.assertIn("Do not retry", denial)
         self.assertEqual(backend.calls, [])
 
     def test_hardline_is_denied_in_every_mode_without_asking(self) -> None:
-        for mode in ("manual", "smart", "off"):
+        for mode in ("manual", "dangerous", "off"):
             with self.subTest(mode=mode):
                 backend, broker, result, denial = self.run_in_mode(mode, HARDLINE)
                 self.assertIsNone(result)

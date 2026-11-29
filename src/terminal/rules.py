@@ -8,7 +8,7 @@ Layers, least to most specific: `installation` (settings.yaml), `user` (user.yam
 an `ApprovalRuleList`: an optional `default` verdict and an ordered list of rules. Resolution:
 
 1. every rule of every layer that matches is collected; the worst verdict wins (deny > ask > allow);
-2. no rule matches: the legacy per-backend shorthand (`approvals: manual|smart|off`) when the agent sets one, else the
+2. no rule matches: the legacy per-backend shorthand (`approvals: manual|dangerous|off`) when the agent sets one, else the
    `default` of the most specific layer that defines one, else `ask`;
 3. a terminal command is judged segment by segment (`command_units`) and takes the worst verdict of its segments;
 4. nobody attached (dreams, tasks): every `ask` becomes `deny`.
@@ -30,7 +30,7 @@ from src.terminal.policy import command_units
 Verdict = Literal["allow", "ask", "deny"]
 ToolKind = Literal["terminal", "file_read", "file_write", "any"]
 BackendKind = Literal["sandbox", "machine", "local"]
-Shorthand = Literal["manual", "smart", "off"]
+Shorthand = Literal["manual", "dangerous", "off"]
 
 LAYERS: tuple[str, ...] = ("installation", "user", "agent")  # least to most specific
 _RANK: dict[str, int] = {"allow": 0, "ask": 1, "deny": 2}
@@ -174,7 +174,7 @@ class Action:
 class Decision:
     verdict: Verdict
     layer: str | None = None  # installation | user | agent | builtin (the fallback when no layer defines a default)
-    rule: str | None = None  # 'agent:2' / 'user:my-id', 'approvals:smart' for the shorthand, None for a layer default
+    rule: str | None = None  # 'agent:2' / 'user:my-id', 'approvals:dangerous' for the shorthand, None for a layer default
     source: Literal["rule", "shorthand", "default", "unattended"] = "default"
     reason: str = ""  # one short line for the approval card and the model
     asked: Verdict | None = None  # the verdict before the unattended override (`ask` when it became `deny`)
@@ -252,7 +252,7 @@ def _judge(rules: RuleSet, action: Action, unit: str | None, shorthand: Shorthan
         label = f"approvals:{shorthand}"
         if shorthand == "manual":
             return Decision("ask", "agent", label, "shorthand", "approvals are set to manual", segment=unit or "")
-        if shorthand == "smart":
+        if shorthand == "dangerous":
             if action.dangerous:
                 return Decision("ask", "agent", label, "shorthand", action.danger_reason or "dangerous", segment=unit or "")
             return Decision("allow", "agent", label, "shorthand", "", segment=unit or "")

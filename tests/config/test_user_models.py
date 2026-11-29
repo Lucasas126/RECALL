@@ -37,8 +37,9 @@ class UserModelDefaultsTests(models_tests.ModelFixture):
                             "override": None, "default": "medium", "effective": "medium",
                             "reasoning": True, "supported": False,
                         },
+                        "approval_mode": {"override": None, "default": "normal", "effective": "normal"},
                     })
-                    get.assert_called_once_with("user-one")
+                    get.assert_called_with("user-one")  # the model default and the approval mode default read it
             self.assertEqual(client.post(
                 "/api/login", json={"user_id": "user-two", "password": "test-password-123"},
             ).status_code, 200)

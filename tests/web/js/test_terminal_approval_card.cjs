@@ -115,10 +115,10 @@ test("backend options show name, type and description only; none defined gives a
 
 test("one row per backend: allowed ones carry the saved settings, the rest default to manual and ~", () => {
   const backends = [{ name: "pc", type: "ssh", description: "my PC" }, { name: "sandbox", type: "ssh", description: "" }];
-  const saved = { backends: { sandbox: { workdir: "~/workspace", approvals: "smart" }, gone: { workdir: "~", approvals: "off" } } };
+  const saved = { backends: { sandbox: { workdir: "~/workspace", approvals: "dangerous" }, gone: { workdir: "~", approvals: "off" } } };
   const rows = plain(f.terminalBackendRows(backends, saved));
   assert.deepEqual(rows.map((r) => [r.name, r.allowed, r.workdir, r.approvals]), [
-    ["pc", false, "~", "manual"], ["sandbox", true, "~/workspace", "smart"], ["gone", true, "~", "off"],
+    ["pc", false, "~", "manual"], ["sandbox", true, "~/workspace", "dangerous"], ["gone", true, "~", "off"],
   ]);
   assert.equal(rows[0].description, "my PC");
   assert.equal(f.terminalBackendRows([], null).length, 0);
@@ -131,7 +131,7 @@ test("the default backend must be an allowed one", () => {
 });
 
 test("the approvals hint follows the mode", () => {
-  assert.match(f.terminalApprovalHint("smart"), /dangerous/);
+  assert.match(f.terminalApprovalHint("dangerous"), /dangerous/);
   assert.match(f.terminalApprovalHint("off"), /hardline/);
   assert.match(f.terminalApprovalHint("manual"), /Every command/);
 });
@@ -143,7 +143,7 @@ test("buildTerminalConfig round-trips the form and leaves a disabled group alone
   };
   const fields = {
     backends: [
-      { name: "sandbox", allowed: true, workdir: "  ~/other ", approvals: "smart" },
+      { name: "sandbox", allowed: true, workdir: "  ~/other ", approvals: "dangerous" },
       { name: "pc", allowed: true, workdir: " ", approvals: "manual" },
       { name: "nas", allowed: false, workdir: "~", approvals: "off" },
     ],
@@ -151,7 +151,7 @@ test("buildTerminalConfig round-trips the form and leaves a disabled group alone
   };
   assert.deepEqual(plain(f.buildTerminalConfig(saved, true, fields)), {
     backends: {
-      sandbox: { workdir: "~/other", approvals: "smart", timeout_seconds: 30 },
+      sandbox: { workdir: "~/other", approvals: "dangerous", timeout_seconds: 30 },
       pc: { workdir: "~", approvals: "manual" },
     },
     default_backend: "pc", timeout_seconds: 90, extra: 1,

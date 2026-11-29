@@ -11,6 +11,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Callable, Iterator
 
+from src.config.models import ApprovalMode
 from src.providers.cancellation import CancellationToken
 
 
@@ -31,6 +32,10 @@ class RunContext:
     task: dict | None = None  # attribution of that run's approvals: {"id", "title", "kind" (ephemeral|agent), "worker"}
     # where the approval/approval_resolved events go instead of `emit` (the task manager's events for the parent chat)
     approval_emit: Callable[[str, dict], None] | None = None
+    # the chat's approval mode when the run started; `approval_mode_now` (when set) re-reads it at decision time, so a
+    # change made during the run applies to the next action
+    approval_mode: ApprovalMode = "normal"
+    approval_mode_now: Callable[[], ApprovalMode] | None = None
     # called with True when the run starts waiting for an approval and False when it stops (pauses a task's timeout)
     approval_wait: Callable[[bool], None] | None = None
     # called before each approval request; returns a reason to DENY it without asking anyone (a task's approval cap)
@@ -40,6 +45,9 @@ class RunContext:
     learn_rules: Callable[[str, list], object] | None = None
     # returns a short explanation of an approval payload (or None); called off the tool thread after the card is out
     explain: Callable[[dict], str | None] | None = None
+    # smart approval mode: decides an approval payload before its card (returns a src.terminal.reviewer.ReviewResult;
+    # never raises, escalates on any failure); None where there is no reviewer
+    review: Callable[[dict], Any] | None = None
     # the `permissions` tools' port (src/service/agent_permissions.AgentPermissions); None where the service does not
     # own the agent files, and then those tools refuse
     permissions: Any = None
@@ -47,6 +55,10 @@ class RunContext:
     agents: Any = None
     # the `automations` tools' port (src/service/automations.AutomationService); None where it is not available
     automations: Any = None
+
+    def mode(self) -> ApprovalMode:
+        """The approval mode in force now."""
+        return self.approval_mode_now() if self.approval_mode_now is not None else self.approval_mode
 
 
 _current: ContextVar[RunContext | None] = ContextVar("recall_terminal_run", default=None)

@@ -138,7 +138,13 @@
       </form>
       </div>
       <div id="under-composer">
-        <details id="usage" hidden><summary></summary><pre></pre></details>
+        <div id="approval-mode" role="group" aria-label="Approval mode">
+          <button id="approval-mode-toggle" type="button" aria-expanded="false" aria-controls="approval-mode-menu" aria-haspopup="true" title="Approval mode" disabled>
+            <span id="approval-mode-icon" class="approval-mode-icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"/></svg></span>
+            <span id="approval-mode-label">Approval</span>
+          </button>
+          <div id="approval-mode-menu" role="menu" aria-label="Approval mode" hidden></div>
+        </div>
         <div id="claude-usage" hidden role="group" aria-label="Claude plan usage">
           <button id="claude-usage-toggle" type="button" aria-expanded="false" aria-controls="claude-usage-body" aria-haspopup="true" title="Claude plan usage">
             <span id="claude-usage-dots" aria-hidden="true"><i class="usage-dot" data-window="session"></i><i class="usage-dot" data-window="week"></i></span>
@@ -952,6 +958,22 @@
               </div>
               <p class="setting-default model-note"></p>
               <p class="setting-error error" role="alert"></p>
+            </div>
+            <div class="setting-row">
+              <div class="setting-main">
+                <label for="settings-approval-mode" id="settings-approval-mode-label">Approval mode for new chats</label>
+                <p id="settings-approval-mode-hint" class="model-note">How new chats handle actions that need your approval. Each chat can change it from the selector under the message box.</p>
+              </div>
+              <div class="setting-control">
+                <select id="settings-approval-mode">
+                  <option value="manual" id="settings-approval-mode-manual">Manual</option>
+                  <option value="normal" id="settings-approval-mode-normal">Normal</option>
+                  <option value="smart" id="settings-approval-mode-smart">Smart</option>
+                  <option value="unrestricted" id="settings-approval-mode-unrestricted">Unrestricted</option>
+                </select>
+                <button type="button" class="icon-btn setting-reset">↺</button>
+              </div>
+              <p class="setting-default model-note"></p>
             </div>
           </section>
           <section id="settings-section-telegram" class="settings-section" aria-labelledby="settings-tab-telegram" hidden>

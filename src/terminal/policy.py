@@ -1,6 +1,6 @@
 """Command safety policy: a hardline that no approval mode can bypass, and dangerous patterns.
 
-`classify(command)` returns `'hardline'` (always denied), `'dangerous'` (asks for approval in `smart`
+`classify(command)` returns `'hardline'` (always denied), `'dangerous'` (asks for approval in `dangerous`
 mode) or `'normal'`. A command line is split into its segments (`&&`, `||`, `;`, `|`, `&`, newlines,
 subshells, `$(...)`, backticks, `bash -c '...'`), every segment is judged on its own parsed words (so
 quoted text such as `echo "rm -rf /"` is just text) and the worst verdict wins. The lists are

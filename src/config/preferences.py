@@ -6,6 +6,7 @@ from typing import Annotated, Callable, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from src.config.models import ApprovalMode
 from src.utils.files import atomic_write_text, exclusive_file_lock
 from src.utils.i18n import UserMessageError
 
@@ -48,6 +49,8 @@ class UserPreferences(BaseModel):
     core_agent_id: Annotated[str, Field(strict=True, pattern=r"^[A-Za-z0-9_-]{1,64}$")] | None = None
     # how the user's own profile picture is shown: cropped into a circle, or as it is (for transparent PNGs)
     avatar_style: Literal["circle", "free"] = "circle"
+    # approval mode of new chats; None follows user.yaml `approval_mode` (factory: normal)
+    approval_mode: ApprovalMode | None = None
     # appearance, synced across the user's devices (each browser keeps a local copy to paint before the first load);
     # None means no choice yet: the theme follows the system and the accent is the default one
     theme: Literal["light", "dark"] | None = None

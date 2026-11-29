@@ -242,11 +242,11 @@ class RunAsTheTargetTests(AgentTargetFixture):
             self.to_agent(backends=["box"], grantable_backends=["box"])
         self.assertIn("no terminal", str(caught.exception))
         self.target_groups = ["web", "terminal"]
-        self.target_terminal = AgentTerminalConfig(backends={"box": AgentTerminalBackend(approvals="smart")})
+        self.target_terminal = AgentTerminalConfig(backends={"box": AgentTerminalBackend(approvals="dangerous")})
         with self.assertRaises(TaskError) as caught:
             self.to_agent(backends=["lab"], grantable_backends=["box", "lab"])
         self.assertIn("has no backend lab", str(caught.exception))
-        self.parent_terminal = AgentTerminalConfig(backends={"box": AgentTerminalBackend(approvals="smart")})
+        self.parent_terminal = AgentTerminalConfig(backends={"box": AgentTerminalBackend(approvals="dangerous")})
         # both have box: allowed, and the worker is on manual approvals whatever the target's own mode
         live = self.to_agent(backends=["box"], grantable_backends=["box"])
         self.assertIn("terminal", self.record(live.task_id)["grant"]["groups"])

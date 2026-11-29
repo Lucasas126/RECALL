@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from src.config.levels import LevelField
 from src.config.model_refs import CLAUDE_SUBSCRIPTION, prefix_of, provider_of
-from src.config.models import ReasoningEffort
+from src.config.models import ApprovalMode, ReasoningEffort
 from src.core.sources.base import Source
 from src.utils.files import atomic_write_text
 from src.utils.i18n import InputError, UserMessageError
@@ -60,6 +60,14 @@ class ChatReasoningEffort(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     effort: ReasoningEffort
+
+
+class ChatApprovalMode(BaseModel):
+    """A chat-owned approval mode that replaces the user's default for that chat."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: ApprovalMode
 
 
 # `ConversationsSource._transcript_facts`: per transcript path, its (mtime_ns, size) and what `summary` read from it
@@ -291,6 +299,29 @@ class ConversationsSource(Source):
                 atomic_write_text(path, ChatReasoningEffort(effort=effort).model_dump_json() + "\n")
         except OSError as exc:
             raise ChatMetadataError("Could not save reasoning effort for chat {chat_id}.", chat_id=chat_id) from exc
+
+    def approval_mode_selection(self, chat_id: str) -> ApprovalMode | None:
+        """Read a chat's approval mode override; None means the user's default applies."""
+        self._model_path(chat_id)
+        path = self.resolve(f"{chat_id}.approval.json")
+        try:
+            return ChatApprovalMode.model_validate_json(path.read_text(encoding="utf-8")).mode
+        except FileNotFoundError:
+            return None
+        except (OSError, UnicodeError, ValidationError) as exc:
+            raise ChatMetadataError("Could not read approval mode for chat {chat_id}.", chat_id=chat_id) from exc
+
+    def set_approval_mode(self, chat_id: str, mode: ApprovalMode | None) -> None:
+        """Persist a chat's approval mode, or clear it (None) so the chat follows the user's default."""
+        self._model_path(chat_id)
+        path = self.resolve(f"{chat_id}.approval.json")
+        try:
+            if mode is None:
+                path.unlink(missing_ok=True)
+            else:
+                atomic_write_text(path, ChatApprovalMode(mode=mode).model_dump_json() + "\n")
+        except OSError as exc:
+            raise ChatMetadataError("Could not save approval mode for chat {chat_id}.", chat_id=chat_id) from exc
 
     def generated_title(self, chat_id: str) -> str | None:
         """Read a chat's stored title; None means the first user message is used."""
@@ -525,6 +556,7 @@ class ConversationsSource(Source):
             raise FileNotFoundError(f"chat not found: {chat_id}")
         metadata = self._model_path(chat_id)
         effort = self.resolve(f"{chat_id}.effort.json")
+        approval = self.resolve(f"{chat_id}.approval.json")
         title = self.resolve(f"{chat_id}.title.json")
         disposable = self._disposable_path(chat_id)
         origin = self._origin_path(chat_id)
@@ -536,6 +568,7 @@ class ConversationsSource(Source):
         removed.unlink(missing_ok=True)
         metadata.unlink(missing_ok=True)
         effort.unlink(missing_ok=True)
+        approval.unlink(missing_ok=True)
         title.unlink(missing_ok=True)
         disposable.unlink(missing_ok=True)
         origin.unlink(missing_ok=True)

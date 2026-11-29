@@ -105,7 +105,8 @@ class ApprovalBroker:
     def request(
         self, user_id: str, agent_id: str, chat_id: str, run: Any, tool: str, command: str, cwd: str,
         reason: str, risk: Risk, *, backend: str = "", timeout_seconds: float | None = None, task: dict | None = None,
-        options: tuple[str, ...] = ("once",), learn: Learn | None = None,
+        options: tuple[str, ...] = ("once",), learn: Learn | None = None, explanation: str = "",
+        denied_by_rule: bool = False,
     ) -> Outcome:
         """Emit an approval event and block until it is decided; `run` has `.emit(kind, data)` and `.cancellation`.
 
@@ -113,6 +114,8 @@ class ApprovalBroker:
         (id, title, kind, worker) attributing the request. `options` are the approve scopes the card offers (`once`,
         `session`, `agent`; `learn` carries what the last two remember). A run may route its events elsewhere (`approval_emit`) and
         be told while it waits (`approval_wait`), which a task uses to pause its wall-clock timeout.
+        A given `explanation` (the smart-mode reviewer's) is on the card from the start and replaces the separate
+        explainer; `denied_by_rule` flags a card asked although a rule denies the action (unrestricted mode).
         """
         timeout = self.timeout_seconds if timeout_seconds is None else timeout_seconds
         gate = getattr(run, "approval_gate", None)
@@ -127,6 +130,10 @@ class ApprovalBroker:
         }
         if task:
             payload["task"] = dict(task)
+        if explanation:
+            payload["explanation"] = explanation
+        if denied_by_rule:
+            payload["denied_by_rule"] = True
         item = _Pending(approval_id, user_id, agent_id, chat_id, payload, run, options=tuple(options), learn=learn)
         with self._lock:
             if self._shutdown:
@@ -140,7 +147,8 @@ class ApprovalBroker:
                 _emitter(run)("approval", dict(payload))
             except Exception:  # an unreachable client is the same as nobody answering
                 logger.exception("could not deliver approval %s", approval_id)
-            self._explain_async(item)
+            if not explanation:
+                self._explain_async(item)
             deadline = time.monotonic() + timeout
             cancellation = getattr(run, "cancellation", None)
             while not item.event.wait(_POLL_SECONDS):

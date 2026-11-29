@@ -58,7 +58,7 @@ terminal:                            # required by the `terminal` tool group (se
   backends:                          # 1+ names from the user's `terminal_backends` in user.yaml, each with its own policy
     sandbox:
       workdir: ~/workspace           # default directory inside this backend (default ~ = its user's home)
-      approvals: smart               # optional shorthand for this backend: manual (asks for everything) | smart (asks for dangerous) | off (quote it); hardline always refused
+      approvals: dangerous               # optional shorthand for this backend: manual (asks for everything) | dangerous (asks for dangerous) | off (quote it); hardline always refused
       # timeout_seconds: 120         # optional per-backend override of the command timeout
     pc:
       workdir: ~

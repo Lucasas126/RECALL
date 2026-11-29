@@ -144,8 +144,8 @@ class EffectiveRulesTests(UiApiFixture):
         self.assertEqual(body["default"], "ask")
 
     def test_the_shorthand_shows_what_the_agent_file_sets(self) -> None:
-        (self.config_dir / "user-b" / "agents" / "ops.yaml").write_text(OPS.replace("{pc: {}}", "{pc: {approvals: smart}}"), encoding="utf-8")
-        self.assertEqual(self.operator.get("/api/agents/ops/approval-rules/effective").json()["shorthand"], {"pc": "smart"})
+        (self.config_dir / "user-b" / "agents" / "ops.yaml").write_text(OPS.replace("{pc: {}}", "{pc: {approvals: dangerous}}"), encoding="utf-8")
+        self.assertEqual(self.operator.get("/api/agents/ops/approval-rules/effective").json()["shorthand"], {"pc": "dangerous"})
 
     def test_only_the_owner_reads_it(self) -> None:
         self.assertEqual(self.anonymous.get("/api/agents/ops/approval-rules/effective").status_code, 401)

@@ -20,6 +20,7 @@ web UI and the Telegram bot after editing it. In Docker you can mount your own c
 | `associative_memory` | `context_messages`, `top_n`, `score_threshold`, `palace_slots`, `palace_threshold`, `palace_exclude`, `query_model`, `api_key`, `zdr` | [memory](../user-guide/memory.md#associative-memory) |
 | `chat_naming` | `model`, `api_key`, `zdr`, `min_messages` | [chat naming](#chat-naming) |
 | `approval_explain` | `enabled`, `model`, `api_key`, `zdr`, `max_context_chars` | [approval explanations](#approval-explanations) |
+| `approval_review` | `model`, `api_key`, `zdr`, `timeout_seconds`, `max_attempts`, `max_input_chars` | [approval review](#approval-review) |
 | `mcp` | `connect_timeout_seconds`, `call_timeout_seconds`, `refresh_hours`, `servers` (more servers can go in `<config_dir>/mcp_servers.yaml`) | [MCP servers](../user-guide/mcp.md) |
 
 ## folders
@@ -303,6 +304,27 @@ in the user's language. Behavior:
 - the explanation is informational only: it never changes the risk, the options or the decision, and the command is
   always shown as is. The command and the conversation are untrusted data for that model;
 - `enabled: false` turns it off for everyone.
+
+## approval review
+
+In the `smart` approval mode, a small model reviews an action before its approval card is shown: it approves it (no
+card) when it is clearly part of what the user asked in the conversation, and otherwise escalates (the card is shown,
+with the model's explanation). It can never deny and never widens permissions.
+
+```yaml
+approval_review:
+  model: claude_subscription:haiku
+  api_key: OPENROUTER_API_KEY
+  # zdr: true
+  timeout_seconds: 20
+  max_attempts: 3
+  max_input_chars: 12000
+```
+
+`model`, `api_key` and `zdr` work as in [approval explanations](#approval-explanations). It reads the last four user
+messages, the last eight tool steps of the current reply and the action. The decision comes only from a forced `decide`
+tool call; text in tool results, files and web pages is data and never counts as authorisation. Any failure (provider
+error, `timeout_seconds` for all attempts together, no valid call after `max_attempts`) escalates: the card is shown.
 
 ## chat naming
 

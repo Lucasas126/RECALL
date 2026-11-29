@@ -157,7 +157,7 @@ class CommandTests(ProtectedCase):
     )
 
     def test_denied_in_every_mode_and_context(self) -> None:
-        for approvals in ("manual", "smart", "off"):
+        for approvals in ("manual", "dangerous", "off"):
             for unattended in (False, True):
                 session = self.session(approvals, unattended=unattended)
                 for template in self.KEYCMDS:
@@ -296,7 +296,7 @@ class FileToolTests(ProtectedCase):
         self.assertEqual(self.key.read_text(encoding="utf-8"), "PRIVATE")
 
     def test_denied_in_manual_and_unattended_too(self) -> None:
-        for approvals in ("manual", "smart", "off"):
+        for approvals in ("manual", "dangerous", "off"):
             session = self.session(approvals, unattended=True)
             self.assertIn("protected path", files.sandbox_read(session, self.key.as_posix()))
             self.assertEqual(session.backend.calls, [])

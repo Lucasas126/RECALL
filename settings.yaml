@@ -115,6 +115,16 @@ approval_explain:
   # zdr: false                 # optional override of the user's require_zdr
   max_context_chars: 3000      # recent conversation shown to the model
 
+# Smart approval mode: before a card is shown, this small model decides whether the action is clearly what the user
+# asked for (approve: no card) or not (escalate: the card is shown, with its explanation). It can never deny.
+approval_review:
+  model: claude_subscription:haiku  # the requesting user's own Claude subscription
+  api_key: OPENROUTER_API_KEY  # env var NAME, used when model is an OpenRouter model
+  # zdr: false                 # optional override of the user's require_zdr
+  timeout_seconds: 20          # all attempts together; past it the card is shown
+  max_attempts: 3              # tries to get a valid decision; then the card is shown
+  max_input_chars: 12000       # conversation context shown to the model
+
 # MCP servers offered to every user; each user connects their own account in Settings,
 # and each agent enables the servers it needs (see docs/user-guide/mcp.md)
 mcp:
@@ -154,7 +164,7 @@ file_panel:
 # Users add a layer in user.yaml and agents one in their agent file (`approval_rules:`, same shape); the verdicts of
 # every matching rule are combined (deny beats ask beats allow) and `default` of the most specific layer covers the rest.
 # Hardline commands and protected paths are refused before any rule is read; no rule can allow them.
-# Shipped behaviour: every action asks. A per-backend `approvals: manual|smart|off` in an agent still works as a
+# Shipped behaviour: every action asks. A per-backend `approvals: manual|dangerous|off` in an agent still works as a
 # shorthand scoped to that backend. A rule that allows everything on a `machine` or `local` backend (no command,
 # path or dangerous condition) is only valid for admin agents.
 approval_rules:

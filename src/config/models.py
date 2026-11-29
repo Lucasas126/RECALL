@@ -12,6 +12,8 @@ from src.config.model_refs import (
     CAPABILITIES, CLAUDE_SUBSCRIPTION, MAIN_PROVIDERS, OPENROUTER, prefix_of, validate_reference,
 )
 ReasoningEffort = Literal["minimal", "low", "medium", "high", "xhigh", "max"]
+# a chat's approval mode (docs/architecture/permissions.md): not the per-backend `approvals` shorthand
+ApprovalMode = Literal["manual", "normal", "smart", "unrestricted"]
 
 _ENV_NAME = r"^[A-Za-z_][A-Za-z0-9_]*$"
 # a bare file name inside the user's private MCP folder; no separators, so it cannot escape it
@@ -198,6 +200,25 @@ class ApprovalExplainConfig(BaseModel):
     api_key: str = Field(default="OPENROUTER_API_KEY", pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
     zdr: Optional[bool] = Field(default=None, strict=True)  # OpenRouter only; None follows the user's require_zdr
     max_context_chars: int = Field(default=3000, ge=200, le=20_000, strict=True)
+
+    @field_validator("model")
+    @classmethod
+    def _valid_model(cls, value: str) -> str:
+        validate_reference(value)
+        return value
+
+
+class ApprovalReviewConfig(BaseModel):
+    """Framework-wide small model that reviews an action before an approval card is shown (smart approval mode)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    model: str = Field(default="claude_subscription:haiku", strict=True, min_length=1, max_length=256)
+    api_key: str = Field(default="OPENROUTER_API_KEY", pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    zdr: Optional[bool] = Field(default=None, strict=True)  # OpenRouter only; None follows the user's require_zdr
+    timeout_seconds: float = Field(default=20, gt=0, le=300)  # all attempts together; past it the action escalates
+    max_attempts: int = Field(default=3, ge=1, le=5, strict=True)
+    max_input_chars: int = Field(default=12_000, ge=1000, le=60_000, strict=True)
 
     @field_validator("model")
     @classmethod
@@ -437,7 +458,7 @@ class ModelsConfig(BaseModel):
 _BACKEND_NAME = r"^[a-z][a-z0-9_-]{0,31}$"
 SPACE_ID_PATTERN = r"^space-[0-9a-f]{8}$"
 _USER_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-TerminalApprovals = Literal["manual", "smart", "off"]
+TerminalApprovals = Literal["manual", "dangerous", "off"]
 
 
 class SshBackendConfig(BaseModel):
@@ -682,6 +703,8 @@ class UserConfig(BaseModel):
     billing_user: Optional[str] = None  # space only: a member whose keys and Claude login the space uses
     # approval rules for all of the user's agents (the `user` layer; see docs/architecture/permissions.md)
     approval_rules: Optional[ApprovalRuleList] = None
+    # the approval mode new chats start in (the user's own `preferences.json` choice wins); see ApprovalMode
+    approval_mode: ApprovalMode = "normal"
 
     @model_validator(mode="before")
     @classmethod

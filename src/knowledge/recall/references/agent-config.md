@@ -100,7 +100,7 @@ Enabling a server for an agent is one of three steps (catalog, user connection, 
 | --- | --- |
 | `terminal.backends` | map of backend name (a key of the user's `terminal_backends`) to its policy |
 | `workdir` | per backend, directory inside it (`~`) |
-| `approvals` | per backend shorthand: `manual` (default), `smart`, `off` (quote it: bare `off` is a YAML boolean); `off` on a real machine needs level `admin` |
+| `approvals` | per backend shorthand: `manual` (default), `dangerous`, `off` (quote it: bare `off` is a YAML boolean); `off` on a real machine needs level `admin` |
 | `timeout_seconds` | agent-wide command timeout 1-600 (60); a backend may override it |
 | `terminal.default_backend` | required with more than one backend |
 | `terminal.max_output_chars` | 500-200000 (20000) |
@@ -125,6 +125,7 @@ Enabling a server for an agent is one of three steps (catalog, user connection, 
 | `password_hash` | web login (Argon2); set with `python -m src.admin set-password` |
 | `language` | two-letter code such as `en` or `es` (optionally `en-US`), default `en` |
 | `require_zdr` | zero data retention policy (false) |
+| `approval_mode` | approval mode new chats start in: normal (default), manual, smart or unrestricted |
 | `provider` | main provider: `name` (`openrouter` or `ollama`) and `api_key` (NAME of the env var) |
 | `embeddings_provider` | optional; falls back to `provider` |
 | `agents` | the user's agent ids |

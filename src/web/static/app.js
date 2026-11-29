@@ -1,6 +1,10 @@
 const $ = (id) => document.getElementById(id);
 // inline line icons (currentColor); constants only, never built from user data
 const ICONS = {
+  lock: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><rect x=\"4\" y=\"11\" width=\"16\" height=\"10\" rx=\"2\"/><path d=\"M8 11V7a4 4 0 0 1 8 0v4\"/></svg>",
+  shield: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z\"/></svg>",
+  brain: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 5 3 3 0 0 0 2 5 3 3 0 0 0 6 1V5a2 2 0 0 0-3-1Z\"/><path d=\"M15 4a3 3 0 0 1 3 3 3 3 0 0 1 2 5 3 3 0 0 1-2 5 3 3 0 0 1-6 1V5a2 2 0 0 1 3-1Z\"/></svg>",
+  warning: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z\"/><path d=\"M12 9v4\"/><path d=\"M12 17h.01\"/></svg>",
   clock: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7v5l3 2\"/></svg>",
   alert: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7.5v5.5\"/><path d=\"M12 16.5h.01\"/></svg>",
   send: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M12 19V5\"/><path d=\"m5 12 7-7 7 7\"/></svg>",
@@ -32,6 +36,7 @@ const state = {
   // where the chat's effective model comes from ("chat" | "agent" | "user") and the agent's own default, if any
   modelSource: undefined, agentDefaultModel: null,
   reasoningEffort: null,
+  approvalMode: null,
   chatModelRevision: 0,
   settingsModelDraft: null,
   chatInfo: null,  // summary of the open chat (disposable flag and expiry)
@@ -339,14 +344,14 @@ function renderVersion() {
 const SETTINGS_SECTIONS = {
   general: ["show_thinking", "show_agent_avatar", "language", "default_agent_id"],
   models: ["default_llm_model", "default_stt_model", "stt_language"],
-  chats: ["associative_max_matches", "associative_palace_slots", "disposable_retention_days"],
+  chats: ["associative_max_matches", "associative_palace_slots", "disposable_retention_days", "approval_mode"],
   telegram: ["orchestrator", "core_agent_id"],
   connections: [],
 };
 // Saving null for these means "follow the default"; the others always hold a value.
 const NULLABLE_PREFERENCES = new Set([
   "default_llm_model", "default_stt_model", "stt_language", "associative_max_matches", "associative_palace_slots",
-  "disposable_retention_days", "orchestrator", "core_agent_id", "default_agent_id",
+  "disposable_retention_days", "orchestrator", "core_agent_id", "default_agent_id", "approval_mode",
 ]);
 
 // The agent new chats open with when none is picked: the saved default if the user still has it, else the first
@@ -850,9 +855,12 @@ function translateInterface() {
     ["settings-default-agent-hint", "Used for new chats when you do not pick an agent, and by the Telegram router when it is unsure (unless a core agent is set)."],
     ["settings-core-agent-label", "Core agent (used when unsure)"],
     ["settings-core-agent-hint", "The agent that answers greetings and general talk when no agent is clearly the best fit."],
+    ["settings-approval-mode-label", "Approval mode for new chats"],
+    ["settings-approval-mode-hint", "How new chats handle actions that need your approval. Each chat can change it from the selector under the message box."],
     ["settings-disposable-days-label", "Days to keep disposable chats"],
     ["settings-disposable-days-hint", "Disposable chats are deleted after this many days without activity."],
     ["settings-language-label", "Alerts and errors"], ["settings-theme-label", "Theme"],
+    ["settings-approval-mode-manual", "Manual"], ["settings-approval-mode-normal", "Normal"], ["settings-approval-mode-smart", "Smart"], ["settings-approval-mode-unrestricted", "Unrestricted"],
     ["settings-language-hint", "Language of alerts and error messages, here and in Telegram."],
     ["settings-theme-hint", "Applied at once and synced across your devices."],
     ["agent-avatar-legend", "Profile picture"], ["agent-avatar-upload", "Upload image"], ["agent-avatar-remove", "Remove"],
@@ -1024,7 +1032,7 @@ function translateInterface() {
   $("agent-delegation-model").placeholder = tr("The model of the chat");
   for (const [id, text] of [
     ["settings-open", "Settings"], ["settings-close", "Close"], ["tasks-open", "Automations"], ["tasks-close", "Close"], ["assoc-close", "Close"],
-    ["logout", "Log out"], ["jump-latest", "Jump to latest"], ["composer-options", "Chat options"], ["claude-usage-toggle", "Claude plan usage"], ["claude-usage-body", "Claude plan usage"], ["theme-toggle", "Switch theme"], ["header-resizer", "Resize the header"],
+    ["logout", "Log out"], ["jump-latest", "Jump to latest"], ["composer-options", "Chat options"], ["claude-usage-toggle", "Claude plan usage"], ["approval-mode-menu", "Approval mode"], ["claude-usage-body", "Claude plan usage"], ["theme-toggle", "Switch theme"], ["header-resizer", "Resize the header"],
   ]) {
     $(id).title = tr(text);
     $(id).setAttribute("aria-label", tr(text));
@@ -2491,7 +2499,7 @@ function buildTerminalBackendRow(row) {
   const approvals = document.createElement("select");
   approvals.className = "terminal-approvals";
   for (const [value, label] of [
-    ["manual", tr("Manual: ask for everything")], ["smart", tr("Smart: ask for dangerous actions")],
+    ["manual", tr("Manual: ask for everything")], ["dangerous", tr("Dangerous only: ask for dangerous actions")],
     ["off", tr("Off: never ask (risky)")],
   ]) approvals.append(Object.assign(document.createElement("option"), { value, textContent: label }));
   approvals.value = row.approvals;
@@ -3323,6 +3331,7 @@ function applyChatModels(models) {
   state.modelSource = models.model_source;
   state.agentDefaultModel = models.agent_default_model ?? null;
   state.reasoningEffort = models.reasoning_effort;
+  state.approvalMode = models.approval_mode ?? null;
   updateModelControls();
 }
 
@@ -3403,6 +3412,7 @@ function settingsOriginalValues() {
     associative_max_matches: saved.associative_max_matches ?? prefDefault("associative_max_matches"),
     associative_palace_slots: saved.associative_palace_slots ?? prefDefault("associative_palace_slots"),
     disposable_retention_days: saved.disposable_retention_days ?? prefDefault("disposable_retention_days"),
+    approval_mode: saved.approval_mode ?? prefDefault("approval_mode"),
     orchestrator: saved.orchestrator ?? saved.orchestrator_default ?? false,
     core_agent_id: saved.core_agent_id ?? null,
     default_agent_id: saved.default_agent_id ?? null,
@@ -3421,6 +3431,7 @@ function settingsCurrentValues() {
     associative_max_matches: number("settings-assoc-max", "associative_max_matches"),
     associative_palace_slots: number("settings-assoc-palace", "associative_palace_slots"),
     disposable_retention_days: number("settings-disposable-days", "disposable_retention_days"),
+    approval_mode: $("settings-approval-mode").value,
     orchestrator: $("settings-orchestrator").checked, core_agent_id: $("settings-core-agent").value || null,
     default_agent_id: $("settings-default-agent").value || null,
   };
@@ -3487,6 +3498,8 @@ function fillSettings() {
   setNumberValue($("settings-assoc-max"), original.associative_max_matches);
   setNumberValue($("settings-assoc-palace"), original.associative_palace_slots);
   setNumberValue($("settings-disposable-days"), original.disposable_retention_days);
+  $("settings-approval-mode").value = original.approval_mode;
+  $("settings-approval-mode").dataset.last = original.approval_mode;
   $("settings-orchestrator").checked = original.orchestrator;
   const core = $("settings-core-agent");
   core.replaceChildren(new Option(tr("Same as default agent"), ""), ...selectableAgents(state.user?.agents, state.preferences.core_agent_id).map((a) => new Option(a.name, a.id)));
@@ -3553,6 +3566,14 @@ $("settings-nav").addEventListener("click", (event) => {
 });
 for (const type of ["input", "change"]) $("settings-form").addEventListener(type, updateSettingsUi);
 $("settings-theme").addEventListener("change", (e) => applyTheme(e.target.value));
+// choosing Unrestricted as the default for new chats asks first; Cancel puts the previous choice back
+$("settings-approval-mode").addEventListener("change", async (event) => {
+  const select = event.target;
+  if (select.value === "unrestricted" && select.dataset.last !== "unrestricted" && !(await confirmUnrestricted())) select.value = select.dataset.last || "normal";
+  select.dataset.last = select.value;
+  updateSettingsUi();
+  refreshRows($("settings-form"));
+});
 $("theme-toggle").addEventListener("click", () => {
   applyTheme(effectiveTheme() === "dark" ? "light" : "dark");
   $("settings-theme").value = localStorage.getItem("theme") ?? "system";
@@ -4630,6 +4651,7 @@ async function newChatNow({ disposable }) {
     // creating a chat discards the previous empty one; stop requesting its state while opening the new one
     state.chatId = null;
     state.reasoningEffort = null;
+    state.approvalMode = null;
     await openChat(chat.id);
     return state.chatId === chat.id;
   } catch (err) {
@@ -4763,7 +4785,6 @@ async function openChatNow(chatId, { keepPosition = false } = {}) {
   const key = chatKey(agentId, chatId);
   if (isGenerating(agentId, chatId) && state.views.has(key)) {
     activateView(state.views.get(key));
-    syncUsage();
   } else {
     forgetApprovals(agentId, chatId);
     renderMessages(data.messages, data.window, undefined, keepPosition);
@@ -4835,6 +4856,7 @@ function updateModelControls() {
   $("model-policy").textContent = parts.filter(Boolean).join(" · ");
   $("model-picker").title = [tr("Choose a model and routing policy for this chat"), ...parts.filter(Boolean)].join(" · ");
   updateReasoningEffortControls();
+  updateApprovalModeControls();
   renderDisposable();
   $("model-policy").classList.toggle("privacy-warning", openrouter && Boolean(state.model.require_zdr) && !state.model.zdr);
   $("model-refresh").disabled = state.modelLoading || state.modelBusy;
@@ -4890,6 +4912,111 @@ function updateReasoningEffortControls() {
   select.title = note || tr("Reasoning effort");
   select.setAttribute("aria-label", status ? `${tr("Reasoning effort")}: ${status}` : tr("Reasoning effort"));
 }
+
+// ---- approval mode selector (under the composer)
+const APPROVAL_MODES = [
+  { id: "manual", icon: "lock", label: "Manual", hint: "Asks before every action, even ones your rules would allow." },
+  { id: "normal", icon: "shield", label: "Normal", hint: "Asks only for actions your rules do not allow." },
+  { id: "smart", icon: "brain", label: "Smart", hint: "A reviewer model approves actions that clearly fit your request and asks you about the rest." },
+  { id: "unrestricted", icon: "warning", label: "Unrestricted", hint: "Runs everything without asking, except the always-blocked commands and paths." },
+];
+
+// The text of the selector button and where the mode comes from (pure: `mode` is the chat's approval_mode object or null).
+function approvalModeSummary(mode, translate) {
+  if (!mode) return { label: translate("Approval"), source: "" };
+  const item = APPROVAL_MODES.find((entry) => entry.id === mode.effective);
+  const label = item ? translate(item.label) : String(mode.effective);
+  return { label, source: mode.override == null ? translate("User default") : translate("Chat setting") };
+}
+
+let approvalModeBusy = false;
+
+// The icon of a mode (constant markup from ICONS); the neutral shield while no chat is open.
+function approvalModeIcon(id) {
+  return ICONS[APPROVAL_MODES.find((entry) => entry.id === id)?.icon ?? "shield"];
+}
+
+function updateApprovalModeControls() {
+  const mode = state.chatId ? state.approvalMode : null;
+  $("approval-mode-icon").innerHTML = approvalModeIcon(mode?.effective);
+  const { label, source } = approvalModeSummary(mode, tr);
+  const toggle = $("approval-mode-toggle");
+  $("approval-mode-label").textContent = mode ? `${label}${mode.override == null ? ` · ${tr("default")}` : ""}` : label;
+  $("approval-mode").dataset.mode = mode?.effective ?? "";
+  toggle.disabled = !mode || approvalModeBusy;
+  toggle.title = mode ? `${tr("Approval mode")}: ${label} (${source})` : tr("Approval mode");
+  toggle.setAttribute("aria-label", mode ? `${tr("Approval mode")}: ${label}, ${source}` : tr("Approval mode"));
+  if (!mode) setApprovalModeOpen(false);
+  drawApprovalModeMenu();
+}
+
+function drawApprovalModeMenu() {
+  const mode = state.approvalMode;
+  const items = APPROVAL_MODES.map((item) => {
+    const icon = element("span", { className: "approval-mode-icon" });
+    icon.innerHTML = approvalModeIcon(item.id);
+    // the tag marks the user's default mode whatever the chat has selected
+    const title = element("strong", { className: "approval-mode-title" }, element("span", { className: "approval-mode-name", textContent: tr(item.label) }));
+    if (mode?.default === item.id) title.append(element("span", { className: "approval-mode-tag", textContent: tr("Default") }));
+    const button = element("button", { type: "button", className: "approval-mode-item", title: tr(item.hint) },
+      icon, title, element("small", { textContent: tr(item.hint) }));
+    button.dataset.mode = item.id;
+    button.setAttribute("role", "menuitemradio");
+    button.setAttribute("aria-checked", String(mode?.effective === item.id));
+    button.addEventListener("click", () => chooseApprovalMode(item.id));
+    return button;
+  });
+  const note = element("div", { className: "approval-mode-source", textContent: mode ? (mode.override == null ? tr("This chat follows your default mode.") : tr("Set for this chat only.")) : "" });
+  $("approval-mode-menu").replaceChildren(...items, note);
+}
+
+function setApprovalModeOpen(open) {
+  $("approval-mode-menu").hidden = !open;
+  $("approval-mode-toggle").setAttribute("aria-expanded", String(open));
+}
+
+// Unrestricted switches the approval cards off: asked in a dialog every time it is chosen.
+function confirmUnrestricted() {
+  return confirmDialog({
+    title: tr("Enable Unrestricted mode?"),
+    message: tr("Every command will run without asking you. Only the always-blocked commands and protected paths are still refused, and an action that one of your rules denies still asks. Use it only when you trust the task."),
+    confirmLabel: tr("Enable"), danger: true,
+  });
+}
+
+async function chooseApprovalMode(mode) {
+  setApprovalModeOpen(false);
+  if (!state.chatId || approvalModeBusy || state.approvalMode?.effective === mode) return;
+  if (mode === "unrestricted" && !(await confirmUnrestricted())) return;
+  const session = state.session;
+  const agentId = state.agentId;
+  const chatId = state.chatId;
+  if (!state.chatId || chatId !== state.chatId) return;
+  approvalModeBusy = true;
+  updateApprovalModeControls();
+  try {
+    // choosing the user's default again clears the chat's own setting
+    const value = mode === state.approvalMode?.default ? null : mode;
+    const body = await api(chatsUrl(`/${chatId}/approval-mode`), { method: "PUT", body: JSON.stringify({ mode: value }) });
+    if (session !== state.session || agentId !== state.agentId || chatId !== state.chatId) return;
+    state.approvalMode = body;
+  } catch (err) {
+    if (session === state.session) addMessage("assistant").error(err);
+  } finally {
+    if (session === state.session) {
+      approvalModeBusy = false;
+      updateApprovalModeControls();
+    }
+  }
+}
+
+$("approval-mode-toggle").addEventListener("click", () => setApprovalModeOpen($("approval-mode-menu").hidden));
+document.addEventListener("pointerdown", (event) => {
+  if (!$("approval-mode-menu").hidden && !$("approval-mode").contains(event.target)) setApprovalModeOpen(false);
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !$("approval-mode-menu").hidden) { setApprovalModeOpen(false); $("approval-mode-toggle").focus(); }
+});
 
 $("chat-effort").addEventListener("change", async (e) => {
   if (state.busy || state.modelBusy || !state.chatId) return;
@@ -5389,6 +5516,7 @@ function resetStreams() {
   state.modelSource = undefined;
   state.agentDefaultModel = null;
   state.reasoningEffort = null;
+  state.approvalMode = null;
   state.modelTarget = "chat-llm";
   state.modelCatalogKind = "llm";
   state.chatModelRevision++;
@@ -5413,7 +5541,6 @@ function resetStreams() {
   $("model-dialog").close();
   $("model-list").replaceChildren();
   $("model-error").textContent = "";
-  $("usage").hidden = true;
   updateBusy();
 }
 
@@ -5749,11 +5876,8 @@ function renderMessages(messages, window = null, limit = CHAT_PAGE, keepPosition
   container.history = { hidden: window?.hidden ?? 0, total: window?.total ?? messages.length, firstIndex: window?.first_index ?? null, loading: false };
   state.view = container;
   $("messages").replaceChildren(container);
-  $("usage").hidden = true;
   if (!messages.length && !(window?.total > 0)) container.append(emptyChatHero());
   drawMessages(container, messages, { usage: true });
-  // the stored history may carry no report (a reply still running, an older chat): keep this chat's last known one
-  if ($("usage").hidden) syncUsage();
   updateHistoryBar(container);
   if (keep === null) scrollDown(true);
   else {
@@ -5992,21 +6116,9 @@ function lastUsageReport(usages, key) {
   return key && usages.get(key) ? usages.get(key) : null;
 }
 
-// Shows the open chat's last known report, or hides the disclosure when it has none.
-function syncUsage() {
-  const report = lastUsageReport(state.usages, state.chatId ? chatKey(state.agentId, state.chatId) : null);
-  if (report) showUsage(report);
-  else $("usage").hidden = true;
-}
-
-// Fills the disclosure without touching its open state, so a refresh never folds it.
+// Keeps the open chat's report for later (metrics); nothing shows it: the panel under the composer is the approval mode now.
 function showUsage(report) {
   if (state.chatId) state.usages.set(chatKey(state.agentId, state.chatId), report);
-  $("usage").hidden = false;
-  // the first line is the collapsed summary; the details below it do not repeat it
-  const [summary, ...details] = report.split("\n");
-  $("usage").querySelector("summary").textContent = summary;
-  $("usage").querySelector("pre").textContent = details.join("\n") || summary;
 }
 
 // ------------------------------------------------------------------ terminal approvals
@@ -7402,8 +7514,10 @@ function buildApprovalCard(entry) {
   const attribution = approvalTaskLabel(approval, tr);
   const explanation = make("p", "approval-explanation", approval.explanation ?? "");
   explanation.hidden = !approval.explanation;
-  if (attribution) detail.append(head, make("p", "approval-task", attribution), explanation, command);
-  else detail.append(head, explanation, command);
+  const denied = make("p", "approval-denied", tr("Denied by your rules - asking because this chat is Unrestricted"));
+  denied.hidden = !approval.denied_by_rule;
+  if (attribution) detail.append(head, make("p", "approval-task", attribution), denied, explanation, command);
+  else detail.append(head, denied, explanation, command);
   card.append(summary, detail);
   for (const [label, value] of [[tr("Working directory"), approval.cwd], [tr("Reason"), approval.reason]]) {
     if (!value) continue;
@@ -7642,7 +7756,7 @@ function resetApprovals() {
 
 function terminalApprovalHint(value) {
   switch (value) {
-    case "smart": return tr("Only dangerous actions wait for your approval; the rest run on their own.");
+    case "dangerous": return tr("Only dangerous actions wait for your approval; the rest run on their own.");
     case "off": return tr("Nothing asks. Everything runs without approval, except what the hardline always refuses.");
     default: return tr("Every command and file operation waits for your approval.");
   }
@@ -8312,7 +8426,6 @@ function renderNoAgents() {
   container.className = "chat-view";
   state.view = container;
   $("messages").replaceChildren(container);
-  $("usage").hidden = true;
   const panel = document.createElement("section");
   panel.className = "empty-state";
   const create = Object.assign(document.createElement("button"), {
@@ -8689,7 +8802,6 @@ async function dispatchMessage(content, attachments, edit = null) {
     while (edit.el.nextElementSibling) edit.el.nextElementSibling.remove();
     edit.el.remove();
     state.usages.delete(key);  // the numbers of the removed replies no longer describe the chat
-    $("usage").hidden = true;
   }
   const userMessage = addMessage("user", state.view, userAuthor(state.user?.agents?.find((a) => a.id === state.agentId)?.shared, state.user));
   userMessage.text(content);
@@ -10150,6 +10262,10 @@ for (const [id, key] of [["settings-llm", "default_llm_model"], ["settings-stt",
 }
 numberRow("settings-assoc-max", () => state.preferences?.defaults?.associative_max_matches, () => "");
 numberRow("settings-assoc-palace", () => state.preferences?.defaults?.associative_palace_slots, () => "");
+registerRow("settings-approval-mode", {
+  getDefault: () => prefDefault("approval_mode"), describe: (value) => optionText("settings-approval-mode", value),
+  read: () => $("settings-approval-mode").value, write: (value) => { $("settings-approval-mode").value = value; $("settings-approval-mode").dataset.last = value; },
+});
 numberRow("settings-disposable-days", () => state.preferences?.defaults?.disposable_retention_days, () => "");
 checkboxRow("settings-orchestrator", () => prefDefault("orchestrator"));
 registerRow("settings-core-agent", {

@@ -59,7 +59,7 @@ explicit error, not a fallback. Writes are atomic and use the source's path
 validation. Deleting/pruning a chat removes its sidecar. These `.json` files are
 not indexed by the default `txt`, `md`, `jsonl` extension filter.
 The STT model is a user setting and has no per-chat sidecar. Deleting/pruning a
-chat removes its model and reasoning-effort sidecars.
+chat removes its model, reasoning-effort and approval-mode (`<chat>.approval.json`) sidecars.
 Both selections are managed through the conversations source, never through
 direct channel filesystem access.
 New assistant turns also record their model ID, so usage from a different

@@ -287,12 +287,12 @@ class Agent:
 
     @staticmethod
     def _worker_approvals(task: ChatTask, backend) -> str:
-        """Approval mode of a worker's backend: `manual`, except an unattended task keeps `smart` (nobody is asked
+        """Approval mode of a worker's backend: `manual`, except an unattended task keeps `dangerous` (nobody is asked
         anyway: dangerous and manual actions are denied, safe ones run) and an `inherit` worker keeps its parent's mode;
         `off` is never inherited."""
         if backend.approvals == "off":
             return "manual"
-        if task.unattended and backend.approvals == "smart" or task.inherit:
+        if task.unattended and backend.approvals == "dangerous" or task.inherit:
             return backend.approvals
         return "manual"
 
