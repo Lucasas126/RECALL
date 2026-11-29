@@ -61,6 +61,14 @@ class UiCliParityTests(AdminFixture):
         code, _, err = self.run_cli(["user", "set", "--user", "user-a", "--set", "approval_mode=yolo"])
         self.assertEqual(code, 1)
 
+    def test_user_set_and_show_the_reviewer_prompt_and_its_limit(self) -> None:
+        code, out, err = self.run_cli(["user", "set", "--user", "user-a", "--set", "approval_review_prompt=Approve builds."])
+        self.assertEqual(code, 0, out + err)
+        code, out, _ = self.run_cli(["user", "show", "--user", "user-a"])
+        self.assertIn("approval_review_prompt", out)
+        code, _, err = self.run_cli(["user", "set", "--user", "user-a", "--set", "approval_review_prompt=" + "x" * 4001])
+        self.assertEqual(code, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

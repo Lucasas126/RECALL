@@ -51,6 +51,9 @@ class RunContext:
     # the `permissions` tools' port (src/service/agent_permissions.AgentPermissions); None where the service does not
     # own the agent files, and then those tools refuse
     permissions: Any = None
+    # the `reviewer` tools' port: an object with get(user_id) -> str and set(user_id, text) (the user's own reviewer
+    # instructions); None where there is none, and then those tools refuse
+    reviewer_prompt: Any = None
     # the `agents` tools' port (src/service/agent_admin.AgentAdmin); same rule
     agents: Any = None
     # the `automations` tools' port (src/service/automations.AutomationService); None where it is not available

@@ -32,7 +32,7 @@ from src.config.favorites import ModelFavorites
 from src.config.loader import load_agent, load_agent_config, load_user, user_models
 from src.config.model_refs import CLAUDE_SUBSCRIPTION, OPENROUTER, PROVIDERS, is_claude_subscription, model_name, provider_of
 from src.config.models import (
-    AgentConfig, ApprovalMode, DreamConfig, FolderConfig, ReasoningEffort, ResolvedAgent, UserConfig,
+    APPROVAL_REVIEW_PROMPT_MAX, AgentConfig, ApprovalMode, DreamConfig, FolderConfig, ReasoningEffort, ResolvedAgent, UserConfig,
 )
 from src.agent.tool_groups import DEFAULT_TOOL_GROUPS, TOOL_GROUP_CATALOG
 from src.config.preferences import (
@@ -225,6 +225,19 @@ def _naming_transcript_limited(turns: list[dict], limit: int) -> str:
         text = " ".join(str(content).split())[:limit]
         lines.append(f"{turn['role']}: {text}")
     return "\n".join(lines)
+
+
+class _ReviewerPromptPort:
+    """What the `reviewer` tools see of the service: the user's own reviewer instructions, read and saved."""
+
+    def __init__(self, service: "ChatService") -> None:
+        self._service = service
+
+    def get(self, user_id: str) -> str:
+        return self._service.reviewer_guidance(user_id)
+
+    def set(self, user_id: str, text: str) -> None:
+        self._service.set_reviewer_guidance(user_id, text)
 
 
 @dataclass(frozen=True)
@@ -1439,6 +1452,7 @@ class ChatService:
                 },
                 "orchestrator": ORCHESTRATOR.enabled,
                 "approval_mode": user.approval_mode,
+                "approval_review_prompt": {"default": user.approval_review_prompt or "", "builtin": reviewer.DEFAULT_GUIDANCE, "max": APPROVAL_REVIEW_PROMPT_MAX},
                 "default_agent_id": None,
                 "core_agent_id": None,
                 "agents": [{"id": agent_id, "name": self._agent_name(user.id, agent_id)} for agent_id in user.agents],
@@ -3441,7 +3455,7 @@ class ChatService:
                 approval_mode=self.approval_mode(user_id, agent_id, chat_id),
                 approval_mode_now=lambda chat=chat_id: self.approval_mode(user_id, agent_id, chat),
                 review=lambda payload: self.review_approval(user_id, payload),
-                permissions=self._permissions, agents=self._agent_admin, automations=self._automations,
+                permissions=self._permissions, reviewer_prompt=_ReviewerPromptPort(self), agents=self._agent_admin, automations=self._automations,
             )
             if (mark := self._conversations(user_id, agent_id).task_mark(chat_id)) is not None:
                 self._tasks.bind_worker(context, mark)  # a worker's approvals are asked in its parent's chat
@@ -3658,6 +3672,16 @@ class ChatService:
             )
         return " ".join((reply.get("response") or "").split())[:400] or None
 
+    def reviewer_guidance(self, user_id: str) -> str:
+        """The user's own reviewer instructions, read at every review ("" = the built-in default guidance)."""
+        user = self._user(user_id)
+        saved = self._preferences.get(user_id).approval_review_prompt
+        return (saved if saved is not None else user.approval_review_prompt).strip()
+
+    def set_reviewer_guidance(self, user_id: str, text: str) -> None:
+        """Save (or, with an empty text, reset) the user's own reviewer instructions in their preferences."""
+        self._preferences.update(user_id, UserPreferences(approval_review_prompt=text.strip() or None))
+
     def review_approval(self, user_id: str, payload: dict) -> reviewer.ReviewResult:
         """Smart mode: the `approval_review` model decides approve or escalate for an approval payload. Never raises.
 
@@ -3691,7 +3715,7 @@ class ChatService:
                     )
             return reviewer.review(
                 payload, turns, ask, language=_LANGUAGE_NAMES.get(self.language(user_id), "English"),
-                timeout_seconds=config.timeout_seconds, max_attempts=config.max_attempts, max_input_chars=config.max_input_chars,
+                guidance=self.reviewer_guidance(user_id), timeout_seconds=config.timeout_seconds, max_attempts=config.max_attempts, max_input_chars=config.max_input_chars,
             )
         except Exception as e:  # setup gaps (no own Claude login, unknown agent): the user is asked as usual
             logger.warning("approval review unavailable for %s: %s", user_id, e)

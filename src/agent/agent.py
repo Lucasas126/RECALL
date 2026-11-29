@@ -23,6 +23,7 @@ from src.agent.tools import TOOL_ORDER, build_tools, chat_folder_options
 from src.agent.toolsets.delegate import delegate_notice, worker_prompt
 from src.agent.toolsets.agents import agents_notice
 from src.agent.toolsets.permissions import permissions_notice
+from src.agent.toolsets.reviewer import reviewer_notice
 from src.agent.toolsets.secrets import secrets_notice
 from src.agent.toolsets.terminal import terminal_notice
 from src.agent.toolsets.mcp import build_mcp_tools
@@ -466,6 +467,8 @@ class Agent:
             blocks.append(permissions_notice(self.config))
         if "agent_create" in self._tool_handlers:
             blocks.append(agents_notice(self.config))
+        if "set_reviewer_prompt" in self._tool_handlers:
+            blocks.append(reviewer_notice(self.config))
         if "secret_copy" in self._tool_handlers:
             blocks.append(secrets_notice(self.config))
         if self._mcp_notes:

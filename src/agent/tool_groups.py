@@ -84,6 +84,11 @@ TOOL_GROUP_CATALOG: Final[tuple[dict[str, str], ...]] = (
         "description": "List, create, edit, rename and delete your agents (not their level, tool groups or rules), each change with your approval.",
     },
     {
+        "id": "reviewer",
+        "name": "Approval reviewer instructions",
+        "description": "Read and change your own instructions for the smart-mode approval reviewer, each change with your approval.",
+    },
+    {
         "id": "secrets",
         "name": "Manage secrets",
         "description": "List the names of the stored secrets and copy, rename or delete them without ever seeing a value, each change with your approval (admin only).",
@@ -107,6 +112,7 @@ AGENT_READ_TOOLS: Final[tuple[str, ...]] = ("agent_list", "agent_get", "agent_te
 AGENT_CHANGE_TOOLS: Final[tuple[str, ...]] = ("agent_create", "agent_update", "agent_rename", "agent_delete")
 AGENT_TOOLS: Final[tuple[str, ...]] = (*AGENT_READ_TOOLS, *AGENT_CHANGE_TOOLS)
 
+REVIEWER_TOOLS: Final[tuple[str, ...]] = ("get_reviewer_prompt", "set_reviewer_prompt")
 SECRET_TOOLS: Final[tuple[str, ...]] = ("secret_list", "secret_copy", "secret_rename", "secret_delete")
 
 TOOL_GROUP_TOOLS: Final[dict[str, tuple[str, ...]]] = {
@@ -136,6 +142,7 @@ TOOL_GROUP_TOOLS: Final[dict[str, tuple[str, ...]]] = {
     "delegate": ("task_start", "task_list", "task_result", "task_steer", "task_send", "task_stop", "task_wait"),
     "permissions": PERMISSION_TOOLS,
     "agents": AGENT_TOOLS,
+    "reviewer": REVIEWER_TOOLS,
     "secrets": SECRET_TOOLS,
 }
 
@@ -156,6 +163,7 @@ DISPOSABLE_BLOCKED_TOOLS: Final[frozenset[str]] = frozenset(
     | set(TOOL_GROUP_TOOLS["delegate"])  # nor can it launch tasks: this also gives depth 1 (children are disposable)
     | set(TOOL_GROUP_TOOLS["permissions"])  # nor change anyone's permissions: workers never hold that group
     | set(TOOL_GROUP_TOOLS["agents"])  # nor create, change or delete agents: same
+    | set(TOOL_GROUP_TOOLS["reviewer"])  # nor change how the reviewer judges: nobody is there to approve it
     | set(TOOL_GROUP_TOOLS["secrets"])  # nor touch a secret: nobody is there to approve it
     | set(TOOL_GROUP_TOOLS["notify"])  # nor write to the user's phone
     | set(TOOL_GROUP_TOOLS["charts"])  # nor write image files into a source
