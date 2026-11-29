@@ -32,7 +32,7 @@ from src.config.favorites import ModelFavorites
 from src.config.loader import load_agent, load_agent_config, load_user, user_models
 from src.config.model_refs import CLAUDE_SUBSCRIPTION, OPENROUTER, PROVIDERS, is_claude_subscription, model_name, provider_of
 from src.config.models import (
-    AgentConfig, DreamConfig, FolderConfig, ReasoningEffort, ResolvedAgent, UserConfig,
+    AgentConfig, ApprovalMode, DreamConfig, FolderConfig, ReasoningEffort, ResolvedAgent, UserConfig,
 )
 from src.agent.tool_groups import DEFAULT_TOOL_GROUPS, TOOL_GROUP_CATALOG
 from src.config.preferences import (
@@ -114,6 +114,7 @@ _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 ADMIN_AUDIT_FILE = "admin_audit.jsonl"  # <data_dir>/<user>/: what administrators did to that user
 _REASONING_SUPPORT_TTL_SECONDS = 600
 _TASK_CHAT_NO_RENAME = "this is an internal task chat: it cannot be renamed (use an @mention for a chat that stays)"
+_TASK_CHAT_NO_MODE = "this is an internal task chat: it follows the approval mode of the chat that launched it"
 _TASK_CHAT_NO_DELETE = "this is an internal task chat: it cannot be deleted (it goes away with its task; use an @mention for a chat that stays)"
 _EMPTY_CHAT_GRACE_SECONDS = 30  # an empty chat this young is not pruned: its page may not have named it as `keep` yet
 _REWIND_WAIT_SECONDS = 30  # how long an edit waits for a cancelled reply to stop
@@ -1436,6 +1437,7 @@ class ChatService:
                     "min": DISPOSABLE_RETENTION_DAYS_BOUNDS[0], "max": DISPOSABLE_RETENTION_DAYS_BOUNDS[1],
                 },
                 "orchestrator": ORCHESTRATOR.enabled,
+                "approval_mode": user.approval_mode,
                 "default_agent_id": None,
                 "core_agent_id": None,
                 "agents": [{"id": agent_id, "name": self._agent_name(user.id, agent_id)} for agent_id in user.agents],
@@ -2043,7 +2045,47 @@ class ChatService:
                 "reasoning": agent_config.reasoning,
                 "supported": self._reasoning_effort_supported(user, model["id"]),
             },
+            "approval_mode": self._approval_mode_body(user, conversations, chat_id),
         }
+
+    def _approval_mode_body(self, user: UserConfig, conversations: ConversationsSource, chat_id: str) -> dict:
+        """What the chat reads about its approval mode: its own choice, the user's default and the one in force."""
+        override = conversations.approval_mode_selection(chat_id)
+        default = self._default_approval_mode(user)
+        return {"override": override, "default": default, "effective": override or default}
+
+    def _default_approval_mode(self, user: UserConfig) -> ApprovalMode:
+        """The mode a chat without its own starts in: the user's preference, else `user.yaml`, else `normal`."""
+        return self._preferences.get(user.id).approval_mode or user.approval_mode
+
+    def approval_mode(self, user_id: str, agent_id: str, chat_id: str) -> ApprovalMode:
+        """The approval mode in force for a chat (read at decision time, so a change applies to the next action).
+
+        A subagent task's chat has no mode of its own: it follows the chat that launched it (or the user's default when
+        it was launched without one, as an automation is), so a task never runs looser than its launcher.
+        """
+        user = self._user(user_id)
+        conversations = self._conversations(user_id, agent_id)
+        mark = conversations.task_mark(chat_id)
+        if mark is not None:
+            if mark.unattended:
+                return self._default_approval_mode(user)
+            return self.approval_mode(user_id, mark.parent_agent_id, mark.parent_chat_id)
+        return conversations.approval_mode_selection(chat_id) or self._default_approval_mode(user)
+
+    def set_chat_approval_mode(self, user_id: str, agent_id: str, chat_id: str, mode: ApprovalMode | None) -> dict:
+        """Persist or clear (None: follow the user's default) a chat's approval mode; other chats are untouched.
+
+        Allowed while the chat is replying: the running turn reads the mode again at its next approval decision.
+        """
+        conversations = self._conversations(user_id, agent_id)
+        self._load(conversations, chat_id)
+        self._refuse_task_chat(conversations, chat_id, _TASK_CHAT_NO_MODE)
+        try:  # one small atomic file: safe while the chat replies, the run reads it again at its next decision
+            conversations.set_approval_mode(chat_id, mode)
+        except FileNotFoundError as exc:
+            raise UnknownChat("unknown chat: {chat_id}", chat_id=chat_id) from exc
+        return self._approval_mode_body(self._user(user_id), conversations, chat_id)
 
     @staticmethod
     def _reasoning_effort_override(conversations: ConversationsSource, chat_id: str) -> ReasoningEffort | None:
@@ -3392,6 +3434,8 @@ class ChatService:
                 run.cancellation, tasks=self._tasks, interactive=True,
                 learn_rules=lambda target, rules, chat=chat_id: self.learn_approval_rules(user_id, target, rules, chat_id=chat),
                 explain=(lambda payload: self.explain_approval(user_id, payload)) if APPROVAL_EXPLAIN.enabled else None,
+                approval_mode=self.approval_mode(user_id, agent_id, chat_id),
+                approval_mode_now=lambda chat=chat_id: self.approval_mode(user_id, agent_id, chat),
                 permissions=self._permissions, agents=self._agent_admin, automations=self._automations,
             )
             if (mark := self._conversations(user_id, agent_id).task_mark(chat_id)) is not None:

@@ -20,7 +20,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from src.config.agents import AgentConflict, MaxLevelConflict, UnknownApprovalRule
 from src.config.levels import LevelField
 from src.config.favorites import FavoriteModelId, FavoritesError
-from src.config.models import AgentConfig, DreamConfig, ReasoningEffort
+from src.config.models import AgentConfig, ApprovalMode, DreamConfig, ReasoningEffort
 from src.core.sources.agent_files import MemoryTarget
 from src.config.preferences import PreferencesError, UserPreferences
 from src.core.sources.conversations import ChatMetadataError
@@ -138,6 +138,10 @@ class ChatModelIn(BaseModel):
 
 class ChatReasoningEffortIn(BaseModel):
     effort: ReasoningEffort | None
+
+
+class ChatApprovalModeIn(BaseModel):
+    mode: ApprovalMode | None  # null: follow the user's default
 
 
 class ChatCreateIn(BaseModel):
@@ -697,6 +701,12 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
         agent_id: str, chat_id: str, body: ChatReasoningEffortIn, owner: str = Depends(agent_owner),
     ):
         return service.set_chat_reasoning_effort(owner, agent_id, chat_id, body.effort)
+
+    @app.put("/api/agents/{agent_id}/chats/{chat_id}/approval-mode")
+    def set_chat_approval_mode(
+        agent_id: str, chat_id: str, body: ChatApprovalModeIn, owner: str = Depends(agent_owner),
+    ):
+        return service.set_chat_approval_mode(owner, agent_id, chat_id, body.mode)
 
     @app.put("/api/agents/{agent_id}/chats/{chat_id}/title")
     def rename_chat(
