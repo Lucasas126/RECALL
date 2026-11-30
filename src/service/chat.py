@@ -46,6 +46,7 @@ from src.config.preferences import (
     UserPreferencesStore,
 )
 from src.config.field_defaults import agent_defaults
+from src.config import platform_overrides
 from src.config.platform_models import build_inventory as build_platform_inventory
 from src.config.secrets import fingerprint as secrets_fingerprint, get_secret
 from src.config.zdr import chat_zdr, zdr_required
@@ -1874,7 +1875,7 @@ class ChatService:
                 logger.warning("orchestrator skipped: env var %s is not set", ORCHESTRATOR.api_key)
                 return None
             decision = decide_choice(
-                api_key=api_key, model=ORCHESTRATOR.model, state=text, criteria=criteria,
+                api_key=api_key, model=platform_overrides.effective_model("orchestrator", ORCHESTRATOR.model), state=text, criteria=criteria,
                 instructions=_ROUTING_INSTRUCTIONS, zdr=zdr_required(user.require_zdr, ORCHESTRATOR.zdr),
                 timeout=ORCHESTRATOR.timeout_seconds,
             )
@@ -3072,12 +3073,19 @@ class ChatService:
         return rows
 
     def platform_models(self, admin_id: str) -> dict:
-        """The read-only inventory of platform-level model settings (variable names only); administrators only."""
+        """The inventory of platform-level model settings (variable names only); administrators only."""
         self._require_administrator(admin_id)
         return build_platform_inventory(
             speech_to_text=SPEECH_TO_TEXT, chat_naming=CHAT_NAMING, approval_review=APPROVAL_REVIEW,
             approval_explain=APPROVAL_EXPLAIN, associative=ASSOC, orchestrator=ORCHESTRATOR,
+            overrides=platform_overrides.load(),
         )
+
+    def set_platform_models(self, admin_id: str, overrides: dict[str, str | None]) -> dict:
+        """Set or clear (None) the administrator's model overrides, then return the inventory; administrators only."""
+        self._require_administrator(admin_id)
+        platform_overrides.update(overrides, actor=admin_id)
+        return self.platform_models(admin_id)
 
     def list_users(self, admin_id: str) -> list[dict]:
         self._require_administrator(admin_id)
@@ -3871,12 +3879,12 @@ class ChatService:
                         user, "title", model, history, zdr=CHAT_NAMING.zdr, tools=[_NAMING_TOOL],
                         tool_choice={"type": "function", "function": {"name": _NAMING_TOOL_NAME}},
                     )
-            elif is_claude_subscription(CHAT_NAMING.model):  # ZDR is an OpenRouter filter; it never applies here
+            elif is_claude_subscription(naming_model := platform_overrides.effective_model("chat_naming", CHAT_NAMING.model)):  # ZDR is an OpenRouter filter; it never applies here
                 # runs with the requesting user's own Claude login, never another user's
                 provider = claude_subscription_provider(user.claude_subscription, user_id=user.claude_owner, purpose="chat_naming.model")
 
                 def ask(history: list[dict]) -> dict:
-                    return provider.invoke(history, CHAT_NAMING.model, stream=False, tools=[_NAMING_TOOL])
+                    return provider.invoke(history, naming_model, stream=False, tools=[_NAMING_TOOL])
             else:
                 zdr = zdr_required(user.require_zdr, CHAT_NAMING.zdr)
                 api_key = get_secret(CHAT_NAMING.api_key).strip()
@@ -3887,7 +3895,7 @@ class ChatService:
 
                 def ask(history: list[dict]) -> dict:
                     return openrouter.invoke_sync(
-                        history, model=CHAT_NAMING.model, api_key=api_key, zdr=zdr, tools=[_NAMING_TOOL],
+                        history, model=naming_model, api_key=api_key, zdr=zdr, tools=[_NAMING_TOOL],
                         tool_choice={"type": "function", "function": {"name": _NAMING_TOOL_NAME}},
                     )
 
@@ -3942,16 +3950,16 @@ class ChatService:
         user = self._user(user_id)
         if model := (profiles if profiles is not None else self._profiles_for(user)).model_for("approval_explain"):
             reply = self._invoke_profile_aux(user, "approval_explain", model, messages, zdr=config.zdr)
-        elif is_claude_subscription(config.model):
+        elif is_claude_subscription(model := platform_overrides.effective_model("approval_explain", config.model)):
             provider = claude_subscription_provider(user.claude_subscription, user_id=user.claude_owner, purpose="approval_explain.model")
-            reply = provider.invoke(messages, config.model, stream=False)
+            reply = provider.invoke(messages, model, stream=False)
         else:
             api_key = get_secret(config.api_key).strip()
             if not api_key:
                 logger.warning("approval explanation skipped: env var %s is not set", config.api_key)
                 return None
             reply = OpenRouterProvider(api_key=api_key).invoke_sync(
-                messages, model=config.model, api_key=api_key, zdr=zdr_required(user.require_zdr, config.zdr),
+                messages, model=model, api_key=api_key, zdr=zdr_required(user.require_zdr, config.zdr),
             )
         return " ".join((reply.get("response") or "").split())[:400] or None
 
@@ -3991,11 +3999,11 @@ class ChatService:
                         user, "approval_review", model, messages, zdr=config.zdr,
                         tools=[reviewer.TOOL], tool_choice=reviewer.TOOL_CHOICE,
                     )
-            elif is_claude_subscription(config.model):
+            elif is_claude_subscription(review_model := platform_overrides.effective_model("approval_review", config.model)):
                 provider = claude_subscription_provider(user.claude_subscription, user_id=user.claude_owner, purpose="approval_review.model")
 
                 def ask(messages: list[dict]) -> dict:
-                    return provider.invoke(messages, config.model, stream=False, tools=[reviewer.TOOL])
+                    return provider.invoke(messages, review_model, stream=False, tools=[reviewer.TOOL])
             else:
                 api_key = get_secret(config.api_key).strip()
                 if not api_key:
@@ -4005,7 +4013,7 @@ class ChatService:
 
                 def ask(messages: list[dict]) -> dict:
                     return openrouter.invoke_sync(
-                        messages, model=config.model, api_key=api_key, zdr=zdr, tools=[reviewer.TOOL], tool_choice=reviewer.TOOL_CHOICE,
+                        messages, model=review_model, api_key=api_key, zdr=zdr, tools=[reviewer.TOOL], tool_choice=reviewer.TOOL_CHOICE,
                     )
             return reviewer.review(
                 payload, turns, ask, language=_LANGUAGE_NAMES.get(self.language(user_id), "English"),

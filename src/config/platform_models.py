@@ -1,7 +1,7 @@
-"""Read-only inventory of the model settings that apply to the whole installation.
+"""Inventory of the model settings that apply to the whole installation.
 
-Only variable NAMES appear here, never their values. The inventory describes what the code does today; it does
-not change any setting.
+Only variable NAMES appear here, never their values. The inventory describes what the code does today, with the
+administrator's overrides (see platform_overrides) applied to the editable models.
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ from typing import Any
 
 from src.config.model_profiles import SUPPORTED_ROLES
 from src.config.model_refs import is_subscription
+from src.config.platform_overrides import EDITABLE
 from src.config.models import ModelsConfig
 
 # Billing codes: who pays for a call made with the model shown.
@@ -44,10 +45,15 @@ def _platform_entry(setting: str, role: str, config: Any, model: str | None, *, 
 
 def build_inventory(
     *, speech_to_text: Any, chat_naming: Any, approval_review: Any, approval_explain: Any, associative: Any,
-    orchestrator: Any,
+    orchestrator: Any, overrides: dict[str, str] | None = None,
 ) -> dict:
     """The platform model inventory, built from the loaded settings objects passed in."""
     defaults = ModelsConfig()
+    overrides = overrides or {}
+
+    def effective(setting: str, default: str | None) -> str | None:
+        return overrides.get(setting) or default
+
     entries = [
         {
             "id": "speech_to_text",
@@ -62,15 +68,15 @@ def build_inventory(
             "zdr": speech_to_text.zdr,
             "note": "stt_default",
         },
-        _platform_entry("chat_naming", "title", chat_naming, chat_naming.model, settings_path="chat_naming.model"),
-        _platform_entry("approval_review", "approval_review", approval_review, approval_review.model,
+        _platform_entry("chat_naming", "title", chat_naming, effective("chat_naming", chat_naming.model), settings_path="chat_naming.model"),
+        _platform_entry("approval_review", "approval_review", approval_review, effective("approval_review", approval_review.model),
                         settings_path="approval_review.model"),
-        _platform_entry("approval_explain", "approval_explain", approval_explain, approval_explain.model,
+        _platform_entry("approval_explain", "approval_explain", approval_explain, effective("approval_explain", approval_explain.model),
                         settings_path="approval_explain.model"),
-        _platform_entry("associative_query", "associative_query", associative, associative.query_model,
+        _platform_entry("associative_query", "associative_query", associative, effective("associative_query", associative.query_model),
                         settings_path="associative_memory.query_model"),
         {
-            **_platform_entry("orchestrator", "telegram_router", orchestrator, orchestrator.model, settings_path="orchestrator.model"),
+            **_platform_entry("orchestrator", "telegram_router", orchestrator, effective("orchestrator", orchestrator.model), settings_path="orchestrator.model"),
             "enabled": orchestrator.enabled,
             "note": "orchestrator_opt_in",
         },
@@ -87,6 +93,16 @@ def build_inventory(
             "zdr": None,
         },
     ]
+    defaults_by_id = {
+        "chat_naming": chat_naming.model, "approval_review": approval_review.model,
+        "approval_explain": approval_explain.model, "associative_query": associative.query_model,
+        "orchestrator": orchestrator.model,
+    }
+    for entry in entries:
+        editable = entry["id"] in EDITABLE
+        entry["editable"] = editable
+        entry["override"] = overrides.get(entry["id"]) if editable else None
+        entry["default_model"] = defaults_by_id[entry["id"]] if editable else entry["model"]
     return {
         "models": entries,
         "speech_to_text": {"language": speech_to_text.language, "zdr": speech_to_text.zdr, "editable": False},
