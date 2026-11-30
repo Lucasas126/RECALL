@@ -114,11 +114,9 @@ test("a running task_start step without an id matches the newest free running ta
 test("the approval of a step that ran without a card becomes a small badge", () => {
   const badge = (a) => plain(context.badge(a));
   assert.deepEqual(badge({ kind: "reviewer", explanation: "fits" }), { text: "auto-approved", title: "Auto-approved by the reviewer: fits" });
-  assert.deepEqual(badge({ kind: "unrestricted" }), { text: "auto-approved", title: "Ran in unrestricted mode" });
-  assert.deepEqual(badge({ kind: "rule", rule: "agent:x" }), { text: "auto-approved", title: "Allowed by rule agent:x" });
+  assert.deepEqual(badge({ kind: "rule", rule: "agent:x" }), { text: "approved by rules", title: "Allowed by rule agent:x" });
   assert.equal(badge({ kind: "rule" }).title, "Allowed by the agent rules");
-  assert.equal(badge({ kind: "default" }).text, "auto-approved");
-  assert.equal(badge({ kind: "dangerous" }).text, "auto-approved");
+  for (const kind of ["unrestricted", "default", "dangerous", "off"]) assert.equal(context.badge({ kind }), null);
   assert.equal(context.badge(undefined), null);
   assert.equal(context.badge({ kind: "other" }), null);
 });

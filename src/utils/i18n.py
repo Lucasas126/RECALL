@@ -307,6 +307,8 @@ _SPANISH = {
     "Allowed by the agent rules": "Permitido por las reglas del agente",
     "Auto-approved": "Aprobado automáticamente",
     "auto-approved": "auto-aprobado",
+    "approved by rules": "aprobado por reglas",
+    "Reviewer": "Revisor",
     "Reviewer unavailable": "Revisor no disponible",
     "The review timed out after {value}s": "La revisión agotó el tiempo tras {value}s",
     "The reviewer gave no valid answer after {value} attempts": "El revisor no dio una respuesta válida tras {value} intentos",
