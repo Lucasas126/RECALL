@@ -15,18 +15,21 @@ across the top on narrow screens); only one section shows at a time.
 
 ## model profiles
 
-In **Settings > Models**, configure and save named profiles, or leave **No active profile** to keep the existing settings.
-Use **Subscription usage** beside the composer to switch quickly, even when quota information is unavailable.
-The active choice is shared with Telegram. An explicit chat model still wins; an agent with its own model keeps it unless
-that agent is set to follow profiles. A role or model cell left at its existing setting keeps the usual defaults.
+A profile is always active: every account starts with one profile called `Default`, and exactly one profile is active at a
+time (you cannot delete the active one; activate another first). In **Settings > Models**, edit profiles and choose, per
+role, whether it follows the active profile, is **fixed** to one model shared by all profiles, or keeps the existing setting.
+Use **Subscription usage** beside the composer to switch quickly. The active choice is shared with Telegram. An explicit chat
+model still wins; an agent with its own model keeps it unless that agent follows profiles or is fixed to a model.
 
 Profiles can select models for chat, workers, titles, Smart approval review, approval explanations, associative queries,
-compaction, dreams, embeddings and speech to text (role `transcription`). The `chat` role is the default chat model while
-a profile is active; settings shows what the chat and speech-to-text defaults resolve to right now. Embeddings and
-transcription need an OpenRouter-served model that you pick by hand (suggested profiles leave them empty); audio is billed to
-your own key and keeps the speech-to-text language. They do not change agents' permissions or the models of shared agents.
-The Telegram agent router keeps its existing settings. Preferences are stored per account in `model-profiles.json`,
-separately from YAML and provider credentials.
+compaction, dreams, the Telegram agent router, embeddings and speech to text (role `transcription`). Precedence for a role:
+the followed profile's value, then the fixed model, then the saved preference (`default_llm_model`, `default_stt_model`;
+the preferences screen and the Telegram menu keep writing it, but a fixed value overrides it), then `user.yaml` or the
+platform setting. Settings shows the model each role resolves to right now. Embeddings and transcription need an
+OpenRouter-served model (or Ollama for embeddings) that you pick by hand; audio is billed to your own key. They do not
+change agents' permissions or the models of shared agents. Profiles are stored per account in `model-profiles.json`,
+separately from YAML and provider credentials; an older file saved with no active profile is read as `follow: []` with its
+first profile active, so the models in use do not change.
 
 ## profile picture
 
