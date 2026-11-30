@@ -1293,8 +1293,6 @@ _SPANISH = {
     "Platform models": "Modelos de la plataforma",
     "Models set in settings.yaml for every user. They are not part of the personal model profiles, except where an entry says a profile can replace one. Entries marked as editable can be changed here and are saved at once. Only variable names are shown, never keys.": "Modelos fijados en settings.yaml para todos los usuarios. No forman parte de los perfiles de modelos personales, salvo donde una entrada indique que un perfil puede sustituirlo. Las entradas marcadas como editables se pueden cambiar aquí y se guardan al instante. Solo se muestran nombres de variables, nunca claves.",
     "Profiles": "Perfiles",
-    "Defaults when no profile is active": "Valores por defecto cuando no hay un perfil activo",
-    "Currently used: {model}": "En uso ahora: {model}",
     "overridden": "modificado",
     "settings.yaml default": "Valor por defecto de settings.yaml",
     "Change": "Cambiar",

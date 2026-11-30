@@ -43,4 +43,10 @@ if __name__ == "__main__":
 
     def test_many_profiles_use_a_drop_down(self) -> None:
         self.assertIn("if (config.profiles.length > 2) {", JS)
-        self.assertIn("activateModelProfile(select.value || null)", JS)
+        self.assertIn("activateModelProfile(select.value)", JS)
+
+    def test_one_profile_has_no_switch_and_no_off_action(self) -> None:
+        self.assertIn("if (config.profiles.length < 2) return;", JS)
+        self.assertNotIn("deactivate", JS)
+        self.assertNotIn("Profiles off", JS + HTML)
+        self.assertNotIn("No active profile", JS + HTML)
