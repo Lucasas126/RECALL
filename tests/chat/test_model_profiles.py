@@ -69,11 +69,29 @@ class ModelProfileStoreTests(unittest.TestCase):
             with self.assertRaises(InputError):
                 store.activate("user-a", "missing", None)
             with patch("src.utils.files.Path.replace", side_effect=PermissionError), self.assertRaises(ModelProfilesError):
-                store.activate("user-a", None, None)
+                store.activate("user-a", "example", None)
             self.assertEqual(store.get("user-a"), config)
             (root / "user-a" / "model-profiles.json").write_text("invalid", encoding="utf-8")
             with self.assertRaises(ModelProfilesError):
                 store.get("user-a")
+
+    def test_file_saved_without_an_active_profile_is_migrated_on_read(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "user-a").mkdir()
+            path = root / "user-a" / "model-profiles.json"
+            store = ModelProfilesStore(root)
+            legacy = {"active": None, "profiles": [{"id": "one", "name": "One", "models": {"chat": CHAT_MODEL}}],
+                      "follow": ["chat"], "follow_agents": ["agent-one"]}
+            path.write_text(json.dumps(legacy), encoding="utf-8")
+            migrated = store.get("user-a")
+            self.assertEqual((migrated.active, migrated.follow, migrated.follow_agents), ("one", [], []))
+            self.assertEqual(migrated.profiles[0].models, {"chat": CHAT_MODEL})
+            self.assertIsNone(migrated.model_for("chat"))
+            path.write_text(json.dumps({"active": None, "profiles": []}), encoding="utf-8")
+            self.assertEqual(store.get("user-a").active, "default")
+            path.write_text(json.dumps(legacy | {"active": "one"}), encoding="utf-8")
+            self.assertEqual(store.get("user-a").follow, ["chat"])
 
     def test_invalid_reference_and_duplicates_are_rejected(self) -> None:
         for model in ("bare", "unknown:model", "openrouter:", "ollama:with space"):
@@ -109,7 +127,7 @@ class ModelProfileServiceTests(ModelFixture):
         self._finish_workers()
         self.service.set_chat_model("user-one", "agent-one", self.chat, None)
         self.assertEqual(self.send(), CHAT_MODEL)
-        self.service.activate_model_profile("user-one", None)
+        self.save(follow=[])
         self.assertEqual(self.send(), "vendor/beta")
 
     def test_explicit_agent_model_needs_its_own_opt_in_row(self) -> None:
@@ -131,7 +149,7 @@ class ModelProfileServiceTests(ModelFixture):
             parent, "target", [], "", "", target={"id": "agent-two", "remember": False},
         )
         explicit = self.service.tasks._create_child_chat(parent, "explicit", [], "", "vendor/default")
-        self.service.activate_model_profile("user-one", None)
+        self.save(profiles=[{"id": "other", "name": "Other"}], active="other", follow=["chat", "worker"])
         self.assertEqual(self.models(worker)["model"]["id"], OTHER_MODEL)
         self.assertEqual(self.models(explicit)["model"]["id"], "vendor/default")
         self.assertEqual(self.service.get_chat_models("user-one", "agent-two", target)["model"]["id"], CHAT_MODEL)
@@ -145,7 +163,7 @@ class ModelProfileServiceTests(ModelFixture):
         provider = self.providers[("user-one", "agent-one")]
         self.assertEqual(_query_model(agent), (provider, CHAT_MODEL, True))
         self.assertEqual(agent._compaction_model(), (provider, OTHER_MODEL, True))
-        self.service.activate_model_profile("user-one", None)
+        self.save(follow=[])
         self.send()
         self.assertIsNone(agent.config.profile_associative_model)
         self.assertIsNone(agent.config.profile_compaction_model)
@@ -172,20 +190,64 @@ class ModelProfileServiceTests(ModelFixture):
         self.assertEqual(self._transcribe(), "vendor/saved-stt")
         self.save(profiles=profiles, follow=["chat", "transcription"])
         self.assertEqual(self._transcribe(), "openrouter:vendor/stt")
-        self.service.activate_model_profile("user-one", None)
+        self.save(profiles=profiles, follow=["chat"])
         self.assertEqual(self._transcribe(), "vendor/saved-stt")
 
-    def test_effective_defaults_and_suggestions_leave_transcription_empty(self) -> None:
+    def test_seeded_default_profile_and_effective_for_every_role(self) -> None:
         self._save_stt(default_stt_model="vendor/saved-stt")
         initial = self.service.get_model_profiles("user-one")
-        self.assertEqual(initial["effective"], {"chat": self.service._user("user-one").models.chat, "transcription": "vendor/saved-stt"})
-        for profile in initial["profiles"]:
-            self.assertNotIn("transcription", profile["models"])
-            self.assertNotIn("embeddings", profile["models"])
-        body = self.save(profiles=[{"id": "example", "name": "Example", "models": {
-            "chat": CHAT_MODEL, "transcription": "openrouter:vendor/stt"}}], follow=["chat", "transcription"])
-        self.assertEqual(body["effective"], {"chat": CHAT_MODEL, "transcription": "openrouter:vendor/stt"})
-        self.assertEqual(self.service.activate_model_profile("user-one", None)["effective"]["chat"], initial["effective"]["chat"])
+        self.assertEqual(initial["active"], "default")
+        self.assertEqual([(p["id"], p["name"]) for p in initial["profiles"]], [("default", "Default")])
+        self.assertEqual((initial["follow"], initial["follow_agents"], initial["fixed"], initial["fixed_agents"]), ([], [], {}, {}))
+        self.assertTrue(initial["profiles"][0]["models"]["chat"].endswith("vendor/default"))
+        self.assertTrue(initial["profiles"][0]["models"]["transcription"].endswith("vendor/saved-stt"))
+        self.assertEqual(set(initial["effective"]), set(SUPPORTED_ROLES))
+        self.assertEqual(initial["effective"]["chat"], "vendor/default")
+        self.assertEqual(initial["effective"]["transcription"], "vendor/saved-stt")
+        self.assertIsNone(initial["effective"]["worker"])
+        self.assertIsNotNone(initial["effective"]["title"])
+        self.assertFalse((self.service._model_profiles.root / "user-one" / "model-profiles.json").exists())
+
+    def test_no_file_runtime_equals_the_old_inactive_behaviour(self) -> None:
+        self.service.update_preferences("user-one", UserPreferences(default_llm_model="vendor/beta"))
+        self.assertEqual(self.send(), "vendor/beta")
+        self.assertEqual(self.models()["model_source"], "user")
+        self._save_stt(default_stt_model="vendor/saved-stt")
+        self.assertEqual(self._transcribe(), "vendor/saved-stt")
+
+    def test_fixed_values_precedence_and_effective(self) -> None:
+        self.service.update_preferences("user-one", UserPreferences(default_llm_model="vendor/beta"))
+        self._save_stt(default_stt_model="vendor/saved-stt")
+        body = self.save(follow=[], fixed={"chat": OTHER_MODEL, "transcription": "openrouter:vendor/fixed-stt",
+                                           "title": "openrouter:vendor/title"})
+        self.assertEqual(self.send(), OTHER_MODEL)  # fixed beats the saved preference
+        self.assertEqual(self._transcribe(), "openrouter:vendor/fixed-stt")
+        self.assertEqual(body["effective"]["chat"], OTHER_MODEL)
+        self.assertEqual(body["effective"]["title"], "openrouter:vendor/title")
+        self.assertEqual(self.service._profiles_for(self.service._user("user-one")).model_for("title"), "openrouter:vendor/title")
+        self.save(follow=["chat"], fixed={"chat": OTHER_MODEL})  # followed profile beats fixed
+        self.assertEqual(self.send(), CHAT_MODEL)
+        self.save(fixed_agents={"agent-one": OTHER_MODEL}, follow=["chat"])
+        self.assertEqual(self.send(), OTHER_MODEL)
+
+    def test_fixed_values_are_validated_like_profile_models(self) -> None:
+        with self.assertRaisesRegex(ValidationError, "embeddings"):
+            profile_config(fixed={"embeddings": "claude_subscription:sonnet"})
+        with self.assertRaisesRegex(ValidationError, "speech to text"):
+            profile_config(fixed={"transcription": "claude_subscription:sonnet"})
+        with self.assertRaises(ValidationError):
+            profile_config(fixed={"chat": "bare"})
+        with self.assertRaises(ValidationError):
+            profile_config(fixed_agents={"agent-one": "bare"})
+
+    def test_active_profile_cannot_be_dropped_and_there_is_always_one(self) -> None:
+        with self.assertRaisesRegex(ValidationError, "activate another profile"):
+            profile_config(profiles=[{"id": "other", "name": "Other"}])
+        with self.assertRaises(ValidationError):
+            profile_config(profiles=[])
+        with self.assertRaises(ValidationError):
+            ModelProfiles.model_validate({"active": None, "profiles": [{"id": "a", "name": "A"}]})
+
 
     def test_api_is_scoped_to_signed_in_person(self) -> None:
         with patch.dict("os.environ", {"RECALL_SESSION_SECRET": "test-only"}):
@@ -197,17 +259,17 @@ class ModelProfileServiceTests(ModelFixture):
             "src.service.providers.provider_rows", return_value=[{"id": "chatgpt_subscription:account-model"}],
         ):
             initial = client.get(url).json()
-        self.assertIsNone(initial["active"])
+        self.assertEqual(initial["active"], "default")
         self.assertEqual(initial["supported_roles"], list(SUPPORTED_ROLES))
-        self.assertEqual(initial["profiles"][1]["models"]["chat"], "chatgpt_subscription:account-model")
+        self.assertEqual(len(initial["profiles"]), 1)
         self.assertEqual(client.put(url, json=profile_config().model_dump()).status_code, 200)
         self.assertGreaterEqual(client.patch(f"{url}/active", json={"active": "missing"}).status_code, 400)
-        self.assertIsNone(client.patch(f"{url}/active", json={"active": None}).json()["active"])
+        self.assertEqual(client.patch(f"{url}/active", json={"active": None}).status_code, 422)
         self.assertEqual(client.patch(f"{url}/active", json={"active": "example"}).json()["active"], "example")
         bad = profile_config(follow_agents=["foreign-agent"])
         self.assertGreaterEqual(client.put(url, json=bad.model_dump()).status_code, 400)
         login(client, "user-two")
-        self.assertIsNone(client.get(url).json()["active"])
+        self.assertEqual(client.get(url).json()["active"], "default")
 
 
 class ModelProfileAuxiliaryTests(unittest.TestCase):

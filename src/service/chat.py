@@ -31,7 +31,8 @@ from src.config.levels_help import levels_catalog
 from src.config.errors import describe_config_error
 from src.config.levels import Level, backend_min_level, check_agent_level, effective_agent_level, parse_level
 from src.config.favorites import ModelFavorites
-from src.config.model_profiles import ModelProfile, ModelProfiles, ModelProfilesStore, Role, SUPPORTED_ROLES
+from pydantic import ValidationError
+from src.config.model_profiles import DEFAULT_PROFILE_ID, ModelProfile, ModelProfiles, default_profile, ModelProfilesStore, Role, SUPPORTED_ROLES
 from src.config.loader import load_agent, load_agent_config, load_user, user_models
 from src.config.model_refs import (
     CHATGPT_SUBSCRIPTION, CLAUDE_SUBSCRIPTION, OPENROUTER, PROVIDERS, SUBSCRIPTION_PROVIDERS,
@@ -615,7 +616,7 @@ class ChatService:
         config = load_agent(user_id, agent_id)
         user = self._user(user_id)
         profiles = self._profiles_for(user)
-        if profiles.active is None:
+        if not profiles.affects_runtime:
             return config
         models = self._chat_defaults(user, self._agent_config(user_id, agent_id), profiles)
         return config.model_copy(update={"models": models, "dream": config.dream.model_copy(update={
@@ -1655,47 +1656,50 @@ class ChatService:
         return user
 
     @staticmethod
-    def _suggested_model_profiles(user: UserConfig) -> ModelProfiles:
-        # A subscription cannot embed or transcribe; the user picks those by hand.
-        roles = [role for role in SUPPORTED_ROLES if role not in ("embeddings", "transcription")]
-        claude = {role: f"{CLAUDE_SUBSCRIPTION}:haiku" for role in roles}
-        claude.update(chat=f"{CLAUDE_SUBSCRIPTION}:sonnet", worker=f"{CLAUDE_SUBSCRIPTION}:sonnet")
-        chatgpt = {}
-        if provider_settings.is_signed_in(user.id):
-            rows = provider_settings.provider_rows(user, CHATGPT_SUBSCRIPTION, zdr=False, capability="chat")
-            if rows:
-                chatgpt = dict.fromkeys(roles, rows[0]["id"])
-        return ModelProfiles(profiles=[
-            ModelProfile(id="claude", name="Claude", models=claude),
-            ModelProfile(id="chatgpt", name="ChatGPT", models=chatgpt),
-        ])
+    def _suggested_model_profiles(user: UserConfig, defaults: ModelsConfig) -> ModelProfiles:
+        """The single `default` profile, pre-filled with the models the user effectively has now."""
+        models: dict[str, str] = {}
+        for role, value in (("chat", defaults.chat), ("transcription", defaults.stt)):
+            provider, slug = split_reference(value, user.provider.name)
+            try:
+                ModelProfile(id=DEFAULT_PROFILE_ID, name="Default", models={role: f"{provider}:{slug}"})
+            except ValidationError:
+                continue  # a model this role cannot use is left for the user to pick
+            models[role] = f"{provider}:{slug}"
+        return ModelProfiles(profiles=[default_profile(models)])
 
     def _model_profiles_view(self, user: UserConfig, config: ModelProfiles) -> dict:
         defaults = user_models(user, self._preferences)
-        effective = {
-            "chat": config.model_for("chat") or defaults.chat,
-            "transcription": config.model_for("transcription") or defaults.stt,
+        platform = {
+            "title": platform_overrides.effective_model("chat_naming", CHAT_NAMING.model),
+            "approval_review": platform_overrides.effective_model("approval_review", APPROVAL_REVIEW.model),
+            "approval_explain": platform_overrides.effective_model("approval_explain", APPROVAL_EXPLAIN.model),
+            "associative_query": platform_overrides.effective_model("associative_query", ASSOC.query_model),
+            "telegram_router": platform_overrides.effective_model("orchestrator", ORCHESTRATOR.model),
         }
+        fallback = {"chat": defaults.chat, "transcription": defaults.stt, "embeddings": defaults.embeddings} | platform
+        effective = {role: config.model_for(role) or fallback.get(role) for role in SUPPORTED_ROLES}
         return config.model_dump() | {"supported_roles": list(SUPPORTED_ROLES), "effective": effective}
+
+    def _stored_or_seeded(self, user: UserConfig) -> ModelProfiles:
+        return self._model_profiles.get(user.id) or self._suggested_model_profiles(user, user_models(user, self._preferences))
 
     def get_model_profiles(self, user_id: str) -> dict:
         user = self._profile_user(user_id)
-        return self._model_profiles_view(
-            user, self._model_profiles.get(user_id) or self._suggested_model_profiles(user))
+        return self._model_profiles_view(user, self._stored_or_seeded(user))
 
     def save_model_profiles(self, user_id: str, config: ModelProfiles) -> dict:
         user = self._profile_user(user_id)
-        agent_ids = set(config.follow_agents)
+        agent_ids = set(config.follow_agents) | set(config.fixed_agents)
         for profile in config.profiles:
             agent_ids.update(profile.agents)
         if agent_ids.difference(user.agents):
             raise InputError("Model profile agent rows must refer to your own agents.")
         return self._model_profiles_view(user, self._model_profiles.save(user_id, config))
 
-    def activate_model_profile(self, user_id: str, active: str | None) -> dict:
+    def activate_model_profile(self, user_id: str, active: str) -> dict:
         user = self._profile_user(user_id)
-        initial = None if self._model_profiles.get(user_id) is not None else self._suggested_model_profiles(user)
-        return self._model_profiles_view(user, self._model_profiles.activate(user_id, active, initial))
+        return self._model_profiles_view(user, self._model_profiles.activate(user_id, active, self._stored_or_seeded(user)))
 
     def _profiles_for(self, user: UserConfig) -> ModelProfiles:
         # Personal settings cannot change a shared agent's model or the space's billing context.
@@ -1722,7 +1726,7 @@ class ChatService:
         if model is None and inherited is not None:
             conversations.set_model(chat_id, inherited.id, zdr=inherited.zdr, main=inherited.provider)
             return
-        if model is None and profiles.active is not None:
+        if model is None and profiles.affects_runtime:
             model = self._chat_defaults(user, self._agent_config(user_id, agent_id), profiles).chat
         if model is not None:
             # Qualify a bare default so a later change of the main provider cannot reroute this task.
@@ -3510,7 +3514,7 @@ class ChatService:
         chat_model = selection.id if selection else resolved.models.chat
         if selection is None:
             profiles = self._profiles_for(self._user(user_id))
-            if profiles.active is not None:
+            if profiles.affects_runtime:
                 agent_default = self._agent_config(user_id, agent_id).chat_config.model
                 chat_model = profiles.chat_for(agent_id, agent_default) or chat_model
         supported = model_provider(resolved, chat_model).supported_modalities(chat_model)
