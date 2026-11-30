@@ -30,8 +30,17 @@ class ApprovalInfoTests(unittest.TestCase):
         )
 
     def test_a_card_has_no_auto_info(self) -> None:
-        for label in ("approved", "approved:session", "approved:same-operation", "denied:rule"):
+        for label in ("approved:same-operation", "denied:rule"):
             self.assertIsNone(TerminalSession.approval_info(label))
+
+    def test_a_user_answer_records_scope_and_the_cards_explanation(self) -> None:
+        info = TerminalSession.approval_info
+        self.assertEqual(info("approved"), {"kind": "user", "scope": "once"})
+        self.assertEqual(info("approved:session"), {"kind": "user", "scope": "session"})
+        self.assertEqual(
+            info("approved", Ruling(True, "", "approved", scope="agent", explanation="lists files")),
+            {"kind": "user", "scope": "agent", "explanation": "lists files"},
+        )
 
 
 class RecordedOnTheRunTests(ModeCase):
@@ -57,8 +66,8 @@ class RecordedOnTheRunTests(ModeCase):
     def test_dangerous_shorthand(self) -> None:
         self.assertEqual(self.recorded("ls", "normal", shorthand="dangerous"), {"kind": "dangerous"})
 
-    def test_a_user_card_records_nothing(self) -> None:
-        self.assertIsNone(self.recorded("echo asked", "normal"))
+    def test_a_user_card_is_recorded_as_the_users_answer(self) -> None:
+        self.assertEqual(self.recorded("echo asked", "normal"), {"kind": "user", "scope": "once"})
 
 
 class AgentActionTests(unittest.TestCase):
