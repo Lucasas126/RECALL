@@ -5,6 +5,8 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Delegation: an agent’s task timeout overrides the application default. Timeout settings have no fixed maximum; agents without an override still inherit the application default.
+
 ## 0.8.3 (29 November 2026)
 
 - Mobile: the approval mode button now has the same measures as the Claude usage button (smaller touch margin), so its pressed state no longer overlaps the message box.

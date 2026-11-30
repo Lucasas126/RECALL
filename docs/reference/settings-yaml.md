@@ -262,14 +262,14 @@ a `machine` or `local` backend makes every agent below `admin` that uses such a 
 ## subagents
 
 Framework-wide limits of the [delegate tool group](../user-guide/delegation.md) (a worker agent in a hidden chat); every key is optional and unknown keys
-stop the start-up. An agent's [`delegation` block](agent-yaml.md#delegation) can only lower them. Depth is fixed at 1 (a worker cannot launch tasks).
+stop the start-up. An agent's [`delegation` block](agent-yaml.md#delegation) can override the default timeout and lower the parallel and token limits. Depth is fixed at 1 (a worker cannot launch tasks).
 
 ```yaml
 subagents:
   max_parallel_per_parent: 5     # 1-10; tasks running at once for one parent chat
   max_parallel_per_user: 10      # 1-20; tasks running at once for one user
   max_launches_per_turn: 5       # 1-50; task_start calls in one parent turn
-  timeout_seconds: 600           # 10-3600; wall clock of one task
+  timeout_seconds: 600           # default wall clock per task, at least 10 s, no fixed maximum
   max_tokens: 5000000            # 1000-5000000 = input + output tokens of one task, summed over every model call (cached reads included; counted after each call). 0 = no cap, NOT recommended
   result_max_chars: 8000         # 500-100000; longest result text handed back to the parent
   rate_limit_cooldown_seconds: 300  # 60-86400; after a provider rate limit (429) no task starts for this long

@@ -10501,7 +10501,7 @@ numberRow("agent-terminal-timeout", () => agentDefaultSpec("terminal.timeout_sec
 // delegation block: limits can only lower the application's, so an empty value is the default
 checkboxRow("agent-delegation-enabled", () => agentDefault("delegation.enabled"));
 numberRow("agent-delegation-parallel", () => agentDefaultSpec("delegation.max_parallel"), () => tr("the application's limit"), { inherits: true });
-numberRow("agent-delegation-timeout", () => agentDefaultSpec("delegation.timeout_seconds"), () => tr("the application's limit"), { inherits: true });
+numberRow("agent-delegation-timeout", () => agentDefaultSpec("delegation.timeout_seconds"), () => tr("the application's default"), { inherits: true });
 numberRow("agent-delegation-tokens", () => agentDefaultSpec("delegation.max_tokens"), () => tr("the application's limit"),
   { inherits: true, zeroText: () => tr("no limit") });
 registerRow("agent-delegation-groups", {

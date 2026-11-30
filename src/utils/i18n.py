@@ -1132,6 +1132,7 @@ _SPANISH = {
     "You have no other agents.": "No tienes otros agentes.",
     "Can write its own memory": "Puede escribir su propia memoria",
     "the application's limit": "el límite de la aplicación",
+    "the application's default": "el valor predeterminado de la aplicación",
     "none": "ninguno",
     "The level '{level}' of agent '{agent_id}' is above your maximum level '{max_level}'. Choose '{max_level}' or lower, or ask an administrator to raise your maximum.": "El nivel '{level}' del agente '{agent_id}' supera tu nivel máximo '{max_level}'. Elige '{max_level}' o uno inferior, o pide a un administrador que suba tu máximo.",
     "Agent '{agent_id}' has the level '{level}', but {service} needs the level '{needed}'. Raise the level of the agent to '{needed}' (at most your maximum) or remove {service}.": "El agente '{agent_id}' tiene el nivel '{level}', pero {service} necesita el nivel '{needed}'. Sube el nivel del agente a '{needed}' (como máximo tu máximo) o quita {service}.",

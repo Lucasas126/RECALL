@@ -604,7 +604,7 @@ class TerminalSettings(BaseModel):
 
 
 class SubagentSettings(BaseModel):
-    """Framework-wide subagent limits (settings.yaml `subagents:`); an agent's `delegation` block can only lower them.
+    """Framework-wide subagent limits and default timeout (`settings.yaml` `subagents:`).
 
     Depth is fixed at 1: a subagent cannot launch tasks.
     """
@@ -614,7 +614,7 @@ class SubagentSettings(BaseModel):
     max_parallel_per_parent: int = Field(default=5, ge=1, le=10, strict=True)  # running tasks of one parent chat
     max_parallel_per_user: int = Field(default=10, ge=1, le=20, strict=True)  # running tasks of one user
     max_launches_per_turn: int = Field(default=5, ge=1, le=50, strict=True)  # task_start calls in one parent turn
-    timeout_seconds: int = Field(default=600, ge=10, le=3600, strict=True)  # wall clock of one task
+    timeout_seconds: int = Field(default=600, ge=10, strict=True)  # wall clock unless the agent overrides it
     max_tokens: int = Field(default=5_000_000, ge=0, le=5_000_000, strict=True)  # input + output tokens of one task, summed over every model call (cached reads included); 0 = no cap (not recommended)
     result_max_chars: int = Field(default=8000, ge=500, le=100_000, strict=True)  # result text returned to the parent
     rate_limit_cooldown_seconds: int = Field(default=300, ge=60, le=86_400, strict=True)  # no launches after a 429
@@ -641,7 +641,7 @@ class DelegationTarget(BaseModel):
 
 
 class AgentDelegationConfig(BaseModel):
-    """An agent's `delegate` tool group: switch, grantable groups and limits (each can only lower the application's)."""
+    """An agent's `delegate` tool group: switch, grantable groups, limits and timeout override."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -649,7 +649,7 @@ class AgentDelegationConfig(BaseModel):
     targets: list[DelegationTarget] = Field(default_factory=list, max_length=20)  # existing agents it may delegate to; empty = ephemeral workers only
     allowed_groups: list[str] = Field(default_factory=lambda: ["web"])  # groups the agent may grant a task (web only)
     max_parallel: Optional[int] = Field(default=None, ge=1, le=10, strict=True)  # per parent chat; None = application's
-    timeout_seconds: Optional[int] = Field(default=None, ge=10, le=3600, strict=True)
+    timeout_seconds: Optional[int] = Field(default=None, ge=10, strict=True)
     max_tokens: Optional[int] = Field(default=None, ge=1_000, le=5_000_000, strict=True)
     # the model of fresh workers when task_start gets none (`<provider>:<model>` or a bare id of the main provider);
     # None = the model of the chat that launches the task

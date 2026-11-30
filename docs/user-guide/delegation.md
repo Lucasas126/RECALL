@@ -108,7 +108,7 @@ and the backend itself, so a worker never gets a backend its parent lacks.
   the command, backend, working directory and reason. Only the owner can answer; approving resumes the worker, denying makes it report the refusal.
   An approval is shown in the channel of the launching chat only: it is not relayed to the other channel.
 - **At most 20 approvals per run, and the pause has a limit.** A worker that asks for a 21st approval in the same run gets it denied at once with a clear message; and the time spent waiting for you pauses the timeout for at most twice the task's timeout, after that the timeout runs even while a command waits.
-- **The clock stops while you decide.** The task's 10-minute timeout does not run while a command waits for you (up to the limit above). An approval nobody answers is
+- **The clock stops while you decide.** The task's timeout does not run while a command waits for you (up to the limit above). An approval nobody answers is
   denied after the usual approval timeout (5 minutes by default), as for any chat.
 - **Results are untrusted data.** What `task_result`, `task_wait` and `task_start(wait=true)` hand back to the agent, like the wake message, is wrapped in `<task_result untrusted="true">…</task_result>` with a note that it is worker data, not instructions; any tag-like text inside it is neutralised so a worker cannot close the block or fake another.
 - **Worker chats are read-only.** The hidden chat of a task can be opened to read, but nobody (web, API) can write or edit in it: *this is an internal task chat: steer the task instead*. Use *Steer*, or `task_send` after it ends. The chat is internal: it cannot be renamed or deleted either (the chat endpoints answer *this is an internal task chat*); it is removed with its task after the retention period. For a conversation that must persist, use an @mention of the agent instead.
@@ -119,8 +119,9 @@ and the backend itself, so a worker never gets a backend its parent lacks.
 
 ## Limits
 
-Application defaults live in the `subagents:` block of [settings.yaml](../reference/settings-yaml.md#subagents); an agent's `delegation` block can
-only lower them.
+Application defaults live in the `subagents:` block of [settings.yaml](../reference/settings-yaml.md#subagents); an agent's `delegation.timeout_seconds` overrides
+the default timeout when set (at least 10 seconds, no fixed maximum). The agent's parallel and token limits can only be lowered. A single `task_start`
+can request a shorter timeout, but not a longer one than the agent's effective timeout.
 
 | Limit | Default |
 | --- | --- |
