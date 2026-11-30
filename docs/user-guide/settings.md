@@ -135,3 +135,7 @@ It is only shown to users whose own maximum is `admin` and the server checks it 
 4. **Review** of what was done.
 
 Every step is an administrator-only route (`403 admin_required` otherwise) and writes one line without secrets to `<data>/<user>/admin_audit.jsonl` and to the log. The routes are in the [API reference](../reference/api.md#permission-levels-in-the-web-ui).
+
+## platform models (administrators)
+
+Administrators also see Settings > Platform models: a read-only list of the models that `settings.yaml` sets for every user (chat naming, approval review and explanation, the associative-memory query model, the Telegram orchestrator), plus speech to text and embeddings, which each user chooses. For each entry it shows who chooses the model, who pays (a platform secret, the user's own key or the user's own subscription login), the environment variable name that holds the key (never its value) and whether a personal model profile can replace it for that user. Nothing can be edited there; change the values in `settings.yaml`.
