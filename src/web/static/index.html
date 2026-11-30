@@ -758,6 +758,7 @@
         <button id="settings-tab-connections" type="button" data-section="connections" aria-pressed="false"><span id="settings-tab-connections-text" class="settings-tab-text">Connections</span></button>
         <button id="settings-tab-providers" type="button" data-section="providers" aria-pressed="false"><span id="settings-tab-providers-text" class="settings-tab-text">Providers</span></button>
         <button id="settings-tab-users" type="button" data-section="users" aria-pressed="false" hidden><span id="settings-tab-users-text" class="settings-tab-text">Users</span></button>
+        <button id="settings-tab-platform" type="button" data-section="platform" aria-pressed="false" hidden><span id="settings-tab-platform-text" class="settings-tab-text">Platform models</span></button>
       </nav>
       <div class="settings-body">
         <form id="settings-form" novalidate>
@@ -1153,6 +1154,13 @@
           <ul id="users-list" class="users-list"></ul>
           <p id="users-status" class="model-note" role="status"></p>
           <p id="users-error" class="error" role="alert"></p>
+        </section>
+        <section id="platform-admin" class="connections settings-section" aria-labelledby="settings-tab-platform" hidden>
+          <h3 id="platform-title">Platform models</h3>
+          <p id="platform-note" class="model-note">Models set in settings.yaml for every user. They are not part of the personal model profiles in Settings &gt; Models, except where an entry says a profile can replace one. This list is read only and shows variable names, never keys.</p>
+          <ul id="platform-list" class="users-list"></ul>
+          <p id="platform-stt" class="model-note"></p>
+          <p id="platform-error" class="error" role="alert"></p>
         </section>
       </div>
     </div>

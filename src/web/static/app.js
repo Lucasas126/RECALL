@@ -940,6 +940,8 @@ function translateInterface() {
     ["wizard-agent-name-label", "Name"], ["wizard-template-label", "Template"],
     ["wizard-model-label", "Model (optional; the list needs the user's key or login)"], ["wizard-agent-create", "Create agent"],
     ["wizard-skip-agent", "Skip"], ["wizard-review-title", "Review"], ["wizard-close", "Close"],
+    ["settings-tab-platform-text", "Platform models"], ["platform-title", "Platform models"],
+    ["platform-note", "Models set in settings.yaml for every user. They are not part of the personal model profiles in Settings > Models, except where an entry says a profile can replace one. This list is read only and shows variable names, never keys."],
     ["users-note", "The maximum level is the highest permission level a user may give their agents. Only administrators change it, never their own. A level cannot go below the level of one of the user's agents."],
     ["agent-approval-rules-label", "Learned approvals"], ["agent-approval-rules-hint", "Saved when you choose Always for this agent on an approval card. Remove one to be asked again, or reset them all."],
     ["agent-approval-rules-empty", "No learned approvals."], ["agent-approval-rules-reset", "Reset to defaults"],
@@ -3468,24 +3470,28 @@ function updateSettingsUi() {
 }
 
 function showSettingsSection(name) {
-  const users = name === "users" && isAdministrator(state.user);  // Users and Providers sit outside the settings form, like Connections
+  const users = name === "users" && isAdministrator(state.user);  // Users, Platform models and Providers sit outside the settings form, like Connections
+  const platform = name === "platform" && isAdministrator(state.user);
   const providers = name === "providers";
-  const outside = users || providers;
+  const outside = users || providers || platform;
   const view = settingsSectionView(outside ? "connections" : name);
+  const outsideName = users ? "users" : platform ? "platform" : "providers";
   for (const tab of $("settings-nav").querySelectorAll("button")) {
-    tab.setAttribute("aria-pressed", String(outside ? tab.dataset.section === (users ? "users" : "providers") : view[tab.dataset.section]?.pressed === true));
+    tab.setAttribute("aria-pressed", String(outside ? tab.dataset.section === outsideName : view[tab.dataset.section]?.pressed === true));
   }
   for (const section of Object.keys(view)) {
     if (section === "connections") continue;
     $(`settings-section-${section}`).hidden = view[section].hidden;
   }
   $("users-admin").hidden = !users;
+  $("platform-admin").hidden = !platform;
   $("providers-section").hidden = !providers;
   if (outside) {
     $("settings-form").hidden = true;
     $("connections").hidden = true;
     stopConnectionsPoll();
     if (users) loadUsersAdmin();
+    else if (platform) loadPlatformModels();
     else { loadClaudeLogin(); loadChatGPTLogin(); loadOpenRouterKey(); }
     return;
   }
@@ -3560,6 +3566,7 @@ $("settings-open").addEventListener("click", async () => {
   clearTimeout(settingsSavedTimer);
   $("settings-saved").textContent = "";
   $("settings-tab-users").hidden = !isAdministrator(state.user);
+  $("settings-tab-platform").hidden = !isAdministrator(state.user);
   showSettingsSection("general");
   renderSettingsModels();
   $("settings-error").textContent = "";
@@ -3628,6 +3635,71 @@ $("settings-dialog").addEventListener("close", stopConnectionsPoll);
 // Only a user whose maximum level is admin sees the section; the server checks it again on every call.
 function isAdministrator(user) {
   return user?.max_level === "admin";
+}
+
+// ------------------------------------------------------------------ platform models (administrators only, read only)
+
+// One display row per inventory entry; only labels and variable NAMES, never values.
+function platformModelRow(entry, translate) {
+  const owner = entry.owner === "platform" ? translate("Platform (settings.yaml)") : translate("User");
+  const billing = {
+    platform_secret: translate("Platform secret"),
+    user_key: translate("The user's own key"),
+    user_subscription: translate("The user's own subscription login"),
+  }[entry.billing] ?? entry.billing;
+  const profiles = entry.personal_profiles_can_change
+    ? translate("Yes: a personal profile replaces it for that user, billed to the user's own access")
+    : translate("No");
+  return {
+    id: entry.id,
+    title: PLATFORM_MODEL_TITLES[entry.id] ? translate(PLATFORM_MODEL_TITLES[entry.id]) : entry.id,
+    model: entry.model ?? translate("the chat's own model"),
+    owner,
+    billing,
+    key: entry.key_variable ?? translate("none (no platform key)"),
+    profiles,
+    setting: entry.setting,
+    enabled: entry.enabled,
+  };
+}
+const PLATFORM_MODEL_TITLES = {
+  speech_to_text: "Speech to text", chat_naming: "Chat naming", approval_review: "Approval review",
+  approval_explain: "Approval explanation", associative_query: "Associative memory query",
+  orchestrator: "Telegram orchestrator", embeddings: "Embeddings",
+};
+
+async function loadPlatformModels() {
+  const session = state.session;
+  $("platform-error").textContent = "";
+  try {
+    const inventory = await api("/api/admin/platform-models");
+    if (session !== state.session) return;
+    renderPlatformModels(inventory);
+  } catch (err) {
+    if (session === state.session) $("platform-error").textContent = err.message;
+  }
+}
+
+function renderPlatformModels(inventory) {
+  const items = inventory.models.map((entry) => {
+    const row = platformModelRow(entry, tr);
+    const item = document.createElement("li");
+    item.className = "connection user-admin";
+    const heading = Object.assign(document.createElement("strong"), { textContent: row.title });
+    item.append(heading);
+    const facts = [
+      [tr("Model"), row.model], [tr("Chosen by"), row.owner], [tr("Billed to"), row.billing],
+      [tr("Key variable"), row.key], [tr("Personal profiles can change it"), row.profiles], [tr("Setting"), row.setting],
+    ];
+    if (row.enabled !== undefined) facts.push([tr("Enabled"), row.enabled ? tr("Yes") : tr("No")]);
+    for (const [label, value] of facts) {
+      item.append(Object.assign(document.createElement("p"), { className: "model-note", textContent: `${label}: ${value}` }));
+    }
+    return item;
+  });
+  $("platform-list").replaceChildren(...items);
+  const stt = inventory.speech_to_text;
+  $("platform-stt").textContent = tr("Speech to text is chosen by each user and billed to the user's own key. The platform only sets the default language ({language}) and the zero-data-retention override. This mode is not editable here.", { language: stt.language ?? tr("auto-detect") });
 }
 
 async function loadUsersAdmin() {

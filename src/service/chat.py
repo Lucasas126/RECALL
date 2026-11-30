@@ -46,6 +46,7 @@ from src.config.preferences import (
     UserPreferencesStore,
 )
 from src.config.field_defaults import agent_defaults
+from src.config.platform_models import build_inventory as build_platform_inventory
 from src.config.secrets import fingerprint as secrets_fingerprint, get_secret
 from src.config.zdr import chat_zdr, zdr_required
 from src.service.invitations import ACCEPTED, DECLINED, PENDING, REVOKED, InvitationStore
@@ -3069,6 +3070,14 @@ class ChatService:
                 "agents": agents, "min_max_level": highest.label,  # no lower ceiling is possible than the highest agent
             })
         return rows
+
+    def platform_models(self, admin_id: str) -> dict:
+        """The read-only inventory of platform-level model settings (variable names only); administrators only."""
+        self._require_administrator(admin_id)
+        return build_platform_inventory(
+            speech_to_text=SPEECH_TO_TEXT, chat_naming=CHAT_NAMING, approval_review=APPROVAL_REVIEW,
+            approval_explain=APPROVAL_EXPLAIN, associative=ASSOC, orchestrator=ORCHESTRATOR,
+        )
 
     def list_users(self, admin_id: str) -> list[dict]:
         self._require_administrator(admin_id)

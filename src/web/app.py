@@ -987,6 +987,10 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
     def admin_list_users(user_id: str = Depends(current_user)):
         return service.list_users(user_id)
 
+    @app.get("/api/admin/platform-models")
+    def admin_platform_models(user_id: str = Depends(current_user)):
+        return service.platform_models(user_id)
+
     @app.put("/api/admin/users/{target_id}/max-level")
     def admin_set_max_level(target_id: str, body: MaxLevelIn, user_id: str = Depends(current_user)):
         return service.set_user_max_level(user_id, target_id, body.max_level)
