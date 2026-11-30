@@ -85,6 +85,12 @@ Status: implemented.
   tool groups) and MCP. Save and Delete stay visible under those tabs, and a rejected field opens
   the tab that holds it. A saved agent also has the [dream mode](../user-guide/dream.md#web-ui) tabs Soul &
   memory, Dream and Dream sessions, each with its own save actions.
+- ChatGPT subscription reasoning blocks show only the provider's public **Reasoning summary**, rendered as
+  sanitized Markdown; the collapsed header is truncated plain text. Other providers keep plain-text thinking.
+  Each reply carries its resolved provider/model (`turn_metadata` live; `provider`/`model` in stored turns),
+  so switching models does not restyle older replies. Older turns without provider metadata keep plain text.
+  If no summary text streamed, the completed response's public summary is used once; encrypted reasoning is
+  never displayed. Summary generation remains `auto`.
 - reasoning blocks: trailing newlines from the model are trimmed so no empty line shows under an
   expanded block.
 

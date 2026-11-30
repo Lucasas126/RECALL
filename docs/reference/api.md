@@ -170,13 +170,18 @@ steering (a new message) or `interrupted` ends it early. Chat summaries (`GET /a
 `GET .../chats/<chat_id>`) carry `active` (boolean), true while the chat has a reply running or queued.
 
 `GET /api/agents/<agent_id>/chats/<chat_id>/stream` attaches another viewer (another tab, a page load) to the reply that is
-running now. It returns the same SSE frames as the `messages` stream (`reasoning`, `text`, `tool_start`, `tool`, `memory`, `approval`,
+running now. It returns the same SSE frames as the `messages` stream (`turn_metadata`, `reasoning`, `text`, `tool_start`, `tool`, `memory`, `approval`,
 `approval_resolved`, `task_started`, `notice`, `usage`, `interrupted`, `error`, then `done`, each with the generation `id:`), starting with
 the events produced so far (consecutive `reasoning`/`text` chunks arrive merged, and the replay keeps at most the last
 5000 events) and continuing live until the reply ends. Viewers do not take events from each other and the stream of the
 original `messages` request is unchanged; closing a viewer does not cancel the reply. Codes: `200` SSE; `204` (empty body)
 when no reply is running, meaning the saved chat is complete; `404` unknown chat; `401` not logged in. The replay is
 dropped when the reply ends, so after `204` read `GET .../chats/<chat_id>`.
+
+The web stream emits `turn_metadata` (`{"provider": "chatgpt_subscription", "model": "chatgpt_subscription:example"}`)
+before the first text/reasoning or interrupted snapshot carrying that turn's resolved model. Reasoning and text
+SSE payloads remain strings. Stored assistant turns expose `provider` and `model` when recorded; clients must
+not infer a historical provider from the chat's current selection. Older turns may lack these fields.
 
 ### stopping a reply
 

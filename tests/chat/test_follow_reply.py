@@ -23,6 +23,16 @@ class RunFeedTests(unittest.TestCase):
                 return items
             items.append(item)
 
+    def test_reasoning_replay_keeps_provider_and_string_payload(self):
+        feed = _RunFeed()
+        metadata = {"provider": "chatgpt_subscription", "model": "chatgpt_subscription:example"}
+        feed.put(ChatEvent("reasoning", "First ", data=metadata, generation_id="g"))
+        feed.put(ChatEvent("reasoning", "second", data=metadata, generation_id="g"))
+        feed.put(None)
+        event = feed.subscribe().get_nowait()
+        self.assertEqual(event.text, "First second")
+        self.assertEqual(event.data, metadata)
+
     def test_late_subscriber_gets_history_then_live_events_in_order(self) -> None:
         feed = _RunFeed()
         first = feed.subscribe()
@@ -245,8 +255,9 @@ class FollowApiTests(steering.SteeringFixture):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.headers["content-type"].startswith("text/event-stream"))
         events = terminal_web._events(response)
-        self.assertEqual([e["event"] for e in events], ["text", "text", "usage", "done"])
-        self.assertEqual(events[0]["data"], "Partial")
+        self.assertEqual([e["event"] for e in events], ["turn_metadata", "text", "text", "usage", "done"])
+        self.assertEqual(events[0]["data"]["provider"], "ollama")
+        self.assertEqual(events[1]["data"], "Partial")
         thread.join(5)
         self.assertEqual([e["event"] for e in terminal_web._events(post["r"])], [e["event"] for e in events])
         self.assertEqual(events[0]["id"], terminal_web._events(post["r"])[0]["id"])
