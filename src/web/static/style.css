@@ -1493,5 +1493,5 @@ select option { background: var(--panel); color: var(--text); }
 .platform-list .profile-row { grid-template-columns: minmax(8em, 14em) minmax(0, 1fr); }
 .platform-list .profile-row-model { grid-column: auto; flex-wrap: nowrap; }
 .platform-list .profile-row-model input { flex: 1 1 auto; }
-.platform-list .profile-row-model input[readonly] { border-color: transparent; background: transparent; padding-left: 0; text-overflow: ellipsis; cursor: default; }
+#platform-list .profile-row-model input[readonly] { border-color: transparent; background: transparent; padding-left: 0; text-overflow: ellipsis; cursor: default; }
 @media (max-width: 600px) { .platform-list .profile-row { grid-template-columns: minmax(0, 1fr); } .platform-list .profile-row-model { flex-wrap: wrap; } }

@@ -3757,7 +3757,8 @@ async function savePlatformOverride(id, value) {
 function renderPlatformModels(inventory) {
   platformUi.inventory = inventory;
   // one compact row per model, like the rows of the profile editor: name, model, Choose (and Reset when changed)
-  const items = inventory.models.map((entry) => {
+  // only what the administrator can change: speech to text and embeddings are each user's own choice (see the note below)
+  const items = inventory.models.filter((entry) => entry.editable === true).map((entry) => {
     const row = platformModelRow(entry, tr);
     const item = document.createElement("li");
     item.className = "profile-row platform-entry";
@@ -3802,7 +3803,7 @@ function renderPlatformModels(inventory) {
   });
   $("platform-list").replaceChildren(...items);
   const stt = inventory.speech_to_text ?? {};
-  $("platform-stt").textContent = tr("Speech to text is chosen by each user and billed to the user's own key. The platform only sets the default language ({language}) and the zero-data-retention override. This mode is not editable here.", { language: stt.language ?? tr("auto-detect") });
+  $("platform-stt").textContent = tr("Speech to text and embeddings are chosen by each user, in their profiles, and billed to the user's own key. The platform only sets the speech default language ({language}) and the zero-data-retention override.", { language: stt.language ?? tr("auto-detect") });
 }
 
 async function loadUsersAdmin() {

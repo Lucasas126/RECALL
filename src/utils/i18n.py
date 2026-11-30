@@ -1333,7 +1333,7 @@ _SPANISH = {
     "Setting": "Ajuste",
     "Enabled": "Activado",
     "auto-detect": "detección automática",
-    "Speech to text is chosen by each user and billed to the user's own key. The platform only sets the default language ({language}) and the zero-data-retention override. This mode is not editable here.": "La voz a texto la elige cada usuario y se cobra a su propia clave. La plataforma solo fija el idioma por defecto ({language}) y la anulación de retención cero de datos. Este modo no se puede editar aquí.",
+    "Speech to text and embeddings are chosen by each user, in their profiles, and billed to the user's own key. The platform only sets the speech default language ({language}) and the zero-data-retention override.": "La voz a texto y los embeddings los elige cada usuario, en sus perfiles, y se cobran a su propia clave. La plataforma solo fija el idioma por defecto de la voz ({language}) y la anulación de retención cero de datos.",
     "User id": "Id de usuario",
     "Language": "Idioma",
     "Maximum level": "Nivel máximo",
