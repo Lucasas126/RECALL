@@ -106,9 +106,10 @@ def stream_chat(
     *,
     headers: dict[str, str] | None = None,
     cancellation: CancellationToken | None = None,
+    timeout: float | None = None,
 ) -> Iterator[str]:
     """Yield decoded lines and close the HTTP connection on completion or cancellation."""
-    with _response(url, payload, headers, cancellation) as (runner, response):
+    with _response(url, payload, headers, cancellation, timeout) as (runner, response):
         lines = response.aiter_lines()
         while True:
             try:

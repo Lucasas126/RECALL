@@ -142,6 +142,7 @@ def load_agent(user_id: str, agent_id: Optional[str] = None) -> ResolvedAgent:
         delegation=agent.delegation,
         terminal_backends=terminal_backends,
         claude_subscription=user.claude_subscription,
+        chatgpt_subscription=user.chatgpt_subscription,
         openrouter=user.openrouter_settings(),
         ollama=user.ollama,
         level=level,

@@ -9,7 +9,7 @@ from typing import Callable, Iterator, Optional, Union
 
 import src.providers.openrouter  # noqa: F401  (registers the openrouter provider)
 import src.providers.ollama  # noqa: F401  (registers the ollama provider)
-from src.config.model_refs import CLAUDE_SUBSCRIPTION, is_claude_subscription, prefix_of, provider_of
+from src.config.model_refs import CLAUDE_SUBSCRIPTION, is_claude_subscription, is_subscription, prefix_of, provider_of
 from src.providers.routing import provider_for
 from src.agent import usage
 from src.agent import associative
@@ -161,6 +161,7 @@ def provider_settings(config: ResolvedAgent) -> dict:
     return {
         "main": config.provider_name, "main_api_key": config.api_key, "openrouter": config.openrouter,
         "ollama": config.ollama, "claude": config.claude_subscription,
+        "chatgpt": config.chatgpt_subscription,
         "user_id": config.claude_user_id or config.user_id,  # whose folder holds the Claude login
     }
 
@@ -1250,7 +1251,7 @@ class Agent:
         model = self.config.compaction.model
         if model is None or model == self.config.models.chat:
             return self.provider, self.config.models.chat, self.zdr_required
-        zdr = self.zdr_required and not is_claude_subscription(model)
+        zdr = self.zdr_required and not is_subscription(model)
         return self.provider_named(provider_of(model, self.config.provider_name), "compaction.model"), model, zdr
 
     def compaction_due(self) -> bool:

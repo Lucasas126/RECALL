@@ -30,7 +30,7 @@ from src.config.errors import describe_config_error
 from src.config.levels import Level, backend_min_level, check_agent_level, effective_agent_level, parse_level
 from src.config.favorites import ModelFavorites
 from src.config.loader import load_agent, load_agent_config, load_user, user_models
-from src.config.model_refs import CLAUDE_SUBSCRIPTION, OPENROUTER, PROVIDERS, is_claude_subscription, model_name, provider_of
+from src.config.model_refs import CLAUDE_SUBSCRIPTION, OPENROUTER, PROVIDERS, SUBSCRIPTION_PROVIDERS, is_claude_subscription, is_subscription, model_name, provider_of
 from src.config.models import (
     APPROVAL_REVIEW_PROMPT_MAX, AgentConfig, ApprovalMode, DreamConfig, FolderConfig, ReasoningEffort, ResolvedAgent, UserConfig,
 )
@@ -2113,7 +2113,7 @@ class ChatService:
     def _reasoning_effort_supported(self, user: UserConfig, model_id: str) -> bool | None:
         """Whether the model advertises reasoning; None when the catalog cannot say."""
         provider = provider_of(model_id, user.provider.name)
-        if provider == CLAUDE_SUBSCRIPTION:
+        if provider in SUBSCRIPTION_PROVIDERS:
             return True
         if provider != OPENROUTER:
             return False
@@ -2175,8 +2175,8 @@ class ChatService:
         if model_id is not None:
             model_id = self._check_model(user, model_id, "chat", zdr=zdr)
             effective = chat_zdr(user.require_zdr, model_id, zdr)
-            # ZDR never applies to a Claude subscription model, so its selection carries no flag
-            stored = None if is_claude_subscription(model_id) or effective == user.require_zdr else effective
+            # ZDR never applies to a subscription model, so its selection carries no flag
+            stored = None if is_subscription(model_id) or effective == user.require_zdr else effective
         slot = self._slot(user_id, agent_id)
         with slot.state:
             if self._chat_busy(slot, chat_id):

@@ -228,7 +228,7 @@ def _panel_button(panel: _Panel, text: str, action: str) -> InlineKeyboardButton
 
 # short provider names for the Telegram buttons and confirmations (models with the same name can come
 # from different providers, so every line says which one serves it)
-_PROVIDER_TAGS = {"openrouter": "OpenRouter", "ollama": "Ollama", "claude_subscription": "Claude"}
+_PROVIDER_TAGS = {"openrouter": "OpenRouter", "ollama": "Ollama", "claude_subscription": "Claude", "chatgpt_subscription": "ChatGPT"}
 
 
 def _provider_tag(provider: object) -> str:
@@ -246,7 +246,7 @@ def _llm_label(model: dict[str, Any], index: int, current: str | None, favorites
     head = f"{'✅ ' if model['id'] == current else ''}{'⭐ ' if model['id'] in favorites else ''}"
     provider = model.get("provider")
     tag = _provider_tag(provider)
-    if provider == "claude_subscription":  # no per-token price; ZDR does not apply to it
+    if provider in ("claude_subscription", "chatgpt_subscription"):  # no per-token price; ZDR does not apply to it
         return f"{head}🧪 {index}. {tag} · {model['name'][:22]} | plan"
     if provider == "ollama":
         return f"{head}{'🏠' if model.get('local', True) else '☁️'} {index}. {tag} · {model['name'][:22]} | {'local' if model.get('local', True) else 'cloud'}"
@@ -270,7 +270,7 @@ def _zdr_line(session: TelegramSession, model: dict[str, Any]) -> str:
     Never 'enabled' for Ollama models; none for Claude subscription models, where ZDR does not apply.
     """
     provider = model.get("provider")
-    if provider == "claude_subscription" or not (model.get("zdr") or model.get("require_zdr")):
+    if provider in ("claude_subscription", "chatgpt_subscription") or not (model.get("zdr") or model.get("require_zdr")):
         return ""
     if provider == "ollama" and is_ollama_cloud(model["id"]):
         return _msg(session, "Not ZDR (Ollama cloud model)")

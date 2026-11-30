@@ -10,7 +10,7 @@ from src.agent.tool_groups import validate_tool_groups
 from src.config.levels import LevelField
 from src.terminal.rules import ApprovalRuleList
 from src.config.model_refs import (
-    CAPABILITIES, CLAUDE_SUBSCRIPTION, MAIN_PROVIDERS, OPENROUTER, prefix_of, validate_reference,
+    CAPABILITIES, MAIN_PROVIDERS, OPENROUTER, SUBSCRIPTION_PROVIDERS, prefix_of, validate_reference,
 )
 ReasoningEffort = Literal["minimal", "low", "medium", "high", "xhigh", "max"]
 # a chat's approval mode (docs/architecture/permissions.md): not the per-backend `approvals` shorthand
@@ -351,10 +351,10 @@ class ProviderConfig(BaseModel):
     @field_validator("name")
     @classmethod
     def _main_capable(cls, value: str) -> str:
-        if value == CLAUDE_SUBSCRIPTION:
+        if value in SUBSCRIPTION_PROVIDERS:
             raise ValueError(
-                "claude_subscription cannot be the main provider (it has no embeddings or speech-to-text); keep "
-                "OpenRouter or Ollama as `provider` and choose the model as models.chat: claude_subscription:<model>"
+                f"{value} cannot be the main provider (it has no embeddings or speech-to-text); keep "
+                f"OpenRouter or Ollama as `provider` and choose the model as models.chat: {value}:<model>"
             )
         if value not in MAIN_PROVIDERS:
             raise ValueError(f"unknown provider {value!r}; use one of: {', '.join(MAIN_PROVIDERS)}")
@@ -405,6 +405,14 @@ class ClaudeSubscriptionConfig(BaseModel):
                 "not a path; the administrator sets an absolute path in settings.yaml or RECALL_CLAUDE_COMMAND"
             )
         return value
+
+
+class ChatGPTSubscriptionConfig(BaseModel):
+    """Options of the experimental ChatGPT subscription provider (the user's own ChatGPT Plus/Pro sign-in)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    timeout_seconds: int = Field(default=300, ge=10, le=3600, strict=True)  # longest silence from the stream
 
 
 class ClaudeLoginSettings(BaseModel):
@@ -690,6 +698,7 @@ class UserConfig(BaseModel):
     openrouter: OpenRouterConfig = Field(default_factory=OpenRouterConfig)
     ollama: OllamaConfig = Field(default_factory=OllamaConfig)
     claude_subscription: ClaudeSubscriptionConfig = Field(default_factory=ClaudeSubscriptionConfig)
+    chatgpt_subscription: ChatGPTSubscriptionConfig = Field(default_factory=ChatGPTSubscriptionConfig)
     # sandboxes the user's agents may run commands in, by name (see docs/user-guide/terminal.md)
     terminal_backends: dict[Annotated[str, StringConstraints(pattern=_BACKEND_NAME)], TerminalBackendConfig] = Field(
         default_factory=dict,
@@ -1023,6 +1032,7 @@ class ResolvedAgent(BaseModel):
     # the user's backends named by `terminal.backends` that resolved, by name; empty = the tools are not built
     terminal_backends: dict[str, TerminalBackendConfig] = Field(default_factory=dict)
     claude_subscription: ClaudeSubscriptionConfig = Field(default_factory=ClaudeSubscriptionConfig)
+    chatgpt_subscription: ChatGPTSubscriptionConfig = Field(default_factory=ChatGPTSubscriptionConfig)
     openrouter: OpenRouterConfig = Field(default_factory=OpenRouterConfig)  # key env var already resolved for a main OpenRouter
     ollama: OllamaConfig = Field(default_factory=OllamaConfig)
     # effective permission levels, resolved at load. A hand-built config without `level` gets the lowest level that

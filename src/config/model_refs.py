@@ -10,18 +10,26 @@ from typing import Literal
 OPENROUTER = "openrouter"
 OLLAMA = "ollama"
 CLAUDE_SUBSCRIPTION = "claude_subscription"
-PROVIDERS: tuple[str, ...] = (OPENROUTER, OLLAMA, CLAUDE_SUBSCRIPTION)
+CHATGPT_SUBSCRIPTION = "chatgpt_subscription"
+PROVIDERS: tuple[str, ...] = (OPENROUTER, OLLAMA, CLAUDE_SUBSCRIPTION, CHATGPT_SUBSCRIPTION)
+# plan-billed providers: chat only, never the main provider, ZDR does not apply
+SUBSCRIPTION_PROVIDERS: tuple[str, ...] = (CLAUDE_SUBSCRIPTION, CHATGPT_SUBSCRIPTION)
 # providers that may be the user's main provider (they also serve embeddings)
 MAIN_PROVIDERS: tuple[str, ...] = (OPENROUTER, OLLAMA)
 CLAUDE_SUBSCRIPTION_PREFIX = f"{CLAUDE_SUBSCRIPTION}:"
+CHATGPT_SUBSCRIPTION_PREFIX = f"{CHATGPT_SUBSCRIPTION}:"
 
 Capability = Literal["chat", "stt", "embeddings"]
 CAPABILITIES: dict[str, frozenset[str]] = {
     OPENROUTER: frozenset({"chat", "stt", "embeddings"}),
     OLLAMA: frozenset({"chat", "embeddings"}),
     CLAUDE_SUBSCRIPTION: frozenset({"chat"}),
+    CHATGPT_SUBSCRIPTION: frozenset({"chat"}),
 }
-LABELS = {OPENROUTER: "OpenRouter", OLLAMA: "Ollama", CLAUDE_SUBSCRIPTION: "Claude subscription"}
+LABELS = {
+    OPENROUTER: "OpenRouter", OLLAMA: "Ollama", CLAUDE_SUBSCRIPTION: "Claude subscription",
+    CHATGPT_SUBSCRIPTION: "ChatGPT subscription",
+}
 
 
 def prefix_of(model: str | None) -> str | None:
@@ -57,6 +65,21 @@ def reference(provider: str, model: str, main: str) -> str:
 def is_claude_subscription(model: str | None) -> bool:
     """Whether a model reference names the experimental Claude subscription provider."""
     return prefix_of(model) == CLAUDE_SUBSCRIPTION
+
+
+def is_chatgpt_subscription(model: str | None) -> bool:
+    """Whether a model reference names the experimental ChatGPT subscription provider."""
+    return prefix_of(model) == CHATGPT_SUBSCRIPTION
+
+
+def is_subscription(model: str | None) -> bool:
+    """Whether a model reference names a plan-billed (Claude or ChatGPT subscription) provider."""
+    return prefix_of(model) in SUBSCRIPTION_PROVIDERS
+
+
+def chatgpt_model(model: str) -> str:
+    """The ChatGPT model slug of a `chatgpt_subscription:<model>` reference (bare names pass through)."""
+    return model.removeprefix(CHATGPT_SUBSCRIPTION_PREFIX)
 
 
 def claude_model(model: str) -> str:
