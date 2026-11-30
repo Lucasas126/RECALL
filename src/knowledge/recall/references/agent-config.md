@@ -131,13 +131,13 @@ Enabling a server for an agent is one of three steps (catalog, user connection, 
 | `embeddings_provider` | optional; falls back to `provider` |
 | `agents` | the user's agent ids |
 | `models` | defaults `chat`, `stt`, `embeddings`; `stt_language` (optional spoken language for transcription, e.g. `es`; beats `speech_to_text.language`) |
-| `openrouter`, `ollama`, `claude_subscription` | provider options |
+| `openrouter`, `ollama`, `claude_subscription`, `chatgpt_subscription` | provider options |
 | `terminal_backends` | named machines agents may use |
 | `approval_rules` | user layer of approval rules (`{default, rules}`) |
 | `max_level` | required; highest agent `level`; only an admin sets it (`user set`) |
 | `kind`, `members`, `billing_user` | spaces (shared agents): `kind: space` with `members` (user ids) and `billing_user` (a member whose keys and Claude login it uses); no password, never logs in, `max_level` must not be declared (lowest of the members). Forbidden on `kind: user` |
 
-Provider options: `ollama.host`; `claude_subscription` takes `claude_config_dir` (inside the user's own config folder), `command` (a bare executable name), `claude_code_telemetry`, `timeout_seconds`; `openrouter.api_key` is an env var NAME.
+Provider options: `ollama.host`; `claude_subscription` takes `claude_config_dir` (inside the user's own config folder), `command` (a bare executable name), `claude_code_telemetry`, `timeout_seconds`; `chatgpt_subscription` (experimental) takes `timeout_seconds`; `openrouter.api_key` is an env var NAME. `chatgpt_subscription` (experimental) takes `timeout_seconds`.
 
 Backends (`terminal_backends.<name>`): `type` is `ssh` (`host`, `port`, `user`, `key_file`, `known_hosts_file`) or `local` (`workdir`; refused unless `terminal.allow_local` in `settings.yaml`); both take `description`; `ssh` also takes `kind` (`machine` default, or `sandbox` for a disposable one). `local` is its own kind.
 
