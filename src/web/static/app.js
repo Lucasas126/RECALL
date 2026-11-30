@@ -1037,7 +1037,7 @@ function translateInterface() {
   $("agent-delegation-model").placeholder = tr("The model of the chat");
   for (const [id, text] of [
     ["settings-open", "Settings"], ["settings-close", "Close"], ["tasks-open", "Automations"], ["tasks-close", "Close"], ["assoc-close", "Close"],
-    ["logout", "Log out"], ["jump-latest", "Jump to latest"], ["composer-options", "Chat options"], ["claude-usage-toggle", "Claude plan usage"], ["approval-mode-menu", "Approval mode"], ["claude-usage-body", "Claude plan usage"], ["theme-toggle", "Switch theme"], ["header-resizer", "Resize the header"],
+    ["logout", "Log out"], ["jump-latest", "Jump to latest"], ["composer-options", "Chat options"], ["claude-usage-toggle", "Subscription usage"], ["approval-mode-menu", "Approval mode"], ["claude-usage-body", "Subscription usage"], ["theme-toggle", "Switch theme"], ["header-resizer", "Resize the header"],
   ]) {
     $(id).title = tr(text);
     $(id).setAttribute("aria-label", tr(text));
@@ -1536,7 +1536,7 @@ async function showApp(user) {
   state.showHiddenChats = readShowHidden(localStorage, "showHiddenChats", false);
   state.showHiddenAgents = readShowHidden(localStorage, "showHiddenAgents", true);
   renderShowHiddenButton();
-  refreshClaudeUsage();
+  refreshSubscriptionUsage();
   showTab("chats");
   try {
     await refreshPreferences();
@@ -4168,7 +4168,7 @@ $("claude-login-send").addEventListener("click", async () => {
   }
   closeClaudeLoginStep();
   await loadClaudeLogin(error);
-  if (!error) { refreshClaudeUsage() }
+  if (!error) { refreshSubscriptionUsage() }
 });
 $("claude-login-cancel").addEventListener("click", async () => {
   closeClaudeLoginStep();
@@ -4201,7 +4201,7 @@ async function loadChatGPTLogin(error = "") {
   const session = state.session;
   try {
     const report = await api("/api/chatgpt/login", { cache: "no-store" });
-    if (session === state.session) renderChatGPTLogin(report, error);
+    if (session === state.session) { renderChatGPTLogin(report, error); refreshSubscriptionUsage(); }
   } catch {
     if (session === state.session) renderChatGPTLogin(null);
   }
@@ -4944,6 +4944,7 @@ function modelPolicy(model) {
 }
 
 function updateModelControls() {
+  renderUsage();
   const openrouter = state.model?.provider === "openrouter";
   $("model-picker").textContent = state.model?.id ?? "No chat selected";
   $("model-picker").title = "Choose a model and routing policy for this chat";
@@ -5599,6 +5600,8 @@ function endStopping() {
 
 function resetStreams() {
   state.session++;
+  usageReports.claude_subscription = usageReports.chatgpt_subscription = null;
+  renderUsage();
   for (const request of state.requests) request.controller.abort();
   state.requests.clear();
   state.views.clear();
@@ -10675,49 +10678,80 @@ function usageHeader(report) {
   return [report?.label ? tr(report.label) : "", report?.account_email || "", plan].filter(Boolean).join(" · ");
 }
 
-// one block per provider, so more subscriptions can be listed later; today the only provider is the Claude subscription
 function usageProviders(report) {
-  return report?.available && report.windows?.length ? [report] : [];
+  return report?.available && Array.isArray(report.windows) && report.windows.length ? [report] : [];
 }
 
-function renderClaudeUsage(report) {
+// the dot of a window shows the highest usage among the providers; its tooltip names them (pure)
+function usageSummary(providers) {
+  const out = {};
+  for (const provider of providers) {
+    for (const item of provider.windows) {
+      const entry = out[item.key] ??= { percent: -1, names: [] };
+      const name = provider.label ? tr(provider.label) : "";
+      if (item.percent > entry.percent) { entry.percent = item.percent; entry.names = [name]; }
+      else if (item.percent === entry.percent) entry.names.push(name);
+    }
+  }
+  return out;
+}
+
+function visibleUsageReports(reports, provider) {
+  const selected = Object.hasOwn(reports, provider) ? [reports[provider]] : Object.values(reports);
+  return selected.flatMap(usageProviders);
+}
+
+const usageReports = { claude_subscription: null, chatgpt_subscription: null };
+let usageRequest = 0;
+
+function renderUsage() {
   const box = $("claude-usage");
-  const providers = usageProviders(report);
+  const providers = visibleUsageReports(usageReports, state.model?.provider);
   box.hidden = !providers.length;
   if (!providers.length) return setClaudeUsageOpen(false);
   const body = $("claude-usage-body");
   body.replaceChildren();
-  for (const dot of box.querySelectorAll(".usage-dot")) dot.dataset.level = "";
+  for (const dot of box.querySelectorAll(".usage-dot")) { dot.dataset.level = ""; dot.title = ""; }
+  for (const [key, entry] of Object.entries(usageSummary(providers))) {
+    const dot = box.querySelector(`.usage-dot[data-window="${key}"]`);
+    if (!dot) continue;
+    dot.dataset.level = usageLevel(entry.percent);
+    dot.title = `${tr(USAGE_LABELS[key] ?? key)}: ${Math.round(entry.percent)}% (${entry.names.filter(Boolean).join(", ")})`;
+  }
   for (const provider of providers) {
+    const section = element("section", { className: "usage-provider" });
     const header = usageHeader(provider);
-    if (header) body.append(element("div", { className: "usage-account", textContent: header, title: header }));
+    if (header) section.append(element("div", { className: "usage-account", textContent: header, title: header }));
     for (const item of provider.windows) {
       const percent = Math.round(item.percent);
       const level = usageLevel(item.percent);
-      const dot = box.querySelector(`.usage-dot[data-window="${item.key}"]`);
-      if (dot) {
-        dot.dataset.level = level;
-        dot.title = `${tr(USAGE_LABELS[item.key] ?? item.key)}: ${percent}%`;
+      const fill = element("span", {});
+      fill.style.width = `${percent}%`;
+      fill.dataset.level = level;
+      const reset = item.resets_at ? tr("resets in {time}", { time: usageReset(item.resets_at) }) : "";
+      section.append(element("div", { className: "usage-row" },
+        element("div", { className: "usage-head" }, element("span", { textContent: tr(USAGE_LABELS[item.key] ?? item.key) }), element("span", { className: "usage-reset", textContent: reset }), element("strong", { textContent: `${percent}%` })),
+        element("div", { className: "usage-bar" }, fill)));
     }
-    const fill = element("span", {});
-    fill.style.width = `${percent}%`;
-    fill.dataset.level = level;
-    const reset = item.resets_at ? tr("resets in {time}", { time: usageReset(item.resets_at) }) : "";
-    body.append(element("div", { className: "usage-row" },
-      element("div", { className: "usage-head" }, element("span", { textContent: tr(USAGE_LABELS[item.key] ?? item.key) }), element("span", { className: "usage-reset", textContent: reset }), element("strong", { textContent: `${percent}%` })),
-      element("div", { className: "usage-bar" }, fill)));
-    }
+    body.append(section);
   }
 }
 
 let usageTimer = null;
-async function refreshClaudeUsage() {
-  if (!state.user) return renderClaudeUsage(null);
-  try {
-    renderClaudeUsage(await api("/api/claude/usage"));
-  } catch {
-    renderClaudeUsage(null);
-  }
+// An older refresh or a response from a previous login must not replace the current account's usage.
+async function refreshSubscriptionUsage() {
+  if (!state.user) return;
+  const request = ++usageRequest;
+  const session = state.session;
+  await Promise.allSettled(Object.entries({
+    claude_subscription: "/api/claude/usage",
+    chatgpt_subscription: "/api/chatgpt/usage",
+  }).map(async ([provider, url]) => {
+    const report = await api(url).catch(() => null);
+    if (request !== usageRequest || session !== state.session) return;
+    usageReports[provider] = report;
+    renderUsage();
+  }));
 }
 // the dots open a floating panel above them; a click outside, Escape or the dots again close it
 function setClaudeUsageOpen(open) {
@@ -10732,7 +10766,7 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !$("claude-usage-body").hidden) { setClaudeUsageOpen(false); $("claude-usage-toggle").focus(); }
 });
 try { localStorage.removeItem("claude-usage-open"); } catch { /* storage may be blocked */ }
-usageTimer = setInterval(() => { if (!document.hidden) refreshClaudeUsage(); }, USAGE_REFRESH_MS);
+usageTimer = setInterval(() => { if (!document.hidden) refreshSubscriptionUsage(); }, USAGE_REFRESH_MS);
 
 // the chat list shows which chats are working, waiting for an approval or have an unread answer: keep it current
 setInterval(() => {

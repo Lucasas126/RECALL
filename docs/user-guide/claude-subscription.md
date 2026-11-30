@@ -222,6 +222,8 @@ unlocked by a flag.
 
 ## plan usage
 
+The web meter shows the selected subscription provider’s usage. For ChatGPT subscription models it shows the 5-hour and weekly windows reported by Codex, when available. The `/usage` command still reports Claude usage.
+
 Next to the message box the web UI shows how much of the Claude plan is used: the
 5-hour session and the week (plus the Opus and Sonnet weekly windows when the plan
 has them). Folded, it shows one coloured dot per window; unfolded, a bar with the

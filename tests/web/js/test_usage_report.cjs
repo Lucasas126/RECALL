@@ -8,8 +8,10 @@ const source = readFileSync(path.join(__dirname, "..", "..", "..", "src", "web",
 const fn = source.match(/function lastUsageReport\([\s\S]*?\r?\n\}\r?\n/)[0];
 const header = source.match(/function usageHeader\([\s\S]*?\r?\n\}\r?\n/)[0];
 const providers = source.match(/function usageProviders\([\s\S]*?\r?\n\}\r?\n/)[0];
+const summary = source.match(/function usageSummary\([\s\S]*?\r?\n\}\r?\n/)[0];
+const visible = source.match(/function visibleUsageReports\([\s\S]*?\r?\n\}\r?\n/)[0];
 const context = vm.createContext({ tr: (text) => text });
-vm.runInContext(`${fn}\n${header}\n${providers}\nthis.lastUsageReport = lastUsageReport; this.usageHeader = usageHeader; this.usageProviders = usageProviders;`, context);
+vm.runInContext(`${fn}\n${header}\n${providers}\n${summary}\n${visible}\nthis.visibleUsageReports = visibleUsageReports; this.usageSummary = usageSummary; this.lastUsageReport = lastUsageReport; this.usageHeader = usageHeader; this.usageProviders = usageProviders;`, context);
 
 test("a chat gets its own last known report, never another chat's", () => {
   const usages = new Map([["a\u0000one", "report one"]]);
@@ -33,4 +35,32 @@ test("only an available report with windows is listed as a provider", () => {
   assert.equal(context.usageProviders(report).length, 1);
   assert.equal(context.usageProviders({ available: false, reason: "expired" }).length, 0);
   assert.equal(context.usageProviders(null).length, 0);
+});
+
+test("the summary dots show the highest usage per window and name the providers", () => {
+  const claude = { label: "Claude subscription", windows: [{ key: "session", percent: 10 }, { key: "week", percent: 40 }] };
+  const gpt = { label: "ChatGPT subscription", windows: [{ key: "session", percent: 30 }] };
+  const both = context.usageSummary([claude, gpt]);
+  assert.equal(both.session.percent, 30);
+  assert.deepEqual([...both.session.names], ["ChatGPT subscription"]);
+  assert.deepEqual([...both.week.names], ["Claude subscription"]);
+  const single = context.usageSummary([gpt]);
+  assert.equal(single.week, undefined);
+  const tie = context.usageSummary([{ label: "A", windows: [{ key: "week", percent: 0 }] }, { label: "B", windows: [{ key: "week", percent: 0 }] }]);
+  assert.deepEqual([...tie.week.names], ["A", "B"]);
+});
+
+test("a malformed windows field is not a provider", () => {
+  assert.equal(context.usageProviders({ available: true, windows: "x" }).length, 0);
+});
+
+
+test("a subscription model only shows its own quota, never the other provider's", () => {
+  const claude = { available: true, windows: [{ key: "week", percent: 90 }] };
+  const gpt = { available: true, windows: [{ key: "week", percent: 10 }] };
+  const reports = { claude_subscription: claude, chatgpt_subscription: gpt };
+  assert.equal(context.visibleUsageReports(reports, "chatgpt_subscription")[0], gpt);
+  assert.equal(context.visibleUsageReports(reports, "claude_subscription")[0], claude);
+  assert.equal(context.visibleUsageReports(reports, "openrouter").length, 2);
+  assert.equal(context.visibleUsageReports({ ...reports, chatgpt_subscription: null }, "chatgpt_subscription").length, 0);
 });
