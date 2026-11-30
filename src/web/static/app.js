@@ -1022,6 +1022,9 @@ function translateInterface() {
     ["connections-browser-note", "Sign-in opens in a browser on the computer running RECALL."],
     ["claude-login-title", "Claude subscription"], ["claude-login-step-note", "Open the link, sign in to Claude, then paste the code it shows."],
     ["claude-login-link", "Open Claude sign-in"], ["claude-login-send", "Send code"], ["claude-login-cancel", "Cancel"],
+    ["chatgpt-login-title", "ChatGPT subscription"], ["chatgpt-login-step-note", "Open the link, sign in to ChatGPT and enter this code:"],
+    ["chatgpt-login-link", "Open ChatGPT sign-in"], ["chatgpt-login-cancel", "Cancel"], ["chatgpt-login-signout", "Sign out"],
+    ["chatgpt-login-privacy", "ChatGPT Plus/Pro may train on your chats unless Settings > Data controls > Improve the model for everyone is off; RECALL cannot enforce this."],
   ]) $(id).textContent = tr(text);
   $("settings-nav").setAttribute("aria-label", tr("Settings sections"));
   renderAgentsEmpty();
@@ -3480,7 +3483,7 @@ function showSettingsSection(name) {
     $("connections").hidden = true;
     stopConnectionsPoll();
     if (users) loadUsersAdmin();
-    else { loadClaudeLogin(); loadOpenRouterKey(); }
+    else { loadClaudeLogin(); loadChatGPTLogin(); loadOpenRouterKey(); }
     return;
   }
   $("settings-form").hidden = !view.connections.hidden;
@@ -4175,6 +4178,81 @@ $("claude-login-code").addEventListener("keydown", (event) => {
   if (event.key === "Enter") { event.preventDefault(); $("claude-login-send").click(); }
 });
 // ---- end Claude subscription sign-in
+
+// ---- ChatGPT subscription sign-in (Settings, Providers)
+let chatgptPollTimer = null;
+function renderChatGPTLogin(report, error = "") {
+  $("chatgpt-login").hidden = !report?.available;
+  $("chatgpt-login-error").textContent = error;
+  if (!report?.available) return;
+  const step = !$("chatgpt-login-step").hidden;
+  let text = tr("Not signed in");
+  if (report.logged_in) {
+    text = report.plan ? tr("Connected ({plan})", { plan: report.plan }) : tr("Connected");
+    if (report.expires_at) text += " · " + tr("Access renews around {date}", { date: new Date(report.expires_at * 1000).toLocaleString() });
+  }
+  $("chatgpt-login-state").textContent = text;
+  $("chatgpt-login-start").textContent = report.logged_in ? tr("Sign in again") : tr("Sign in");
+  $("chatgpt-login-signout").hidden = !report.logged_in;
+  $("chatgpt-login-actions").hidden = step;
+}
+async function loadChatGPTLogin(error = "") {
+  const session = state.session;
+  try {
+    const report = await api("/api/chatgpt/login", { cache: "no-store" });
+    if (session === state.session) renderChatGPTLogin(report, error);
+  } catch {
+    if (session === state.session) renderChatGPTLogin(null);
+  }
+}
+function closeChatGPTLoginStep() {
+  clearTimeout(chatgptPollTimer);
+  chatgptPollTimer = null;
+  $("chatgpt-login-step").hidden = true;
+  $("chatgpt-login-code").textContent = "";
+  $("chatgpt-login-link").removeAttribute("href");
+}
+function pollChatGPTLogin(seconds) {
+  const session = state.session;
+  chatgptPollTimer = setTimeout(async () => {
+    if (session !== state.session || $("chatgpt-login-step").hidden) return;
+    try {
+      const result = await api("/api/chatgpt/login/poll", { method: "POST" });
+      if (result.status === "pending") { pollChatGPTLogin(seconds); return; }
+      closeChatGPTLoginStep();
+      await loadChatGPTLogin();
+    } catch (err) {
+      closeChatGPTLoginStep();
+      await loadChatGPTLogin(err?.message || tr("Not signed in"));
+    }
+  }, seconds * 1000);
+}
+$("chatgpt-login-start").addEventListener("click", async () => {
+  $("chatgpt-login-start").disabled = true;
+  $("chatgpt-login-error").textContent = "";
+  try {
+    const info = await api("/api/chatgpt/login/start", { method: "POST" });
+    $("chatgpt-login-link").href = info.verification_url;
+    $("chatgpt-login-code").textContent = info.user_code;
+    $("chatgpt-login-step").hidden = false;
+    $("chatgpt-login-actions").hidden = true;
+    pollChatGPTLogin(info.interval || 5);
+  } catch (err) {
+    $("chatgpt-login-error").textContent = err?.message || tr("Not signed in");
+  } finally {
+    $("chatgpt-login-start").disabled = false;
+  }
+});
+$("chatgpt-login-cancel").addEventListener("click", async () => {
+  closeChatGPTLoginStep();
+  try { await api("/api/chatgpt/login/start", { method: "DELETE" }); } catch { /* nothing waits any more */ }
+  loadChatGPTLogin();
+});
+$("chatgpt-login-signout").addEventListener("click", async () => {
+  try { await api("/api/chatgpt/login", { method: "DELETE" }); } catch (err) { await loadChatGPTLogin(err?.message); return; }
+  loadChatGPTLogin();
+});
+// ---- end ChatGPT subscription sign-in
 
 async function loadConnections() {
   const session = state.session;

@@ -67,6 +67,8 @@ from src.agent import templates as agent_templates
 from src.config import user_keys
 from src.providers.claude_subscription import signin as claude_signin
 from src.providers.claude_subscription.status import cli_status
+from src.providers.chatgpt_subscription import signin as chatgpt_signin
+from src.providers.chatgpt_subscription.status import login_status as chatgpt_login_status
 from src.providers.claude_subscription.usage import fetch_usage, reset_in
 from src.providers.provider import get_provider
 from src.providers.tavily import TavilyClient
@@ -1826,6 +1828,28 @@ class ChatService:
     def claude_login_cancel(self, user_id: str) -> dict:
         claude_signin.cancel(self._user(user_id).id)
         return {"status": "cancelled"}
+
+    def chatgpt_login_status(self, user_id: str) -> dict:
+        """Sign-in state of the user's own ChatGPT subscription (plan and expiry only, never tokens)."""
+        return chatgpt_login_status(self._user(user_id).id)
+
+    def chatgpt_login_start(self, user_id: str) -> dict:
+        return chatgpt_signin.start(self._user(user_id).id)
+
+    def chatgpt_login_poll(self, user_id: str) -> dict:
+        result = chatgpt_signin.poll(self._user(user_id).id)
+        if result["status"] == "ok":
+            self._availability.forget()
+        return result
+
+    def chatgpt_login_cancel(self, user_id: str) -> dict:
+        chatgpt_signin.cancel(self._user(user_id).id)
+        return {"status": "cancelled"}
+
+    def chatgpt_sign_out(self, user_id: str) -> dict:
+        status = chatgpt_signin.sign_out(self._user(user_id).id)
+        self._availability.forget()
+        return status
 
     def claude_usage(self, user_id: str) -> dict:
         """Plan usage (session and week, in percent) of the user's Claude login; cached for a minute."""
