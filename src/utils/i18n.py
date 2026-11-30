@@ -49,6 +49,8 @@ _SPANISH = {
     "No provider is available for this kind of model.": "Ningún proveedor está disponible para este tipo de modelo.",
     "Claude subscription": "Suscripción de Claude",
     "Experimental: uses your own Claude Code login.": "Experimental: usa tu propio inicio de sesión de Claude Code.",
+    "Experimental: uses your own ChatGPT Plus/Pro sign-in.": "Experimental: usa tu propio inicio de sesión de ChatGPT Plus/Pro.",
+    "Sign in in Settings > Providers": "Inicia sesión en Ajustes > Proveedores",
     "Counts against your Claude plan limits; no per-token price.": "Cuenta para los límites de tu plan de Claude; sin precio por token.",
     "{provider} cannot serve this kind of model.": "{provider} no puede servir este tipo de modelo.",
     "The model {model} is not installed on the Ollama server. Install it with `ollama pull {model}` or choose another model.": "El modelo {model} no está instalado en el servidor de Ollama. Instálalo con `ollama pull {model}` o elige otro modelo.",

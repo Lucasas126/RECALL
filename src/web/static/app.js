@@ -3929,7 +3929,7 @@ async function setUserMaxLevel(user, level, button, note) {
 
 // ------------------------------------------------------------------ providers (model picker)
 
-const PROVIDER_NAMES = { openrouter: "OpenRouter", ollama: "Ollama", claude_subscription: "Claude subscription" };
+const PROVIDER_NAMES = { openrouter: "OpenRouter", ollama: "Ollama", claude_subscription: "Claude subscription", chatgpt_subscription: "ChatGPT subscription" };
 
 function providerName(id) {
   return PROVIDER_NAMES[id] ?? id;
@@ -3949,6 +3949,7 @@ function providerReason(provider) {
     case "cli_missing": return tr("Claude Code not installed");
     case "logged_out": return tr("Run `claude auth login`");
     case "no_own_login": return tr("No Claude login of your own");
+    case "not_signed_in": return tr("Sign in in Settings > Providers");
     default: return tr("Claude Code login unknown");
   }
 }
@@ -4933,6 +4934,7 @@ function modelPolicy(model) {
   if (!model) return "";
   const zdr = model.zdr || model.require_zdr;
   if (model.provider === "claude_subscription") return tr("Claude subscription");
+  if (model.provider === "chatgpt_subscription") return tr("ChatGPT subscription");
   if (model.provider === "ollama") {
     if (!/cloud$/.test(model.id)) return tr("Local Ollama model");
     return tr(zdr ? "Ollama cloud model, not ZDR" : "Ollama cloud model");
@@ -5226,7 +5228,7 @@ function renderModelList() {
     }
     // each row follows its own provider (the Any tab mixes them); the routing toggle only applies to OpenRouter rows
     const provider = model.provider ?? state.modelProvider;
-    const subscription = provider === "claude_subscription";
+    const subscription = provider === "claude_subscription" || provider === "chatgpt_subscription";
     const local = provider === "ollama";
     const cloud = local && model.local === false;
     choose.setAttribute("aria-pressed", String(
@@ -5239,6 +5241,7 @@ function renderModelList() {
     id.className = "model-id";
     id.textContent = model.id;
     const notes = [!available ? tr("Unavailable under the current filter")
+      : provider === "chatgpt_subscription" ? tr("Experimental: uses your own ChatGPT Plus/Pro sign-in.")
       : subscription ? tr("Experimental: uses your own Claude Code login.")
       : cloud ? tr(zdrInPlay ? "Ollama cloud model: runs on Ollama's servers. Not ZDR." : "Ollama cloud model: runs on Ollama's servers.")
       : local ? tr("Runs on your Ollama server.")
