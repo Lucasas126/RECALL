@@ -671,7 +671,7 @@ button.link:hover:not(:disabled) { color: var(--text); background: none; text-de
 #agent-list button.active { background: var(--raised); border-color: var(--line-strong); }
 #chat-list .del:hover:not(:disabled) { color: var(--danger); background: none; }
 #model-dialog, #settings-dialog, #task-dialog, #tasks-dialog { background: var(--panel); box-shadow: var(--shadow); }
-dialog input, dialog select, dialog textarea { background: var(--bg); }
+dialog input, dialog select, dialog textarea { background-color: var(--bg); }
 .body a { text-underline-offset: 2px; }
 details.thinking { border-left: 2px solid var(--line); padding-left: 10px; display: flow-root; }  /* flow-root: the box sits beside the floated agent picture, so its line and text follow each other */
 .model-choice { background: var(--bg); }
@@ -1406,23 +1406,43 @@ html.resizing-sidebar #app { transition: none; }
 .profile-editor-actions { margin-top: 10px; justify-content: flex-end; }
 .profile-editor-actions .model-note { margin-right: auto; }
 
-/* Compact, consistent controls. A drop-down is a quiet field with our own chevron instead of the browser's raised box. */
+/* Compact, consistent controls: quiet fields with a soft border and our own chevron instead of the browser's boxes. */
+button, select, input:not([type="checkbox"]):not([type="range"]):not([type="radio"]):not([type="file"]), textarea {
+  border-color: var(--line); border-radius: 8px; font-size: .92em;
+}
+input:not([type="checkbox"]):not([type="range"]):not([type="radio"]):not([type="file"]), select { height: 30px; min-height: 0; padding: 0 10px; }
+textarea { padding: 6px 10px; line-height: 1.45; }
+button:not(.icon-btn):not(.link):not(.primary) { min-height: 30px; padding: 3px 12px; }
 select {
-  appearance: none; -webkit-appearance: none; cursor: pointer; min-height: 32px; padding-right: 30px;
-  background-color: var(--panel);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a8a8a8' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
-  background-repeat: no-repeat; background-position: right 9px center; background-size: 14px;
+  appearance: none; -webkit-appearance: none; cursor: pointer; padding-right: 28px;
+  background-color: var(--raised);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a8a8a8' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 9px center; background-size: 13px;
 }
 :root[data-theme="light"] select {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234a4a45' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234a4a45' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
 }
-select:hover:not(:disabled) { border-color: var(--accent); }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) select {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234a4a45' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  }
+}
+dialog select { background-color: var(--raised); }
+select:hover:not(:disabled), input:hover:not(:disabled):not([type="checkbox"]) { border-color: var(--line-strong); }
+select:focus-visible, input:focus-visible, textarea:focus-visible { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px var(--accent-soft); }
 select:disabled { opacity: .5; cursor: default; }
 select option { background: var(--panel); color: var(--text); }
-input[type="text"], input[type="password"], input[type="search"], input[type="number"], input:not([type]), select { min-height: 32px; }
-textarea { padding: 6px 10px; line-height: 1.45; }
 
 /* Model profiles: activation and editing are two blocks */
 .profile-block { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 .profile-block h4 { margin: 0 0 4px; font-size: 1em; }
 #settings-profiles-activation label { display: grid; gap: 4px; max-width: 22em; }
+
+/* Narrow screens: the section list is a row of icons-and-names; the fold button has no use there */
+@media (max-width: 800px) {
+  .settings-nav, .settings-nav.collapsed { width: auto; }
+  .settings-nav-toggle { display: none; }
+  .settings-nav.collapsed .settings-tab-text { display: inline; }
+  .settings-nav.collapsed button[data-section] { justify-content: flex-start; padding: 5px 10px; }
+  .settings-layout { max-width: none; }
+}
