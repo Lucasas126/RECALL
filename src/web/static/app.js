@@ -881,6 +881,11 @@ function translateInterface() {
     ["settings-stt-language-label", "Voice message language"],
     ["settings-stt-language-hint", "The language you speak in voice messages. Auto-detect can misread short clips."],
     ["settings-stt-language-auto", "Auto-detect"],
+    ["settings-group-appearance", "Appearance"], ["settings-group-language", "Language"], ["settings-group-defaults", "Defaults"],
+    ["settings-group-memory", "Memory"], ["settings-group-retention", "Disposable chats"], ["settings-group-approvals", "Approvals"],
+    ["settings-group-reviewer", "Smart reviewer"], ["settings-group-routing", "Agent routing"], ["settings-group-services", "Services"],
+    ["settings-group-users-add", "Add user"], ["settings-group-users-list", "Users"],
+    ["settings-groups-collapse", "Collapse all"], ["settings-groups-expand", "Expand all"],
     ["settings-tab-general-text", "General"], ["settings-tab-models-text", "Models"],
     ["settings-tab-chats-text", "Chats & memory"], ["settings-tab-telegram-text", "Telegram"],
     ["settings-tab-connections-text", "Connections"], ["settings-tab-providers-text", "Providers"], ["providers-title", "Providers"], ["openrouter-key-title", "OpenRouter"], ["openrouter-key-label", "API key"],
@@ -3595,6 +3600,34 @@ function setSettingsNavCollapsed(collapsed) {
 }
 $("settings-nav-toggle").addEventListener("click", () => setSettingsNavCollapsed(!$("settings-nav").classList.contains("collapsed")));
 try { if (localStorage.getItem("recall.settingsNavCollapsed") === "1") setSettingsNavCollapsed(true); } catch { /* private mode */ }
+
+// Settings groups: collapsible <details>; open/closed state is kept per device
+const SETTINGS_GROUPS_KEY = "recall.settingsGroups";
+function readSettingsGroups() {
+  try {
+    const value = JSON.parse(localStorage.getItem(SETTINGS_GROUPS_KEY) || "{}");
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  } catch { return {}; }
+}
+function saveSettingsGroup(key, open) {
+  const state = readSettingsGroups();
+  state[key] = open;
+  try { localStorage.setItem(SETTINGS_GROUPS_KEY, JSON.stringify(state)); } catch { /* private mode */ }
+}
+function initSettingsGroups() {
+  const state = readSettingsGroups();
+  document.querySelectorAll("#settings-dialog details.settings-group[data-group]").forEach((group) => {
+    if (typeof state[group.dataset.group] === "boolean") group.open = state[group.dataset.group];
+    group.addEventListener("toggle", () => saveSettingsGroup(group.dataset.group, group.open));
+  });
+  document.querySelectorAll("#settings-dialog [data-groups-action]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const open = button.dataset.groupsAction === "expand";
+      button.closest(".settings-section").querySelectorAll("details.settings-group[data-group]").forEach((group) => { group.open = open; });
+    });
+  });
+}
+initSettingsGroups();
 
 $("settings-nav").addEventListener("click", (event) => {
   const tab = event.target.closest("button[data-section]");
