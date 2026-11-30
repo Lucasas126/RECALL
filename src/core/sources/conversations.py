@@ -12,7 +12,7 @@ from typing import Collection, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from src.config.levels import LevelField
-from src.config.model_refs import CLAUDE_SUBSCRIPTION, prefix_of, provider_of
+from src.config.model_refs import SUBSCRIPTION_PROVIDERS, prefix_of, provider_of
 from src.config.models import ApprovalMode, ReasoningEffort
 from src.core.sources.base import Source
 from src.utils.files import atomic_write_text
@@ -40,17 +40,17 @@ class ChatModel(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    provider: Literal["openrouter", "ollama", "claude_subscription"] = "openrouter"
+    provider: Literal["openrouter", "ollama", "claude_subscription", "chatgpt_subscription"] = "openrouter"
     id: str = Field(strict=True, min_length=1, max_length=256)
     zdr: bool | None = Field(default=None, strict=True)  # None follows the user's require_zdr
 
     @model_validator(mode="after")
     def _provider_matches_id(self) -> "ChatModel":
         named = prefix_of(self.id)
-        if (named is not None and self.provider != named) or (named is None and self.provider == CLAUDE_SUBSCRIPTION):
+        if (named is not None and self.provider != named) or (named is None and self.provider in SUBSCRIPTION_PROVIDERS):
             raise ValueError("the chat model's provider does not match its model reference")
-        if self.provider == CLAUDE_SUBSCRIPTION and self.zdr:
-            raise ValueError("Claude subscription models cannot be used with zero data retention")
+        if self.provider in SUBSCRIPTION_PROVIDERS and self.zdr:
+            raise ValueError("subscription models cannot be used with zero data retention")
         return self
 
 

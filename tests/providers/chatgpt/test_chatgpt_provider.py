@@ -1,0 +1,119 @@
+from __future__ import annotations
+
+import json
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from types import SimpleNamespace
+
+from src.providers.cancellation import CancellationToken, GenerationCancelled
+from src.providers.chatgpt_subscription import (
+    AccessDenied, NotSignedIn, ResponseFailed, UsageLimitReached, ChatGPTSubscriptionProvider,
+)
+from src.providers.provider import ProviderUnavailable
+
+
+def sse(*events: dict) -> bytes:
+    return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
+
+
+class Handler(BaseHTTPRequestHandler):
+    status = 200
+    body = b""
+    seen: list = []
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", 0))
+        type(self).seen.append((self.path, dict(self.headers), json.loads(self.rfile.read(length))))
+        self.send_response(type(self).status)
+        self.send_header("Content-Type", "text/event-stream" if self.status == 200 else "application/json")
+        self.end_headers()
+        self.wfile.write(type(self).body)
+
+    def log_message(self, *args):
+        pass
+
+
+class Creds:
+    def current(self):
+        return SimpleNamespace(access_token="fake-token", account_id="acct-1")
+
+
+class ProviderTests(unittest.TestCase):
+    def setUp(self):
+        Handler.seen = []
+        Handler.status = 200
+        self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.provider = ChatGPTSubscriptionProvider(credentials=Creds(), base_url=f"http://127.0.0.1:{self.server.server_port}/codex", timeout_seconds=5)
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def run_chat(self, body, status=200, **kwargs):
+        Handler.body, Handler.status = body, status
+        return list(self.provider.invoke([{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"}], "chatgpt_subscription:gpt-5.5", **kwargs))
+
+    def test_streaming_events(self):
+        events = self.run_chat(sse(
+            {"type": "response.reasoning_summary_text.delta", "delta": "think"},
+            {"type": "response.output_text.delta", "delta": "Hel"},
+            {"type": "response.output_text.delta", "delta": "lo"},
+            {"type": "response.output_item.done", "item": {"type": "function_call", "call_id": "c1", "name": "f", "arguments": "{\"a\":1}"}},
+            {"type": "response.completed", "response": {"usage": {"input_tokens": 3, "output_tokens": 4, "total_tokens": 7}}},
+        ), reasoning=True, tools=[{"type": "function", "function": {"name": "f", "parameters": {}}}])
+        self.assertEqual(events[:3], [("reasoning", "think"), ("content", "Hel"), ("content", "lo")])
+        final = events[-1]
+        self.assertEqual(final["response"], "Hello")
+        self.assertEqual(final["reasoning"], "think")
+        self.assertEqual(final["tool_calls"], [{"id": "c1", "name": "f", "arguments": "{\"a\":1}"}])
+        self.assertEqual(final["usage"]["total_tokens"], 7)
+        path, headers, payload = Handler.seen[0]
+        self.assertEqual(path, "/codex/responses")
+        self.assertEqual(headers["Authorization"], "Bearer fake-token")
+        self.assertEqual(headers["ChatGPT-Account-ID"], "acct-1")
+        self.assertEqual(payload["model"], "gpt-5.5")
+        self.assertIs(payload["store"], False)
+        self.assertIs(payload["stream"], True)
+        self.assertEqual(payload["instructions"], "sys")
+
+    def test_non_stream_returns_final(self):
+        Handler.body = sse({"type": "response.output_text.delta", "delta": "x"}, {"type": "response.completed", "response": {}})
+        final = self.provider.invoke([{"role": "user", "content": "hi"}], "gpt-5.5", stream=False)
+        self.assertEqual(final["response"], "x")
+
+    def test_http_errors(self):
+        for status, exc in ((401, NotSignedIn), (403, AccessDenied), (429, UsageLimitReached)):
+            with self.subTest(status=status):
+                with self.assertRaises(exc) as ctx:
+                    self.run_chat(b'{"error": {"message": "no"}}', status)
+                self.assertIsInstance(ctx.exception, ProviderUnavailable)
+
+    def test_failed_and_incomplete(self):
+        with self.assertRaises(ResponseFailed):
+            self.run_chat(sse({"type": "response.failed", "response": {"error": {"code": "server_error", "message": "boom"}}}))
+        with self.assertRaises(ResponseFailed) as ctx:
+            self.run_chat(sse({"type": "response.incomplete", "response": {"incomplete_details": {"reason": "max_output_tokens"}}}))
+        self.assertIn("max_output_tokens", str(ctx.exception))
+        with self.assertRaises(UsageLimitReached):
+            self.run_chat(sse({"type": "response.failed", "response": {"error": {"code": "usage_limit_reached"}}}))
+
+    def test_truncated_stream(self):
+        with self.assertRaises(ResponseFailed):
+            self.run_chat(sse({"type": "response.output_text.delta", "delta": "x"}))
+
+    def test_cancelled_before_start(self):
+        token = CancellationToken()
+        token.cancel()
+        Handler.body = sse({"type": "response.completed", "response": {}})
+        with self.assertRaises(GenerationCancelled):
+            list(self.provider.invoke([{"role": "user", "content": "hi"}], "gpt-5.5", cancellation=token))
+
+    def test_embeddings_refused(self):
+        with self.assertRaises(ProviderUnavailable):
+            self.provider.invoke_embeddings(["a"], "m")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,7 +1,7 @@
 """Provider availability and per-provider model catalogs for the model picker.
 
 There is no per-user "enabled" setting: a provider is selectable when the server can use it (OpenRouter: its
-API key variable is set; Ollama: the server answers; Claude subscription: Claude Code is installed and logged in).
+API key variable is set; Ollama: the server answers; Claude subscription: Claude Code is installed and logged in; ChatGPT subscription: the user has signed in).
 """
 from __future__ import annotations
 
@@ -12,12 +12,14 @@ from time import monotonic
 from typing import Callable, Literal
 
 from src.config.model_refs import (
-    CAPABILITIES, CLAUDE_SUBSCRIPTION, LABELS, OLLAMA, OPENROUTER, PROVIDERS, model_name, prefix_of, reference,
+    CAPABILITIES, CHATGPT_SUBSCRIPTION, CLAUDE_SUBSCRIPTION, LABELS, OLLAMA, OPENROUTER, PROVIDERS, model_name, prefix_of, reference,
     split_reference,
 )
 from src.config.models import UserConfig
 from src.config.secrets import get_secret
 from src.providers.catalog import CatalogUnavailable, list_openrouter_models, list_openrouter_transcription_models
+from src.providers.chatgpt_subscription.catalog import catalog_entries as chatgpt_catalog_entries
+from src.providers.chatgpt_subscription.credentials import credentials_source, is_signed_in
 from src.providers.claude_subscription.catalog import catalog_entries as claude_catalog_entries
 from src.providers.claude_subscription.login import NO_OWN_LOGIN_CODE, NO_OWN_LOGIN_MESSAGE, login_allowed, resolved_settings
 from src.providers.claude_subscription.status import cli_status
@@ -39,7 +41,7 @@ def _row(provider: str, main: str, *, available: bool, reason: str | None = None
     name, a host, the Claude Code hint) and never a secret value."""
     return {
         "id": provider, "label": LABELS[provider], "main": provider == main, "available": available,
-        "reason": reason, "detail": detail, "experimental": provider == CLAUDE_SUBSCRIPTION,
+        "reason": reason, "detail": detail, "experimental": provider in (CLAUDE_SUBSCRIPTION, CHATGPT_SUBSCRIPTION),
         "zdr_applies": provider == OPENROUTER, "capabilities": sorted(CAPABILITIES[provider]),
     }
 
@@ -71,6 +73,13 @@ def _claude(user: UserConfig) -> dict:
     if not status["logged_in"]:
         return _row(CLAUDE_SUBSCRIPTION, main, available=False, reason="logged_out", detail=status["hint"])
     return _row(CLAUDE_SUBSCRIPTION, main, available=True)
+
+
+def _chatgpt(user: UserConfig) -> dict:
+    """Available once the user has signed in (a local check of the stored credentials; no network)."""
+    if not is_signed_in(user.claude_owner):
+        return _row(CHATGPT_SUBSCRIPTION, user.provider.name, available=False, reason="not_signed_in")
+    return _row(CHATGPT_SUBSCRIPTION, user.provider.name, available=True)
 
 
 class ProviderAvailability:
@@ -107,6 +116,7 @@ class ProviderAvailability:
             OLLAMA: lambda: self._cached((OLLAMA, main, user.ollama.host), lambda: _ollama(user)),
             CLAUDE_SUBSCRIPTION: lambda: self._cached(
                 (CLAUDE_SUBSCRIPTION, user.id, main, claude.claude_config_dir, claude.command), lambda: _claude(user)),
+            CHATGPT_SUBSCRIPTION: lambda: _chatgpt(user),
         }
         names = providers_for(capability)
         with ThreadPoolExecutor(max_workers=len(names) or 1) as pool:
@@ -133,6 +143,9 @@ def unavailable(row: dict) -> InputError:
         return InputError("Provider not available: {provider}. The server at {host} did not answer. "
                           "Check that it is running, or choose another model.",
                           code="provider_unreachable", provider=label, host=row["detail"])
+    if reason == "not_signed_in":
+        return InputError("Provider not available: {provider}. You are not signed in to ChatGPT; sign in in the provider "
+                          "settings, or choose another model.", code="chatgpt_not_signed_in", provider=label)
     if reason == "no_own_login":
         return InputError(NO_OWN_LOGIN_MESSAGE, code=NO_OWN_LOGIN_CODE)
     if reason == "cli_missing":
@@ -174,6 +187,10 @@ def provider_rows(user: UserConfig, provider: str, query: str = "", *, zdr: bool
             "zdr_providers": [], "pricing": {"prompt": None, "completion": None}, "input_modalities": ["text"],
             "parameter_routes": [], "local": not is_ollama_cloud(name),
         }, OLLAMA, main) for name in list_ollama_models(user.ollama.host) if not text or text in name.casefold()]
+    if provider == CHATGPT_SUBSCRIPTION:
+        source = credentials_source(user.claude_owner)
+        credentials = source.current() if source is not None else None
+        return [_decorate(row, CHATGPT_SUBSCRIPTION, main) for row in chatgpt_catalog_entries(needle, credentials)]
     return [_decorate(row, CLAUDE_SUBSCRIPTION, main) for row in claude_catalog_entries(needle)]
 
 
@@ -199,6 +216,9 @@ def require_listed(provider: str, canonical: str, capability: str, rows: list[di
     if provider == OLLAMA:
         raise InputError("The model {model} is not installed on the Ollama server. "
                          "Install it with `ollama pull {model}` or choose another model.",
+                         code="model_unavailable", model=model_name(canonical))
+    if provider == CHATGPT_SUBSCRIPTION:
+        raise InputError("{model} is not one of the offered ChatGPT subscription models. Choose another model.",
                          code="model_unavailable", model=model_name(canonical))
     raise InputError("{model} is not one of the offered Claude subscription models. Choose another model.",
                      code="model_unavailable", model=model_name(canonical))
