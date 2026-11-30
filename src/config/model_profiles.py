@@ -17,7 +17,7 @@ Role = Literal[
 ]
 SUPPORTED_ROLES: tuple[Role, ...] = (
     "chat", "worker", "title", "approval_review", "approval_explain", "associative_query", "compaction",
-    "dream", "dream_worker", "telegram_router", "embeddings",
+    "dream", "dream_worker", "telegram_router", "embeddings", "transcription",
 )
 ProfileId = Annotated[str, Field(strict=True, pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 
@@ -44,6 +44,13 @@ class ModelProfile(BaseModel):
         value = self.models.get("embeddings")
         if value is not None and "embeddings" not in CAPABILITIES[prefix_of(value)]:
             raise ValueError("embeddings need a provider that serves them: use OpenRouter or Ollama")
+        return self
+
+    @model_validator(mode="after")
+    def _transcription_capable(self) -> ModelProfile:
+        value = self.models.get("transcription")
+        if value is not None and "stt" not in CAPABILITIES[prefix_of(value)]:
+            raise ValueError("transcription needs a provider that serves speech to text: use OpenRouter")
         return self
 
 

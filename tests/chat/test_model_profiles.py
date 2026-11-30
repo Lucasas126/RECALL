@@ -44,6 +44,18 @@ class EmbeddingsRoleTests(unittest.TestCase):
         self.assertIn("embeddings", SUPPORTED_ROLES)
 
 
+class TranscriptionRoleTests(unittest.TestCase):
+    def test_only_speech_to_text_providers_are_accepted(self) -> None:
+        with self.assertRaisesRegex(ValidationError, "speech to text"):
+            profile_config(profiles=[{"id": "example", "name": "Example", "models": {"transcription": "claude_subscription:sonnet"}}])
+        config = profile_config(
+            profiles=[{"id": "example", "name": "Example", "models": {"transcription": "openrouter:vendor/stt"}}],
+            follow=["transcription"],
+        )
+        self.assertEqual(config.model_for("transcription"), "openrouter:vendor/stt")
+        self.assertIn("transcription", SUPPORTED_ROLES)
+
+
 class ModelProfileStoreTests(unittest.TestCase):
     def test_atomic_save_activation_and_invalid_file(self) -> None:
         with TemporaryDirectory() as directory:
@@ -137,6 +149,43 @@ class ModelProfileServiceTests(ModelFixture):
         self.send()
         self.assertIsNone(agent.config.profile_associative_model)
         self.assertIsNone(agent.config.profile_compaction_model)
+
+    def _save_stt(self, **preferences) -> None:
+        with patch.object(self.service, "model_catalog", return_value={"models": [{"id": "vendor/saved-stt"}]}):
+            self.service.update_preferences("user-one", UserPreferences(**preferences))
+
+    def _transcribe(self) -> str:
+        resolved = Mock(provider_name="openrouter", api_key="test")
+        transcriber = Mock()
+        transcriber.transcribe.return_value = "Transcript"
+        attachment = {"modality": "audio", "name": "audio", "data_url": "data:audio/wav;base64,YQ==", "format": "wav"}
+        with patch("src.service.chat.load_agent", return_value=resolved), \
+                patch("src.service.chat.OpenRouterProvider", return_value=transcriber):
+            self.service._transcribe_audio("user-one", "agent-one", self.chat, "", [attachment])
+        return transcriber.transcribe.call_args.kwargs["model"]
+
+    def test_transcription_role_applies_only_while_followed(self) -> None:
+        self._save_stt(default_stt_model="vendor/saved-stt")
+        self.assertEqual(self._transcribe(), "vendor/saved-stt")
+        profiles = [{"id": "example", "name": "Example", "models": {"chat": CHAT_MODEL, "transcription": "openrouter:vendor/stt"}}]
+        self.save(profiles=profiles, follow=["chat"])
+        self.assertEqual(self._transcribe(), "vendor/saved-stt")
+        self.save(profiles=profiles, follow=["chat", "transcription"])
+        self.assertEqual(self._transcribe(), "openrouter:vendor/stt")
+        self.service.activate_model_profile("user-one", None)
+        self.assertEqual(self._transcribe(), "vendor/saved-stt")
+
+    def test_effective_defaults_and_suggestions_leave_transcription_empty(self) -> None:
+        self._save_stt(default_stt_model="vendor/saved-stt")
+        initial = self.service.get_model_profiles("user-one")
+        self.assertEqual(initial["effective"], {"chat": self.service._user("user-one").models.chat, "transcription": "vendor/saved-stt"})
+        for profile in initial["profiles"]:
+            self.assertNotIn("transcription", profile["models"])
+            self.assertNotIn("embeddings", profile["models"])
+        body = self.save(profiles=[{"id": "example", "name": "Example", "models": {
+            "chat": CHAT_MODEL, "transcription": "openrouter:vendor/stt"}}], follow=["chat", "transcription"])
+        self.assertEqual(body["effective"], {"chat": CHAT_MODEL, "transcription": "openrouter:vendor/stt"})
+        self.assertEqual(self.service.activate_model_profile("user-one", None)["effective"]["chat"], initial["effective"]["chat"])
 
     def test_api_is_scoped_to_signed_in_person(self) -> None:
         with patch.dict("os.environ", {"RECALL_SESSION_SECRET": "test-only"}):

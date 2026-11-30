@@ -1655,7 +1655,8 @@ class ChatService:
 
     @staticmethod
     def _suggested_model_profiles(user: UserConfig) -> ModelProfiles:
-        roles = [role for role in SUPPORTED_ROLES if role != "embeddings"]  # a subscription cannot embed; chosen by hand
+        # A subscription cannot embed or transcribe; the user picks those by hand.
+        roles = [role for role in SUPPORTED_ROLES if role not in ("embeddings", "transcription")]
         claude = {role: f"{CLAUDE_SUBSCRIPTION}:haiku" for role in roles}
         claude.update(chat=f"{CLAUDE_SUBSCRIPTION}:sonnet", worker=f"{CLAUDE_SUBSCRIPTION}:sonnet")
         chatgpt = {}
@@ -1668,13 +1669,18 @@ class ChatService:
             ModelProfile(id="chatgpt", name="ChatGPT", models=chatgpt),
         ])
 
-    @staticmethod
-    def _model_profiles_view(config: ModelProfiles) -> dict:
-        return config.model_dump() | {"supported_roles": list(SUPPORTED_ROLES)}
+    def _model_profiles_view(self, user: UserConfig, config: ModelProfiles) -> dict:
+        defaults = user_models(user, self._preferences)
+        effective = {
+            "chat": config.model_for("chat") or defaults.chat,
+            "transcription": config.model_for("transcription") or defaults.stt,
+        }
+        return config.model_dump() | {"supported_roles": list(SUPPORTED_ROLES), "effective": effective}
 
     def get_model_profiles(self, user_id: str) -> dict:
         user = self._profile_user(user_id)
-        return self._model_profiles_view(self._model_profiles.get(user_id) or self._suggested_model_profiles(user))
+        return self._model_profiles_view(
+            user, self._model_profiles.get(user_id) or self._suggested_model_profiles(user))
 
     def save_model_profiles(self, user_id: str, config: ModelProfiles) -> dict:
         user = self._profile_user(user_id)
@@ -1683,12 +1689,12 @@ class ChatService:
             agent_ids.update(profile.agents)
         if agent_ids.difference(user.agents):
             raise InputError("Model profile agent rows must refer to your own agents.")
-        return self._model_profiles_view(self._model_profiles.save(user_id, config))
+        return self._model_profiles_view(user, self._model_profiles.save(user_id, config))
 
     def activate_model_profile(self, user_id: str, active: str | None) -> dict:
         user = self._profile_user(user_id)
         initial = None if self._model_profiles.get(user_id) is not None else self._suggested_model_profiles(user)
-        return self._model_profiles_view(self._model_profiles.activate(user_id, active, initial))
+        return self._model_profiles_view(user, self._model_profiles.activate(user_id, active, initial))
 
     def _profiles_for(self, user: UserConfig) -> ModelProfiles:
         # Personal settings cannot change a shared agent's model or the space's billing context.
@@ -1700,6 +1706,8 @@ class ChatService:
         update = {"chat": model} if model else {}
         if embeddings := profiles.model_for("embeddings"):
             update["embeddings"] = embeddings
+        if transcription := profiles.model_for("transcription"):
+            update["stt"] = transcription
         return defaults.model_copy(update=update) if update else defaults
 
     def _snapshot_task_profile(
@@ -3567,8 +3575,10 @@ class ChatService:
             return text, attachments
         self._require_chat(self._conversations(user_id, agent_id), chat_id)
         resolved = load_agent(user_id, agent_id)
-        models = user_models(self._user(user_id), self._preferences)
-        transcription_model = models.stt
+        user = self._user(user_id)
+        models = user_models(user, self._preferences)
+        # Snapshot once per request: a profile switch mid-request cannot reroute the audio.
+        transcription_model = self._profiles_for(user).model_for("transcription") or models.stt
         language = models.stt_language or SPEECH_TO_TEXT.language  # user > settings.yaml > auto-detect
         if provider_of(transcription_model, resolved.provider_name) != OPENROUTER:
             raise InputError("audio messages require an OpenRouter speech-to-text model")

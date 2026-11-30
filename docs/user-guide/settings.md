@@ -21,8 +21,11 @@ The active choice is shared with Telegram. An explicit chat model still wins; an
 that agent is set to follow profiles. A role or model cell left at its existing setting keeps the usual defaults.
 
 Profiles can select models for chat, workers, titles, Smart approval review, approval explanations, associative queries,
-compaction and dreams. They do not change agents' permissions or the models of shared agents. Speech-to-text, embeddings
-and the Telegram agent router keep their existing settings. Preferences are stored per account in `model-profiles.json`,
+compaction, dreams, embeddings and speech to text (role `transcription`). The `chat` role is the default chat model while
+a profile is active; settings shows what the chat and speech-to-text defaults resolve to right now. Embeddings and
+transcription need an OpenRouter-served model that you pick by hand (suggested profiles leave them empty); audio is billed to
+your own key and keeps the speech-to-text language. They do not change agents' permissions or the models of shared agents.
+The Telegram agent router keeps its existing settings. Preferences are stored per account in `model-profiles.json`,
 separately from YAML and provider credentials.
 
 ## profile picture
