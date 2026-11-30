@@ -155,15 +155,25 @@ class SettingsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             SubagentSettings(max_tokens=500)
 
-    def test_agent_block_can_only_lower_the_limits(self) -> None:
+    def test_agent_limits_for_parallel_tasks_and_tokens_can_only_be_lowered(self) -> None:
         self.assertEqual(task_limits(None).max_parallel_per_parent, 5)
-        lowered = task_limits(AgentDelegationConfig(max_parallel=1, timeout_seconds=30, max_tokens=5000))
-        self.assertEqual((lowered.max_parallel_per_parent, lowered.timeout_seconds, lowered.max_tokens), (1, 30, 5000))
+        lowered = task_limits(AgentDelegationConfig(max_parallel=1, max_tokens=5000))
+        self.assertEqual((lowered.max_parallel_per_parent, lowered.max_tokens), (1, 5000))
         with self.assertRaises(ValueError):
             AgentDelegationConfig(max_parallel=11)
-        for value in (3601, 9):
-            with self.assertRaises(ValueError):
-                AgentDelegationConfig(timeout_seconds=value)
+
+    def test_explicit_agent_timeout_overrides_the_application_default(self) -> None:
+        self.assertEqual(task_limits(None).timeout_seconds, 600)
+        self.assertEqual(task_limits(AgentDelegationConfig()).timeout_seconds, 600)
+        for timeout in (30, 1200, 7200):
+            with self.subTest(timeout=timeout):
+                self.assertEqual(task_limits(AgentDelegationConfig(timeout_seconds=timeout)).timeout_seconds, timeout)
+
+    def test_timeout_configuration_has_a_minimum_but_no_fixed_maximum(self) -> None:
+        self.assertEqual(SubagentSettings(timeout_seconds=7200).timeout_seconds, 7200)
+        for model in (AgentDelegationConfig, SubagentSettings):
+            with self.subTest(model=model), self.assertRaises(ValueError):
+                model(timeout_seconds=9)
 
     def test_only_grantable_groups_can_be_allowed(self) -> None:
         self.assertEqual(AgentDelegationConfig().allowed_groups, list(DELEGATE_GRANTABLE_GROUPS))
@@ -185,7 +195,7 @@ class SettingsTests(unittest.TestCase):
             AgentConfig(id="a", name="A", delegation={"depth": 2})
 
     def test_form_defaults_expose_the_block(self) -> None:
-        self.assertEqual(agent_defaults()["delegation"]["timeout_seconds"], {"default": None, "min": 10, "max": 3600})
+        self.assertEqual(agent_defaults()["delegation"]["timeout_seconds"], {"default": None, "min": 10, "max": None})
 
     def test_rate_limit_mapping(self) -> None:
         self.assertTrue(is_rate_limit(RuntimeError("Claude plan limit or rate limit reached: 5-hour window")))

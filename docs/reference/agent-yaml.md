@@ -77,7 +77,7 @@ delegation:                          # the `delegate` tool group (see the delega
   enabled: true                      # false removes `task_start` without removing the group
   allowed_groups: [web]              # groups a task may be granted; only `web` is grantable (never memory, folders, terminal, mcp, delegate)
   max_parallel: null                 # running tasks per chat, 1-10; can only lower settings.yaml subagents.max_parallel_per_parent (5)
-  timeout_seconds: null              # wall clock per task, 10-3600; can only lower subagents.timeout_seconds (600)
+  timeout_seconds: null              # wall clock per task, at least 10 s, no fixed maximum; null inherits subagents.timeout_seconds
   max_tokens: null                   # input + output tokens per task, 1000-5000000; can only lower subagents.max_tokens (default: 5000000; 0 = no cap, not recommended)
   default_model: null                # model of fresh workers when task_start names none (`provider:model`); null = the model of the launching chat
   targets: []                        # other agents of this user a task may be handed to: [{agent: scout, remember: false}]; empty = fresh workers only
@@ -101,7 +101,7 @@ only needs operator), else the agent does not load.
 
 <a id="delegation"></a>The `delegation` block belongs to the `delegate` tool group, which exposes `task_start` (phase 1: a synchronous worker in a hidden
 chat). The group is opt-in; selecting it without the block saves the defaults above. Unknown keys are rejected, and `allowed_groups` entries other
-than `web` are refused. The numbers can only lower the application's `subagents:` limits ([settings.yaml](settings-yaml.md#subagents)). See the
+than `web` are refused. The timeout overrides the global default when set; parallel and token limits can only be lowered ([settings.yaml](settings-yaml.md#subagents)). See the
 [delegation guide](../user-guide/delegation.md).
 
 `delegation.targets` is a list of `{agent: <id>, remember: <bool>}` entries (default `[]`, at most 20, no duplicates, never the agent itself). Each `agent` must be

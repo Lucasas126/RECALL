@@ -52,14 +52,14 @@ def _token_clause(limits: TaskLimits) -> str:
 
 
 def task_limits(delegation: AgentDelegationConfig | None) -> TaskLimits:
-    """Application limits (settings.yaml `subagents:`), lowered, never raised, by the agent's delegation block."""
+    """Apply the agent's timeout override and narrow the application's parallel and token limits."""
     agent = delegation or AgentDelegationConfig()
     base = SUBAGENTS
     return TaskLimits(
         max_parallel_per_parent=min(base.max_parallel_per_parent, agent.max_parallel or base.max_parallel_per_parent),
         max_parallel_per_user=base.max_parallel_per_user,
         max_launches_per_turn=base.max_launches_per_turn,
-        timeout_seconds=min(base.timeout_seconds, agent.timeout_seconds or base.timeout_seconds),
+        timeout_seconds=agent.timeout_seconds if agent.timeout_seconds is not None else base.timeout_seconds,
         max_tokens=min((v for v in (base.max_tokens, agent.max_tokens) if v), default=0),
         result_max_chars=base.result_max_chars,
         rate_limit_cooldown_seconds=base.rate_limit_cooldown_seconds,
