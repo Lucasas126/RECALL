@@ -1394,7 +1394,7 @@ html.resizing-sidebar #app { transition: none; }
 #settings-profiles { margin-top: 8px; padding: 12px 0; border-top: 1px solid var(--line); }
 #settings-profiles p { margin: 0 0 8px; }
 #settings-profiles-error:empty { display: none; }
-#settings-profiles-editor { border: 0; padding: 0; margin: 0; min-width: 0; }
+#settings-profiles-editor { border: 0; border-top: 1px solid var(--line); padding: 12px 0 0; margin: 14px 0 0; min-width: 0; }
 .profile-editor-fields, .profile-editor-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
 .profile-editor-fields label, #settings-profile-name-field:not([hidden]) { display: grid; gap: 4px; min-width: 0; }
 .profile-editor-fields select { max-width: 100%; }
