@@ -3,24 +3,28 @@ from __future__ import annotations
 
 import os
 
-from src.config.model_refs import CLAUDE_SUBSCRIPTION, LABELS, OLLAMA, OPENROUTER, split_reference
-from src.config.models import ClaudeSubscriptionConfig, OllamaConfig, OpenRouterConfig
+from src.config.model_refs import CHATGPT_SUBSCRIPTION, CLAUDE_SUBSCRIPTION, LABELS, OLLAMA, OPENROUTER, split_reference
+from src.config.models import ChatGPTSubscriptionConfig, ClaudeSubscriptionConfig, OllamaConfig, OpenRouterConfig
 from src.config.secrets import get_secret
+from src.providers.chatgpt_subscription import chatgpt_subscription_provider
 from src.providers.claude_subscription import claude_subscription_provider
 from src.providers.provider import LLMProvider, ProviderUnavailable, get_provider
 
 
 def provider_for(
     name: str, *, main: str, main_api_key: str, openrouter: OpenRouterConfig, ollama: OllamaConfig,
-    claude: ClaudeSubscriptionConfig, user_id: str | None = None, purpose: str = "this model",
+    claude: ClaudeSubscriptionConfig, chatgpt: ChatGPTSubscriptionConfig | None = None, user_id: str | None = None,
+    purpose: str = "this model",
 ) -> LLMProvider:
     """The provider `name` with the user's settings; raises ProviderUnavailable when it cannot be used.
 
     Any provider can be chosen for a model; whether it works is decided here, at call time: OpenRouter needs
-    its key variable set, Claude Code reports a missing install or login when it runs, Ollama when it is down.
+    its key variable set, Claude Code reports a missing install or login when it runs, ChatGPT needs a stored sign-in, Ollama when it is down.
     """
     if name == CLAUDE_SUBSCRIPTION:
         return claude_subscription_provider(claude, user_id=user_id, purpose=purpose)
+    if name == CHATGPT_SUBSCRIPTION:
+        return chatgpt_subscription_provider(chatgpt or ChatGPTSubscriptionConfig(), user_id=user_id, purpose=purpose)
     settings = {OPENROUTER: openrouter, OLLAMA: ollama}.get(name)
     if settings is None:
         raise ValueError(f"unknown provider {name!r} for {purpose}")

@@ -30,7 +30,7 @@ from src.config.errors import describe_config_error
 from src.config.levels import Level, backend_min_level, check_agent_level, effective_agent_level, parse_level
 from src.config.favorites import ModelFavorites
 from src.config.loader import load_agent, load_agent_config, load_user, user_models
-from src.config.model_refs import CLAUDE_SUBSCRIPTION, OPENROUTER, PROVIDERS, is_claude_subscription, model_name, provider_of
+from src.config.model_refs import CLAUDE_SUBSCRIPTION, OPENROUTER, PROVIDERS, SUBSCRIPTION_PROVIDERS, is_claude_subscription, is_subscription, model_name, provider_of
 from src.config.models import (
     APPROVAL_REVIEW_PROMPT_MAX, AgentConfig, ApprovalMode, DreamConfig, FolderConfig, ReasoningEffort, ResolvedAgent, UserConfig,
 )
@@ -67,6 +67,8 @@ from src.agent import templates as agent_templates
 from src.config import user_keys
 from src.providers.claude_subscription import signin as claude_signin
 from src.providers.claude_subscription.status import cli_status
+from src.providers.chatgpt_subscription import signin as chatgpt_signin
+from src.providers.chatgpt_subscription.status import login_status as chatgpt_login_status
 from src.providers.claude_subscription.usage import fetch_usage, reset_in
 from src.providers.provider import get_provider
 from src.providers.tavily import TavilyClient
@@ -1827,6 +1829,28 @@ class ChatService:
         claude_signin.cancel(self._user(user_id).id)
         return {"status": "cancelled"}
 
+    def chatgpt_login_status(self, user_id: str) -> dict:
+        """Sign-in state of the user's own ChatGPT subscription (plan and expiry only, never tokens)."""
+        return chatgpt_login_status(self._user(user_id).id)
+
+    def chatgpt_login_start(self, user_id: str) -> dict:
+        return chatgpt_signin.start(self._user(user_id).id)
+
+    def chatgpt_login_poll(self, user_id: str) -> dict:
+        result = chatgpt_signin.poll(self._user(user_id).id)
+        if result["status"] == "ok":
+            self._availability.forget()
+        return result
+
+    def chatgpt_login_cancel(self, user_id: str) -> dict:
+        chatgpt_signin.cancel(self._user(user_id).id)
+        return {"status": "cancelled"}
+
+    def chatgpt_sign_out(self, user_id: str) -> dict:
+        status = chatgpt_signin.sign_out(self._user(user_id).id)
+        self._availability.forget()
+        return status
+
     def claude_usage(self, user_id: str) -> dict:
         """Plan usage (session and week, in percent) of the user's Claude login; cached for a minute."""
         user = self._user(user_id)
@@ -2113,7 +2137,7 @@ class ChatService:
     def _reasoning_effort_supported(self, user: UserConfig, model_id: str) -> bool | None:
         """Whether the model advertises reasoning; None when the catalog cannot say."""
         provider = provider_of(model_id, user.provider.name)
-        if provider == CLAUDE_SUBSCRIPTION:
+        if provider in SUBSCRIPTION_PROVIDERS:
             return True
         if provider != OPENROUTER:
             return False
@@ -2175,8 +2199,8 @@ class ChatService:
         if model_id is not None:
             model_id = self._check_model(user, model_id, "chat", zdr=zdr)
             effective = chat_zdr(user.require_zdr, model_id, zdr)
-            # ZDR never applies to a Claude subscription model, so its selection carries no flag
-            stored = None if is_claude_subscription(model_id) or effective == user.require_zdr else effective
+            # ZDR never applies to a subscription model, so its selection carries no flag
+            stored = None if is_subscription(model_id) or effective == user.require_zdr else effective
         slot = self._slot(user_id, agent_id)
         with slot.state:
             if self._chat_busy(slot, chat_id):

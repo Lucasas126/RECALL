@@ -1051,6 +1051,22 @@
             </div>
             <p id="claude-login-error" class="error" role="alert"></p>
           </div>
+          <div id="chatgpt-login" class="avatar-block" hidden>
+            <h3 id="chatgpt-login-title">ChatGPT subscription</h3>
+            <p id="chatgpt-login-state" class="model-note" role="status"></p>
+            <div id="chatgpt-login-actions">
+              <button id="chatgpt-login-start" type="button">Sign in</button>
+              <button id="chatgpt-login-signout" type="button" hidden>Sign out</button>
+            </div>
+            <div id="chatgpt-login-step" hidden>
+              <p id="chatgpt-login-step-note" class="model-note">Open the link, sign in to ChatGPT and enter this code:</p>
+              <p><a id="chatgpt-login-link" href="#" target="_blank" rel="noopener noreferrer">Open ChatGPT sign-in</a></p>
+              <p><code id="chatgpt-login-code" aria-labelledby="chatgpt-login-step-note"></code></p>
+              <button id="chatgpt-login-cancel" type="button">Cancel</button>
+            </div>
+            <p id="chatgpt-login-privacy" class="model-note">ChatGPT Plus/Pro may train on your chats unless Settings > Data controls > Improve the model for everyone is off; RECALL cannot enforce this.</p>
+            <p id="chatgpt-login-error" class="error" role="alert"></p>
+          </div>
         </section>
         <section id="users-admin" class="connections settings-section" aria-labelledby="settings-tab-users" hidden>
           <h3 id="users-title">Users</h3>

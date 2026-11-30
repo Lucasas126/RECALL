@@ -38,7 +38,7 @@ AUDIT_FILE = "admin_audit.jsonl"
 # settings copied from the billing user: they decide who pays and where the agents may run
 COPIED_KEYS = (
     "language", "require_zdr", "provider", "embeddings_provider", "models", "openrouter", "ollama",
-    "claude_subscription", "terminal_backends",
+    "claude_subscription", "chatgpt_subscription", "terminal_backends",
 )
 
 

@@ -880,6 +880,26 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
     def claude_login_cancel(user_id: str = Depends(current_user)):
         return service.claude_login_cancel(user_id)
 
+    @app.get("/api/chatgpt/login")
+    def chatgpt_login_status(user_id: str = Depends(current_user)):
+        return service.chatgpt_login_status(user_id)
+
+    @app.post("/api/chatgpt/login/start")
+    def chatgpt_login_start(user_id: str = Depends(current_user)):
+        return service.chatgpt_login_start(user_id)
+
+    @app.post("/api/chatgpt/login/poll")
+    def chatgpt_login_poll(user_id: str = Depends(current_user)):
+        return service.chatgpt_login_poll(user_id)
+
+    @app.delete("/api/chatgpt/login/start")
+    def chatgpt_login_cancel(user_id: str = Depends(current_user)):
+        return service.chatgpt_login_cancel(user_id)
+
+    @app.delete("/api/chatgpt/login")
+    def chatgpt_sign_out(user_id: str = Depends(current_user)):
+        return service.chatgpt_sign_out(user_id)
+
     @app.get("/api/claude/usage")
     def claude_usage(user_id: str = Depends(current_user)):
         return service.claude_usage(user_id)

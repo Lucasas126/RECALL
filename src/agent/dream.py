@@ -24,7 +24,7 @@ from src.agent.toolsets.folders import build_folder_tools
 from src.agent.toolsets.web import build_web_tools
 from src.config.ceiling import dream_allowed_tools, dream_capabilities, dream_refusal
 from src.config.levels import Level
-from src.config.model_refs import is_claude_subscription
+from src.config.model_refs import is_subscription
 from src.config.models import ResolvedAgent
 from src.core.review import ReviewQueue
 from src.core.sources.registry import SourceRegistry
@@ -628,7 +628,7 @@ class DreamRunner:
             def one(chat_id: str) -> dream_workers.WorkerOutcome:
                 return dream_workers.run_worker(
                     provider=runner._worker_provider or runner.provider, model=runner.worker_model,
-                    zdr=runner.config.require_zdr and not is_claude_subscription(runner.worker_model),
+                    zdr=runner.config.require_zdr and not is_subscription(runner.worker_model),
                     agent_name=runner.config.name or runner.config.id, queue=runner._queue, chat_id=chat_id,
                     start_after=None if reread else read_until.get(chat_id), tools=list(worker_handlers.values()),
                     focus=focus, index=index, budget=budget, stop=lambda: runner._check_stop() is not None, call_tool=call,
