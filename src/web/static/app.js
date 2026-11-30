@@ -11186,9 +11186,9 @@ function renderProfileRow(profile, group, key, title) {
   const refresh = () => {
     const current = profileRowMode(draft, group, key);
     const hint = current === "same" ? profileRowHint(draft, group, key, input.value.trim()) : "";
-    input.placeholder = hint || "provider:model";
-    note.textContent = hint;
-    note.hidden = !hint;
+    input.placeholder = hint || "provider:model";  // the hint lives in the field only; a second line repeated it
+    note.textContent = "";
+    note.hidden = true;
     for (const button of modeButtons) button.setAttribute("aria-pressed", String(button.dataset.mode === current));
   };
   const model = element("div", { className: "profile-row-model" }, input);
