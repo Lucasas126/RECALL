@@ -860,9 +860,9 @@ function translateInterface() {
     ["settings-reviewer-prompt-hint", "In Smart mode a small reviewer model decides which actions it may approve for you. Your text replaces its default guidance; its fixed safety rules always stay, and it can only approve or ask you. Empty uses the default guidance, shown here in grey."],
     ["settings-disposable-days-label", "Days to keep disposable chats"],
     ["settings-disposable-days-hint", "Disposable chats are deleted after this many days without activity."],
-    ["settings-language-label", "Alerts and errors"], ["settings-theme-label", "Theme"],
+    ["settings-language-label", "Language"], ["settings-theme-label", "Theme"],
     ["settings-approval-mode-manual", "Manual"], ["settings-approval-mode-normal", "Normal"], ["settings-approval-mode-smart", "Smart"], ["settings-approval-mode-unrestricted", "Unrestricted"],
-    ["settings-language-hint", "Language of alerts and error messages, here and in Telegram."],
+    ["settings-language-hint", "Language of the application, here and in Telegram."],
     ["settings-theme-hint", "Applied at once and synced across your devices."],
     ["agent-avatar-legend", "Profile picture"], ["agent-avatar-upload", "Upload image"], ["agent-avatar-remove", "Remove"],
     ["agent-avatar-free-label", "No circle or border"],
@@ -3457,14 +3457,14 @@ function pendingSettings() {
 // Pending-changes text, dots on the section tabs and the Save button follow the form.
 function updateSettingsUi() {
   const changes = pendingSettings();
-  const count = Object.keys(changes).length;
+  const count = Object.keys(changes).length + (profileDraftChanged() ? 1 : 0);
   $("settings-pending").textContent = count === 0 ? "" : count === 1 ? tr("1 unsaved change") : tr("{count} unsaved changes", { count });
   const counts = sectionChangeCounts(changes);
   for (const tab of $("settings-nav").querySelectorAll("button")) {
     const dot = tab.querySelector(".settings-dot");
-    if (dot) dot.hidden = !counts[tab.dataset.section];
+    if (dot) dot.hidden = !counts[tab.dataset.section] && !(tab.dataset.section === "models" && profileDraftChanged());
   }
-  $("settings-save").disabled = state.settingsBusy || !state.settingsOriginal || count === 0;
+  $("settings-save").disabled = state.settingsBusy || Boolean(profileUi.pending) || !state.settingsOriginal || count === 0;
   return changes;
 }
 
@@ -4607,10 +4607,25 @@ $("settings-form").addEventListener("submit", async (e) => {
   }
   const session = state.session;
   const changes = pendingSettings();
-  if (!Object.keys(changes).length) return;
+  const profilesChanged = profileDraftChanged();
+  if (!Object.keys(changes).length && !profilesChanged) return;
   $("settings-error").textContent = "";
   try {
-    await savePreferences(changes);
+    // the model profiles live in their own file, so they are saved first and the form follows
+    if (profilesChanged) {
+      const issue = profileSaveIssue();
+      if (issue) {
+        $("settings-error").textContent = issue;
+        return;
+      }
+      await saveModelProfiles();
+      if (session !== state.session) return;
+      if (profileUi.error) {
+        $("settings-error").textContent = profileUi.error;
+        return;
+      }
+    }
+    if (Object.keys(changes).length) await savePreferences(changes);
     if (session !== state.session) return;
     fillSettings();
     $("settings-saved").textContent = tr("Saved");
@@ -10885,7 +10900,7 @@ const PROFILE_TEXT = {
   removeActive: ["The active profile cannot be deleted. Activate another one first.", "No se puede eliminar el perfil activo. Activa otro antes."],
   removeOnly: ["At least one profile must remain.", "Debe quedar al menos un perfil."],
   removeMessage: ["Delete the profile “{name}”? The change is saved with Save profiles.", "¿Eliminar el perfil «{name}»? El cambio se guarda con Guardar perfiles."],
-  save: ["Save profiles", "Guardar perfiles"], note: ["Profile changes are saved separately from other settings.", "Los perfiles se guardan por separado de los demás ajustes."],
+  save: ["Save profiles", "Guardar perfiles"], note: ["Profile changes are saved with Save settings, or here.", "Los cambios de perfiles se guardan con Guardar ajustes, o aquí."],
   same: ["Same in all profiles", "Igual en todos"], follow: ["Per profile", "Por perfil"], agents: ["Agents", "Agentes"],
   modeLabel: ["Applies to", "Se aplica a"],
   rowNote: ["Leave a model empty to use the application default. Chat overrides still take priority.", "Deja un modelo vacío para usar el valor por defecto de la aplicación. La selección del chat tiene prioridad."],
@@ -11092,12 +11107,21 @@ function editProfileDraft() {
   profileUi.error = "";
   profileUi.saved = false;
   updateProfileSettingsStatus();
+  updateSettingsUi();  // the general Save button and the pending counter follow the profile edits too
 }
 
 function updateProfileSettingsStatus() {
   $("settings-profiles-save").disabled = Boolean(profileUi.pending) || !profileDraftChanged();
+  updateSettingsUi();
   $("settings-profiles-error").textContent = profileUi.error;
   $("settings-profiles-status").textContent = profileUi.pending ? profileText(profileUi.pending === "GET" ? "loading" : "saving") : profileUi.saved ? tr("Saved") : "";
+}
+
+// the message that stops a save (a wrong model reference), or "" when the draft can be saved
+function profileSaveIssue() {
+  const draft = structuredClone(profileUi.draft);
+  for (const profile of draft.profiles) profile.name = profile.name.trim();
+  return profileModelIssue(draft, draft.profiles);
 }
 
 function saveModelProfiles() {
