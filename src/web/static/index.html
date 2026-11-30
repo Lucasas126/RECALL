@@ -885,32 +885,7 @@
               <button id="models-switch-platform" type="button" aria-pressed="false" hidden>Platform models</button>
             </div>
             <div id="models-pane-profiles">
-              <section id="settings-defaults" class="profile-block" aria-labelledby="settings-defaults-title">
-                <h4 id="settings-defaults-title">Defaults when no profile is active</h4>
-                <div class="setting-row">
-                  <div class="setting-main">
-                    <span id="settings-llm-label">Default LLM model</span>
-                    <p id="settings-llm-hint" class="model-note">Used by chats that have no model of their own and by agents that do not set one.</p>
-                    <p id="settings-llm-effective" class="model-note" hidden></p>
-                  </div>
-                  <div class="setting-control">
-                    <button id="settings-llm" type="button" aria-haspopup="dialog" aria-labelledby="settings-llm-label settings-llm" disabled></button>
-                    <button type="button" class="icon-btn setting-reset">↺</button>
-                  </div>
-                  <p class="setting-default model-note"></p>
-                </div>
-                <div class="setting-row">
-                  <div class="setting-main">
-                    <span id="settings-stt-label">Default STT model</span>
-                    <p id="settings-stt-hint" class="model-note">Transcribes voice messages to text.</p>
-                    <p id="settings-stt-effective" class="model-note" hidden></p>
-                  </div>
-                  <div class="setting-control">
-                    <button id="settings-stt" type="button" aria-haspopup="dialog" aria-labelledby="settings-stt-label settings-stt" disabled></button>
-                    <button type="button" class="icon-btn setting-reset">↺</button>
-                  </div>
-                  <p class="setting-default model-note"></p>
-                </div>
+              <div id="settings-stt-language-holder">
                 <div class="setting-row">
                   <div class="setting-main">
                     <label for="settings-stt-language" id="settings-stt-language-label">Voice message language</label>
@@ -950,7 +925,7 @@
                   </div>
                   <p class="setting-default model-note"></p>
                 </div>
-              </section>
+              </div>
               <section id="settings-profiles" class="settings-section" aria-labelledby="settings-profiles-title">
                 <h3 id="settings-profiles-title"></h3>
                 <p id="settings-profiles-note" class="model-note"></p>
@@ -966,7 +941,9 @@
                   <div class="profile-editor-fields">
                     <label><span id="settings-profiles-select-label"></span><select id="settings-profiles-select"></select></label>
                     <button id="settings-profiles-add" type="button"></button>
+                    <button id="settings-profiles-delete" type="button"></button>
                   </div>
+                  <p id="settings-profiles-delete-hint" class="model-note" hidden></p>
                   <label id="settings-profile-name-field"><span id="settings-profile-name-label"></span><input id="settings-profile-name" type="text" maxlength="100" autocomplete="off"></label>
                   <div id="settings-profile-rows"></div>
                   <div class="profile-editor-actions">

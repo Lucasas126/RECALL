@@ -30,11 +30,12 @@ class PlatformModelsStaticTests(unittest.TestCase):
         self.assertRegex(HTML, r'<button id="models-switch-platform"[^>]*hidden>')
         self.assertNotRegex(HTML, r'<button id="models-switch-profiles"[^>]*hidden')
 
-    def test_defaults_sit_in_the_profiles_pane(self) -> None:
+    def test_the_profiles_pane_has_the_editor_and_the_voice_language(self) -> None:
         pane = HTML.split('id="models-pane-profiles"', 1)[1].split('id="platform-admin"', 1)[0]
-        for element in ("settings-llm", "settings-stt", "settings-stt-language", "settings-defaults-title", "settings-profiles-editor",
-                        "settings-llm-effective", "settings-stt-effective"):
+        for element in ("settings-stt-language", "settings-profiles-editor", "settings-profiles-delete", "settings-profiles-active"):
             self.assertIn(f'id="{element}"', pane, element)
+        for element in ("settings-llm", "settings-stt", "settings-defaults-title", "settings-llm-effective", "settings-stt-effective"):
+            self.assertNotIn(f'id="{element}"', HTML, element)
 
     def test_the_panel_loads_and_saves_overrides(self) -> None:
         panel = re.search(r"function loadPlatformModels[\s\S]*?\n\}\n", SCRIPT).group(0)
@@ -47,7 +48,7 @@ class PlatformModelsStaticTests(unittest.TestCase):
     def test_texts_are_translated(self) -> None:
         for text in ("Platform models", "Platform secret", "Key variable", "Billed to", "Chat naming", "Telegram orchestrator"):
             self.assertIn(text, _SPANISH, text)
-        for text in ("Profiles", "Change", "Reset", "overridden", "Currently used: {model}", "Defaults when no profile is active"):
+        for text in ("Profiles", "Change", "Reset", "overridden"):
             self.assertIn(text, _SPANISH, text)
         for element in re.findall(r'\["(platform-[a-z]+|models-switch-[a-z]+)", "', SCRIPT):
             self.assertIn(f'["{element}"', SCRIPT)

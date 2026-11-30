@@ -71,13 +71,16 @@ vm.runInContext(quickOptions, context);
 const profileChoices = [{ id: "claude", name: "Claude" }, { id: "chatgpt", name: "ChatGPT" }];
 const quickIds = (profiles, active) => Array.from(context.profileQuickOptions({ profiles, active }), ({ id }) => id);
 
-test("two profiles offer a direct switch to the other profile and an off action", () => {
-  assert.deepEqual(quickIds(profileChoices, "claude"), ["chatgpt", null]);
-  assert.deepEqual(quickIds(profileChoices, "chatgpt"), ["claude", null]);
-  assert.deepEqual(quickIds(profileChoices, null), ["claude", "chatgpt"]);
+test("one profile has no quick switch", () => {
+  assert.deepEqual(quickIds([profileChoices[0]], "claude"), []);
 });
 
-test("additional profiles appear in the quick-switch list", () => {
+test("two profiles offer a direct switch to the other one and no off action", () => {
+  assert.deepEqual(quickIds(profileChoices, "claude"), ["chatgpt"]);
+  assert.deepEqual(quickIds(profileChoices, "chatgpt"), ["claude"]);
+});
+
+test("three or more profiles are all listed, without an off action", () => {
   const profiles = [...profileChoices, { id: "third", name: "Third" }];
-  assert.deepEqual(quickIds(profiles, "third"), ["claude", "chatgpt", "third", null]);
+  assert.deepEqual(quickIds(profiles, "third"), ["claude", "chatgpt", "third"]);
 });

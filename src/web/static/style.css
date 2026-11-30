@@ -145,7 +145,6 @@ main { position: relative; isolation: isolate; container: main / inline-size; di
 #settings-dialog > p { margin: 0; }
 #settings-form { display: flex; flex-direction: column; gap: 14px; min-height: 100%; }
 #settings-form[hidden] { display: none; }
-#settings-llm, #settings-stt { flex: 1; min-width: 0; text-align: left; overflow-wrap: anywhere; }
 #settings-error:empty { display: none; }
 #settings-dialog .app-version { margin: 0; }
 
@@ -1450,7 +1449,6 @@ select option { background: var(--panel); color: var(--text); }
 .models-switch { margin-bottom: 12px; flex-wrap: wrap; gap: 6px 22px; }
 .models-switch button[hidden], #models-pane-profiles[hidden], #platform-admin[hidden] { display: none; }
 .models-switch button { min-height: 36px; }
-#settings-defaults { margin-bottom: 8px; }
 .platform-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .platform-badge { display: inline-block; padding: 1px 8px; border: 1px solid var(--accent); border-radius: 999px; color: var(--accent); font-size: var(--s-1); font-weight: 500; }
 .platform-entry { min-width: 0; overflow-wrap: anywhere; }
@@ -1474,3 +1472,18 @@ select option { background: var(--panel); color: var(--text); }
 .settings-groups-link:hover, .settings-groups-link:focus-visible { color: var(--accent); }
 @media (prefers-reduced-motion: reduce) { .settings-group-title::before { transition: none; } }
 @media (max-width: 480px) { .settings-group-title { min-height: 44px; } }
+
+/* Profile editor */
+.profile-group-title { margin: 14px 0 2px; font-size: .85em; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted, var(--text)); }
+.profile-editor-fields button { align-self: end; }
+.profile-row { grid-template-columns: minmax(0, 1fr) auto; }
+.profile-row-title { font-weight: 500; }
+.profile-row-hint { grid-column: 1 / -1; margin: 0; }
+.profile-row-hint[hidden] { display: none; }
+.profile-mode { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.profile-mode button { min-height: 24px; padding: 1px 8px; border: 0; border-radius: 0; background: transparent; font-size: .82em; }
+.profile-mode button + button { border-left: 1px solid var(--line); }
+.profile-mode button[aria-pressed="true"] { background: var(--accent-soft); color: var(--text); font-weight: 600; }
+.profile-mode button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#settings-stt-language-holder { grid-column: 1 / -1; padding: 4px 0 4px 10px; border-left: 2px solid var(--line); }
+#settings-profiles-delete-hint { margin-top: 6px; }
