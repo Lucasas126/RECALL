@@ -147,9 +147,13 @@
         </div>
         <div id="claude-usage" hidden role="group" aria-label="Subscription usage">
           <button id="claude-usage-toggle" type="button" aria-expanded="false" aria-controls="claude-usage-body" aria-haspopup="true" title="Subscription usage">
+            <span id="usage-profile-label"></span>
             <span id="claude-usage-dots" aria-hidden="true"><i class="usage-dot" data-window="session"></i><i class="usage-dot" data-window="week"></i></span>
           </button>
-          <div id="claude-usage-body" role="dialog" aria-label="Subscription usage" hidden></div>
+          <div id="claude-usage-body" role="dialog" aria-label="Subscription usage" hidden>
+            <section id="usage-profile-controls"></section>
+            <div id="usage-metrics"></div>
+          </div>
         </div>
       </div>
       </div>
@@ -921,6 +925,25 @@
               </div>
               <p class="setting-default model-note"></p>
             </div>
+            <section id="settings-profiles" class="settings-section" aria-labelledby="settings-profiles-title">
+              <h3 id="settings-profiles-title"></h3>
+              <p id="settings-profiles-note" class="model-note"></p>
+              <p id="settings-profiles-error" class="error" role="alert"></p>
+              <button id="settings-profiles-retry" type="button" hidden></button>
+              <fieldset id="settings-profiles-editor" aria-labelledby="settings-profiles-title" hidden>
+                <div class="profile-editor-fields">
+                  <label><span id="settings-profiles-active-label"></span><select id="settings-profiles-active"></select></label>
+                  <label><span id="settings-profiles-select-label"></span><select id="settings-profiles-select"></select></label>
+                  <button id="settings-profiles-add" type="button"></button>
+                </div>
+                <label id="settings-profile-name-field"><span id="settings-profile-name-label"></span><input id="settings-profile-name" type="text" maxlength="100" autocomplete="off"></label>
+                <div id="settings-profile-rows"></div>
+                <div class="profile-editor-actions">
+                  <span id="settings-profiles-status" class="model-note" role="status"></span>
+                  <button id="settings-profiles-save" type="button" class="primary"></button>
+                </div>
+              </fieldset>
+            </section>
           </section>
           <section id="settings-section-chats" class="settings-section" aria-labelledby="settings-tab-chats" hidden>
             <div class="setting-row">

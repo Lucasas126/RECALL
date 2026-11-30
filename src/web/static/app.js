@@ -1050,6 +1050,8 @@ function translateInterface() {
   translateModelDialog();
   $("new-disposable-chat").title = tr("New disposable chat");
   $("new-disposable-chat").setAttribute("aria-label", tr("New disposable chat"));
+  renderUsageProfiles();
+  if (!$("settings-section-models").hidden && $("settings-dialog").open) renderProfileSettings();
   renderShowHiddenButton();
   syncNavToggles();
 }
@@ -1537,6 +1539,7 @@ async function showApp(user) {
   state.showHiddenAgents = readShowHidden(localStorage, "showHiddenAgents", true);
   renderShowHiddenButton();
   refreshSubscriptionUsage();
+  requestModelProfiles();
   showTab("chats");
   try {
     await refreshPreferences();
@@ -3490,6 +3493,7 @@ function showSettingsSection(name) {
   $("connections").hidden = view.connections.hidden;
   if (view.connections.hidden) stopConnectionsPoll();
   else if (state.mcpServers.some((server) => server.pending)) startConnectionsPoll();
+  if (name === "models") editModelProfiles();
 }
 
 function fillSettings() {
@@ -3603,11 +3607,17 @@ $("theme-toggle").addEventListener("click", () => {
 });
 // closing with unsaved changes asks first (the Close button, Escape)
 async function requestSettingsClose() {
-  if (Object.keys(pendingSettings()).length && !(await confirmDialog({
+  const session = state.session;
+  if ((Object.keys(pendingSettings()).length || profileDraftChanged()) && !(await confirmDialog({
     title: tr("Unsaved changes"), message: tr("You have unsaved changes. Close and discard them?"),
     confirmLabel: tr("Discard changes"), cancelLabel: tr("Keep editing"), danger: true,
   }))) return;
-  if ($("settings-dialog").open) $("settings-dialog").close();
+  if (session === state.session && $("settings-dialog").open) {
+    profileUi.draft = null;
+    profileUi.editId = null;
+    profileUi.picker = null;
+    $("settings-dialog").close();
+  }
 }
 $("settings-close").addEventListener("click", requestSettingsClose);
 $("settings-dialog").addEventListener("cancel", (event) => { event.preventDefault(); requestSettingsClose(); });
@@ -3970,6 +3980,7 @@ function currentModelReference() {
     case "agent-worker-llm": return $("agent-delegation-model").value.trim() || undefined;
     case "default-llm": return state.settingsModelDraft?.default_llm_model;
     case "default-stt": return state.settingsModelDraft?.default_stt_model;
+    case "profile-llm": case "profile-stt": return profileUi.picker?.input.value.trim();
     default: return state.model?.id;
   }
 }
@@ -4953,6 +4964,7 @@ function updateModelControls() {
   // where the effective model comes from: the chat's own selection, the agent's default or the user's default
   const sourceHint = { chat: "Chat override", agent: "Agent default", user: "User default" }[state.modelSource];
   if (state.model && sourceHint) parts.push(tr(sourceHint));
+  if (state.model && state.modelSource === "profile") parts.push(profileText("source"));
   $("model-policy").textContent = parts.filter(Boolean).join(" · ");
   $("model-picker").title = [tr("Choose a model and routing policy for this chat"), ...parts.filter(Boolean)].join(" · ");
   updateReasoningEffortControls();
@@ -4965,7 +4977,7 @@ function updateModelControls() {
   $("model-zdr-label").hidden = !zdrApplies;
   $("model-zdr").disabled = state.modelBusy || state.modelLoading || state.modelTarget !== "chat-llm";
   const fieldTarget = ["dream-llm", "dream-worker-llm", "agent-llm", "agent-worker-llm"].includes(state.modelTarget);
-  $("model-inherit").hidden = state.modelTarget.startsWith("default-");
+  $("model-inherit").hidden = /^(default|profile)-/.test(state.modelTarget);
   $("model-inherit").disabled = fieldTarget ? state.modelBusy : (!state.chatId || state.busy || state.modelBusy);
   // in a chat the entry falls back to the agent's default when it has one; elsewhere it empties the field
   $("model-inherit").textContent = tr(state.modelTarget === "chat-llm" && state.agentDefaultModel
@@ -5233,7 +5245,8 @@ function renderModelList() {
     const local = provider === "ollama";
     const cloud = local && model.local === false;
     choose.setAttribute("aria-pressed", String(
-      model.id === selected && (provider !== "openrouter" || state.modelTarget !== "chat-llm"
+      (state.modelTarget.startsWith("profile-") ? profileModelRef(model.id, provider) === currentModelReference() : model.id === selected)
+      && (provider !== "openrouter" || state.modelTarget !== "chat-llm"
         || Boolean(state.model?.zdr) === $("model-zdr").checked)
     ));
     const name = document.createElement("strong");
@@ -5385,6 +5398,15 @@ async function selectModel(modelId, provider = state.modelProvider) {
   const stt = target.endsWith("-stt");
   if (state.modelBusy || (state.modelLoading && modelId !== null)) return;
   if (modelId !== null && state.modelProvider) rememberProvider(state.modelProvider);
+  if (target.startsWith("profile-")) {
+    const field = profileUi.picker;
+    const reference = profileModelRef(modelId, provider);
+    if (!field || field.draft !== profileUi.draft || !field.input.isConnected || !reference) return;
+    field.input.value = reference;
+    field.input.dispatchEvent(new Event("input", { bubbles: true }));
+    $("model-dialog").close();
+    return;
+  }
   if (target === "dream-llm" || target === "dream-worker-llm") {
     // only fills the Dream tab's field; Save dream settings stores it
     $(target === "dream-llm" ? "dream-model" : "dream-delegate-model").value = modelId ?? "";
@@ -5442,17 +5464,20 @@ async function selectModel(modelId, provider = state.modelProvider) {
   }
 }
 
-function openModelPicker(target) {
+function openModelPicker(target, profileField = null) {
   const defaultSelection = target.startsWith("default-");
   const stt = target.endsWith("-stt");
   if (state.modelBusy || !state.user) return;
-  if (target === "dream-llm" || target === "dream-worker-llm") {
+  if (target.startsWith("profile-")) {
+    if (!profileField || profileField.draft !== profileUi.draft || profileUi.pending) return;
+  } else if (target === "dream-llm" || target === "dream-worker-llm") {
     if (!state.dream?.agentId) return;
   } else if (target === "agent-llm" || target === "agent-worker-llm") {
     if ($("agent-editor").hidden || state.agentForm.busy) return;
   } else if (defaultSelection ? (!state.settingsOriginal || state.settingsBusy) : (!state.chatId || state.busy)) return;
   const previousStt = state.modelTarget.endsWith("-stt");
   state.modelTarget = target;
+  profileUi.picker = profileField;
   state.modelProviders = null;
   state.modelProvider = null;
   state.modelCatalog = null;
@@ -5477,7 +5502,7 @@ function openModelPicker(target) {
   else if (defaultSelection) {
     subtitle = stt ? "Choose the user's default STT model. This does not set a chat override." : "Choose the user's default LLM model. This does not set a chat override.";
   }
-  $("model-subtitle").textContent = tr(subtitle);
+  $("model-subtitle").textContent = profileField ? profileText("picker") : tr(subtitle);
   $("model-filters").open = false;
   $("model-info").open = false;
   $("model-dialog").showModal();
@@ -5600,6 +5625,7 @@ function endStopping() {
 
 function resetStreams() {
   state.session++;
+  resetModelProfiles();
   usageReports.claude_subscription = usageReports.chatgpt_subscription = null;
   renderUsage();
   for (const request of state.requests) request.controller.abort();
@@ -5611,6 +5637,8 @@ function resetStreams() {
   state.latest = null;
   state.sendQueue = Promise.resolve();
   state.preferences = null;
+  renderUsageProfiles();
+  renderProfileSettings();
   state.preferencesRequest++;
   state.settingsOriginal = null;
   state.settingsBusy = false;
@@ -10650,7 +10678,340 @@ function writeHeaderHeight(storage, px) {
 })();
 
 
-// ------------------------------------------------------------------ Claude plan usage
+// ---- model profiles
+const PROFILE_ROLES = {
+  chat: ["Chat", "Chat"], worker: ["Worker", "Trabajador"], title: ["Chat title", "Título del chat"],
+  approval_review: ["Approval review", "Revisión de aprobaciones"], approval_explain: ["Approval explanation", "Explicación de aprobaciones"],
+  associative_query: ["Associative memory query", "Consulta de memoria asociativa"], compaction: ["Compaction", "Compactación"],
+  dream: ["Dream", "Sueño"], dream_worker: ["Dream worker", "Trabajador de sueños"], telegram_router: ["Telegram router", "Enrutador de Telegram"],
+  embeddings: ["Embeddings", "Embeddings"], transcription: ["Transcription", "Transcripción"],
+};
+
+// Profile-specific UI strings; shared model picker strings still come from the server catalog.
+const PROFILE_TEXT = {
+  title: ["Model profiles", "Perfiles de modelos"], source: ["Model profile", "Perfil de modelos"],
+  current: ["Profile: {name}", "Perfil: {name}"], off: ["Profiles off", "Perfiles desactivados"],
+  activeLabel: ["Active profile", "Perfil activo"], editLabel: ["Edit profile", "Editar perfil"], name: ["Profile name", "Nombre del perfil"],
+  none: ["No active profile", "Ningún perfil activo"], add: ["Add profile", "Añadir perfil"], newName: ["New profile {number}", "Perfil nuevo {number}"],
+  save: ["Save profiles", "Guardar perfiles"], note: ["Profile changes are saved separately from other settings.", "Los perfiles se guardan por separado de los demás ajustes."],
+  fixed: ["Fixed", "Fijo"], follow: ["Per profile", "Por perfil"], agents: ["Owned agents", "Agentes propios"],
+  unsupported: ["Fixed — profiles are not supported for this role yet.", "Fijo: este rol aún no admite perfiles."],
+  fixedNote: ["Fixed keeps the existing model setting. Chat overrides still take priority.", "Fijo conserva el ajuste existente. La selección del chat tiene prioridad."],
+  agentNote: ["Fixed agents without a default of their own still use the Chat role’s model.", "Los agentes fijos sin modelo propio siguen usando el modelo del rol Chat."],
+  choose: ["Choose model", "Elegir modelo"], picker: ["Choose a model for this profile, not for the current chat.", "Elige un modelo para este perfil, no para el chat actual."],
+  switchTo: ["Switch to {name}", "Cambiar a {name}"], deactivate: ["Turn profiles off", "Desactivar perfiles"],
+  noUsage: ["Subscription usage unavailable", "Uso de suscripciones no disponible"], usage: ["Usage and model profiles", "Uso y perfiles de modelos"],
+  loading: ["Loading model profiles…", "Cargando perfiles de modelos…"], saving: ["Saving model profiles…", "Guardando perfiles de modelos…"],
+  missingName: ["Give every profile a name.", "Asigna un nombre a cada perfil."],
+  missingModel: ["Set a model for {row} in profile {name}.", "Elige un modelo para {row} en el perfil {name}."],
+  badModel: ["Use provider:model for {row} in profile {name}.", "Usa proveedor:modelo para {row} en el perfil {name}."],
+  failedRefresh: ["Profiles saved, but the current chat’s model could not be refreshed: {error}", "Se guardaron los perfiles, pero no se pudo actualizar el modelo del chat actual: {error}"],
+};
+
+function profileText(key, values = {}) {
+  return (PROFILE_TEXT[key] ?? PROFILE_ROLES[key] ?? [key, key])[state.preferences?.language === "es" ? 1 : 0]
+    .replace(/\{(\w+)\}/g, (_, name) => values[name]);
+}
+
+const PROFILE_URL = "/api/model-profiles";
+const MAX_PROFILES = 64;
+const profileUi = { config: null, draft: null, editId: null, pending: null, error: "", saved: false, picker: null };
+
+function resetModelProfiles() {
+  Object.assign(profileUi, { config: null, draft: null, editId: null, pending: null, error: "", saved: false, picker: null });
+  setClaudeUsageOpen(false);
+}
+
+function profilePayload({ active, profiles, follow, follow_agents }) {
+  return { active, profiles, follow, follow_agents };
+}
+
+function profileDraftChanged() {
+  return Boolean(profileUi.draft && JSON.stringify(profilePayload(profileUi.draft)) !== JSON.stringify(profilePayload(profileUi.config)));
+}
+
+function profileOwnedAgents() {
+  return (state.user?.agents ?? []).filter((agent) => !agent.shared);
+}
+
+function profileModelRef(modelId, provider) {
+  if (!modelId || !Object.hasOwn(PROVIDER_NAMES, provider)) return "";
+  return modelId.startsWith(`${provider}:`) ? modelId : `${provider}:${modelId}`;
+}
+
+function profileModelIssue(config, profiles) {
+  const agentNames = new Map(profileOwnedAgents().map(({ id, name }) => [id, name]));
+  for (const profile of profiles) {
+    if (!profile.name.trim()) return profileText("missingName");
+    for (const [group, required, label] of [
+      ["models", config.follow.filter((role) => config.supported_roles.includes(role)), profileText],
+      ["agents", config.follow_agents, (id) => agentNames.get(id) ?? id],
+    ]) {
+      for (const key of required) {
+        if (!Object.hasOwn(profile[group], key)) return profileText("missingModel", { row: label(key), name: profile.name });
+      }
+      for (const [key, model] of Object.entries(profile[group])) {
+        const match = /^([^:]+):([^\s\x00-\x1f\x7f]+)$/.exec(model);
+        if (!match || !Object.hasOwn(PROVIDER_NAMES, match[1])) {
+          return profileText("badModel", { row: label(key), name: profile.name });
+        }
+      }
+    }
+  }
+  return "";
+}
+
+function profileQuickOptions({ profiles, active }) {
+  const off = { id: null, name: "" };
+  if (profiles.length === 2 && active !== null) return [profiles.find(({ id }) => id !== active), off];
+  return [...profiles, ...(active !== null ? [off] : [])];
+}
+
+function setProfileDraft(config) {
+  profileUi.draft = structuredClone(config);
+  if (!config.profiles.some(({ id }) => id === profileUi.editId)) {
+    profileUi.editId = config.active ?? config.profiles[0]?.id ?? null;
+  }
+}
+
+async function requestModelProfiles(method = "GET", body) {
+  if (!state.user || profileUi.pending) return;
+  const session = state.session;
+  const writing = method !== "GET";
+  const current = () => session === state.session;
+  profileUi.pending = method;
+  profileUi.error = "";
+  profileUi.saved = false;
+  renderProfileSettings();
+  renderUsageProfiles();
+  try {
+    const url = method === "PATCH" ? `${PROFILE_URL}/active` : PROFILE_URL;
+    const config = await api(url, writing ? { method, body: JSON.stringify(body) } : { cache: "no-store" });
+    if (!current()) return;
+    const dirty = profileDraftChanged();
+    profileUi.config = config;
+    if ($("settings-dialog").open && (profileUi.draft || !$("settings-section-models").hidden) && (method === "PUT" || !dirty)) setProfileDraft(config);
+    if (writing) {
+      try {
+        // Read only effective model settings; don't reopen the chat or write its override.
+        await refreshChatModels(session, state.preferencesRequest);
+      } catch (err) {
+        if (current()) profileUi.error = profileText("failedRefresh", { error: err.message });
+      }
+      if (current()) profileUi.saved = true;
+    }
+  } catch (err) {
+    if (current()) profileUi.error = err.message;
+  } finally {
+    if (current()) {
+      profileUi.pending = null;
+      renderProfileSettings();
+      renderUsageProfiles();
+    }
+  }
+}
+
+function editModelProfiles() {
+  if (profileUi.draft) return;
+  if (profileUi.config) setProfileDraft(profileUi.config);
+  renderProfileSettings();
+  requestModelProfiles();
+}
+
+function currentProfileDraft() {
+  return profileUi.draft?.profiles.find(({ id }) => id === profileUi.editId);
+}
+
+function editProfileDraft() {
+  profileUi.error = "";
+  profileUi.saved = false;
+  updateProfileSettingsStatus();
+}
+
+function updateProfileSettingsStatus() {
+  $("settings-profiles-save").disabled = Boolean(profileUi.pending) || !profileDraftChanged();
+  $("settings-profiles-error").textContent = profileUi.error;
+  $("settings-profiles-status").textContent = profileUi.pending ? profileText(profileUi.pending === "GET" ? "loading" : "saving") : profileUi.saved ? tr("Saved") : "";
+}
+
+function saveModelProfiles() {
+  if (!profileDraftChanged() || profileUi.pending) return;
+  const draft = structuredClone(profileUi.draft);
+  for (const profile of draft.profiles) profile.name = profile.name.trim();
+  const issue = profileModelIssue(draft, draft.profiles);
+  if (issue) {
+    profileUi.error = issue;
+    updateProfileSettingsStatus();
+    return;
+  }
+  return requestModelProfiles("PUT", profilePayload(draft));
+}
+
+function activateModelProfile(id) {
+  const config = profileUi.config;
+  if (!config || profileUi.pending || config.active === id) return;
+  if (id !== null) {
+    const profile = config.profiles.find((item) => item.id === id);
+    if (!profile) return;
+    const issue = profileModelIssue(config, [profile]);
+    if (issue) {
+      profileUi.error = issue;
+      renderUsageProfiles();
+      return;
+    }
+  }
+  return requestModelProfiles("PATCH", { active: id });
+}
+
+function renderProfileSettings() {
+  for (const [id, key] of [["title", "title"], ["note", "note"], ["active-label", "activeLabel"], ["select-label", "editLabel"], ["add", "add"], ["save", "save"]]) {
+    $(`settings-profiles-${id}`).textContent = profileText(key);
+  }
+  $("settings-profile-name-label").textContent = profileText("name");
+  const retry = $("settings-profiles-retry");
+  const draft = profileUi.draft;
+  retry.hidden = Boolean(draft) || !profileUi.error || Boolean(profileUi.pending);
+  retry.textContent = tr("Refresh");
+  const editor = $("settings-profiles-editor");
+  editor.hidden = !draft;
+  editor.disabled = Boolean(profileUi.pending);
+  updateProfileSettingsStatus();
+  const rows = $("settings-profile-rows");
+  rows.replaceChildren();
+  renderProfileSelects(draft);
+  const profile = currentProfileDraft();
+  $("settings-profiles-add").disabled = !draft || draft.profiles.length >= MAX_PROFILES;
+  $("settings-profiles-select").disabled = !profile;
+  $("settings-profile-name-field").hidden = !profile;
+  $("settings-profile-name").value = profile?.name ?? "";
+  if (!profile) return;
+  rows.append(element("p", { className: "model-note", textContent: profileText("fixedNote") }));
+  for (const role of Object.keys(PROFILE_ROLES)) {
+    if (draft.supported_roles.includes(role)) rows.append(renderProfileRow(profile, "models", role, profileText(role)));
+    else if (role === "transcription") rows.append(element("p", { className: "model-note", textContent: `${profileText(role)}: ${profileText("unsupported")}` }));
+  }
+  const agents = profileOwnedAgents();
+  if (agents.length) {
+    rows.append(element("h4", { textContent: profileText("agents") }), element("p", { className: "model-note", textContent: profileText("agentNote") }));
+    for (const agent of agents) rows.append(renderProfileRow(profile, "agents", agent.id, agent.name));
+  }
+}
+
+function renderProfileSelects(draft) {
+  const options = () => (draft?.profiles ?? []).map(({ id, name }) => new Option(name || id, id));
+  const active = $("settings-profiles-active");
+  active.replaceChildren(new Option(profileText("none"), ""), ...options());
+  active.value = draft?.active ?? "";
+  const edit = $("settings-profiles-select");
+  edit.replaceChildren(...options());
+  edit.value = profileUi.editId ?? "";
+}
+
+function renderProfileRow(profile, group, key, title) {
+  const mode = group === "agents" ? "follow_agents" : "follow";
+  const draft = profileUi.draft;
+  const select = element("select", {}, new Option(profileText("fixed"), "fixed"), new Option(profileText("follow"), "profile"));
+  select.value = draft[mode].includes(key) ? "profile" : "fixed";
+  select.setAttribute("aria-label", title);
+  const input = element("input", { type: "text", value: Object.hasOwn(profile[group], key) ? profile[group][key] : "", placeholder: "provider:model", maxLength: 256, spellcheck: false, autocomplete: "off" });
+  input.setAttribute("aria-label", `${title} · ${profileText("choose")}`);
+  const model = element("div", { className: "profile-row-model", hidden: select.value === "fixed" }, input);
+  if (group === "agents" || key !== "embeddings") {
+    const browse = element("button", { type: "button", textContent: profileText("choose") });
+    browse.setAttribute("aria-haspopup", "dialog");
+    browse.addEventListener("click", () => openModelPicker(group === "models" && key === "transcription" ? "profile-stt" : "profile-llm", { draft, input }));
+    model.append(browse);
+  }
+  select.addEventListener("change", () => {
+    draft[mode] = draft[mode].filter((id) => id !== key);
+    if (select.value === "profile") draft[mode].push(key);
+    model.hidden = select.value === "fixed";
+    editProfileDraft();
+  });
+  input.addEventListener("input", () => {
+    const value = input.value.trim();
+    if (value) Object.defineProperty(profile[group], key, { value, writable: true, enumerable: true, configurable: true });
+    else delete profile[group][key];
+    editProfileDraft();
+  });
+  return element("div", { className: "profile-row" }, element("span", { textContent: title }), select, model);
+}
+
+function renderUsageProfiles() {
+  const config = profileUi.config;
+  const name = config?.profiles.find(({ id }) => id === config.active)?.name;
+  const label = name ? profileText("current", { name }) : profileText(config ? "off" : "title");
+  $("usage-profile-label").textContent = label;
+  const title = `${profileText("usage")} · ${label}`;
+  $("claude-usage-toggle").title = title;
+  $("claude-usage-toggle").setAttribute("aria-label", title);
+  $("claude-usage-body").setAttribute("aria-label", profileText("usage"));
+  const box = $("usage-profile-controls");
+  const actions = element("div", { className: "usage-profile-actions" });
+  box.replaceChildren(element("strong", { textContent: name ? label : profileText(config ? "none" : "title") }), actions);
+  if (profileUi.error) {
+    const error = element("p", { className: "error", textContent: profileUi.error });
+    error.setAttribute("role", "alert");
+    box.append(error);
+  }
+  if (profileUi.pending) box.append(element("p", { className: "model-note", textContent: profileText(profileUi.pending === "GET" ? "loading" : "saving") }));
+  if (!config) {
+    if (!profileUi.pending) {
+      const retry = element("button", { type: "button", textContent: tr("Refresh") });
+      retry.addEventListener("click", () => requestModelProfiles());
+      actions.append(retry);
+    }
+    return;
+  }
+  for (const { id, name } of profileQuickOptions(config)) {
+    const active = id === config.active;
+    const button = element("button", { type: "button", disabled: Boolean(profileUi.pending) || active, textContent: id === null ? profileText("deactivate") :
+      config.profiles.length === 2 && config.active !== null ? profileText("switchTo", { name }) : name });
+    if (active) button.setAttribute("aria-current", "true");
+    button.addEventListener("click", async () => {
+      const session = state.session;
+      await activateModelProfile(id);
+      if (session === state.session && !$("claude-usage-body").hidden) $("claude-usage-toggle").focus();
+    });
+    actions.append(button);
+  }
+}
+
+$("settings-profiles-retry").addEventListener("click", () => requestModelProfiles());
+$("settings-profiles-save").addEventListener("click", saveModelProfiles);
+$("settings-profiles-active").addEventListener("change", (event) => {
+  profileUi.draft.active = event.target.value || null;
+  editProfileDraft();
+});
+$("settings-profiles-select").addEventListener("change", (event) => {
+  profileUi.editId = event.target.value;
+  renderProfileSettings();
+});
+$("settings-profile-name").addEventListener("input", (event) => {
+  const profile = currentProfileDraft();
+  if (!profile) return;
+  profile.name = event.target.value;
+  renderProfileSelects(profileUi.draft);
+  editProfileDraft();
+});
+$("settings-profiles").addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && event.target.type === "text" && !event.isComposing) event.preventDefault();
+});
+$("settings-profiles-add").addEventListener("click", () => {
+  const draft = profileUi.draft;
+  if (profileUi.pending || !draft || draft.profiles.length >= MAX_PROFILES) return;
+  let number = draft.profiles.length + 1;
+  while (draft.profiles.some(({ id }) => id === `profile-${number}`)) number++;
+  const id = `profile-${number}`;
+  draft.profiles.push({ id, name: profileText("newName", { number }), models: {}, agents: {} });
+  profileUi.editId = id;
+  editProfileDraft();
+  renderProfileSettings();
+  $("settings-profile-name").focus();
+});
+// ---- end model profiles
+
+// ------------------------------------------------------------------ Subscription usage
 
 const USAGE_LABELS = { session: "Session (5 h)", week: "Week", week_opus: "Week (Opus)", week_sonnet: "Week (Sonnet)" };
 const USAGE_REFRESH_MS = 120000;
@@ -10707,10 +11068,11 @@ let usageRequest = 0;
 function renderUsage() {
   const box = $("claude-usage");
   const providers = visibleUsageReports(usageReports, state.model?.provider);
-  box.hidden = !providers.length;
-  if (!providers.length) return setClaudeUsageOpen(false);
-  const body = $("claude-usage-body");
+  box.hidden = !state.user;
+  $("claude-usage-dots").hidden = !providers.length;
+  const body = $("usage-metrics");
   body.replaceChildren();
+  if (!providers.length) body.append(element("p", { className: "model-note", textContent: profileText("noUsage") }));
   for (const dot of box.querySelectorAll(".usage-dot")) { dot.dataset.level = ""; dot.title = ""; }
   for (const [key, entry] of Object.entries(usageSummary(providers))) {
     const dot = box.querySelector(`.usage-dot[data-window="${key}"]`);
@@ -10758,7 +11120,11 @@ function setClaudeUsageOpen(open) {
   $("claude-usage-body").hidden = !open;
   $("claude-usage-toggle").setAttribute("aria-expanded", String(open));
 }
-$("claude-usage-toggle").addEventListener("click", () => setClaudeUsageOpen($("claude-usage-body").hidden));
+$("claude-usage-toggle").addEventListener("click", () => {
+  const open = $("claude-usage-body").hidden;
+  setClaudeUsageOpen(open);
+  if (open && !profileUi.config && !profileUi.error) requestModelProfiles();
+});
 document.addEventListener("pointerdown", (event) => {
   if (!$("claude-usage-body").hidden && !$("claude-usage").contains(event.target)) setClaudeUsageOpen(false);
 });

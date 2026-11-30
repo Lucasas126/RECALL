@@ -1369,3 +1369,29 @@ html.resizing-sidebar #app { transition: none; }
 .approval-review-failed { margin: 0; padding: 4px 8px; border: 1px solid var(--warn-line); border-radius: 6px; background: var(--warn-bg); color: var(--warn); font-size: .9em; overflow-wrap: anywhere; }
 .approval-review-failed[hidden] { display: none; }
 .approval-denied { margin: 0; padding: 4px 8px; border: 1px solid var(--danger); border-radius: 6px; color: var(--danger); font-size: .9em; font-weight: 600; overflow-wrap: anywhere; }
+
+/* Model profiles: keep the quick switch and quota metrics in separate regions. */
+#claude-usage { max-width: 65%; min-width: 0; }
+#claude-usage-toggle { gap: 7px; max-width: 100%; }
+#usage-profile-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#claude-usage-dots[hidden], .profile-row-model[hidden] { display: none; }
+#usage-profile-controls { display: grid; gap: 6px; color: var(--text); overflow-wrap: anywhere; }
+#usage-profile-controls p, #usage-metrics p { margin: 0; }
+.usage-profile-actions { display: grid; gap: 4px; max-height: min(36dvh, 240px); overflow: auto; }
+.usage-profile-actions button { padding: 4px 8px; text-align: left; overflow-wrap: anywhere; }
+#usage-metrics { display: grid; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line-strong); }
+
+#settings-profiles { margin-top: 8px; padding: 12px 0; border-top: 1px solid var(--line); }
+#settings-profiles p { margin: 0 0 8px; }
+#settings-profiles-error:empty { display: none; }
+#settings-profiles-editor { border: 0; padding: 0; margin: 0; min-width: 0; }
+.profile-editor-fields, .profile-editor-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.profile-editor-fields label, #settings-profile-name-field:not([hidden]) { display: grid; gap: 4px; min-width: 0; }
+.profile-editor-fields select { max-width: 100%; }
+#settings-profile-name-field, #settings-profile-rows { margin-top: 10px; }
+#settings-profile-rows h4 { margin-bottom: 6px; }
+.profile-row { display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; padding: 6px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.profile-row-model { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.profile-row-model input { flex: 1 1 140px; min-width: 0; }
+.profile-editor-actions { margin-top: 10px; justify-content: flex-end; }
+.profile-editor-actions .model-note { margin-right: auto; }
