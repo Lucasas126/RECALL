@@ -147,9 +147,13 @@
         </div>
         <div id="claude-usage" hidden role="group" aria-label="Subscription usage">
           <button id="claude-usage-toggle" type="button" aria-expanded="false" aria-controls="claude-usage-body" aria-haspopup="true" title="Subscription usage">
+            <span id="usage-profile-label"></span>
             <span id="claude-usage-dots" aria-hidden="true"><i class="usage-dot" data-window="session"></i><i class="usage-dot" data-window="week"></i></span>
           </button>
-          <div id="claude-usage-body" role="dialog" aria-label="Subscription usage" hidden></div>
+          <div id="claude-usage-body" role="dialog" aria-label="Subscription usage" hidden>
+            <section id="usage-profile-controls"></section>
+            <div id="usage-metrics"></div>
+          </div>
         </div>
       </div>
       </div>
@@ -747,267 +751,332 @@
     <p id="settings-note" class="model-note">Settings are shared with Telegram. Chats without a selected model use your current defaults.</p>
     <div class="settings-layout">
       <nav id="settings-nav" class="settings-nav" aria-label="Settings sections">
-        <button id="settings-tab-general" type="button" data-section="general" aria-pressed="true"><span id="settings-tab-general-text" class="settings-tab-text">General</span><span class="settings-dot" hidden></span></button>
-        <button id="settings-tab-models" type="button" data-section="models" aria-pressed="false"><span id="settings-tab-models-text" class="settings-tab-text">Models</span><span class="settings-dot" hidden></span></button>
-        <button id="settings-tab-chats" type="button" data-section="chats" aria-pressed="false"><span id="settings-tab-chats-text" class="settings-tab-text">Chats &amp; memory</span><span class="settings-dot" hidden></span></button>
-        <button id="settings-tab-telegram" type="button" data-section="telegram" aria-pressed="false"><span id="settings-tab-telegram-text" class="settings-tab-text">Telegram</span><span class="settings-dot" hidden></span></button>
-        <button id="settings-tab-connections" type="button" data-section="connections" aria-pressed="false"><span id="settings-tab-connections-text" class="settings-tab-text">Connections</span></button>
-        <button id="settings-tab-providers" type="button" data-section="providers" aria-pressed="false"><span id="settings-tab-providers-text" class="settings-tab-text">Providers</span></button>
-        <button id="settings-tab-users" type="button" data-section="users" aria-pressed="false" hidden><span id="settings-tab-users-text" class="settings-tab-text">Users</span></button>
+        <button id="settings-nav-toggle" type="button" class="settings-nav-toggle" aria-expanded="true" aria-controls="settings-nav" title="Collapse the list" aria-label="Collapse the list"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 6l-6 6 6 6"/></svg></button>
+        <button id="settings-tab-general" type="button" data-section="general" data-initial="G" aria-pressed="true"><svg class="icon settings-nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3.9a7 7 0 0 0-2-1.2L14.2 3h-4l-.4 2.6a7 7 0 0 0-2 1.2l-2.3-.9-2 3.4 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-.9c.6.5 1.3.9 2 1.2l.4 2.6h4l.4-2.6c.7-.3 1.4-.7 2-1.2l2.3.9 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z"/></svg><span id="settings-tab-general-text" class="settings-tab-text">General</span><span class="settings-dot" hidden></span></button>
+        <button id="settings-tab-models" type="button" data-section="models" data-initial="M" aria-pressed="false"><svg class="icon settings-nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 1v4M15 1v4M9 19v4M15 19v4M1 9h4M1 15h4M19 9h4M19 15h4"/></svg><span id="settings-tab-models-text" class="settings-tab-text">Models</span><span class="settings-dot" hidden></span></button>
+        <button id="settings-tab-chats" type="button" data-section="chats" data-initial="C" aria-pressed="false"><svg class="icon settings-nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 12a8 8 0 0 1-11.5 7.2L3 21l1.8-5.5A8 8 0 1 1 21 12z"/></svg><span id="settings-tab-chats-text" class="settings-tab-text">Chats &amp; memory</span><span class="settings-dot" hidden></span></button>
+        <button id="settings-tab-telegram" type="button" data-section="telegram" data-initial="T" aria-pressed="false"><svg class="icon settings-nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M22 3 2 11l6 2.2L10 20l3-4 5 4z"/></svg><span id="settings-tab-telegram-text" class="settings-tab-text">Telegram</span><span class="settings-dot" hidden></span></button>
+        <button id="settings-tab-connections" type="button" data-section="connections" data-initial="C" aria-pressed="false"><svg class="icon settings-nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg><span id="settings-tab-connections-text" class="settings-tab-text">Connections</span></button>
+        <button id="settings-tab-providers" type="button" data-section="providers" data-initial="P" aria-pressed="false"><svg class="icon settings-nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 7v5c0 1.7 3.6 3 8 3s8-1.3 8-3V7M4 12v5c0 1.7 3.6 3 8 3s8-1.3 8-3v-5"/></svg><span id="settings-tab-providers-text" class="settings-tab-text">Providers</span></button>
+        <button id="settings-tab-users" type="button" data-section="users" data-initial="U" aria-pressed="false" hidden><svg class="icon settings-nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14a6.5 6.5 0 0 1 3.5 6"/></svg><span id="settings-tab-users-text" class="settings-tab-text">Users</span></button>
       </nav>
       <div class="settings-body">
         <form id="settings-form" novalidate>
           <section id="settings-section-general" class="settings-section" aria-labelledby="settings-tab-general">
-            <div class="setting-row">
-              <div class="setting-main">
-                <label class="model-filter"><input id="settings-thinking" type="checkbox"> <span id="settings-thinking-label">Show model thinking</span></label>
-                <p id="settings-thinking-hint" class="model-note">Shows the model's reasoning above its replies in the chat.</p>
+            <details class="settings-group" data-group="general-appearance" open>
+              <summary class="settings-group-title"><span id="settings-group-appearance">Appearance</span></summary>
+              <div class="settings-group-body">
+                          <div class="setting-row">
+                            <div class="setting-main">
+                              <label class="model-filter"><input id="settings-thinking" type="checkbox"> <span id="settings-thinking-label">Show model thinking</span></label>
+                              <p id="settings-thinking-hint" class="model-note">Shows the model's reasoning above its replies in the chat.</p>
+                            </div>
+                            <div class="setting-control"><button type="button" class="icon-btn setting-reset">↺</button></div>
+                            <p class="setting-default model-note"></p>
+                          </div>
+                          <div class="setting-row">
+                            <div class="setting-main">
+                              <label class="model-filter"><input id="settings-agent-avatar" type="checkbox"> <span id="settings-agent-avatar-label">Show the agent's picture in replies</span></label>
+                              <p id="settings-agent-avatar-hint" class="model-note">Shows the agent's profile picture at the start of its replies in the chat. Agents without a picture are not affected.</p>
+                            </div>
+                            <div class="setting-control"><button type="button" class="icon-btn setting-reset">↺</button></div>
+                            <p class="setting-default model-note"></p>
+                          </div>
+                          <div class="setting-row">
+                            <div class="setting-main">
+                              <label for="settings-theme" id="settings-theme-label">Theme</label>
+                              <p id="settings-theme-hint" class="model-note">Applied at once and synced across your devices.</p>
+                            </div>
+                            <div class="setting-control">
+                              <select id="settings-theme">
+                                <option value="system" id="settings-theme-system">System</option>
+                                <option value="light" id="settings-theme-light">Light</option>
+                                <option value="dark" id="settings-theme-dark">Dark</option>
+                              </select>
+                              <button type="button" class="icon-btn setting-reset">↺</button>
+                            </div>
+                            <p class="setting-default model-note"></p>
+                          </div>
+                          <div class="appearance" role="group" aria-labelledby="appearance-title">
+                            <h3 id="appearance-title">Appearance</h3>
+                            <p class="model-note">These apply immediately and need no Save; they are stored in this browser only.</p>
+                            <fieldset class="ap-accent">
+                              <legend>Accent colour</legend>
+                              <div class="ap-swatches">
+                                <label class="sw" style="--d:#ff6b9d;--l:#b0205e"><input type="radio" name="accent" value="pink" aria-label="Pink accent" checked><span class="dot" aria-hidden="true"></span><span>Pink</span></label>
+                                <label class="sw" style="--d:#7c9cd6;--l:#3b5ba5"><input type="radio" name="accent" value="blue" aria-label="Blue accent"><span class="dot" aria-hidden="true"></span><span>Blue</span></label>
+                                <label class="sw" style="--d:#d9a441;--l:#8a5a12"><input type="radio" name="accent" value="gold" aria-label="Gold accent"><span class="dot" aria-hidden="true"></span><span>Gold</span></label>
+                                <label class="sw" style="--d:#6fbf8e;--l:#277340"><input type="radio" name="accent" value="green" aria-label="Green accent"><span class="dot" aria-hidden="true"></span><span>Green</span></label>
+                                <label class="sw" style="--d:#b79cff;--l:#5b3fc4"><input type="radio" name="accent" value="violet" aria-label="Violet accent"><span class="dot" aria-hidden="true"></span><span>Violet</span></label>
+                                <label class="sw" style="--d:#5fd0e0;--l:#0b6b7a"><input type="radio" name="accent" value="cyan" aria-label="Cyan accent"><span class="dot" aria-hidden="true"></span><span>Cyan</span></label>
+                                <label id="appearance-accent-custom" class="sw" style="--d:#ff6b9d;--l:#ff6b9d"><input type="radio" name="accent" value="custom" aria-label="Custom accent"><span class="dot" aria-hidden="true"></span><span>Custom</span></label>
+                                <button id="appearance-accent-color" class="accent-picker" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="accent-panel" aria-label="Pick a custom accent colour" title="Pick a custom accent colour"></button>
+                              </div>
+                              <div id="accent-panel" class="accent-panel" role="group" aria-label="Custom accent colour" hidden>
+                                <div id="accent-sv" class="accent-sv" tabindex="0" role="application" aria-label="Saturation and brightness: arrow keys move the point"><span id="accent-sv-thumb" class="accent-thumb"></span></div>
+                                <input id="accent-hue" class="accent-hue" type="range" min="0" max="360" step="1" value="340" aria-label="Hue">
+                                <div class="accent-row">
+                                  <span id="accent-preview" class="accent-preview" aria-hidden="true"></span>
+                                  <input id="accent-hex" class="accent-hex" type="text" maxlength="7" spellcheck="false" autocomplete="off" value="#ff6b9d" aria-label="Hex colour">
+                                </div>
+                                <p id="accent-note" class="model-note"></p>
+                              </div>
+                            </fieldset>
+                          </div>
+                          <div id="settings-avatar" class="avatar-block" role="group" aria-labelledby="settings-avatar-title">
+                            <h3 id="settings-avatar-title">Profile picture</h3>
+                            <p id="settings-avatar-note" class="model-note">Your profile picture is shown next to your name. It applies at once and needs no Save.</p>
+                            <div class="avatar-field">
+                              <span id="settings-avatar-preview" class="avatar-preview" aria-hidden="true"></span>
+                              <div class="avatar-controls">
+                                <div class="agent-actions">
+                                  <button id="settings-avatar-upload" type="button">Upload image</button>
+                                  <button id="settings-avatar-remove" type="button" hidden>Remove</button>
+                                  <input id="settings-avatar-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+                                </div>
+                                <p id="settings-avatar-hint" class="model-note">PNG, JPEG, WEBP or GIF, up to 5 MiB. Shown at 32 px.</p>
+                                <label class="model-filter"><input id="settings-avatar-free" type="checkbox"> <span id="settings-avatar-free-label">No circle or border</span></label>
+                                <p id="settings-avatar-free-hint" class="model-note">For transparent PNGs: the image is shown as it is, without cropping.</p>
+                                <p id="settings-avatar-error" class="error" role="alert"></p>
+                              </div>
+                            </div>
+                          </div>
               </div>
-              <div class="setting-control"><button type="button" class="icon-btn setting-reset">↺</button></div>
-              <p class="setting-default model-note"></p>
-            </div>
-            <div class="setting-row">
-              <div class="setting-main">
-                <label class="model-filter"><input id="settings-agent-avatar" type="checkbox"> <span id="settings-agent-avatar-label">Show the agent's picture in replies</span></label>
-                <p id="settings-agent-avatar-hint" class="model-note">Shows the agent's profile picture at the start of its replies in the chat. Agents without a picture are not affected.</p>
+            </details>
+            <details class="settings-group" data-group="general-language" open>
+              <summary class="settings-group-title"><span id="settings-group-language">Language</span></summary>
+              <div class="settings-group-body">
+                          <div class="setting-row">
+                            <div class="setting-main">
+                              <label for="settings-language" id="settings-language-label">Alerts and errors</label>
+                              <p id="settings-language-hint" class="model-note">Language of alerts and error messages, here and in Telegram.</p>
+                            </div>
+                            <div class="setting-control">
+                              <select id="settings-language">
+                                <option value="en">English</option>
+                                <option value="es">Español</option>
+                              </select>
+                              <button type="button" class="icon-btn setting-reset">↺</button>
+                            </div>
+                            <p class="setting-default model-note"></p>
+                          </div>
               </div>
-              <div class="setting-control"><button type="button" class="icon-btn setting-reset">↺</button></div>
-              <p class="setting-default model-note"></p>
-            </div>
-            <div class="setting-row">
-              <div class="setting-main">
-                <label for="settings-theme" id="settings-theme-label">Theme</label>
-                <p id="settings-theme-hint" class="model-note">Applied at once and synced across your devices.</p>
+            </details>
+            <details class="settings-group" data-group="general-defaults" open>
+              <summary class="settings-group-title"><span id="settings-group-defaults">Defaults</span></summary>
+              <div class="settings-group-body">
+                          <div class="setting-row">
+                            <div class="setting-main">
+                              <label for="settings-default-agent" id="settings-default-agent-label">Default agent</label>
+                              <p id="settings-default-agent-hint" class="model-note">Used for new chats when you do not pick an agent, and by the Telegram router when it is unsure (unless a core agent is set).</p>
+                            </div>
+                            <div class="setting-control">
+                              <select id="settings-default-agent"></select>
+                              <button type="button" class="icon-btn setting-reset">↺</button>
+                            </div>
+                            <p class="setting-default model-note"></p>
+                          </div>
               </div>
-              <div class="setting-control">
-                <select id="settings-theme">
-                  <option value="system" id="settings-theme-system">System</option>
-                  <option value="light" id="settings-theme-light">Light</option>
-                  <option value="dark" id="settings-theme-dark">Dark</option>
-                </select>
-                <button type="button" class="icon-btn setting-reset">↺</button>
-              </div>
-              <p class="setting-default model-note"></p>
-            </div>
-            <div class="appearance" role="group" aria-labelledby="appearance-title">
-              <h3 id="appearance-title">Appearance</h3>
-              <p class="model-note">These apply immediately and need no Save; they are stored in this browser only.</p>
-              <fieldset class="ap-accent">
-                <legend>Accent colour</legend>
-                <div class="ap-swatches">
-                  <label class="sw" style="--d:#ff6b9d;--l:#b0205e"><input type="radio" name="accent" value="pink" aria-label="Pink accent" checked><span class="dot" aria-hidden="true"></span><span>Pink</span></label>
-                  <label class="sw" style="--d:#7c9cd6;--l:#3b5ba5"><input type="radio" name="accent" value="blue" aria-label="Blue accent"><span class="dot" aria-hidden="true"></span><span>Blue</span></label>
-                  <label class="sw" style="--d:#d9a441;--l:#8a5a12"><input type="radio" name="accent" value="gold" aria-label="Gold accent"><span class="dot" aria-hidden="true"></span><span>Gold</span></label>
-                  <label class="sw" style="--d:#6fbf8e;--l:#277340"><input type="radio" name="accent" value="green" aria-label="Green accent"><span class="dot" aria-hidden="true"></span><span>Green</span></label>
-                  <label class="sw" style="--d:#b79cff;--l:#5b3fc4"><input type="radio" name="accent" value="violet" aria-label="Violet accent"><span class="dot" aria-hidden="true"></span><span>Violet</span></label>
-                  <label class="sw" style="--d:#5fd0e0;--l:#0b6b7a"><input type="radio" name="accent" value="cyan" aria-label="Cyan accent"><span class="dot" aria-hidden="true"></span><span>Cyan</span></label>
-                  <label id="appearance-accent-custom" class="sw" style="--d:#ff6b9d;--l:#ff6b9d"><input type="radio" name="accent" value="custom" aria-label="Custom accent"><span class="dot" aria-hidden="true"></span><span>Custom</span></label>
-                  <button id="appearance-accent-color" class="accent-picker" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="accent-panel" aria-label="Pick a custom accent colour" title="Pick a custom accent colour"></button>
-                </div>
-                <div id="accent-panel" class="accent-panel" role="group" aria-label="Custom accent colour" hidden>
-                  <div id="accent-sv" class="accent-sv" tabindex="0" role="application" aria-label="Saturation and brightness: arrow keys move the point"><span id="accent-sv-thumb" class="accent-thumb"></span></div>
-                  <input id="accent-hue" class="accent-hue" type="range" min="0" max="360" step="1" value="340" aria-label="Hue">
-                  <div class="accent-row">
-                    <span id="accent-preview" class="accent-preview" aria-hidden="true"></span>
-                    <input id="accent-hex" class="accent-hex" type="text" maxlength="7" spellcheck="false" autocomplete="off" value="#ff6b9d" aria-label="Hex colour">
-                  </div>
-                  <p id="accent-note" class="model-note"></p>
-                </div>
-              </fieldset>
-            </div>
-            <div class="setting-row">
-              <div class="setting-main">
-                <label for="settings-language" id="settings-language-label">Alerts and errors</label>
-                <p id="settings-language-hint" class="model-note">Language of alerts and error messages, here and in Telegram.</p>
-              </div>
-              <div class="setting-control">
-                <select id="settings-language">
-                  <option value="en">English</option>
-                  <option value="es">Español</option>
-                </select>
-                <button type="button" class="icon-btn setting-reset">↺</button>
-              </div>
-              <p class="setting-default model-note"></p>
-            </div>
-            <div class="setting-row">
-              <div class="setting-main">
-                <label for="settings-default-agent" id="settings-default-agent-label">Default agent</label>
-                <p id="settings-default-agent-hint" class="model-note">Used for new chats when you do not pick an agent, and by the Telegram router when it is unsure (unless a core agent is set).</p>
-              </div>
-              <div class="setting-control">
-                <select id="settings-default-agent"></select>
-                <button type="button" class="icon-btn setting-reset">↺</button>
-              </div>
-              <p class="setting-default model-note"></p>
-            </div>
-            <div id="settings-avatar" class="avatar-block" role="group" aria-labelledby="settings-avatar-title">
-              <h3 id="settings-avatar-title">Profile picture</h3>
-              <p id="settings-avatar-note" class="model-note">Your profile picture is shown next to your name. It applies at once and needs no Save.</p>
-              <div class="avatar-field">
-                <span id="settings-avatar-preview" class="avatar-preview" aria-hidden="true"></span>
-                <div class="avatar-controls">
-                  <div class="agent-actions">
-                    <button id="settings-avatar-upload" type="button">Upload image</button>
-                    <button id="settings-avatar-remove" type="button" hidden>Remove</button>
-                    <input id="settings-avatar-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
-                  </div>
-                  <p id="settings-avatar-hint" class="model-note">PNG, JPEG, WEBP or GIF, up to 5 MiB. Shown at 32 px.</p>
-                  <label class="model-filter"><input id="settings-avatar-free" type="checkbox"> <span id="settings-avatar-free-label">No circle or border</span></label>
-                  <p id="settings-avatar-free-hint" class="model-note">For transparent PNGs: the image is shown as it is, without cropping.</p>
-                  <p id="settings-avatar-error" class="error" role="alert"></p>
-                </div>
-              </div>
-            </div>
+            </details>
           </section>
           <section id="settings-section-models" class="settings-section" aria-labelledby="settings-tab-models" hidden>
-            <div class="setting-row">
-              <div class="setting-main">
-                <span id="settings-llm-label">Default LLM model</span>
-                <p id="settings-llm-hint" class="model-note">Used by chats that have no model of their own and by agents that do not set one.</p>
-              </div>
-              <div class="setting-control">
-                <button id="settings-llm" type="button" aria-haspopup="dialog" aria-labelledby="settings-llm-label settings-llm" disabled></button>
-                <button type="button" class="icon-btn setting-reset">↺</button>
-              </div>
-              <p class="setting-default model-note"></p>
+            <div id="models-switch" class="tabs models-switch" role="group" aria-label="Models">
+              <button id="models-switch-profiles" type="button" aria-pressed="true">Profiles</button>
+              <button id="models-switch-platform" type="button" aria-pressed="false" hidden>Platform models</button>
             </div>
-            <div class="setting-row">
-              <div class="setting-main">
-                <span id="settings-stt-label">Default STT model</span>
-                <p id="settings-stt-hint" class="model-note">Transcribes voice messages to text.</p>
+            <div id="models-pane-profiles">
+              <div id="settings-stt-language-holder">
+                <div class="setting-row">
+                  <div class="setting-main">
+                    <label for="settings-stt-language" id="settings-stt-language-label">Voice message language</label>
+                    <p id="settings-stt-language-hint" class="model-note">The language you speak in voice messages. Auto-detect can misread short clips.</p>
+                  </div>
+                  <div class="setting-control">
+                    <select id="settings-stt-language">
+                      <option id="settings-stt-language-auto" value="">Auto-detect</option>
+                      <option value="en">English</option>
+                      <option value="es">Español</option>
+                      <option value="fr">Français</option>
+                      <option value="de">Deutsch</option>
+                      <option value="it">Italiano</option>
+                      <option value="pt">Português</option>
+                      <option value="ca">Català</option>
+                      <option value="gl">Galego</option>
+                      <option value="eu">Euskara</option>
+                      <option value="nl">Nederlands</option>
+                      <option value="pl">Polski</option>
+                      <option value="ru">Русский</option>
+                      <option value="uk">Українська</option>
+                      <option value="tr">Türkçe</option>
+                      <option value="ar">العربية</option>
+                      <option value="hi">हिन्दी</option>
+                      <option value="zh">中文</option>
+                      <option value="ja">日本語</option>
+                      <option value="ko">한국어</option>
+                      <option value="sv">Svenska</option>
+                      <option value="da">Dansk</option>
+                      <option value="no">Norsk</option>
+                      <option value="fi">Suomi</option>
+                      <option value="cs">Čeština</option>
+                      <option value="el">Ελληνικά</option>
+                      <option value="ro">Română</option>
+                    </select>
+                    <button type="button" class="icon-btn setting-reset">↺</button>
+                  </div>
+                  <p class="setting-default model-note"></p>
+                </div>
               </div>
-              <div class="setting-control">
-                <button id="settings-stt" type="button" aria-haspopup="dialog" aria-labelledby="settings-stt-label settings-stt" disabled></button>
-                <button type="button" class="icon-btn setting-reset">↺</button>
-              </div>
-              <p class="setting-default model-note"></p>
+              <section id="settings-profiles" class="settings-section" aria-labelledby="settings-profiles-title">
+                <h3 id="settings-profiles-title"></h3>
+                <p id="settings-profiles-note" class="model-note"></p>
+                <p id="settings-profiles-error" class="error" role="alert"></p>
+                <button id="settings-profiles-retry" type="button" hidden></button>
+                <div id="settings-profiles-activation" class="profile-block" hidden>
+                  <h4 id="settings-profiles-activation-title"></h4>
+                  <p id="settings-profiles-activation-note" class="model-note"></p>
+                  <label><span id="settings-profiles-active-label"></span><select id="settings-profiles-active"></select></label>
+                </div>
+                <fieldset id="settings-profiles-editor" class="profile-block" aria-labelledby="settings-profiles-edit-title" hidden>
+                  <h4 id="settings-profiles-edit-title"></h4>
+                  <div class="profile-editor-fields">
+                    <label><span id="settings-profiles-select-label"></span><select id="settings-profiles-select"></select></label>
+                    <button id="settings-profiles-add" type="button"></button>
+                    <button id="settings-profiles-delete" type="button"></button>
+                  </div>
+                  <p id="settings-profiles-delete-hint" class="model-note" hidden></p>
+                  <label id="settings-profile-name-field"><span id="settings-profile-name-label"></span><input id="settings-profile-name" type="text" maxlength="100" autocomplete="off"></label>
+                  <div id="settings-profile-rows"></div>
+                  <div class="profile-editor-actions">
+                    <span id="settings-profiles-status" class="model-note" role="status"></span>
+                    <button id="settings-profiles-save" type="button" class="primary"></button>
+                  </div>
+                </fieldset>
+              </section>
             </div>
-            <div class="setting-row">
-              <div class="setting-main">
-                <label for="settings-stt-language" id="settings-stt-language-label">Voice message language</label>
-                <p id="settings-stt-language-hint" class="model-note">The language you speak in voice messages. Auto-detect can misread short clips.</p>
-              </div>
-              <div class="setting-control">
-                <select id="settings-stt-language">
-                  <option id="settings-stt-language-auto" value="">Auto-detect</option>
-                  <option value="en">English</option>
-                  <option value="es">Español</option>
-                  <option value="fr">Français</option>
-                  <option value="de">Deutsch</option>
-                  <option value="it">Italiano</option>
-                  <option value="pt">Português</option>
-                  <option value="ca">Català</option>
-                  <option value="gl">Galego</option>
-                  <option value="eu">Euskara</option>
-                  <option value="nl">Nederlands</option>
-                  <option value="pl">Polski</option>
-                  <option value="ru">Русский</option>
-                  <option value="uk">Українська</option>
-                  <option value="tr">Türkçe</option>
-                  <option value="ar">العربية</option>
-                  <option value="hi">हिन्दी</option>
-                  <option value="zh">中文</option>
-                  <option value="ja">日本語</option>
-                  <option value="ko">한국어</option>
-                  <option value="sv">Svenska</option>
-                  <option value="da">Dansk</option>
-                  <option value="no">Norsk</option>
-                  <option value="fi">Suomi</option>
-                  <option value="cs">Čeština</option>
-                  <option value="el">Ελληνικά</option>
-                  <option value="ro">Română</option>
-                </select>
-                <button type="button" class="icon-btn setting-reset">↺</button>
-              </div>
-              <p class="setting-default model-note"></p>
-            </div>
+            <section id="platform-admin" class="settings-section" aria-labelledby="platform-title" hidden>
+              <h3 id="platform-title">Platform models</h3>
+              <p id="platform-note" class="model-note">Models set in settings.yaml for every user. They are not part of the personal model profiles in Settings &gt; Models, except where an entry says a profile can replace one. This list is read only and shows variable names, never keys.</p>
+              <ul id="platform-list" class="platform-list"></ul>
+              <p id="platform-stt" class="model-note"></p>
+              <p id="platform-status" class="model-note" role="status"></p>
+              <p id="platform-error" class="error" role="alert"></p>
+            </section>
           </section>
           <section id="settings-section-chats" class="settings-section" aria-labelledby="settings-tab-chats" hidden>
-            <div class="setting-row">
-              <div class="setting-main">
-                <label for="settings-assoc-max" id="settings-assoc-max-label">Maximum associative memory matches</label>
-                <p id="settings-assoc-max-hint" class="model-note">Most memory fragments suggested to the agent per message. The minimum similarity is set by the application, not by you.</p>
-              </div>
-              <div class="setting-control">
-                <input id="settings-assoc-max" type="text" inputmode="numeric" autocomplete="off" data-number data-unit="matches">
-                <button type="button" class="icon-btn setting-reset">↺</button>
-              </div>
-              <p class="setting-default model-note"></p>
-              <p class="setting-error error" role="alert"></p>
+            <div class="settings-groups-bar">
+              <button id="settings-groups-collapse" type="button" class="settings-groups-link" data-groups-action="collapse">Collapse all</button>
+              <button id="settings-groups-expand" type="button" class="settings-groups-link" data-groups-action="expand">Expand all</button>
             </div>
-            <div class="setting-row">
-              <div class="setting-main">
-                <label for="settings-assoc-palace" id="settings-assoc-palace-label">Fragments reserved for the mind palace</label>
-                <p id="settings-assoc-palace-hint" class="model-note">Of those fragments, how many are kept for the agent's own notes when they are relevant enough, so chats do not crowd them out. 0 turns this off.</p>
+            <details class="settings-group" data-group="chats-memory" open>
+              <summary class="settings-group-title"><span id="settings-group-memory">Memory</span></summary>
+              <div class="settings-group-body">
+                          <div class="setting-row">
+                            <div class="setting-main">
+                              <label for="settings-assoc-max" id="settings-assoc-max-label">Maximum associative memory matches</label>
+                              <p id="settings-assoc-max-hint" class="model-note">Most memory fragments suggested to the agent per message. The minimum similarity is set by the application, not by you.</p>
+                            </div>
+                            <div class="setting-control">
+                              <input id="settings-assoc-max" type="text" inputmode="numeric" autocomplete="off" data-number data-unit="matches">
+                              <button type="button" class="icon-btn setting-reset">↺</button>
+                            </div>
+                            <p class="setting-default model-note"></p>
+                            <p class="setting-error error" role="alert"></p>
+                          </div>
+                          <div class="setting-row">
+                            <div class="setting-main">
+                              <label for="settings-assoc-palace" id="settings-assoc-palace-label">Fragments reserved for the mind palace</label>
+                              <p id="settings-assoc-palace-hint" class="model-note">Of those fragments, how many are kept for the agent's own notes when they are relevant enough, so chats do not crowd them out. 0 turns this off.</p>
+                            </div>
+                            <div class="setting-control">
+                              <input id="settings-assoc-palace" type="text" inputmode="numeric" autocomplete="off" data-number data-unit="matches">
+                              <button type="button" class="icon-btn setting-reset">↺</button>
+                            </div>
+                            <p class="setting-default model-note"></p>
+                            <p class="setting-error error" role="alert"></p>
+                          </div>
               </div>
-              <div class="setting-control">
-                <input id="settings-assoc-palace" type="text" inputmode="numeric" autocomplete="off" data-number data-unit="matches">
-                <button type="button" class="icon-btn setting-reset">↺</button>
+            </details>
+            <details class="settings-group" data-group="chats-retention" open>
+              <summary class="settings-group-title"><span id="settings-group-retention">Disposable chats</span></summary>
+              <div class="settings-group-body">
+                          <div class="setting-row">
+                            <div class="setting-main">
+                              <label for="settings-disposable-days" id="settings-disposable-days-label">Days to keep disposable chats</label>
+                              <p id="settings-disposable-days-hint" class="model-note">Disposable chats are deleted after this many days without activity.</p>
+                            </div>
+                            <div class="setting-control">
+                              <input id="settings-disposable-days" type="text" inputmode="numeric" autocomplete="off" data-number data-unit="days">
+                              <button type="button" class="icon-btn setting-reset">↺</button>
+                            </div>
+                            <p class="setting-default model-note"></p>
+                            <p class="setting-error error" role="alert"></p>
+                          </div>
               </div>
-              <p class="setting-default model-note"></p>
-              <p class="setting-error error" role="alert"></p>
-            </div>
-            <div class="setting-row">
-              <div class="setting-main">
-                <label for="settings-disposable-days" id="settings-disposable-days-label">Days to keep disposable chats</label>
-                <p id="settings-disposable-days-hint" class="model-note">Disposable chats are deleted after this many days without activity.</p>
+            </details>
+            <details class="settings-group" data-group="chats-approvals" open>
+              <summary class="settings-group-title"><span id="settings-group-approvals">Approvals</span></summary>
+              <div class="settings-group-body">
+                          <div class="setting-row">
+                            <div class="setting-main">
+                              <label for="settings-approval-mode" id="settings-approval-mode-label">Approval mode for new chats</label>
+                              <p id="settings-approval-mode-hint" class="model-note">How new chats handle actions that need your approval. Each chat can change it from the selector under the message box.</p>
+                            </div>
+                            <div class="setting-control">
+                              <select id="settings-approval-mode">
+                                <option value="manual" id="settings-approval-mode-manual">Manual</option>
+                                <option value="normal" id="settings-approval-mode-normal">Normal</option>
+                                <option value="smart" id="settings-approval-mode-smart">Smart</option>
+                                <option value="unrestricted" id="settings-approval-mode-unrestricted">Unrestricted</option>
+                              </select>
+                              <button type="button" class="icon-btn setting-reset">↺</button>
+                            </div>
+                            <p class="setting-default model-note"></p>
+                          </div>
               </div>
-              <div class="setting-control">
-                <input id="settings-disposable-days" type="text" inputmode="numeric" autocomplete="off" data-number data-unit="days">
-                <button type="button" class="icon-btn setting-reset">↺</button>
+            </details>
+            <details class="settings-group" data-group="chats-reviewer">
+              <summary class="settings-group-title"><span id="settings-group-reviewer">Smart reviewer</span></summary>
+              <div class="settings-group-body">
+                          <div class="setting-row wide">
+                            <div class="setting-main">
+                              <label for="settings-reviewer-prompt" id="settings-reviewer-prompt-label">Reviewer instructions</label>
+                              <p id="settings-reviewer-prompt-hint" class="model-note">In Smart mode a small reviewer model decides which actions it may approve for you. Your text replaces its default guidance; its fixed safety rules always stay, and it can only approve or ask you. Empty uses the default guidance, shown here in grey.</p>
+                            </div>
+                            <div class="setting-control">
+                              <textarea id="settings-reviewer-prompt" rows="6" maxlength="4000" spellcheck="false"></textarea>
+                              <button type="button" class="icon-btn setting-reset">↺</button>
+                            </div>
+                            <p id="settings-reviewer-prompt-count" class="setting-count model-note" aria-live="polite"></p>
+                            <p class="setting-default model-note"></p>
+                          </div>
               </div>
-              <p class="setting-default model-note"></p>
-              <p class="setting-error error" role="alert"></p>
-            </div>
-            <div class="setting-row">
-              <div class="setting-main">
-                <label for="settings-approval-mode" id="settings-approval-mode-label">Approval mode for new chats</label>
-                <p id="settings-approval-mode-hint" class="model-note">How new chats handle actions that need your approval. Each chat can change it from the selector under the message box.</p>
-              </div>
-              <div class="setting-control">
-                <select id="settings-approval-mode">
-                  <option value="manual" id="settings-approval-mode-manual">Manual</option>
-                  <option value="normal" id="settings-approval-mode-normal">Normal</option>
-                  <option value="smart" id="settings-approval-mode-smart">Smart</option>
-                  <option value="unrestricted" id="settings-approval-mode-unrestricted">Unrestricted</option>
-                </select>
-                <button type="button" class="icon-btn setting-reset">↺</button>
-              </div>
-              <p class="setting-default model-note"></p>
-            </div>
-            <div class="setting-row wide">
-              <div class="setting-main">
-                <label for="settings-reviewer-prompt" id="settings-reviewer-prompt-label">Reviewer instructions</label>
-                <p id="settings-reviewer-prompt-hint" class="model-note">In Smart mode a small reviewer model decides which actions it may approve for you. Your text replaces its default guidance; its fixed safety rules always stay, and it can only approve or ask you. Empty uses the default guidance, shown here in grey.</p>
-              </div>
-              <div class="setting-control">
-                <textarea id="settings-reviewer-prompt" rows="6" maxlength="4000" spellcheck="false"></textarea>
-                <button type="button" class="icon-btn setting-reset">↺</button>
-              </div>
-              <p id="settings-reviewer-prompt-count" class="setting-count model-note" aria-live="polite"></p>
-              <p class="setting-default model-note"></p>
-            </div>
+            </details>
           </section>
           <section id="settings-section-telegram" class="settings-section" aria-labelledby="settings-tab-telegram" hidden>
-            <div class="setting-row">
-              <div class="setting-main">
-                <label class="model-filter"><input id="settings-orchestrator" type="checkbox"> <span id="settings-orchestrator-label">Choose the agent automatically in Telegram</span></label>
-                <p id="settings-orchestrator-hint" class="model-note">When a Telegram message starts a new chat, a fast model picks the best agent from the agents' descriptions. You can still override it with the buttons. The message text and the agents' names and descriptions are sent to the decision model's provider.</p>
+            <details class="settings-group" data-group="telegram-routing" open>
+              <summary class="settings-group-title"><span id="settings-group-routing">Agent routing</span></summary>
+              <div class="settings-group-body">
+                          <div class="setting-row">
+                            <div class="setting-main">
+                              <label class="model-filter"><input id="settings-orchestrator" type="checkbox"> <span id="settings-orchestrator-label">Choose the agent automatically in Telegram</span></label>
+                              <p id="settings-orchestrator-hint" class="model-note">When a Telegram message starts a new chat, a fast model picks the best agent from the agents' descriptions. You can still override it with the buttons. The message text and the agents' names and descriptions are sent to the decision model's provider.</p>
+                            </div>
+                            <div class="setting-control"><button type="button" class="icon-btn setting-reset">↺</button></div>
+                            <p class="setting-default model-note"></p>
+                          </div>
+                          <div class="setting-row">
+                            <div class="setting-main">
+                              <label for="settings-core-agent" id="settings-core-agent-label">Core agent (used when unsure)</label>
+                              <p id="settings-core-agent-hint" class="model-note">The agent that answers greetings and general talk when no agent is clearly the best fit.</p>
+                            </div>
+                            <div class="setting-control">
+                              <select id="settings-core-agent"></select>
+                              <button type="button" class="icon-btn setting-reset">↺</button>
+                            </div>
+                            <p class="setting-default model-note"></p>
+                          </div>
               </div>
-              <div class="setting-control"><button type="button" class="icon-btn setting-reset">↺</button></div>
-              <p class="setting-default model-note"></p>
-            </div>
-            <div class="setting-row">
-              <div class="setting-main">
-                <label for="settings-core-agent" id="settings-core-agent-label">Core agent (used when unsure)</label>
-                <p id="settings-core-agent-hint" class="model-note">The agent that answers greetings and general talk when no agent is clearly the best fit.</p>
-              </div>
-              <div class="setting-control">
-                <select id="settings-core-agent"></select>
-                <button type="button" class="icon-btn setting-reset">↺</button>
-              </div>
-              <p class="setting-default model-note"></p>
-            </div>
+            </details>
           </section>
           <div class="settings-footer">
             <p id="settings-error" class="error" role="alert"></p>
@@ -1020,24 +1089,29 @@
         </form>
         <section id="connections" class="connections settings-section" aria-labelledby="settings-tab-connections" hidden>
           <h3><span id="connections-title">Connections</span> <span id="connections-count" class="model-note"></span></h3>
-          <p id="connections-note" class="model-note">Connect your own account for each service your agents can use. Every user connects separately.</p>
-          <p id="connections-browser-note" class="model-note">Sign-in opens in a browser on the computer running RECALL.</p>
-          <ul id="connection-list"></ul>
+          <details class="settings-group" data-group="connections-services" open>
+            <summary class="settings-group-title"><span id="settings-group-services">Services</span></summary>
+            <div class="settings-group-body">
+            <p id="connections-note" class="model-note">Connect your own account for each service your agents can use. Every user connects separately.</p>
+            <p id="connections-browser-note" class="model-note">Sign-in opens in a browser on the computer running RECALL.</p>
+            <ul id="connection-list"></ul>
+            </div>
+          </details>
           <p id="connections-error" class="error" role="alert"></p>
         </section>
         <section id="providers-section" class="connections settings-section" aria-labelledby="settings-tab-providers" hidden>
           <h3 id="providers-title">Providers</h3>
-          <div id="openrouter-key" class="avatar-block" hidden>
-            <h3 id="openrouter-key-title">OpenRouter</h3>
+          <details id="openrouter-key" class="avatar-block settings-group" data-group="providers-openrouter-key" open hidden>
+            <summary class="settings-group-title"><span id="openrouter-key-title">OpenRouter</span></summary>
             <p id="openrouter-key-state" class="model-note" role="status"></p>
             <label for="openrouter-key-input" id="openrouter-key-label" class="model-note">API key</label>
             <input id="openrouter-key-input" type="password" autocomplete="off" spellcheck="false" maxlength="600">
             <button id="openrouter-key-save" type="button">Save key</button>
             <button id="openrouter-key-remove" type="button" hidden>Remove key</button>
             <p id="openrouter-key-error" class="error" role="alert"></p>
-          </div>
-          <div id="claude-login" class="avatar-block" hidden>
-            <h3 id="claude-login-title">Claude subscription</h3>
+          </details>
+          <details id="claude-login" class="avatar-block settings-group" data-group="providers-claude-login" open hidden>
+            <summary class="settings-group-title"><span id="claude-login-title">Claude subscription</span></summary>
             <p id="claude-login-state" class="model-note" role="status"></p>
             <div id="claude-login-actions">
               <button id="claude-login-start" type="button">Sign in</button>
@@ -1050,9 +1124,9 @@
               <button id="claude-login-cancel" type="button">Cancel</button>
             </div>
             <p id="claude-login-error" class="error" role="alert"></p>
-          </div>
-          <div id="chatgpt-login" class="avatar-block" hidden>
-            <h3 id="chatgpt-login-title">ChatGPT subscription</h3>
+          </details>
+          <details id="chatgpt-login" class="avatar-block settings-group" data-group="providers-chatgpt-login" open hidden>
+            <summary class="settings-group-title"><span id="chatgpt-login-title">ChatGPT subscription</span></summary>
             <p id="chatgpt-login-state" class="model-note" role="status"></p>
             <div id="chatgpt-login-actions">
               <button id="chatgpt-login-start" type="button">Sign in</button>
@@ -1066,70 +1140,80 @@
             </div>
             <p id="chatgpt-login-privacy" class="model-note">ChatGPT Plus/Pro may train on your chats unless Settings > Data controls > Improve the model for everyone is off; RECALL cannot enforce this.</p>
             <p id="chatgpt-login-error" class="error" role="alert"></p>
-          </div>
+          </details>
         </section>
         <section id="users-admin" class="connections settings-section" aria-labelledby="settings-tab-users" hidden>
           <h3 id="users-title">Users</h3>
           <p id="users-note" class="model-note">The maximum level is the highest permission level a user may give their agents. Only administrators change it, never their own. A level cannot go below the level of one of the user's agents.</p>
-          <p><button id="user-add" type="button" hidden>Add user</button></p>
-          <div id="user-wizard" class="avatar-block" hidden>
-            <h3 id="wizard-title">Add user</h3>
-            <p id="wizard-steps" class="model-note" role="status"></p>
-            <div id="wizard-step-1">
-              <label for="wizard-id" id="wizard-id-label" class="model-note">User id</label>
-              <input id="wizard-id" type="text" autocomplete="off" spellcheck="false" maxlength="64">
-              <label for="wizard-name" id="wizard-name-label" class="model-note">Name</label>
-              <input id="wizard-name" type="text" autocomplete="off" maxlength="200">
-              <label for="wizard-language" id="wizard-language-label" class="model-note">Language</label>
-              <select id="wizard-language"><option value="en">English</option><option value="es">Español</option></select>
-              <label for="wizard-level" id="wizard-level-label" class="model-note">Maximum level</label>
-              <select id="wizard-level"></select>
-              <label for="wizard-password" id="wizard-password-label" class="model-note">Password (leave empty to generate one)</label>
-              <input id="wizard-password" type="password" autocomplete="new-password" spellcheck="false" maxlength="400">
-              <button id="wizard-create" type="button">Create user</button>
-            </div>
-            <div id="wizard-step-2" hidden>
-              <p id="wizard-created" class="model-note"></p>
-              <p id="wizard-generated-box" hidden><span id="wizard-generated-label" class="model-note">Generated password (shown only once):</span> <code id="wizard-generated"></code></p>
-              <h4 id="wizard-access-title">Provider access</h4>
-              <label for="wizard-key" id="wizard-key-label" class="model-note">OpenRouter API key for this user (write-only)</label>
-              <input id="wizard-key" type="password" autocomplete="off" spellcheck="false" maxlength="600">
-              <button id="wizard-key-save" type="button">Save key</button>
-              <p id="wizard-key-state" class="model-note" role="status"></p>
-              <button id="wizard-claude-start" type="button">Sign in to Claude for this user</button>
-              <div id="wizard-claude-step" hidden>
-                <p id="wizard-claude-note" class="model-note">Open the link, sign in to Claude, then paste the code it shows.</p>
-                <p><a id="wizard-claude-link" href="#" target="_blank" rel="noopener noreferrer">Open Claude sign-in</a></p>
-                <input id="wizard-claude-code" type="text" autocomplete="off" spellcheck="false" aria-labelledby="wizard-claude-note">
-                <button id="wizard-claude-send" type="button">Send code</button>
-                <button id="wizard-claude-cancel" type="button">Cancel</button>
+          <details class="settings-group" data-group="users-add" open>
+            <summary class="settings-group-title"><span id="settings-group-users-add">Add user</span></summary>
+            <div class="settings-group-body">
+            <p><button id="user-add" type="button" hidden>Add user</button></p>
+            <div id="user-wizard" class="avatar-block" hidden>
+              <h3 id="wizard-title">Add user</h3>
+              <p id="wizard-steps" class="model-note" role="status"></p>
+              <div id="wizard-step-1">
+                <label for="wizard-id" id="wizard-id-label" class="model-note">User id</label>
+                <input id="wizard-id" type="text" autocomplete="off" spellcheck="false" maxlength="64">
+                <label for="wizard-name" id="wizard-name-label" class="model-note">Name</label>
+                <input id="wizard-name" type="text" autocomplete="off" maxlength="200">
+                <label for="wizard-language" id="wizard-language-label" class="model-note">Language</label>
+                <select id="wizard-language"><option value="en">English</option><option value="es">Español</option></select>
+                <label for="wizard-level" id="wizard-level-label" class="model-note">Maximum level</label>
+                <select id="wizard-level"></select>
+                <label for="wizard-password" id="wizard-password-label" class="model-note">Password (leave empty to generate one)</label>
+                <input id="wizard-password" type="password" autocomplete="new-password" spellcheck="false" maxlength="400">
+                <button id="wizard-create" type="button">Create user</button>
               </div>
-              <p id="wizard-claude-state" class="model-note" role="status"></p>
-              <button id="wizard-next-agent" type="button">Next: first agent</button>
+              <div id="wizard-step-2" hidden>
+                <p id="wizard-created" class="model-note"></p>
+                <p id="wizard-generated-box" hidden><span id="wizard-generated-label" class="model-note">Generated password (shown only once):</span> <code id="wizard-generated"></code></p>
+                <h4 id="wizard-access-title">Provider access</h4>
+                <label for="wizard-key" id="wizard-key-label" class="model-note">OpenRouter API key for this user (write-only)</label>
+                <input id="wizard-key" type="password" autocomplete="off" spellcheck="false" maxlength="600">
+                <button id="wizard-key-save" type="button">Save key</button>
+                <p id="wizard-key-state" class="model-note" role="status"></p>
+                <button id="wizard-claude-start" type="button">Sign in to Claude for this user</button>
+                <div id="wizard-claude-step" hidden>
+                  <p id="wizard-claude-note" class="model-note">Open the link, sign in to Claude, then paste the code it shows.</p>
+                  <p><a id="wizard-claude-link" href="#" target="_blank" rel="noopener noreferrer">Open Claude sign-in</a></p>
+                  <input id="wizard-claude-code" type="text" autocomplete="off" spellcheck="false" aria-labelledby="wizard-claude-note">
+                  <button id="wizard-claude-send" type="button">Send code</button>
+                  <button id="wizard-claude-cancel" type="button">Cancel</button>
+                </div>
+                <p id="wizard-claude-state" class="model-note" role="status"></p>
+                <button id="wizard-next-agent" type="button">Next: first agent</button>
+              </div>
+              <div id="wizard-step-3" hidden>
+                <h4 id="wizard-agent-title">First agent</h4>
+                <label for="wizard-agent-id" id="wizard-agent-id-label" class="model-note">Agent id</label>
+                <input id="wizard-agent-id" type="text" autocomplete="off" spellcheck="false" maxlength="64">
+                <label for="wizard-agent-name" id="wizard-agent-name-label" class="model-note">Name</label>
+                <input id="wizard-agent-name" type="text" autocomplete="off" maxlength="200">
+                <label for="wizard-template" id="wizard-template-label" class="model-note">Template</label>
+                <select id="wizard-template"></select>
+                <label for="wizard-model" id="wizard-model-label" class="model-note">Model (optional; the list needs the user's key or login)</label>
+                <select id="wizard-model"><option value="">Default</option></select>
+                <button id="wizard-agent-create" type="button">Create agent</button>
+                <button id="wizard-skip-agent" type="button">Skip</button>
+              </div>
+              <div id="wizard-step-4" hidden>
+                <h4 id="wizard-review-title">Review</h4>
+                <ul id="wizard-review"></ul>
+              </div>
+              <p id="wizard-error" class="error" role="alert"></p>
+              <button id="wizard-close" type="button">Close</button>
             </div>
-            <div id="wizard-step-3" hidden>
-              <h4 id="wizard-agent-title">First agent</h4>
-              <label for="wizard-agent-id" id="wizard-agent-id-label" class="model-note">Agent id</label>
-              <input id="wizard-agent-id" type="text" autocomplete="off" spellcheck="false" maxlength="64">
-              <label for="wizard-agent-name" id="wizard-agent-name-label" class="model-note">Name</label>
-              <input id="wizard-agent-name" type="text" autocomplete="off" maxlength="200">
-              <label for="wizard-template" id="wizard-template-label" class="model-note">Template</label>
-              <select id="wizard-template"></select>
-              <label for="wizard-model" id="wizard-model-label" class="model-note">Model (optional; the list needs the user's key or login)</label>
-              <select id="wizard-model"><option value="">Default</option></select>
-              <button id="wizard-agent-create" type="button">Create agent</button>
-              <button id="wizard-skip-agent" type="button">Skip</button>
             </div>
-            <div id="wizard-step-4" hidden>
-              <h4 id="wizard-review-title">Review</h4>
-              <ul id="wizard-review"></ul>
+          </details>
+          <details class="settings-group" data-group="users-list" open>
+            <summary class="settings-group-title"><span id="settings-group-users-list">Users</span></summary>
+            <div class="settings-group-body">
+            <ul id="users-list" class="users-list"></ul>
+            <p id="users-status" class="model-note" role="status"></p>
+            <p id="users-error" class="error" role="alert"></p>
             </div>
-            <p id="wizard-error" class="error" role="alert"></p>
-            <button id="wizard-close" type="button">Close</button>
-          </div>
-          <ul id="users-list" class="users-list"></ul>
-          <p id="users-status" class="model-note" role="status"></p>
-          <p id="users-error" class="error" role="alert"></p>
+          </details>
         </section>
       </div>
     </div>

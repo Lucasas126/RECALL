@@ -7,11 +7,29 @@ across the top on narrow screens); only one section shows at a time.
 | Section | Settings |
 | --- | --- |
 | General | show model thinking; show the agent's picture in replies (on by default); your **Profile picture**; theme and accent colour (**Appearance**, applied at once and synced across your devices); language of alerts and errors; **Default agent** (the agent new chats open with when you do not pick one, and the Telegram router's fallback when it is unsure and no core agent is set; empty means the first agent in your list) |
-| Models | default LLM model and default speech-to-text model (the model picker) |
+| Models | model profiles, default LLM model and default speech-to-text model (the model picker) |
 | Chats & memory | maximum associative memory matches (1-20); days to keep disposable chats (1-365) |
 | Telegram | choose the agent automatically (the orchestrator) and the core agent used when it is unsure (empty: *Same as default agent*) |
 | Connections | your own account for each MCP server (see [MCP servers](mcp.md)); it has no Save button |
 | Users | only for a user whose maximum level is `admin` (the tab is hidden for everyone else); see [users](#users-administrators-only) |
+
+## model profiles
+
+A profile is always active: every account starts with one profile called `Default`, and exactly one profile is active at a
+time (you cannot delete the active one; activate another first). In **Settings > Models**, edit profiles and choose, per
+role, whether it follows the active profile, is **fixed** to one model shared by all profiles, or keeps the existing setting.
+Use **Subscription usage** beside the composer to switch quickly. The active choice is shared with Telegram. An explicit chat
+model still wins; an agent with its own model keeps it unless that agent follows profiles or is fixed to a model.
+
+Profiles can select models for chat, workers, titles, Smart approval review, approval explanations, associative queries,
+compaction, dreams, the Telegram agent router, embeddings and speech to text (role `transcription`). Precedence for a role:
+the followed profile's value, then the fixed model, then the saved preference (`default_llm_model`, `default_stt_model`;
+the preferences screen and the Telegram menu keep writing it, but a fixed value overrides it), then `user.yaml` or the
+platform setting. Settings shows the model each role resolves to right now. Embeddings and transcription need an
+OpenRouter-served model (or Ollama for embeddings) that you pick by hand; audio is billed to your own key. They do not
+change agents' permissions or the models of shared agents. Profiles are stored per account in `model-profiles.json`,
+separately from YAML and provider credentials; an older file saved with no active profile is read as `follow: []` with its
+first profile active, so the models in use do not change.
 
 ## profile picture
 
@@ -123,3 +141,7 @@ It is only shown to users whose own maximum is `admin` and the server checks it 
 4. **Review** of what was done.
 
 Every step is an administrator-only route (`403 admin_required` otherwise) and writes one line without secrets to `<data>/<user>/admin_audit.jsonl` and to the log. The routes are in the [API reference](../reference/api.md#permission-levels-in-the-web-ui).
+
+## platform models (administrators)
+
+Administrators also see Settings > Platform models: a list of the models that `settings.yaml` sets for every user (chat naming, approval review and explanation, the associative-memory query model, the Telegram orchestrator), plus speech to text and embeddings, which each user chooses. For each entry it shows who chooses the model, who pays (a platform secret, the user's own key or the user's own subscription login), the environment variable name that holds the key (never its value) and whether a personal model profile can replace it for that user. Chat naming, approval review and explanation, the associative-memory query model and the orchestrator can be overridden there (or the override cleared to return to `settings.yaml`); the override is saved in `platform-models.json` in the configuration directory, takes effect without a restart, and a subscription model bills the requesting user's own login. Key variable names and everything else stay in `settings.yaml`.

@@ -15,6 +15,10 @@ With the `agents` tools (the guide) do agent recipes with `agent_create`, `agent
 2. `python -m src.admin agent set --user U --agent A --set chat_config.model=openrouter:vendor/model` (the value is `<provider>:<model>`; an unavailable model or provider is refused).
 3. Applies on the next message. To go back to the user's default: `--set chat_config.model=null`.
 
+## Switch every model with a profile (Settings > Models)
+
+A user has model profiles (one is always active, shared with Telegram). Each role (chat, workers, titles, approvals, memory, dreams, transcription...) follows the active profile or is fixed to one model; a model chosen inside a chat wins, and an agent with its own model keeps it unless it follows profiles. Profiles never change permissions or shared agents. The quick switch is in the Usage panel. Administrators set the few platform-wide models (titles, approvals, associative query, Telegram router) in Models > Platform models.
+
 ## Turn the guide into the user's main agent
 
 1. Set the display name (what the web UI and Telegram show): the user does it in the Agents tab (you cannot rename yourself); an admin: `python -m src.admin agent set --user U --agent guide --set name="Main"`. The `name` is separate from the SOUL, so changing only the SOUL leaves the old name in the UI.

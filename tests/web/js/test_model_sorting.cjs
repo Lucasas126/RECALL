@@ -131,57 +131,13 @@ function pickerApi(url, { chat = [], stt = [], favorites = [] } = {}) {
   return null;
 }
 
-test("default pickers work without a chat, stage both models, and save only changed defaults", async () => {
+test("profile STT picker uses its own catalog, prices and no LLM favorites or capabilities", async () => {
   const harness = pickerHarness();
   Object.assign(harness.state, {
-    user: { agents: [], id: "demo", provider: "openrouter" }, requests: new Set(["in-flight"]), busy: true,
-  });
-  harness.applyPreferences({ ...sharedDefaults });
-  vm.runInContext("fillSettings()", harness.context);
-  const requests = [];
-  harness.context.fetch = async (url, options) => {
-    requests.push({ url, options });
-    let body = pickerApi(url, {
-      chat: [{ id: "llm/new", name: "New", zdr_providers: [], pricing: {} }],
-      stt: [{ id: "stt/new", name: "New STT", zdr_providers: [], pricing_prompt: "1" }],
-    });
-    if (body === null) {
-      assert.equal(url, "/api/preferences");
-      assert.equal(options.method, "PATCH");
-      body = { ...sharedDefaults, ...JSON.parse(options.body) };
-    }
-    return { ok: true, json: async () => body };
-  };
-  for (const [button, target, id] of [
-    ["settings-llm", "default-llm", "llm/new"],
-    ["settings-stt", "default-stt", "stt/new"],
-  ]) {
-    harness.elements.get(button).listeners.click();
-    await settlePicker();
-    assert.equal(harness.state.modelTarget, target);
-    assert.equal(harness.elements.get("model-inherit").hidden, true);
-    assert.equal(harness.elements.get("model-zdr").disabled, true);
-    assert.equal(harness.elements.get("model-list").children[0].children[0].disabled, false);
-    await vm.runInContext("selectModel", harness.context)(id);
-    assert.equal(harness.elements.get("model-dialog").open, false);
-  }
-  assert.equal(harness.state.preferences.default_llm_model, "llm/base");
-  assert.equal(harness.state.preferences.default_stt_model, "stt/base");
-  await harness.elements.get("settings-form").listeners.submit({ preventDefault() {} });
-  const save = requests.find(({ options }) => options.method === "PATCH");
-  assert.deepEqual(JSON.parse(save.options.body), { default_llm_model: "llm/new", default_stt_model: "stt/new" });
-  assert.equal(harness.state.preferences.default_llm_model, "llm/new");
-  assert.equal(harness.state.preferences.default_stt_model, "stt/new");
-  assert.equal(requests.some(({ url }) => url.includes("/chats/")), false);
-});
-
-test("default STT picker uses its own catalog, prices and no LLM favorites or capabilities", async () => {
-  const harness = pickerHarness();
-  Object.assign(harness.state, {
-    user: { agents: [], provider: "openrouter" }, modelTarget: "default-stt",
-    settingsOriginal: sharedDefaults, settingsModelDraft: { default_stt_model: "stt/cheap" },
+    user: { agents: [], provider: "openrouter" }, modelTarget: "profile-stt",
     modelFavorites: ["llm/favorite"], modelFavoritesOnly: false,
   });
+  vm.runInContext("profileUi", harness.context).picker = { draft: null, input: { value: "openrouter:stt/cheap" } };
   for (const id of ["model-tools", "model-images", "model-reasoning"]) harness.elements.get(id).checked = true;
   harness.elements.get("model-sort").value = "prompt-asc";
   const urls = [];
@@ -364,11 +320,11 @@ test("current metadata errors propagate without substituting user defaults for a
   await assert.rejects(harness.refreshPreferences(), /Metadata offline/);
 });
 
-test("session reset discards default drafts and ignores an in-flight STT catalog", async () => {
+test("session reset ignores an in-flight STT catalog", async () => {
   const harness = pickerHarness();
   Object.assign(harness.state, {
-    user: { agents: [], provider: "openrouter" }, modelTarget: "default-stt",
-    settingsOriginal: sharedDefaults, settingsModelDraft: { default_stt_model: "stt/unsaved" },
+    user: { agents: [], provider: "openrouter" }, modelTarget: "profile-stt",
+    settingsOriginal: sharedDefaults,
     modelOverride: null,
   });
   let respond;
@@ -383,7 +339,6 @@ test("session reset discards default drafts and ignores an in-flight STT catalog
   respond({ ok: true, json: async () => ({ models: [{ id: "stt/stale", name: "Stale", pricing_prompt: "1" }] }) });
   await loading;
   assert.equal(harness.state.modelCatalog, null);
-  assert.equal(harness.state.settingsModelDraft, null);
   assert.equal(harness.state.modelTarget, "chat-llm");
   assert.equal(harness.state.modelOverride, undefined);
 });
@@ -433,8 +388,6 @@ test("the settings form patches only fields edited since opening", async () => {
   harness.state.user = { id: "demo", agents: [{ id: "agent-a", name: "First" }] };
   harness.state.preferences = { show_thinking: true, language: "es", agent_id: "agent-a" };
   harness.state.settingsOriginal = { show_thinking: true, show_agent_avatar: true, language: "en", agent_id: "agent-a" };
-  // the form reads the staged default models from the draft (they are not form inputs)
-  harness.state.settingsModelDraft = { default_llm_model: undefined, default_stt_model: undefined };
   harness.elements.get("settings-thinking").checked = false;
   harness.elements.get("settings-agent-avatar").checked = true;
   harness.elements.get("settings-language").value = "en";
@@ -456,7 +409,6 @@ test("settings failures retain prior preferences and expose an error", async () 
   harness.state.preferences = { show_thinking: true, language: "en", agent_id: "agent-a" };
   harness.state.preferences.show_agent_avatar = true;
   harness.state.settingsOriginal = { ...harness.state.preferences };
-  harness.state.settingsModelDraft = { default_llm_model: undefined, default_stt_model: undefined };
   harness.elements.get("settings-thinking").checked = false;
   harness.elements.get("settings-agent-avatar").checked = true;
   harness.elements.get("settings-language").value = "en";

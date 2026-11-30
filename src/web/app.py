@@ -20,6 +20,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from src.config.agents import AgentConflict, MaxLevelConflict, UnknownApprovalRule
 from src.config.levels import LevelField
 from src.config.favorites import FavoriteModelId, FavoritesError
+from src.config.model_profiles import ActiveModelProfile, ModelProfiles, ModelProfilesError
 from src.config.models import AgentConfig, ApprovalMode, DreamConfig, ReasoningEffort
 from src.core.sources.agent_files import MemoryTarget
 from src.config.preferences import PreferencesError, UserPreferences
@@ -60,6 +61,11 @@ _SESSION_KEY = "user_id"
 _SESSION_RENEWED_KEY = "renewed_at"
 SESSION_MAX_AGE = 60 * 60 * 24 * 30  # a session lasts 30 days from the last renewal
 SESSION_RENEW_AFTER = 60 * 60 * 24  # an active session is re-signed at most once a day
+
+
+class PlatformModelsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    overrides: dict[str, Optional[str]] = Field(default_factory=dict)
 
 
 class InviteIn(BaseModel):
@@ -427,11 +433,12 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
         logger.warning("model catalog unavailable: %s", exc)
         return localized_error(request, 502, exc)
 
+    @app.exception_handler(ModelProfilesError)
     @app.exception_handler(FavoritesError)
     @app.exception_handler(PreferencesError)
     @app.exception_handler(ChatMetadataError)
     def _preferences_error(
-        request: Request, exc: FavoritesError | PreferencesError | ChatMetadataError,
+        request: Request, exc: FavoritesError | ModelProfilesError | PreferencesError | ChatMetadataError,
     ):
         logger.error("preferences operation failed: %s", exc)
         return localized_error(request, 500, exc)
@@ -543,6 +550,18 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
         q: str = "", zdr: bool | None = None, user_id: str = Depends(current_user),
     ):
         return service.list_transcription_models(user_id, q, zdr=zdr)
+
+    @app.get("/api/model-profiles")
+    def get_model_profiles(user_id: str = Depends(current_user)):
+        return service.get_model_profiles(user_id)
+
+    @app.put("/api/model-profiles")
+    def put_model_profiles(body: ModelProfiles, user_id: str = Depends(current_user)):
+        return service.save_model_profiles(user_id, body)
+
+    @app.patch("/api/model-profiles/active")
+    def patch_model_profile(body: ActiveModelProfile, user_id: str = Depends(current_user)):
+        return service.activate_model_profile(user_id, body.active)
 
     @app.get("/api/models/favorites")
     def list_favorites(user_id: str = Depends(current_user)):
@@ -978,6 +997,14 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
     @app.get("/api/admin/users")
     def admin_list_users(user_id: str = Depends(current_user)):
         return service.list_users(user_id)
+
+    @app.get("/api/admin/platform-models")
+    def admin_platform_models(user_id: str = Depends(current_user)):
+        return service.platform_models(user_id)
+
+    @app.put("/api/admin/platform-models")
+    def admin_set_platform_models(body: PlatformModelsIn, user_id: str = Depends(current_user)):
+        return service.set_platform_models(user_id, body.overrides)
 
     @app.put("/api/admin/users/{target_id}/max-level")
     def admin_set_max_level(target_id: str, body: MaxLevelIn, user_id: str = Depends(current_user)):

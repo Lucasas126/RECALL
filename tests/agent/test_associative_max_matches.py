@@ -50,6 +50,7 @@ class AssociativeMaxMatchesTests(unittest.TestCase):
         agent.chat_id = "chat"
         agent.config = SimpleNamespace(models=ModelsConfig(), require_zdr=False)
         agent._route_provider = MagicMock()
+        agent._embeddings_model = agent.config.models.embeddings
         agent._max_context = agent._ctx_input_tokens = agent._prev_breakdown = None
         models = ModelsConfig()
         with patch("src.agent.agent.chat_zdr", return_value=False):

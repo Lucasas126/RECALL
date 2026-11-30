@@ -9,7 +9,7 @@ from typing import Callable, Iterator, Optional, Union
 
 import src.providers.openrouter  # noqa: F401  (registers the openrouter provider)
 import src.providers.ollama  # noqa: F401  (registers the ollama provider)
-from src.config.model_refs import CLAUDE_SUBSCRIPTION, is_claude_subscription, is_subscription, prefix_of, provider_of
+from src.config.model_refs import CLAUDE_SUBSCRIPTION, OPENROUTER, is_claude_subscription, is_subscription, prefix_of, provider_of
 from src.providers.routing import provider_for
 from src.agent import usage
 from src.agent import associative
@@ -223,6 +223,7 @@ class Agent:
         # SOUL, memories, skills index and for_user items, frozen for this chat's lifetime
         self.profile = profile or AgentProfile()
         # semantic index over the indexed sources; updated in the background, never on a turn's path
+        self._embeddings_model = config.models.embeddings
         self.index = VectorIndex.for_agent(
             config.user_id, config.id, self.sources,
             self._embeddings_provider(), config.models.embeddings,
@@ -421,7 +422,20 @@ class Agent:
             self._prev_breakdown = None
         self._route_provider(model)
         self.config.models = self.config.models.model_copy(update={"chat": model, "stt": models.stt})
+        self._use_embeddings(models.embeddings)
         self.zdr_required = chat_zdr(self.config.require_zdr, model, selection.zdr if selection else None)
+
+    def _use_embeddings(self, model: str) -> None:
+        """Search and update the index of this embeddings model (every model keeps its own index; none is rebuilt)."""
+        if model == self._embeddings_model:
+            return
+        config = self.config.model_copy(update={"models": self.config.models.model_copy(update={"embeddings": model})})
+        provider = embeddings_provider(config, self._base_provider)
+        index = VectorIndex.for_agent(config.user_id, config.id, self.sources, provider, model)
+        self.config.models = config.models
+        self._embeddings_model = model
+        self.index = index
+        index.reconcile()
 
     @classmethod
     def from_config(
@@ -1250,6 +1264,11 @@ class Agent:
 
     def _compaction_model(self) -> tuple[LLMProvider, str, bool]:
         """The summary model: `compaction.model`, else the chat's own; ZDR applies only to OpenRouter models."""
+        if model := self.config.profile_compaction_model:
+            provider = provider_of(model, self.config.provider_name)
+            return self.provider_named(provider, "model profile: compaction"), model, (
+                provider == OPENROUTER and self.zdr_required
+            )
         model = self.config.compaction.model
         if model is None or model == self.config.models.chat:
             return self.provider, self.config.models.chat, self.zdr_required

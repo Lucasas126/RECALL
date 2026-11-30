@@ -59,15 +59,15 @@ class WebSteeringTests(steering.SteeringFixture):
         self.assertEqual(new_response.status_code, 200)
         self.assertEqual(old_response.headers["x-accel-buffering"], "no")
         old, new = _events(old_response), _events(new_response)
-        self.assertEqual([e["event"] for e in old], ["text", "interrupted", "done"])
-        self.assertEqual(old[0]["data"], "Partial")
-        self.assertEqual(old[1]["data"], {"content": "Partial", "reasoning": "", "actions": [], "reason": "replaced"})
-        self.assertEqual([e["event"] for e in new], ["text", "usage", "done"])
-        self.assertEqual(new[0]["data"], "Answer: Correction")
-        self.assertTrue(old[0]["id"])
-        self.assertTrue(all(e["id"] == old[0]["id"] for e in old))
-        self.assertTrue(all(e["id"] == new[0]["id"] for e in new))
-        self.assertNotEqual(old[0]["id"], new[0]["id"])
+        self.assertEqual([e["event"] for e in old], ["turn_metadata", "text", "interrupted", "done"])
+        self.assertEqual(old[1]["data"], "Partial")
+        self.assertEqual(old[2]["data"], {"content": "Partial", "reasoning": "", "actions": [], "reason": "replaced", "model": old[0]["data"]["model"], "provider": old[0]["data"]["provider"]})
+        self.assertEqual([e["event"] for e in new], ["turn_metadata", "text", "usage", "done"])
+        self.assertEqual(new[1]["data"], "Answer: Correction")
+        self.assertTrue(old[1]["id"])
+        self.assertTrue(all(e["id"] == old[1]["id"] for e in old))
+        self.assertTrue(all(e["id"] == new[1]["id"] for e in new))
+        self.assertNotEqual(old[1]["id"], new[1]["id"])
         history = self.client.get(f"/api/agents/agent-one/chats/{self.chat}").json()["messages"]
         self.assertTrue(history[1]["interrupted"])
         self.assertEqual(history[-1]["content"], "Answer: Correction")
@@ -81,8 +81,8 @@ class WebSteeringTests(steering.SteeringFixture):
             self.assertEqual(stop.status_code, 202)
             release.set()
             events = _events(original.result(timeout=3))
-        self.assertEqual([e["event"] for e in events], ["text", "interrupted", "done"])
-        self.assertEqual(events[1]["data"]["reason"], "stopped")  # the stop button, not a new message
+        self.assertEqual([e["event"] for e in events], ["turn_metadata", "text", "interrupted", "done"])
+        self.assertEqual(events[2]["data"]["reason"], "stopped")  # the stop button, not a new message
         history = self.client.get(f"/api/agents/agent-one/chats/{self.chat}").json()["messages"]
         self.assertTrue(history[-1]["interrupted"])
 
@@ -162,11 +162,11 @@ class WebSteeringTests(steering.SteeringFixture):
             response = self.client.post(self.messages_url, json={"content": "Question"})
 
         events = _events(response)
-        self.assertEqual([event["event"] for event in events], ["memory", "memory", "text", "usage", "done"])
+        self.assertEqual([event["event"] for event in events], ["memory", "memory", "turn_metadata", "text", "usage", "done"])
         self.assertEqual(events[0]["data"], {"state": "searching"})
         self.assertEqual(events[1]["data"], {"state": "done", "matches": 2})
         report = self.agents[("user-one", "agent-one")].last_latency_report
-        self.assertIn(report, events[3]["data"])
+        self.assertIn(report, events[4]["data"])
         total_match = re.search(r"latency: total=(\d+) ms", report)
         assoc_match = re.search(r"associative memory \(parallel\): (\d+) ms \(([\d.]+)%\)", report)
         model_match = re.search(r"model calls: (\d+) ms \(([\d.]+)%\)", report)

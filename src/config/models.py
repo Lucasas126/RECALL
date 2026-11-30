@@ -1005,6 +1005,8 @@ class ResolvedAgent(BaseModel):
     id: str
     name: str
     models: ModelsConfig
+    profile_associative_model: str | None = None
+    profile_compaction_model: str | None = None
     provider_name: str
     api_key: str
     embeddings_provider_name: str

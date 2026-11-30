@@ -31,7 +31,7 @@ class FakeAgent:
 
     def __init__(self, label: str) -> None:
         self.label = label
-        self.config = SimpleNamespace(language="en")
+        self.config = SimpleNamespace(language="en", models=SimpleNamespace(chat="fake:1b"), provider_name="ollama")
         self.last_actions: list = []
         self.last_usage = self.last_latency_report = self.last_reply = self.last_reasoning = ""
 

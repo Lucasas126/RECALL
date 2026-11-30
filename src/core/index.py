@@ -18,6 +18,7 @@ import hashlib
 import json
 import math
 import re
+import shutil
 import sqlite3
 import threading
 import time
@@ -33,6 +34,7 @@ import chromadb
 
 from src.config.models import IndexConfig
 from src.config.settings import DATA_DIR, INDEX
+from src.config.model_refs import model_name
 from src.core.chunking import CHUNKING_VERSION, Chunk, ChunkSizes, chunk_exchange, chunk_markdown, chunk_skill
 from src.core.sources.base import Source, scan_files
 from src.core.sources.folders import FolderSource
@@ -47,6 +49,8 @@ logger = get_logger("vector-index")
 MANIFEST_FILE = "manifest.sqlite3"
 _STORE_LOCK = "store.lock"
 _WRITE_LOCK = "write.lock"
+_KEY_PREFIX = "idx-"  # one folder per embeddings identity inside an agent's index folder
+_LEGACY_LOCK = "migrate.lock"
 # file sources: only prose is embedded; `.jsonl` is indexed as conversations only
 _TEXT_EXTS = {"md", "txt"}
 _IDLE_CHECK_SECONDS = 60.0
@@ -86,10 +90,17 @@ def chunking_signature(settings: IndexConfig) -> str:
 
 @dataclass(frozen=True)
 class IndexIdentity:
-    """What makes vectors comparable: the embeddings model and the chunking scheme."""
+    """What makes vectors comparable: the embeddings backend and model, and the chunking scheme."""
 
     model: str
     chunking: str
+    provider: str = ""
+
+    @property
+    def key(self) -> str:
+        """The name of the index folder holding this identity, so every identity keeps its own collection."""
+        digest = hashlib.sha256("\0".join((self.provider, self.model, self.chunking)).encode("utf-8")).hexdigest()
+        return f"{_KEY_PREFIX}{digest[:16]}"
 
 
 def _drop_chroma_system(identifier: str) -> None:
@@ -214,7 +225,10 @@ class _Store:
         metadata = self._collection.metadata or {}
         if metadata.get("index_id") and metadata.get("index_id") == self.meta("index_id"):
             if metadata.get("embeddings_model") and metadata.get("chunking_version"):
-                self.identity = IndexIdentity(str(metadata["embeddings_model"]), str(metadata["chunking_version"]))
+                self.identity = IndexIdentity(
+                    str(metadata["embeddings_model"]), str(metadata["chunking_version"]),
+                    str(metadata.get("embeddings_provider", "")),
+                )
 
     def _collection_exists(self) -> bool:
         names = [getattr(item, "name", item) for item in self._client.list_collections()]
@@ -230,6 +244,7 @@ class _Store:
             metadata={
                 "hnsw:space": "cosine",  # similarity = 1 - cosine distance, ~[0, 1]
                 "embeddings_model": identity.model,
+                "embeddings_provider": identity.provider,
                 "chunking_version": identity.chunking,
                 "index_id": index_id,
             },
@@ -381,7 +396,7 @@ class _Store:
             self.jobs.pop(key, None)
             self.jobs[key] = job
             if self._worker is None or not self._worker.is_alive():
-                self._worker = threading.Thread(target=self._work, name=f"index-{self.path.parent.name}", daemon=True)
+                self._worker = threading.Thread(target=self._work, name=f"index-{self.path.parent.parent.name}", daemon=True)
                 self._worker.start()
             self.jobs_changed.notify_all()
 
@@ -477,6 +492,39 @@ class _Embedder:
         return vectors
 
 
+def _drop_unkeyed_index(root: Path) -> None:
+    """Remove an index stored directly in `root` (made before indexes were kept per embeddings identity).
+
+    It is only a cache: the keyed index is rebuilt from the sources, and leaving it would keep chunks of
+    deleted chats that no deletion would ever reach.
+    """
+    if not (root / MANIFEST_FILE).exists():
+        return
+    close_index(root)
+    with exclusive_file_lock(root / _LEGACY_LOCK):
+        if not (root / MANIFEST_FILE).exists():
+            return
+        logger.info("dropping the index in %s, made before indexes were kept per embeddings model", root)
+        for entry in root.iterdir():
+            if entry.name.startswith(_KEY_PREFIX) or entry.name == _LEGACY_LOCK:
+                continue
+            if entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+
+
+def _forget_chat_in(store: _Store, chat_id: str) -> None:
+    """Drop a chat from another identity's index folder (its own locks and manifest)."""
+    with store.writing(), store.session() as opened:
+        if opened.identity is not None:
+            opened.delete_chunks(chat=chat_id)
+        else:  # no readable collection: only the keyword rows and the manifest row can exist
+            opened._db.execute("DELETE FROM chunks_fts WHERE chat = ?", (chat_id,))
+        opened.forget_chat(chat_id)
+        opened.bump()
+
+
 def _now_iso() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
@@ -496,7 +544,9 @@ class VectorIndex:
         self._registry = registry
         self._settings = settings
         self._embed = _Embedder(provider, model, settings.embed_batch)
-        self.identity = IndexIdentity(model, chunking_signature(settings))
+        self.identity = IndexIdentity(
+            model_name(model), chunking_signature(settings), getattr(provider, "name", "") or "",
+        )
         self._sizes = ChunkSizes(settings.chunk_tokens, settings.max_chunk_tokens, settings.overlap_tokens)
         self._store = _store_for(path, settings.collection)
         self._store.last_index = self
@@ -507,8 +557,10 @@ class VectorIndex:
         cls, user_id: str, agent_id: str, registry: SourceRegistry, provider: LLMProvider, model: str,
         *, data_dir: Path | None = None,
     ) -> "VectorIndex":
-        path = (data_dir or DATA_DIR) / user_id / agent_id / INDEX.dir_name
-        return cls(path, registry, provider, model)
+        root = (data_dir or DATA_DIR) / user_id / agent_id / INDEX.dir_name
+        identity = IndexIdentity(model_name(model), chunking_signature(INDEX), getattr(provider, "name", "") or "")
+        _drop_unkeyed_index(root)
+        return cls(root / identity.key, registry, provider, model)
 
     # ------------------------------------------------------------------ scheduling
 
@@ -533,12 +585,31 @@ class VectorIndex:
             self._store.submit(("file", address), lambda address=address: self._index_address(address))
 
     def forget_chat(self, chat_id: str) -> None:
-        """Drop a deleted chat's chunks now instead of waiting for the next reconcile."""
+        """Drop a deleted chat's chunks now, from this index and from every other embeddings index of the agent."""
         with self._store.writing(), self._store.session() as store:
             if store.identity == self.identity:
                 store.delete_chunks(chat=chat_id)
             store.forget_chat(chat_id)
             store.bump()
+        failed = 0
+        for path in self.sibling_paths():
+            try:
+                _forget_chat_in(_store_for(path, self._settings.collection), chat_id)
+            except Exception:  # keep cleaning the others; the failure is reported below
+                failed += 1
+                logger.exception("could not drop chat %s from the index in %s", chat_id, path)
+        if failed:
+            raise RuntimeError(f"chat {chat_id} is still present in {failed} other embeddings index(es); see the log")
+
+    def sibling_paths(self) -> list[Path]:
+        """The folders of the agent's other embeddings indexes (other providers, models or chunking)."""
+        root = self.path.parent
+        if not self.path.name.startswith(_KEY_PREFIX) or not root.is_dir():
+            return []
+        return sorted(
+            entry for entry in root.iterdir()
+            if entry.is_dir() and entry.name.startswith(_KEY_PREFIX) and entry.resolve() != self.path
+        )
 
     def reconcile_folders_if_due(self) -> None:
         if self._folders_due():
@@ -693,7 +764,10 @@ class VectorIndex:
         with self._store.writing(), self._store.session() as store:
             if not force and store.identity == self.identity:
                 return
-            logger.info("rebuilding the index in %s for %s (chunking %s)", store.path, *vars(self.identity).values())
+            logger.info(
+                "rebuilding the index in %s for %s:%s (chunking %s)",
+                store.path, self.identity.provider, self.identity.model, self.identity.chunking,
+            )
             store.recreate(self.identity)
             store.set_meta("rebuild_own", "1")
             store.set_meta("rebuild_folders", "1" if self._indexed_folders() else None)

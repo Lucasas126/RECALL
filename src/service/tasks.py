@@ -837,17 +837,20 @@ class TaskManager:
                 automation=trigger == "automation",
             )
             chat_id = conversations.create(origin=_CHILD_ORIGIN, task=mark)
-            if target is None and model.strip():
-                try:
+            try:
+                if target is None and model.strip():
                     service.set_chat_model(user_id, agent_id, chat_id, model.strip())
-                except BaseException:
-                    service._remove_task_chat(user_id, agent_id, chat_id)
-                    raise
+                else:
+                    service._snapshot_task_profile(user_id, agent_id, conversations, chat_id, worker=target is None)
+            except BaseException:
+                service._remove_task_chat(user_id, agent_id, chat_id)
+                raise
         except Exception as exc:
             self._finish(live, "failed", reason="launch_error", error=str(exc)[:300])
             raise TaskError(str(exc)) if not isinstance(exc, TaskError) else exc
         live.chat_id = chat_id
-        self.store.update(user_id, task_id, lambda r: r["child"].__setitem__("chat_id", chat_id))
+        used = self._model_of(user_id, agent_id, chat_id)
+        self.store.update(user_id, task_id, lambda r: (r["child"].__setitem__("chat_id", chat_id), r.__setitem__("model", used)))
         with self._guard:
             self._live[(user_id, task_id)] = live
         text = f"Task {task_id}\n\nGoal:\n{goal}" + (f"\n\nContext:\n{context}" if context else "")
@@ -989,18 +992,22 @@ class TaskManager:
             level=level, inherit=inherit,
         )
         chat_id = conversations.create(origin=_CHILD_ORIGIN, task=mark)
-        if target is not None:  # an existing agent keeps its own model, provider and reasoning settings
-            return chat_id
         try:
-            if model.strip():  # validated like a chat's own model choice (provider usable, listed, ZDR policy)
+            if target is not None:  # an existing agent uses its own chat model, not the fresh-worker role
+                service._snapshot_task_profile(parent.user_id, owner_agent, conversations, chat_id, worker=False)
+                return chat_id
+            if model.strip():  # an explicit worker model (including the agent's configured worker default)
                 service.set_chat_model(parent.user_id, parent.agent_id, chat_id, model.strip())
-            elif (selection := conversations.model_selection(parent.chat_id)) is not None:
-                conversations.set_model(chat_id, selection.id, zdr=selection.zdr, main=selection.provider)
+            else:
+                service._snapshot_task_profile(
+                    parent.user_id, owner_agent, conversations, chat_id, worker=True,
+                    inherited=conversations.model_selection(parent.chat_id),
+                )
             effort = conversations.reasoning_effort_selection(parent.chat_id)
             if effort is not None:
                 conversations.set_reasoning_effort(chat_id, effort.effort)
         except BaseException:
-            service._remove_task_chat(parent.user_id, parent.agent_id, chat_id)
+            service._remove_task_chat(parent.user_id, owner_agent, chat_id)
             raise
         return chat_id
 

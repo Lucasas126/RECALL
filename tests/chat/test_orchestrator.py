@@ -250,3 +250,78 @@ class RouteMessageTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _router_reply(**arguments) -> dict:
+    import json as _json
+    return {"tool_calls": [{"name": "choose_agent", "arguments": _json.dumps(arguments)}]}
+
+
+class ProfileRouterTests(RouteMessageTests):
+    """The `telegram_router` profile role routes through the personal provider and never falls back."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        from src.config.model_profiles import ModelProfile, ModelProfiles
+        self.profiles = ModelProfiles(
+            active="p", follow=["telegram_router"],
+            profiles=[ModelProfile(id="p", name="P", models={"telegram_router": "ollama:small"})],
+        )
+        patcher = patch.object(self.service, "_profiles_for", return_value=self.profiles)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.aux = patch.object(self.service, "_invoke_profile_aux", return_value=_router_reply(agent_id="agent-b", confidence=0.8))
+        self.invoke = self.aux.start()
+        self.addCleanup(self.aux.stop)
+
+    # The inherited decision-API tests do not apply while the role is set.
+    test_confident_decision_and_criteria_from_the_users_agents = None
+    test_uncertain_below_min_confidence_and_core_agent = None
+    test_zdr_follows_the_user = None
+    test_never_raises = None
+    test_missing_key_returns_none = None
+    test_user_preference_overrides_the_setting = None
+
+    def test_routes_with_the_profile_model_and_never_calls_decisions(self) -> None:
+        decision = self.service.route_message("u", " taxes ")
+        self.assertEqual((decision.agent_id, decision.confidence, decision.uncertain), ("agent-b", 0.8, False))
+        args, kwargs = self.invoke.call_args
+        self.assertEqual(args[1:3], ("telegram_router", "ollama:small"))
+        self.assertEqual(args[3][1], {"role": "user", "content": "taxes"})
+        function = kwargs["tools"][0]["function"]
+        self.assertEqual(function["name"], "choose_agent")
+        self.assertEqual(function["parameters"]["properties"]["agent_id"]["enum"], ["agent-a", "agent-b"])
+        self.assertEqual(kwargs["tool_choice"]["function"]["name"], "choose_agent")
+        self.assertIn("AGENT-A: Recipes and cooking.", args[3][0]["content"])
+        self.session.post.assert_not_called()
+
+    def test_missing_or_invalid_confidence_is_uncertain(self) -> None:
+        for reply in (_router_reply(agent_id="agent-a"), _router_reply(agent_id="agent-a", confidence=7)):
+            self.invoke.return_value = reply
+            decision = self.service.route_message("u", "hi")
+            self.assertEqual(decision.agent_id, "agent-a")
+            self.assertTrue(decision.uncertain)
+
+    def test_invalid_answers_and_failures_return_none_without_fallback(self) -> None:
+        for reply in (None, {}, _router_reply(agent_id="ghost"), _router_reply(), {"response": "agent-a"},
+                      {"tool_calls": [{"name": "choose_agent", "arguments": "{"}]}):
+            self.invoke.return_value = reply
+            with self.subTest(reply=reply), self.warned():
+                self.assertIsNone(self.service.route_message("u", "hi"))
+        self.invoke.side_effect = RuntimeError("boom")
+        with self.warned():
+            self.assertIsNone(self.service.route_message("u", "hi"))
+        self.session.post.assert_not_called()
+
+    def test_timeout_returns_none(self) -> None:
+        import time
+        self.invoke.side_effect = lambda *a, **k: time.sleep(0.5)
+        with patch("src.service.chat.ORCHESTRATOR", OrchestratorConfig(enabled=True).model_copy(update={"timeout_seconds": 0.05})), self.warned():
+            self.assertIsNone(self.service.route_message("u", "hi"))
+        self.session.post.assert_not_called()
+
+    def test_unset_role_keeps_the_decision_api(self) -> None:
+        self.profiles.follow.clear()
+        self.assertEqual(self.service.route_message("u", "hi").agent_id, "agent-b")
+        self.invoke.assert_not_called()
+        self.session.post.assert_called_once()
