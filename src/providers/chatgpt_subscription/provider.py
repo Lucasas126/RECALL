@@ -236,6 +236,16 @@ class ChatGPTSubscriptionProvider(LLMProvider):
                 {"id": item.get("call_id") or item.get("id") or "", "name": item.get("name", ""), "arguments": item.get("arguments") or ""}
                 for item in output if isinstance(item, dict) and item.get("type") == "function_call"
             ]
+        if not thinking.strip():  # public summary only; never encrypted content or raw reasoning text
+            thinking = "\n\n".join(
+                part["text"]
+                for item in output if isinstance(item, dict) and item.get("type") == "reasoning"
+                for part in (item.get("summary") or [])
+                if isinstance(part, dict) and part.get("type") == "summary_text"
+                and isinstance(part.get("text"), str) and part["text"].strip()
+            )
+            if thinking:
+                yield ("reasoning", thinking)
         usage = _usage(completed, model)
         logger.debug(format_completion("streaming", thinking, text, usage, model))
         final = {

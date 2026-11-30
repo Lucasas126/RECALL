@@ -6042,6 +6042,7 @@ function drawMessages(container, messages, { usage }) {
       });
     }
     if (m.role === "assistant") {
+      view.turnMetadata(m);
       if (m.media?.length) view.agentFiles(m.media);
       for (const step of historySteps(m)) {
         if (step.type === "reasoning") view.thinking(step.text);
@@ -6518,27 +6519,37 @@ function actionArgsText(action) {
 }
 
 // A collapsible thinking segment: one line (label + first words) when closed, a capped scrolling block when open.
-function thinkingSegment() {
+function thinkingPlainText(body) {
+  const copy = body.cloneNode(true);
+  copy.querySelectorAll(".code-copy, .code-lang").forEach((node) => node.remove());
+  copy.querySelectorAll("p, li, pre, blockquote, h1, h2, h3, h4, h5, h6, br").forEach((node) => node.append(" "));
+  return copy.textContent;
+}
+
+function thinkingSegment(provider = null) {
+  const isSummary = provider === "chatgpt_subscription";
   const node = document.createElement("details");
   node.className = "thinking";
   node.open = prefs.thinkingOpen;
   const summary = document.createElement("summary");
   const preview = document.createElement("span");
   preview.className = "thinking-preview";
-  summary.append(Object.assign(document.createElement("span"), { className: "thinking-label", textContent: tr("Thinking") }), preview);
+  summary.append(Object.assign(document.createElement("span"), { className: "thinking-label", textContent: tr(isSummary ? "Reasoning summary" : "Thinking") }), preview);
   // a user click on the summary sets the preference for every thinking block
   summary.addEventListener("click", () => {
     prefs.thinkingOpen = !node.open;
     localStorage.setItem("thinkingOpen", prefs.thinkingOpen);
   });
   const body = document.createElement("div");
-  body.className = "thinking-text";
+  body.className = isSummary ? "thinking-text thinking-markdown" : "thinking-text";
   node.append(summary, body);
   return {
     node,
     set(text) {
-      body.textContent = text;
-      preview.textContent = text ? `· ${thinkingPreview(text)}` : "";
+      if (isSummary) renderMarkdown(body, text);
+      else body.textContent = text;
+      // The preview reads sanitized rendered text, not Markdown syntax or HTML.
+      preview.textContent = text ? `· ${thinkingPreview(isSummary ? thinkingPlainText(body) : text)}` : "";
     },
   };
 }
@@ -7303,6 +7314,7 @@ function renderTaskChatMessages(container, messages, author = null) {
     }
     const view = addMessage(m.role, container, m.role === "assistant" ? author : null);
     if (m.role === "assistant") {
+      view.turnMetadata(m);
       for (const step of historySteps(m)) {
         if (step.type === "reasoning") view.thinking(step.text);
         else if (step.type === "tool") view.action(step.action);
@@ -8210,6 +8222,7 @@ function addMessage(role, parent = state.view ?? $("messages"), author = null) {
   const starts = [0];
   let thinking = null;  // the thinking segment that still takes chunks: nothing was added after it yet
   let thinkingRaw = "";
+  let turnProvider = null;
   let memoryIndicator = null;
   let workingLine = null;  // the "working…" line (see `working`), removed by the first text or error
   let actionCount = 0;
@@ -8315,6 +8328,7 @@ function addMessage(role, parent = state.view ?? $("messages"), author = null) {
     }
   }
   const view = {
+    turnMetadata(metadata) { turnProvider = metadata?.provider ?? null; },
     el,
     agentFiles: renderAgentFiles,
     text(chunk, uploads = null) {
@@ -8351,7 +8365,7 @@ function addMessage(role, parent = state.view ?? $("messages"), author = null) {
       if (!thinking) {
         if (!String(chunk).trim()) return;
         thinkingRaw = "";
-        thinking = thinkingSegment();
+        thinking = thinkingSegment(turnProvider);
         addStep(thinking.node, true);
       }
       // models end their reasoning with newlines; trimming keeps an empty line from showing under the block
@@ -8473,6 +8487,7 @@ function addMessage(role, parent = state.view ?? $("messages"), author = null) {
     interrupted(snapshot = null, reason = snapshot?.reason) {
       this.settleMemory();
       if (snapshot) {
+        if (snapshot.provider) this.turnMetadata(snapshot);
         raw = snapshot.content;
         for (let i = starts.length - 1; i > 0; i--) if (starts[i] > raw.length) starts[i] = raw.length;
         renderBody(true);
@@ -9415,7 +9430,8 @@ function handleEvent(raw, request) {
   }
   const payload = data ? JSON.parse(data) : "";
   if (event !== "delivered" && event !== "transcript" && event !== "done") reply.reveal?.();
-  if (event === "text") reply.text(payload);
+  if (event === "turn_metadata") reply.turnMetadata?.(payload);
+  else if (event === "text") reply.text(payload);
   else if (event === "reasoning") reply.thinking(payload);
   else if (event === "tool_start") reply.toolStart(payload);
   else if (event === "tool") {

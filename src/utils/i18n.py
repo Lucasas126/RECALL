@@ -947,6 +947,7 @@ _SPANISH = {
     "Tokens: input {input}, output {output}": "Tokens: entrada {input}, salida {output}",
     "Result": "Resultado",
     "Thinking": "Razonamiento",
+    "Reasoning summary": "Resumen del razonamiento",
     "Arguments": "Argumentos",
     "Failed": "Fallida",
     "Show all ({count} characters)": "Mostrar todo ({count} caracteres)",

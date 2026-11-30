@@ -1369,3 +1369,7 @@ html.resizing-sidebar #app { transition: none; }
 .approval-review-failed { margin: 0; padding: 4px 8px; border: 1px solid var(--warn-line); border-radius: 6px; background: var(--warn-bg); color: var(--warn); font-size: .9em; overflow-wrap: anywhere; }
 .approval-review-failed[hidden] { display: none; }
 .approval-denied { margin: 0; padding: 4px 8px; border: 1px solid var(--danger); border-radius: 6px; color: var(--danger); font-size: .9em; font-weight: 600; overflow-wrap: anywhere; }
+
+.thinking-text.thinking-markdown { white-space: normal; }
+.thinking-markdown > :first-child { margin-top: 0; }
+.thinking-markdown > :last-child { margin-bottom: 0; }

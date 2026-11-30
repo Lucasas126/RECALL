@@ -406,9 +406,9 @@ class _RunFeed:
         last = self._history[-1] if self._history else None
         if (
             isinstance(item, ChatEvent) and isinstance(last, ChatEvent) and item.kind in _MERGED_KINDS
-            and last.kind == item.kind and last.generation_id == item.generation_id
+            and last.kind == item.kind and last.generation_id == item.generation_id and last.data == item.data
         ):
-            self._history[-1] = ChatEvent(item.kind, last.text + item.text, generation_id=item.generation_id)
+            self._history[-1] = ChatEvent(item.kind, last.text + item.text, data=item.data, generation_id=item.generation_id)
             return
         self._history.append(item)
         if len(self._history) > _REPLAY_MAX_EVENTS:
@@ -2031,7 +2031,7 @@ class ChatService:
                 "index": position,
                 **{
                     k: t[k] for k in (
-                        "role", "content", "ts", "reasoning", "actions", "timeline", "interrupted", "interrupted_by", "checkpoint", "media",
+                        "role", "content", "ts", "model", "provider", "reasoning", "actions", "timeline", "interrupted", "interrupted_by", "checkpoint", "media",
                         "associative_matches", "associative_skipped", "usage", "usage_report",
                         "associative_fragments", "associative_query",
                         "author",  # who wrote it in a shared agent
@@ -3577,6 +3577,7 @@ class ChatService:
                 self._preferences.get(user_id).associative_max_matches,
                 self._preferences.get(user_id).associative_palace_slots,
             )
+        turn_metadata = {"model": agent.config.models.chat, "provider": provider_of(agent.config.models.chat, agent.config.provider_name)}
         agent.config.language = self.language(user_id)
         task = self._conversations(user_id, agent_id).task_mark(run.chat_id)
         agent.usage_hook = self._tasks.usage_hook(user_id, task.task_id) if task is not None else None  # token watchdog
@@ -3592,7 +3593,7 @@ class ChatService:
             if isinstance(result, str):
                 for action in agent.last_actions:
                     yield ChatEvent("tool", data=action, generation_id=run.generation_id)
-                yield ChatEvent("text", result, generation_id=run.generation_id)
+                yield ChatEvent("text", result, data=turn_metadata, generation_id=run.generation_id)
             else:
                 with closing(result) as chunks:
                     for kind, chunk in chunks:
@@ -3601,14 +3602,14 @@ class ChatService:
                         elif kind in ("reasoning", "content") and isinstance(chunk, str):
                             yield ChatEvent(
                                 "reasoning" if kind == "reasoning" else "text",
-                                chunk, generation_id=run.generation_id,
+                                chunk, data=turn_metadata, generation_id=run.generation_id,
                             )
                         else:
                             raise ValueError(f"invalid agent event: {kind!r}")
         except GenerationCancelled:
             yield ChatEvent(
                 "interrupted", agent.last_reply,
-                {"reasoning": agent.last_reasoning, "actions": agent.last_actions, "reason": run.cancellation.reason},
+                {**turn_metadata, "reasoning": agent.last_reasoning, "actions": agent.last_actions, "reason": run.cancellation.reason},
                 generation_id=run.generation_id,
             )
             return

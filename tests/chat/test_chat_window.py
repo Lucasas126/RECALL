@@ -24,6 +24,15 @@ class ChatWindowTests(steering.SteeringFixture):
     def texts(self, data: dict) -> list[str]:
         return [message["content"] for message in data["messages"]]
 
+    def test_each_turn_keeps_its_provider_and_model_in_history(self):
+        for provider in ("openrouter", "chatgpt_subscription"):
+            self.conversations.append(self.chat, "assistant", "Answer", provider=provider,
+                                      model=f"{provider}:example", reasoning="**Summary**", interrupted=True)
+        messages = self.get()["messages"][-2:]
+        self.assertEqual([m["provider"] for m in messages], ["openrouter", "chatgpt_subscription"])
+        self.assertEqual(messages[-1]["model"], "chatgpt_subscription:example")
+        self.assertTrue(messages[-1]["interrupted"])
+
     def test_without_a_limit_everything_comes_back_and_nothing_is_hidden(self) -> None:
         data = self.get()
         self.assertEqual(len(data["messages"]), 20)
