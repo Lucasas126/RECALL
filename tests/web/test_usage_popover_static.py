@@ -25,7 +25,8 @@ class UsagePopoverTests(unittest.TestCase):
     def test_panel_closes_on_outside_click_escape_and_second_click(self) -> None:
         self.assertIn('addEventListener("pointerdown"', JS)
         self.assertIn('event.key === "Escape"', JS)
-        self.assertIn('setClaudeUsageOpen($("claude-usage-body").hidden)', JS)
+        self.assertIn('const open = $("claude-usage-body").hidden;', JS)
+        self.assertIn("setClaudeUsageOpen(open);", JS)
 
     def test_dots_button_keeps_one_line_height_on_touch_screens(self) -> None:
         # the touch rule gives every button min-height 44px; the dots must opt out and keep their tap area with borders

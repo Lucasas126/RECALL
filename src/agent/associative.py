@@ -249,7 +249,8 @@ class RecallJob:
 
 def _query_model(agent: "Agent") -> tuple[LLMProvider, str, bool]:
     """The provider, model and ZDR flag for query proposal: the configured small model, else the chat's own."""
-    if model := getattr(agent.config, "profile_associative_model", None):
+    model = getattr(agent.config, "profile_associative_model", None)
+    if isinstance(model, str) and model:
         provider = provider_of(model, agent.config.provider_name)
         return agent.provider_named(provider, "model profile: associative_query"), model, (
             provider == OPENROUTER and zdr_required(agent.config.require_zdr, ASSOC.zdr)
