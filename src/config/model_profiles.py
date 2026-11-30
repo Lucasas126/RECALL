@@ -7,7 +7,7 @@ from typing import Annotated, Literal, get_args
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from src.config.model_refs import model_name, prefix_of
+from src.config.model_refs import CAPABILITIES, model_name, prefix_of
 from src.utils.files import atomic_write_text, exclusive_file_lock
 from src.utils.i18n import InputError, UserMessageError
 
@@ -17,7 +17,7 @@ Role = Literal[
 ]
 SUPPORTED_ROLES: tuple[Role, ...] = (
     "chat", "worker", "title", "approval_review", "approval_explain", "associative_query", "compaction",
-    "dream", "dream_worker",
+    "dream", "dream_worker", "embeddings",
 )
 ProfileId = Annotated[str, Field(strict=True, pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 
@@ -38,6 +38,13 @@ class ModelProfile(BaseModel):
     name: Annotated[str, Field(strict=True, min_length=1, max_length=100, pattern=r"\S")]
     models: dict[Role, ModelRef] = Field(default_factory=dict)
     agents: dict[ProfileId, ModelRef] = Field(default_factory=dict, max_length=1000)
+
+    @model_validator(mode="after")
+    def _embeddings_capable(self) -> ModelProfile:
+        value = self.models.get("embeddings")
+        if value is not None and "embeddings" not in CAPABILITIES[prefix_of(value)]:
+            raise ValueError("embeddings need a provider that serves them: use OpenRouter or Ollama")
+        return self
 
 
 class ActiveModelProfile(BaseModel):
