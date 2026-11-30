@@ -34,8 +34,46 @@ test("a user-owned entry has no platform key and cannot be changed by profiles",
   assert.equal(result.profiles, "No");
 });
 
-test("the panel and its tab are only shown to administrators", () => {
-  assert.match(source, /const platform = name === "platform" && isAdministrator\(state\.user\);/);
-  assert.match(source, /\$\("settings-tab-platform"\)\.hidden = !isAdministrator\(state\.user\);/);
-  assert.match(source, /\$\("platform-admin"\)\.hidden = !platform;/);
+test("an editable entry reports its override and the settings.yaml default", () => {
+  const overridden = plain(context.platformModelRow({
+    id: "chat_naming", model: "openai:a", default_model: "openai:b", override: "openai:a", editable: true, owner: "platform", billing: "platform_secret",
+  }, tr));
+  assert.equal(overridden.editable, true);
+  assert.equal(overridden.overridden, true);
+  assert.equal(overridden.defaultModel, "openai:b");
+  const plainEntry = plain(context.platformModelRow({ id: "embeddings", model: "m", override: null, editable: false, owner: "platform", billing: "platform_secret" }, tr));
+  assert.equal(plainEntry.editable, false);
+  assert.equal(plainEntry.overridden, false);
+});
+
+test("the platform sub-section is only reachable by administrators", () => {
+  const fn = source.match(/function showModelsPane\([\s\S]*?\r?\n\}\r?\n/)[0];
+  const make = (admin) => {
+    const nodes = {};
+    const node = (id) => (nodes[id] ??= { id, hidden: false, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } });
+    const ctx = vm.createContext({
+      $: node, isAdministrator: (user) => user?.max_level === "admin", state: { user: { max_level: admin ? "admin" : "user" } },
+      loadPlatformModels() { ctx.loaded = true; }, loaded: false,
+    });
+    vm.runInContext(`let modelsPane = "profiles";\n${fn}\nthis.showModelsPane = showModelsPane;`, ctx);
+    return { ctx, node };
+  };
+  const user = make(false);
+  user.ctx.showModelsPane("platform");
+  assert.equal(user.node("models-switch-platform").hidden, true);
+  assert.equal(user.node("platform-admin").hidden, true);
+  assert.equal(user.node("models-pane-profiles").hidden, false);
+  assert.equal(user.ctx.loaded, false);
+  const admin = make(true);
+  admin.ctx.showModelsPane("platform");
+  assert.equal(admin.node("models-switch-platform").hidden, false);
+  assert.equal(admin.node("platform-admin").hidden, false);
+  assert.equal(admin.node("models-pane-profiles").hidden, true);
+  assert.equal(admin.node("models-switch-platform").attrs["aria-pressed"], "true");
+  assert.equal(admin.ctx.loaded, true);
+});
+
+test("the old platform tab is gone and overrides are saved with PUT", () => {
+  assert.doesNotMatch(source, /settings-tab-platform/);
+  assert.match(source, /method: "PUT", body: JSON\.stringify\(\{ overrides: \{ \[id\]: value \} \}\)/);
 });

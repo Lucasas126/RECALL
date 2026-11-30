@@ -759,7 +759,6 @@
         <button id="settings-tab-connections" type="button" data-section="connections" data-initial="C" aria-pressed="false"><svg class="icon settings-nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg><span id="settings-tab-connections-text" class="settings-tab-text">Connections</span></button>
         <button id="settings-tab-providers" type="button" data-section="providers" data-initial="P" aria-pressed="false"><svg class="icon settings-nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 7v5c0 1.7 3.6 3 8 3s8-1.3 8-3V7M4 12v5c0 1.7 3.6 3 8 3s8-1.3 8-3v-5"/></svg><span id="settings-tab-providers-text" class="settings-tab-text">Providers</span></button>
         <button id="settings-tab-users" type="button" data-section="users" data-initial="U" aria-pressed="false" hidden><svg class="icon settings-nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14a6.5 6.5 0 0 1 3.5 6"/></svg><span id="settings-tab-users-text" class="settings-tab-text">Users</span></button>
-        <button id="settings-tab-platform" type="button" data-section="platform" data-initial="P" aria-pressed="false" hidden><svg class="icon settings-nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3 3 8l9 5 9-5zM3 13l9 5 9-5M3 17.5l9 5 9-5"/></svg><span id="settings-tab-platform-text" class="settings-tab-text">Platform models</span></button>
       </nav>
       <div class="settings-body">
         <form id="settings-form" novalidate>
@@ -866,90 +865,109 @@
             </div>
           </section>
           <section id="settings-section-models" class="settings-section" aria-labelledby="settings-tab-models" hidden>
-            <div class="setting-row">
-              <div class="setting-main">
-                <span id="settings-llm-label">Default LLM model</span>
-                <p id="settings-llm-hint" class="model-note">Used by chats that have no model of their own and by agents that do not set one.</p>
-              </div>
-              <div class="setting-control">
-                <button id="settings-llm" type="button" aria-haspopup="dialog" aria-labelledby="settings-llm-label settings-llm" disabled></button>
-                <button type="button" class="icon-btn setting-reset">↺</button>
-              </div>
-              <p class="setting-default model-note"></p>
+            <div id="models-switch" class="tabs models-switch" role="group" aria-label="Models">
+              <button id="models-switch-profiles" type="button" aria-pressed="true">Profiles</button>
+              <button id="models-switch-platform" type="button" aria-pressed="false" hidden>Platform models</button>
             </div>
-            <div class="setting-row">
-              <div class="setting-main">
-                <span id="settings-stt-label">Default STT model</span>
-                <p id="settings-stt-hint" class="model-note">Transcribes voice messages to text.</p>
-              </div>
-              <div class="setting-control">
-                <button id="settings-stt" type="button" aria-haspopup="dialog" aria-labelledby="settings-stt-label settings-stt" disabled></button>
-                <button type="button" class="icon-btn setting-reset">↺</button>
-              </div>
-              <p class="setting-default model-note"></p>
-            </div>
-            <div class="setting-row">
-              <div class="setting-main">
-                <label for="settings-stt-language" id="settings-stt-language-label">Voice message language</label>
-                <p id="settings-stt-language-hint" class="model-note">The language you speak in voice messages. Auto-detect can misread short clips.</p>
-              </div>
-              <div class="setting-control">
-                <select id="settings-stt-language">
-                  <option id="settings-stt-language-auto" value="">Auto-detect</option>
-                  <option value="en">English</option>
-                  <option value="es">Español</option>
-                  <option value="fr">Français</option>
-                  <option value="de">Deutsch</option>
-                  <option value="it">Italiano</option>
-                  <option value="pt">Português</option>
-                  <option value="ca">Català</option>
-                  <option value="gl">Galego</option>
-                  <option value="eu">Euskara</option>
-                  <option value="nl">Nederlands</option>
-                  <option value="pl">Polski</option>
-                  <option value="ru">Русский</option>
-                  <option value="uk">Українська</option>
-                  <option value="tr">Türkçe</option>
-                  <option value="ar">العربية</option>
-                  <option value="hi">हिन्दी</option>
-                  <option value="zh">中文</option>
-                  <option value="ja">日本語</option>
-                  <option value="ko">한국어</option>
-                  <option value="sv">Svenska</option>
-                  <option value="da">Dansk</option>
-                  <option value="no">Norsk</option>
-                  <option value="fi">Suomi</option>
-                  <option value="cs">Čeština</option>
-                  <option value="el">Ελληνικά</option>
-                  <option value="ro">Română</option>
-                </select>
-                <button type="button" class="icon-btn setting-reset">↺</button>
-              </div>
-              <p class="setting-default model-note"></p>
-            </div>
-            <section id="settings-profiles" class="settings-section" aria-labelledby="settings-profiles-title">
-              <h3 id="settings-profiles-title"></h3>
-              <p id="settings-profiles-note" class="model-note"></p>
-              <p id="settings-profiles-error" class="error" role="alert"></p>
-              <button id="settings-profiles-retry" type="button" hidden></button>
-              <div id="settings-profiles-activation" class="profile-block" hidden>
-                <h4 id="settings-profiles-activation-title"></h4>
-                <p id="settings-profiles-activation-note" class="model-note"></p>
-                <label><span id="settings-profiles-active-label"></span><select id="settings-profiles-active"></select></label>
-              </div>
-              <fieldset id="settings-profiles-editor" class="profile-block" aria-labelledby="settings-profiles-edit-title" hidden>
-                <h4 id="settings-profiles-edit-title"></h4>
-                <div class="profile-editor-fields">
-                  <label><span id="settings-profiles-select-label"></span><select id="settings-profiles-select"></select></label>
-                  <button id="settings-profiles-add" type="button"></button>
+            <div id="models-pane-profiles">
+              <section id="settings-defaults" class="profile-block" aria-labelledby="settings-defaults-title">
+                <h4 id="settings-defaults-title">Defaults when no profile is active</h4>
+                <div class="setting-row">
+                  <div class="setting-main">
+                    <span id="settings-llm-label">Default LLM model</span>
+                    <p id="settings-llm-hint" class="model-note">Used by chats that have no model of their own and by agents that do not set one.</p>
+                    <p id="settings-llm-effective" class="model-note" hidden></p>
+                  </div>
+                  <div class="setting-control">
+                    <button id="settings-llm" type="button" aria-haspopup="dialog" aria-labelledby="settings-llm-label settings-llm" disabled></button>
+                    <button type="button" class="icon-btn setting-reset">↺</button>
+                  </div>
+                  <p class="setting-default model-note"></p>
                 </div>
-                <label id="settings-profile-name-field"><span id="settings-profile-name-label"></span><input id="settings-profile-name" type="text" maxlength="100" autocomplete="off"></label>
-                <div id="settings-profile-rows"></div>
-                <div class="profile-editor-actions">
-                  <span id="settings-profiles-status" class="model-note" role="status"></span>
-                  <button id="settings-profiles-save" type="button" class="primary"></button>
+                <div class="setting-row">
+                  <div class="setting-main">
+                    <span id="settings-stt-label">Default STT model</span>
+                    <p id="settings-stt-hint" class="model-note">Transcribes voice messages to text.</p>
+                    <p id="settings-stt-effective" class="model-note" hidden></p>
+                  </div>
+                  <div class="setting-control">
+                    <button id="settings-stt" type="button" aria-haspopup="dialog" aria-labelledby="settings-stt-label settings-stt" disabled></button>
+                    <button type="button" class="icon-btn setting-reset">↺</button>
+                  </div>
+                  <p class="setting-default model-note"></p>
                 </div>
-              </fieldset>
+                <div class="setting-row">
+                  <div class="setting-main">
+                    <label for="settings-stt-language" id="settings-stt-language-label">Voice message language</label>
+                    <p id="settings-stt-language-hint" class="model-note">The language you speak in voice messages. Auto-detect can misread short clips.</p>
+                  </div>
+                  <div class="setting-control">
+                    <select id="settings-stt-language">
+                      <option id="settings-stt-language-auto" value="">Auto-detect</option>
+                      <option value="en">English</option>
+                      <option value="es">Español</option>
+                      <option value="fr">Français</option>
+                      <option value="de">Deutsch</option>
+                      <option value="it">Italiano</option>
+                      <option value="pt">Português</option>
+                      <option value="ca">Català</option>
+                      <option value="gl">Galego</option>
+                      <option value="eu">Euskara</option>
+                      <option value="nl">Nederlands</option>
+                      <option value="pl">Polski</option>
+                      <option value="ru">Русский</option>
+                      <option value="uk">Українська</option>
+                      <option value="tr">Türkçe</option>
+                      <option value="ar">العربية</option>
+                      <option value="hi">हिन्दी</option>
+                      <option value="zh">中文</option>
+                      <option value="ja">日本語</option>
+                      <option value="ko">한국어</option>
+                      <option value="sv">Svenska</option>
+                      <option value="da">Dansk</option>
+                      <option value="no">Norsk</option>
+                      <option value="fi">Suomi</option>
+                      <option value="cs">Čeština</option>
+                      <option value="el">Ελληνικά</option>
+                      <option value="ro">Română</option>
+                    </select>
+                    <button type="button" class="icon-btn setting-reset">↺</button>
+                  </div>
+                  <p class="setting-default model-note"></p>
+                </div>
+              </section>
+              <section id="settings-profiles" class="settings-section" aria-labelledby="settings-profiles-title">
+                <h3 id="settings-profiles-title"></h3>
+                <p id="settings-profiles-note" class="model-note"></p>
+                <p id="settings-profiles-error" class="error" role="alert"></p>
+                <button id="settings-profiles-retry" type="button" hidden></button>
+                <div id="settings-profiles-activation" class="profile-block" hidden>
+                  <h4 id="settings-profiles-activation-title"></h4>
+                  <p id="settings-profiles-activation-note" class="model-note"></p>
+                  <label><span id="settings-profiles-active-label"></span><select id="settings-profiles-active"></select></label>
+                </div>
+                <fieldset id="settings-profiles-editor" class="profile-block" aria-labelledby="settings-profiles-edit-title" hidden>
+                  <h4 id="settings-profiles-edit-title"></h4>
+                  <div class="profile-editor-fields">
+                    <label><span id="settings-profiles-select-label"></span><select id="settings-profiles-select"></select></label>
+                    <button id="settings-profiles-add" type="button"></button>
+                  </div>
+                  <label id="settings-profile-name-field"><span id="settings-profile-name-label"></span><input id="settings-profile-name" type="text" maxlength="100" autocomplete="off"></label>
+                  <div id="settings-profile-rows"></div>
+                  <div class="profile-editor-actions">
+                    <span id="settings-profiles-status" class="model-note" role="status"></span>
+                    <button id="settings-profiles-save" type="button" class="primary"></button>
+                  </div>
+                </fieldset>
+              </section>
+            </div>
+            <section id="platform-admin" class="settings-section" aria-labelledby="platform-title" hidden>
+              <h3 id="platform-title">Platform models</h3>
+              <p id="platform-note" class="model-note">Models set in settings.yaml for every user. They are not part of the personal model profiles in Settings &gt; Models, except where an entry says a profile can replace one. This list is read only and shows variable names, never keys.</p>
+              <ul id="platform-list" class="users-list"></ul>
+              <p id="platform-stt" class="model-note"></p>
+              <p id="platform-status" class="model-note" role="status"></p>
+              <p id="platform-error" class="error" role="alert"></p>
             </section>
           </section>
           <section id="settings-section-chats" class="settings-section" aria-labelledby="settings-tab-chats" hidden>
@@ -1160,13 +1178,6 @@
           <ul id="users-list" class="users-list"></ul>
           <p id="users-status" class="model-note" role="status"></p>
           <p id="users-error" class="error" role="alert"></p>
-        </section>
-        <section id="platform-admin" class="connections settings-section" aria-labelledby="settings-tab-platform" hidden>
-          <h3 id="platform-title">Platform models</h3>
-          <p id="platform-note" class="model-note">Models set in settings.yaml for every user. They are not part of the personal model profiles in Settings &gt; Models, except where an entry says a profile can replace one. This list is read only and shows variable names, never keys.</p>
-          <ul id="platform-list" class="users-list"></ul>
-          <p id="platform-stt" class="model-note"></p>
-          <p id="platform-error" class="error" role="alert"></p>
         </section>
       </div>
     </div>
