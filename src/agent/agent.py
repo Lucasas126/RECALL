@@ -223,6 +223,7 @@ class Agent:
         # SOUL, memories, skills index and for_user items, frozen for this chat's lifetime
         self.profile = profile or AgentProfile()
         # semantic index over the indexed sources; updated in the background, never on a turn's path
+        self._embeddings_model = config.models.embeddings
         self.index = VectorIndex.for_agent(
             config.user_id, config.id, self.sources,
             self._embeddings_provider(), config.models.embeddings,
@@ -421,7 +422,20 @@ class Agent:
             self._prev_breakdown = None
         self._route_provider(model)
         self.config.models = self.config.models.model_copy(update={"chat": model, "stt": models.stt})
+        self._use_embeddings(models.embeddings)
         self.zdr_required = chat_zdr(self.config.require_zdr, model, selection.zdr if selection else None)
+
+    def _use_embeddings(self, model: str) -> None:
+        """Search and update the index of this embeddings model (every model keeps its own index; none is rebuilt)."""
+        if model == self._embeddings_model:
+            return
+        config = self.config.model_copy(update={"models": self.config.models.model_copy(update={"embeddings": model})})
+        provider = embeddings_provider(config, self._base_provider)
+        index = VectorIndex.for_agent(config.user_id, config.id, self.sources, provider, model)
+        self.config.models = config.models
+        self._embeddings_model = model
+        self.index = index
+        index.reconcile()
 
     @classmethod
     def from_config(

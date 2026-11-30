@@ -1654,13 +1654,14 @@ class ChatService:
 
     @staticmethod
     def _suggested_model_profiles(user: UserConfig) -> ModelProfiles:
-        claude = {role: f"{CLAUDE_SUBSCRIPTION}:haiku" for role in SUPPORTED_ROLES}
+        roles = [role for role in SUPPORTED_ROLES if role != "embeddings"]  # a subscription cannot embed; chosen by hand
+        claude = {role: f"{CLAUDE_SUBSCRIPTION}:haiku" for role in roles}
         claude.update(chat=f"{CLAUDE_SUBSCRIPTION}:sonnet", worker=f"{CLAUDE_SUBSCRIPTION}:sonnet")
         chatgpt = {}
         if provider_settings.is_signed_in(user.id):
             rows = provider_settings.provider_rows(user, CHATGPT_SUBSCRIPTION, zdr=False, capability="chat")
             if rows:
-                chatgpt = dict.fromkeys(SUPPORTED_ROLES, rows[0]["id"])
+                chatgpt = dict.fromkeys(roles, rows[0]["id"])
         return ModelProfiles(profiles=[
             ModelProfile(id="claude", name="Claude", models=claude),
             ModelProfile(id="chatgpt", name="ChatGPT", models=chatgpt),
@@ -1695,7 +1696,10 @@ class ChatService:
     def _chat_defaults(self, user: UserConfig, agent: AgentConfig, profiles: ModelProfiles) -> ModelsConfig:
         defaults = user_models(user, self._preferences, agent)
         model = profiles.chat_for(agent.id, agent.chat_config.model)
-        return defaults.model_copy(update={"chat": model}) if model else defaults
+        update = {"chat": model} if model else {}
+        if embeddings := profiles.model_for("embeddings"):
+            update["embeddings"] = embeddings
+        return defaults.model_copy(update=update) if update else defaults
 
     def _snapshot_task_profile(
         self, user_id: str, agent_id: str, conversations: ConversationsSource, chat_id: str, *, worker: bool,
@@ -4374,6 +4378,8 @@ class ChatService:
     def _agent_index(self, user_id: str, agent_id: str) -> VectorIndex:
         self._owned_agent(user_id, agent_id)
         config = load_agent(user_id, agent_id)
+        if embeddings := self._profiles_for(self._user(user_id)).model_for("embeddings"):
+            config = config.model_copy(update={"models": config.models.model_copy(update={"embeddings": embeddings})})
         sources = SourceRegistry.for_agent(config.user_id, config.id, **chat_folder_options(config))
         return self._index_factory(config, sources)
 

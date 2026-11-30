@@ -32,6 +32,18 @@ def profile_config(**overrides) -> ModelProfiles:
     })
 
 
+class EmbeddingsRoleTests(unittest.TestCase):
+    def test_a_subscription_provider_cannot_serve_embeddings(self) -> None:
+        with self.assertRaises(ValidationError):
+            profile_config(profiles=[{"id": "example", "name": "Example", "models": {"embeddings": "claude_subscription:sonnet"}}])
+        config = profile_config(
+            profiles=[{"id": "example", "name": "Example", "models": {"embeddings": "openrouter:vendor/embed"}}],
+            follow=["embeddings"],
+        )
+        self.assertEqual(config.model_for("embeddings"), "openrouter:vendor/embed")
+        self.assertIn("embeddings", SUPPORTED_ROLES)
+
+
 class ModelProfileStoreTests(unittest.TestCase):
     def test_atomic_save_activation_and_invalid_file(self) -> None:
         with TemporaryDirectory() as directory:

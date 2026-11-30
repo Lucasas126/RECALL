@@ -387,6 +387,38 @@ class IndexTests(IndexFixture):
         self.assertFalse(self.index.status()["rebuilding"])
 
 
+class PerModelIndexTests(IndexFixture):
+    def keyed(self, model: str) -> VectorIndex:
+        index = VectorIndex.for_agent("u", "a", self.sources, self.provider, model, data_dir=self.data)
+        self.addCleanup(close_index, index.path)
+        return index
+
+    def test_each_embeddings_model_keeps_its_own_index(self) -> None:
+        first = self.keyed("fake/one")
+        first.reconcile()
+        self.assertTrue(first.wait(20))
+        second = self.keyed("fake/two")
+        second.reconcile()
+        self.assertTrue(second.wait(20))
+        self.assertNotEqual(first.path, second.path)
+        self.provider.reset()
+        again = self.keyed("fake/one")  # switching back reuses the first index: nothing is embedded again
+        again.reconcile()
+        self.assertTrue(again.wait(20))
+        self.assertFalse(again.status()["rebuilding"])
+        self.assertEqual(self.provider.calls, [])
+        self.assertTrue(again.query("grey cat", 3))
+
+    def test_forgetting_a_chat_cleans_every_embeddings_index(self) -> None:
+        indexes = [self.keyed("fake/one"), self.keyed("fake/two")]
+        for index in indexes:
+            index.reconcile()
+            self.assertTrue(index.wait(20))
+        indexes[0].forget_chat(self.chat_b)
+        for index in indexes:
+            self.assertEqual(index.status()["chats"], 1)
+
+
 class CrossProcessTests(IndexFixture):
     def test_writes_from_another_process_are_seen(self) -> None:
         self.index.sync()
