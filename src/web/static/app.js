@@ -942,7 +942,7 @@ function translateInterface() {
     ["wizard-model-label", "Model (optional; the list needs the user's key or login)"], ["wizard-agent-create", "Create agent"],
     ["wizard-skip-agent", "Skip"], ["wizard-review-title", "Review"], ["wizard-close", "Close"],
     ["models-switch-profiles", "Profiles"], ["models-switch-platform", "Platform models"], ["platform-title", "Platform models"],
-    ["platform-note", "Models set in settings.yaml for every user. They are not part of the personal model profiles, except where an entry says a profile can replace one. Entries marked as editable can be changed here and are saved at once. Only variable names are shown, never keys."],
+    ["platform-note", "Models shared by every user. A change applies at once, to web and Telegram. Hover a row for who pays and which setting it is."],
     ["users-note", "The maximum level is the highest permission level a user may give their agents. Only administrators change it, never their own. A level cannot go below the level of one of the user's agents."],
     ["agent-approval-rules-label", "Learned approvals"], ["agent-approval-rules-hint", "Saved when you choose Always for this agent on an approval card. Remove one to be asked again, or reset them all."],
     ["agent-approval-rules-empty", "No learned approvals."], ["agent-approval-rules-reset", "Reset to defaults"],
@@ -3756,42 +3756,45 @@ async function savePlatformOverride(id, value) {
 
 function renderPlatformModels(inventory) {
   platformUi.inventory = inventory;
+  // one compact row per model, like the rows of the profile editor: name, model, Choose (and Reset when changed)
   const items = inventory.models.map((entry) => {
     const row = platformModelRow(entry, tr);
     const item = document.createElement("li");
-    item.className = "connection user-admin platform-entry";
+    item.className = "profile-row platform-entry";
     item.dataset.id = entry.id;
-    const heading = Object.assign(document.createElement("strong"), { textContent: row.title });
-    if (row.editable && row.overridden) heading.append(" ", element("span", { className: "platform-badge", textContent: tr("overridden") }));
-    item.append(heading);
-    const facts = [
-      [tr("Model"), row.model], [tr("Chosen by"), row.owner], [tr("Billed to"), row.billing],
-      [tr("Key variable"), row.key], [tr("Personal profiles can change it"), row.profiles], [tr("Setting"), row.setting],
-    ];
-    if (row.editable) facts.splice(1, 0, [tr("settings.yaml default"), row.defaultModel ?? tr("the chat's own model")]);
-    if (row.enabled !== undefined) facts.push([tr("Enabled"), row.enabled ? tr("Yes") : tr("No")]);
-    for (const [label, value] of facts) {
-      item.append(Object.assign(document.createElement("p"), { className: "model-note", textContent: `${label}: ${value}` }));
-    }
+    // the details nobody needs every day sit in a tooltip instead of seven lines of text
+    item.title = [
+      `${tr("Chosen by")}: ${row.owner}`, `${tr("Billed to")}: ${row.billing}`, `${tr("Key variable")}: ${row.key}`,
+      `${tr("Personal profiles can change it")}: ${row.profiles}`, `${tr("Setting")}: ${row.setting}`,
+      ...(row.editable ? [`${tr("settings.yaml default")}: ${row.defaultModel ?? tr("the chat's own model")}`] : []),
+    ].join("\n");
+    item.append(element("span", { className: "profile-row-title", textContent: row.title }));
+    const model = element("div", { className: "profile-row-model" });
+    const input = element("input", { type: "text", value: row.model, readOnly: true, spellcheck: false, autocomplete: "off" });
+    input.setAttribute("aria-label", `${row.title} · ${tr("Model")}`);
+    model.append(input);
     if (row.editable) {
-      const change = element("button", { type: "button", textContent: tr("Change"), disabled: platformUi.busy });
+      const change = element("button", { type: "button", textContent: profileText("choose"), disabled: platformUi.busy });
       change.setAttribute("aria-haspopup", "dialog");
-      change.setAttribute("aria-label", `${tr("Change")} · ${row.title}`);
+      change.setAttribute("aria-label", `${profileText("choose")} · ${row.title}`);
       change.addEventListener("click", () => {
         platformUi.picking = entry.id;
         platformUi.current = entry.model ?? undefined;
         openModelPicker("platform-llm");
       });
-      const reset = element("button", { type: "button", textContent: tr("Reset"), disabled: platformUi.busy || !row.overridden });
-      reset.setAttribute("aria-label", `${tr("Reset")} · ${row.title}`);
-      reset.addEventListener("click", () => savePlatformOverride(entry.id, null));
-      item.append(element("div", { className: "platform-actions" }, change, reset));
-    } else {
-      item.append(Object.assign(document.createElement("p"), { className: "model-note", textContent: tr("Not editable here.") }));
+      model.append(change);
+      if (row.overridden) {
+        const reset = element("button", { type: "button", textContent: tr("Reset"), disabled: platformUi.busy });
+        reset.title = `${tr("settings.yaml default")}: ${row.defaultModel ?? tr("the chat's own model")}`;
+        reset.setAttribute("aria-label", `${tr("Reset")} · ${row.title}`);
+        reset.addEventListener("click", () => savePlatformOverride(entry.id, null));
+        model.append(reset);
+      }
     }
+    item.append(model);
     const status = platformUi.rowStatus[entry.id];
     if (status) {
-      const line = element("p", { className: status.error ? "error" : "model-note", textContent: status.text });
+      const line = element("p", { className: status.error ? "error profile-row-hint" : "model-note profile-row-hint", textContent: status.text });
       line.setAttribute(status.error ? "role" : "aria-live", status.error ? "alert" : "polite");
       item.append(line);
     }

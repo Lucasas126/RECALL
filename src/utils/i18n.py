@@ -1300,7 +1300,7 @@ _SPANISH = {
     "Enter an agent id: 1-64 letters, digits, '_' or '-'.": "Escribe un id de agente: de 1 a 64 letras, dígitos, '_' o '-'.",
     "Add user": "Añadir usuario",
     "Platform models": "Modelos de la plataforma",
-    "Models set in settings.yaml for every user. They are not part of the personal model profiles, except where an entry says a profile can replace one. Entries marked as editable can be changed here and are saved at once. Only variable names are shown, never keys.": "Modelos fijados en settings.yaml para todos los usuarios. No forman parte de los perfiles de modelos personales, salvo donde una entrada indique que un perfil puede sustituirlo. Las entradas marcadas como editables se pueden cambiar aquí y se guardan al instante. Solo se muestran nombres de variables, nunca claves.",
+    "Models shared by every user. A change applies at once, to web and Telegram. Hover a row for who pays and which setting it is.": "Modelos compartidos por todos los usuarios. El cambio se aplica al instante, en web y en Telegram. Pasa el cursor por una fila para ver quién paga y qué ajuste es.",
     "Profiles": "Perfiles",
     "overridden": "modificado",
     "settings.yaml default": "Valor por defecto de settings.yaml",

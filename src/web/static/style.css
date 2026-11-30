@@ -1487,3 +1487,11 @@ select option { background: var(--panel); color: var(--text); }
 .profile-mode button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 #settings-stt-language-holder { grid-column: 1 / -1; padding: 4px 0 4px 10px; border-left: 2px solid var(--line); }
 #settings-profiles-delete-hint { margin-top: 6px; }
+
+/* Platform models: plain rows, same look as the profile rows */
+.platform-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.platform-list .profile-row { grid-template-columns: minmax(8em, 14em) minmax(0, 1fr); }
+.platform-list .profile-row-model { grid-column: auto; flex-wrap: nowrap; }
+.platform-list .profile-row-model input { flex: 1 1 auto; }
+.platform-list .profile-row-model input[readonly] { border-color: transparent; background: transparent; padding-left: 0; text-overflow: ellipsis; cursor: default; }
+@media (max-width: 600px) { .platform-list .profile-row { grid-template-columns: minmax(0, 1fr); } .platform-list .profile-row-model { flex-wrap: wrap; } }
