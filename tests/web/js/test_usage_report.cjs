@@ -64,3 +64,20 @@ test("a subscription model only shows its own quota, never the other provider's"
   assert.equal(context.visibleUsageReports(reports, "openrouter").length, 2);
   assert.equal(context.visibleUsageReports({ ...reports, chatgpt_subscription: null }, "chatgpt_subscription").length, 0);
 });
+
+const quickOptions = source.match(/function profileQuickOptions\([\s\S]*?\r?\n\}\r?\n/)[0];
+vm.runInContext(quickOptions, context);
+
+const profileChoices = [{ id: "claude", name: "Claude" }, { id: "chatgpt", name: "ChatGPT" }];
+const quickIds = (profiles, active) => Array.from(context.profileQuickOptions({ profiles, active }), ({ id }) => id);
+
+test("two profiles offer a direct switch to the other profile and an off action", () => {
+  assert.deepEqual(quickIds(profileChoices, "claude"), ["chatgpt", null]);
+  assert.deepEqual(quickIds(profileChoices, "chatgpt"), ["claude", null]);
+  assert.deepEqual(quickIds(profileChoices, null), ["claude", "chatgpt"]);
+});
+
+test("additional profiles appear in the quick-switch list", () => {
+  const profiles = [...profileChoices, { id: "third", name: "Third" }];
+  assert.deepEqual(quickIds(profiles, "third"), ["claude", "chatgpt", "third", null]);
+});
