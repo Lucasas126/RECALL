@@ -6361,16 +6361,14 @@ function toolStepFinish(step, payload) {
 }
 
 // How a tool step that ran WITHOUT an approval card was approved (`action.approval`, saved with the chat): the text of its
-// small badge and, for the reviewer, its explanation as the tooltip. null for a step that asked the user or predates this.
+// small badge and its tooltip. Only the reviewer ("auto-approved") and an explicit agent rule ("approved by rules") get a
+// badge; the default policy, unrestricted mode and the rest show none. null for those, a step that asked the user or an old one.
 function autoApprovalBadge(approval, translate = (text) => text) {
   if (!approval || typeof approval !== "object") return null;
   const rule = typeof approval.rule === "string" ? approval.rule : "";
   switch (approval.kind) {
     case "reviewer": return { text: translate("auto-approved"), title: typeof approval.explanation === "string" && approval.explanation ? `${translate("Auto-approved by the reviewer")}: ${approval.explanation}` : translate("Auto-approved by the reviewer") };
-    case "unrestricted": return { text: translate("auto-approved"), title: translate("Ran in unrestricted mode") };
-    case "rule": return { text: translate("auto-approved"), title: rule ? translate("Allowed by rule {rule}").replace("{rule}", rule) : translate("Allowed by the agent rules") };
-    case "default": return { text: translate("auto-approved"), title: rule ? `${translate("Allowed by the agent rules")}: ${rule}` : translate("Allowed by the agent rules") };
-    case "dangerous": case "off": return { text: translate("auto-approved"), title: translate("Auto-approved") };
+    case "rule": return { text: translate("approved by rules"), title: rule ? translate("Allowed by rule {rule}").replace("{rule}", rule) : translate("Allowed by the agent rules") };
     default: return null;
   }
 }
@@ -6810,7 +6808,8 @@ function actionStep(action) {
   }
   item.append(summary);
   const argsText = actionArgsText(action);
-  for (const [label, text] of [[tr("Arguments"), argsText], [tr("Result"), String(action.result ?? "")]]) {
+  const reviewerWhy = action.approval?.kind === "reviewer" && typeof action.approval.explanation === "string" ? action.approval.explanation : "";
+  for (const [label, text] of [[tr("Arguments"), argsText], ...(reviewerWhy ? [[tr("Reviewer"), reviewerWhy]] : []), [tr("Result"), String(action.result ?? "")]]) {
     if (!text) continue;
     const block = document.createElement("div");
     block.className = "action-block";
