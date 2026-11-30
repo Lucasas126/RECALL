@@ -196,7 +196,7 @@ class ProvidersApiTests(unittest.TestCase):
 
     def test_availability_names_what_is_usable_and_never_returns_secrets(self) -> None:
         rows = self.status()
-        self.assertEqual(list(rows), ["openrouter", "ollama", "claude_subscription"])
+        self.assertEqual(list(rows), ["openrouter", "ollama", "claude_subscription", "chatgpt_subscription"])
         self.assertTrue(rows["openrouter"]["available"])
         self.assertTrue(rows["openrouter"]["main"])
         self.assertEqual(rows["openrouter"]["detail"], "OPENROUTER_TEST_KEY")  # the variable name, not its value
@@ -220,7 +220,8 @@ class ProvidersApiTests(unittest.TestCase):
             os.environ.pop("OPENROUTER_TEST_KEY")
             rows = self.status()
         self.assertEqual([(r["id"], r["available"], r["reason"]) for r in rows.values()], [
-            ("openrouter", False, "no_api_key"), ("ollama", False, "unreachable"), ("claude_subscription", False, "cli_missing")])
+            ("openrouter", False, "no_api_key"), ("ollama", False, "unreachable"), ("claude_subscription", False, "cli_missing"),
+            ("chatgpt_subscription", False, "not_signed_in")])
         self.assertTrue(rows["ollama"]["detail"].startswith("http"))
         self.service._availability.forget()
         self.mocks["claude"].return_value = CLAUDE_LOGGED_OUT | {"logged_in": None}
