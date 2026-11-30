@@ -68,6 +68,7 @@ from src.config import user_keys
 from src.providers.claude_subscription import signin as claude_signin
 from src.providers.claude_subscription.status import cli_status
 from src.providers.chatgpt_subscription import signin as chatgpt_signin
+from src.providers.chatgpt_subscription.usage import fetch_usage as chatgpt_fetch_usage
 from src.providers.chatgpt_subscription.status import login_status as chatgpt_login_status
 from src.providers.claude_subscription.usage import fetch_usage, reset_in
 from src.providers.provider import get_provider
@@ -513,7 +514,7 @@ class ChatService:
         self._reasoning_support: dict[str, tuple[float, bool]] = {}
         self._availability = ProviderAvailability()
         self._usage_lock = threading.Lock()
-        self._usage_cache: dict[str, tuple[float, dict]] = {}
+        self._usage_cache: dict[str | tuple[str, str], tuple[float, dict]] = {}
         self._dream = dream or DreamManager(self._dream_dependencies())
         self._cleanup_thread: threading.Thread | None = None
         self._cleanup_stop = threading.Event()
@@ -1840,6 +1841,8 @@ class ChatService:
         result = chatgpt_signin.poll(self._user(user_id).id)
         if result["status"] == "ok":
             self._availability.forget()
+            with self._usage_lock:
+                self._usage_cache.pop(("chatgpt", user_id), None)
         return result
 
     def chatgpt_login_cancel(self, user_id: str) -> dict:
@@ -1849,6 +1852,8 @@ class ChatService:
     def chatgpt_sign_out(self, user_id: str) -> dict:
         status = chatgpt_signin.sign_out(self._user(user_id).id)
         self._availability.forget()
+        with self._usage_lock:
+            self._usage_cache.pop(("chatgpt", user_id), None)
         return status
 
     def claude_usage(self, user_id: str) -> dict:
@@ -1866,6 +1871,19 @@ class ChatService:
             result |= self._claude_account(user)
         with self._usage_lock:
             self._usage_cache[user_id] = (monotonic(), result)
+        return result
+
+    def chatgpt_usage(self, user_id: str) -> dict:
+        """Plan usage (5-hour and week, in percent) of the user's own ChatGPT login; cached for a minute."""
+        user = self._user(user_id)
+        key = ("chatgpt", user.id)
+        with self._usage_lock:
+            hit = self._usage_cache.get(key)
+            if hit is not None and monotonic() - hit[0] < 60:
+                return hit[1]
+        result = chatgpt_fetch_usage(user.id)
+        with self._usage_lock:
+            self._usage_cache[key] = (monotonic(), result)
         return result
 
     @staticmethod

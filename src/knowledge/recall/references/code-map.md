@@ -95,6 +95,7 @@ Paths are relative to the repository root. In Docker the same tree sits under `/
 | `src/providers/ollama.py` | Ollama chat and embeddings |
 | `src/providers/claude_subscription/provider.py` | Claude Code subscription chat |
 | `src/providers/claude_subscription/usage.py` | plan usage (session/week %) from the login's OAuth token; `ChatService.claude_usage`, `GET /api/claude/usage` |
+| `src/providers/chatgpt_subscription/usage.py` | ChatGPT plan usage (5 h / week %) via the unofficial `wham/usage` endpoint; `ChatService.chatgpt_usage`, `GET /api/chatgpt/usage` |
 | `src/providers/catalog.py` | OpenRouter model catalog |
 | `src/providers/tavily.py` | web search and extraction client |
 | `src/providers/mcp.py` | MCP manager and connections |

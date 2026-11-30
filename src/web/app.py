@@ -904,6 +904,10 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
     def claude_usage(user_id: str = Depends(current_user)):
         return service.claude_usage(user_id)
 
+    @app.get("/api/chatgpt/usage")
+    def chatgpt_usage(user_id: str = Depends(current_user)):
+        return service.chatgpt_usage(user_id)
+
     @app.get("/api/agents/{agent_id}/chats/{chat_id}/stream")
     def follow_reply(agent_id: str, chat_id: str, user_id: str = Depends(current_user), owner: str = Depends(agent_owner)):
         language = service.language(user_id)

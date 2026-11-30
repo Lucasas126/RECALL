@@ -557,6 +557,7 @@ _SPANISH = {
     "Only one agent can be mentioned per message": "Solo se puede mencionar a un agente por mensaje",
     "person": "persona",
     "Claude plan usage": "Uso del plan de Claude",
+    "Subscription usage": "Uso de la suscripción",
     "You have no Claude login of your own, so there is no plan usage to show.": "No tienes un login de Claude propio, así que no hay uso del plan que mostrar.",
     "No Claude login was found for you; run `claude auth login` first.": "No se encontró un login de Claude para ti; ejecuta antes `claude auth login`.",
     "Your Claude login token has expired; use a Claude model once and ask again.": "El token de tu login de Claude ha caducado; usa un modelo de Claude una vez y vuelve a preguntar.",
