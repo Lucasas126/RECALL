@@ -1445,3 +1445,14 @@ select option { background: var(--panel); color: var(--text); }
   .settings-nav.collapsed button[data-section] { justify-content: flex-start; padding: 5px 10px; }
   .settings-layout { max-width: none; }
 }
+
+/* Settings > Models sub-sections */
+.models-switch { margin-bottom: 12px; flex-wrap: wrap; gap: 6px 22px; }
+.models-switch button[hidden], #models-pane-profiles[hidden], #platform-admin[hidden] { display: none; }
+.models-switch button { min-height: 36px; }
+#settings-defaults { margin-bottom: 8px; }
+.platform-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.platform-badge { display: inline-block; padding: 1px 8px; border: 1px solid var(--accent); border-radius: 999px; color: var(--accent); font-size: var(--s-1); font-weight: 500; }
+.platform-entry { min-width: 0; overflow-wrap: anywhere; }
+#platform-status:empty { display: none; }
+@media (max-width: 480px) { .platform-actions button { flex: 1 1 120px; min-height: 44px; } }

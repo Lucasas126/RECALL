@@ -940,8 +940,9 @@ function translateInterface() {
     ["wizard-agent-name-label", "Name"], ["wizard-template-label", "Template"],
     ["wizard-model-label", "Model (optional; the list needs the user's key or login)"], ["wizard-agent-create", "Create agent"],
     ["wizard-skip-agent", "Skip"], ["wizard-review-title", "Review"], ["wizard-close", "Close"],
-    ["settings-tab-platform-text", "Platform models"], ["platform-title", "Platform models"],
-    ["platform-note", "Models set in settings.yaml for every user. They are not part of the personal model profiles in Settings > Models, except where an entry says a profile can replace one. This list is read only and shows variable names, never keys."],
+    ["models-switch-profiles", "Profiles"], ["models-switch-platform", "Platform models"], ["platform-title", "Platform models"],
+    ["settings-defaults-title", "Defaults when no profile is active"],
+    ["platform-note", "Models set in settings.yaml for every user. They are not part of the personal model profiles, except where an entry says a profile can replace one. Entries marked as editable can be changed here and are saved at once. Only variable names are shown, never keys."],
     ["users-note", "The maximum level is the highest permission level a user may give their agents. Only administrators change it, never their own. A level cannot go below the level of one of the user's agents."],
     ["agent-approval-rules-label", "Learned approvals"], ["agent-approval-rules-hint", "Saved when you choose Always for this agent on an approval card. Remove one to be asked again, or reset them all."],
     ["agent-approval-rules-empty", "No learned approvals."], ["agent-approval-rules-reset", "Reset to defaults"],
@@ -3470,12 +3471,11 @@ function updateSettingsUi() {
 }
 
 function showSettingsSection(name) {
-  const users = name === "users" && isAdministrator(state.user);  // Users, Platform models and Providers sit outside the settings form, like Connections
-  const platform = name === "platform" && isAdministrator(state.user);
+  const users = name === "users" && isAdministrator(state.user);  // Users and Providers sit outside the settings form, like Connections
   const providers = name === "providers";
-  const outside = users || providers || platform;
+  const outside = users || providers;
   const view = settingsSectionView(outside ? "connections" : name);
-  const outsideName = users ? "users" : platform ? "platform" : "providers";
+  const outsideName = users ? "users" : "providers";
   for (const tab of $("settings-nav").querySelectorAll("button")) {
     tab.setAttribute("aria-pressed", String(outside ? tab.dataset.section === outsideName : view[tab.dataset.section]?.pressed === true));
   }
@@ -3484,14 +3484,12 @@ function showSettingsSection(name) {
     $(`settings-section-${section}`).hidden = view[section].hidden;
   }
   $("users-admin").hidden = !users;
-  $("platform-admin").hidden = !platform;
   $("providers-section").hidden = !providers;
   if (outside) {
     $("settings-form").hidden = true;
     $("connections").hidden = true;
     stopConnectionsPoll();
     if (users) loadUsersAdmin();
-    else if (platform) loadPlatformModels();
     else { loadClaudeLogin(); loadChatGPTLogin(); loadOpenRouterKey(); }
     return;
   }
@@ -3499,7 +3497,10 @@ function showSettingsSection(name) {
   $("connections").hidden = view.connections.hidden;
   if (view.connections.hidden) stopConnectionsPoll();
   else if (state.mcpServers.some((server) => server.pending)) startConnectionsPoll();
-  if (name === "models") editModelProfiles();
+  if (name === "models") {
+    showModelsPane(isAdministrator(state.user) ? modelsPane : "profiles");
+    editModelProfiles();
+  }
 }
 
 function fillSettings() {
@@ -3566,7 +3567,7 @@ $("settings-open").addEventListener("click", async () => {
   clearTimeout(settingsSavedTimer);
   $("settings-saved").textContent = "";
   $("settings-tab-users").hidden = !isAdministrator(state.user);
-  $("settings-tab-platform").hidden = !isAdministrator(state.user);
+  modelsPane = "profiles";
   showSettingsSection("general");
   renderSettingsModels();
   $("settings-error").textContent = "";
@@ -3651,7 +3652,7 @@ function isAdministrator(user) {
   return user?.max_level === "admin";
 }
 
-// ------------------------------------------------------------------ platform models (administrators only, read only)
+// ------------------------------------------------------------------ platform models (administrators only)
 
 // One display row per inventory entry; only labels and variable NAMES, never values.
 function platformModelRow(entry, translate) {
@@ -3674,6 +3675,9 @@ function platformModelRow(entry, translate) {
     profiles,
     setting: entry.setting,
     enabled: entry.enabled,
+    editable: entry.editable === true,
+    overridden: entry.override !== null && entry.override !== undefined,
+    defaultModel: entry.default_model,
   };
 }
 const PLATFORM_MODEL_TITLES = {
@@ -3682,11 +3686,28 @@ const PLATFORM_MODEL_TITLES = {
   orchestrator: "Telegram orchestrator", embeddings: "Embeddings",
 };
 
+const platformUi = { inventory: null, busy: false, picking: null, current: undefined, rowStatus: {} };
+let modelsPane = "profiles";
+
+// Models sub-sections: Profiles for everyone, Platform models for administrators only.
+function showModelsPane(name) {
+  const pane = name === "platform" && isAdministrator(state.user) ? "platform" : "profiles";
+  modelsPane = pane;
+  $("models-switch-platform").hidden = !isAdministrator(state.user);
+  $("models-switch-profiles").setAttribute("aria-pressed", String(pane === "profiles"));
+  $("models-switch-platform").setAttribute("aria-pressed", String(pane === "platform"));
+  $("models-pane-profiles").hidden = pane !== "profiles";
+  $("platform-admin").hidden = pane !== "platform";
+  if (pane === "platform") loadPlatformModels();
+}
+$("models-switch-profiles").addEventListener("click", () => showModelsPane("profiles"));
+$("models-switch-platform").addEventListener("click", () => showModelsPane("platform"));
+
 async function loadPlatformModels() {
   const session = state.session;
   $("platform-error").textContent = "";
   try {
-    const inventory = await api("/api/admin/platform-models");
+    const inventory = await api("/api/admin/platform-models", { cache: "no-store" });
     if (session !== state.session) return;
     renderPlatformModels(inventory);
   } catch (err) {
@@ -3694,25 +3715,74 @@ async function loadPlatformModels() {
   }
 }
 
+// Saves one override (null resets it) and shows the status on that row.
+async function savePlatformOverride(id, value) {
+  if (platformUi.busy || !isAdministrator(state.user)) return;
+  const session = state.session;
+  platformUi.busy = true;
+  platformUi.rowStatus[id] = { text: tr("Saving…"), error: false };
+  if (platformUi.inventory) renderPlatformModels(platformUi.inventory);
+  try {
+    const inventory = await api("/api/admin/platform-models", { method: "PUT", body: JSON.stringify({ overrides: { [id]: value } }) });
+    if (session !== state.session) return;
+    platformUi.rowStatus[id] = { text: tr("Saved"), error: false };
+    platformUi.busy = false;
+    renderPlatformModels(inventory);
+  } catch (err) {
+    if (session !== state.session) return;
+    platformUi.rowStatus[id] = { text: err.message, error: true };
+    platformUi.busy = false;
+    if (platformUi.inventory) renderPlatformModels(platformUi.inventory);
+  } finally {
+    if (session === state.session) platformUi.busy = false;
+  }
+}
+
 function renderPlatformModels(inventory) {
+  platformUi.inventory = inventory;
   const items = inventory.models.map((entry) => {
     const row = platformModelRow(entry, tr);
     const item = document.createElement("li");
-    item.className = "connection user-admin";
+    item.className = "connection user-admin platform-entry";
+    item.dataset.id = entry.id;
     const heading = Object.assign(document.createElement("strong"), { textContent: row.title });
+    if (row.editable && row.overridden) heading.append(" ", element("span", { className: "platform-badge", textContent: tr("overridden") }));
     item.append(heading);
     const facts = [
       [tr("Model"), row.model], [tr("Chosen by"), row.owner], [tr("Billed to"), row.billing],
       [tr("Key variable"), row.key], [tr("Personal profiles can change it"), row.profiles], [tr("Setting"), row.setting],
     ];
+    if (row.editable) facts.splice(1, 0, [tr("settings.yaml default"), row.defaultModel ?? tr("the chat's own model")]);
     if (row.enabled !== undefined) facts.push([tr("Enabled"), row.enabled ? tr("Yes") : tr("No")]);
     for (const [label, value] of facts) {
       item.append(Object.assign(document.createElement("p"), { className: "model-note", textContent: `${label}: ${value}` }));
     }
+    if (row.editable) {
+      const change = element("button", { type: "button", textContent: tr("Change"), disabled: platformUi.busy });
+      change.setAttribute("aria-haspopup", "dialog");
+      change.setAttribute("aria-label", `${tr("Change")} · ${row.title}`);
+      change.addEventListener("click", () => {
+        platformUi.picking = entry.id;
+        platformUi.current = entry.model ?? undefined;
+        openModelPicker("platform-llm");
+      });
+      const reset = element("button", { type: "button", textContent: tr("Reset"), disabled: platformUi.busy || !row.overridden });
+      reset.setAttribute("aria-label", `${tr("Reset")} · ${row.title}`);
+      reset.addEventListener("click", () => savePlatformOverride(entry.id, null));
+      item.append(element("div", { className: "platform-actions" }, change, reset));
+    } else {
+      item.append(Object.assign(document.createElement("p"), { className: "model-note", textContent: tr("Not editable here.") }));
+    }
+    const status = platformUi.rowStatus[entry.id];
+    if (status) {
+      const line = element("p", { className: status.error ? "error" : "model-note", textContent: status.text });
+      line.setAttribute(status.error ? "role" : "aria-live", status.error ? "alert" : "polite");
+      item.append(line);
+    }
     return item;
   });
   $("platform-list").replaceChildren(...items);
-  const stt = inventory.speech_to_text;
+  const stt = inventory.speech_to_text ?? {};
   $("platform-stt").textContent = tr("Speech to text is chosen by each user and billed to the user's own key. The platform only sets the default language ({language}) and the zero-data-retention override. This mode is not editable here.", { language: stt.language ?? tr("auto-detect") });
 }
 
@@ -4067,6 +4137,7 @@ function currentModelReference() {
     case "default-llm": return state.settingsModelDraft?.default_llm_model;
     case "default-stt": return state.settingsModelDraft?.default_stt_model;
     case "profile-llm": case "profile-stt": return profileUi.picker?.input.value.trim();
+    case "platform-llm": return platformUi.current;
     default: return state.model?.id;
   }
 }
@@ -5063,7 +5134,7 @@ function updateModelControls() {
   $("model-zdr-label").hidden = !zdrApplies;
   $("model-zdr").disabled = state.modelBusy || state.modelLoading || state.modelTarget !== "chat-llm";
   const fieldTarget = ["dream-llm", "dream-worker-llm", "agent-llm", "agent-worker-llm"].includes(state.modelTarget);
-  $("model-inherit").hidden = /^(default|profile)-/.test(state.modelTarget);
+  $("model-inherit").hidden = /^(default|profile|platform)-/.test(state.modelTarget);
   $("model-inherit").disabled = fieldTarget ? state.modelBusy : (!state.chatId || state.busy || state.modelBusy);
   // in a chat the entry falls back to the agent's default when it has one; elsewhere it empties the field
   $("model-inherit").textContent = tr(state.modelTarget === "chat-llm" && state.agentDefaultModel
@@ -5331,7 +5402,7 @@ function renderModelList() {
     const local = provider === "ollama";
     const cloud = local && model.local === false;
     choose.setAttribute("aria-pressed", String(
-      (state.modelTarget.startsWith("profile-") ? profileModelRef(model.id, provider) === currentModelReference() : model.id === selected)
+      (/^(profile|platform)-/.test(state.modelTarget) ? profileModelRef(model.id, provider) === currentModelReference() : model.id === selected)
       && (provider !== "openrouter" || state.modelTarget !== "chat-llm"
         || Boolean(state.model?.zdr) === $("model-zdr").checked)
     ));
@@ -5493,6 +5564,14 @@ async function selectModel(modelId, provider = state.modelProvider) {
     $("model-dialog").close();
     return;
   }
+  if (target === "platform-llm") {
+    const id = platformUi.picking;
+    const reference = profileModelRef(modelId, provider);
+    if (!id || !reference || !isAdministrator(state.user)) return;
+    $("model-dialog").close();
+    savePlatformOverride(id, reference);
+    return;
+  }
   if (target === "dream-llm" || target === "dream-worker-llm") {
     // only fills the Dream tab's field; Save dream settings stores it
     $(target === "dream-llm" ? "dream-model" : "dream-delegate-model").value = modelId ?? "";
@@ -5556,6 +5635,8 @@ function openModelPicker(target, profileField = null) {
   if (state.modelBusy || !state.user) return;
   if (target.startsWith("profile-")) {
     if (!profileField || profileField.draft !== profileUi.draft || profileUi.pending) return;
+  } else if (target === "platform-llm") {
+    if (!platformUi.picking || !isAdministrator(state.user) || platformUi.busy) return;
   } else if (target === "dream-llm" || target === "dream-worker-llm") {
     if (!state.dream?.agentId) return;
   } else if (target === "agent-llm" || target === "agent-worker-llm") {
@@ -5588,6 +5669,7 @@ function openModelPicker(target, profileField = null) {
   else if (defaultSelection) {
     subtitle = stt ? "Choose the user's default STT model. This does not set a chat override." : "Choose the user's default LLM model. This does not set a chat override.";
   }
+  if (target === "platform-llm") subtitle = "Choose the platform model for this entry. It is saved at once and applies to every user.";
   $("model-subtitle").textContent = profileField ? profileText("picker") : tr(subtitle);
   $("model-filters").open = false;
   $("model-info").open = false;
@@ -10766,11 +10848,11 @@ function writeHeaderHeight(storage, px) {
 
 // ---- model profiles
 const PROFILE_ROLES = {
-  chat: ["Chat", "Chat"], worker: ["Worker", "Trabajador"], title: ["Chat title", "Título del chat"],
+  chat: ["Chat (default LLM model)", "Chat (modelo LLM por defecto)"], worker: ["Worker", "Trabajador"], title: ["Chat title", "Título del chat"],
   approval_review: ["Approval review", "Revisión de aprobaciones"], approval_explain: ["Approval explanation", "Explicación de aprobaciones"],
   associative_query: ["Associative memory query", "Consulta de memoria asociativa"], compaction: ["Compaction", "Compactación"],
   dream: ["Dream", "Sueño"], dream_worker: ["Dream worker", "Trabajador de sueños"], telegram_router: ["Telegram router", "Enrutador de Telegram"],
-  embeddings: ["Embeddings", "Embeddings"], transcription: ["Transcription", "Transcripción"],
+  embeddings: ["Embeddings", "Embeddings"], transcription: ["Transcription (default STT model)", "Transcripción (modelo STT por defecto)"],
 };
 
 // Profile-specific UI strings; shared model picker strings still come from the server catalog.
@@ -10959,6 +11041,7 @@ function renderProfileSettings() {
     $(`settings-profiles-${id}`).textContent = profileText(key);
   }
   $("settings-profile-name-label").textContent = profileText("name");
+  renderEffectiveModels(profileUi.config?.effective);
   const retry = $("settings-profiles-retry");
   const draft = profileUi.draft;
   retry.hidden = Boolean(draft) || !profileUi.error || Boolean(profileUi.pending);
@@ -10981,12 +11064,22 @@ function renderProfileSettings() {
   rows.append(element("p", { className: "model-note", textContent: profileText("fixedNote") }));
   for (const role of Object.keys(PROFILE_ROLES)) {
     if (draft.supported_roles.includes(role)) rows.append(renderProfileRow(profile, "models", role, profileText(role)));
-    else if (role === "transcription") rows.append(element("p", { className: "model-note", textContent: `${profileText(role)}: ${profileText("unsupported")}` }));
   }
   const agents = profileOwnedAgents();
   if (agents.length) {
     rows.append(element("h4", { textContent: profileText("agents") }), element("p", { className: "model-note", textContent: profileText("agentNote") }));
     for (const agent of agents) rows.append(renderProfileRow(profile, "agents", agent.id, agent.name));
+  }
+}
+
+// "Currently used" note under each default; nothing is shown while the server sends no `effective` block
+function renderEffectiveModels(effective) {
+  for (const [id, key] of [["settings-llm-effective", "chat"], ["settings-stt-effective", "transcription"]]) {
+    const value = effective?.[key];
+    const model = value && typeof value === "object" ? (value.model ?? value.id) : value;
+    const note = $(id);
+    note.hidden = !model;
+    note.textContent = model ? tr("Currently used: {model}", { model }) : "";
   }
 }
 
