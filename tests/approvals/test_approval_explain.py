@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from tests.support.terminal_helpers import Responder
+from src.config.model_profiles import ModelProfilesStore
 from src.config.models import ApprovalExplainConfig
 from src.terminal.approvals import ApprovalBroker
 
@@ -108,13 +109,15 @@ class ServiceExplanationTests(unittest.TestCase):
         from src.service.chat import ChatService
 
         service = ChatService.__new__(ChatService)
+        service._model_profiles = MagicMock(spec=ModelProfilesStore)
+        service._model_profiles.get.return_value = None
         conversations = MagicMock()
         conversations.load.return_value = [
             {"role": "user", "content": "clean the build folder"},
             {"role": "assistant", "content": "I will delete it."},
         ]
         service._conversations = MagicMock(return_value=conversations)
-        service._user = MagicMock(return_value=MagicMock(claude_subscription=None, id="u", require_zdr=False))
+        service._user = MagicMock(return_value=MagicMock(kind="user", claude_subscription=None, id="u", require_zdr=False))
         service.language = MagicMock(return_value="es")
         return service
 

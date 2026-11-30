@@ -7,11 +7,23 @@ across the top on narrow screens); only one section shows at a time.
 | Section | Settings |
 | --- | --- |
 | General | show model thinking; show the agent's picture in replies (on by default); your **Profile picture**; theme and accent colour (**Appearance**, applied at once and synced across your devices); language of alerts and errors; **Default agent** (the agent new chats open with when you do not pick one, and the Telegram router's fallback when it is unsure and no core agent is set; empty means the first agent in your list) |
-| Models | default LLM model and default speech-to-text model (the model picker) |
+| Models | model profiles, default LLM model and default speech-to-text model (the model picker) |
 | Chats & memory | maximum associative memory matches (1-20); days to keep disposable chats (1-365) |
 | Telegram | choose the agent automatically (the orchestrator) and the core agent used when it is unsure (empty: *Same as default agent*) |
 | Connections | your own account for each MCP server (see [MCP servers](mcp.md)); it has no Save button |
 | Users | only for a user whose maximum level is `admin` (the tab is hidden for everyone else); see [users](#users-administrators-only) |
+
+## model profiles
+
+In **Settings > Models**, configure and save named profiles, or leave **No active profile** to keep the existing settings.
+Use **Subscription usage** beside the composer to switch quickly, even when quota information is unavailable.
+The active choice is shared with Telegram. An explicit chat model still wins; an agent with its own model keeps it unless
+that agent is set to follow profiles. A role or model cell left at its existing setting keeps the usual defaults.
+
+Profiles can select models for chat, workers, titles, Smart approval review, approval explanations, associative queries,
+compaction and dreams. They do not change agents' permissions or the models of shared agents. Speech-to-text, embeddings
+and the Telegram agent router keep their existing settings. Preferences are stored per account in `model-profiles.json`,
+separately from YAML and provider credentials.
 
 ## profile picture
 

@@ -1,0 +1,213 @@
+from __future__ import annotations
+
+import json
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
+
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from src.agent.associative import _query_model
+from src.config.model_profiles import ModelProfiles, ModelProfilesError, ModelProfilesStore, SUPPORTED_ROLES
+from src.config.models import AgentConfig, UserConfig
+from src.config.preferences import UserPreferences
+from src.service.chat import ChatService
+from src.terminal.context import RunContext
+from src.utils.i18n import InputError
+from src.web.app import create_app
+from tests.chat.test_chat_models import ModelFixture
+from tests.support.auth_helpers import login
+
+
+CHAT_MODEL = "openrouter:vendor/alpha"
+OTHER_MODEL = "openrouter:vendor/beta"
+
+
+def profile_config(**overrides) -> ModelProfiles:
+    return ModelProfiles.model_validate({
+        "active": "example", "profiles": [{"id": "example", "name": "Example", "models": {"chat": CHAT_MODEL}}],
+        "follow": ["chat"], **overrides,
+    })
+
+
+class ModelProfileStoreTests(unittest.TestCase):
+    def test_atomic_save_activation_and_invalid_file(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "user-a").mkdir()
+            store = ModelProfilesStore(root)
+            self.assertIsNone(store.get("user-a"))
+            config = profile_config()
+            store.save("user-a", config)
+            self.assertEqual(ModelProfilesStore(root).get("user-a"), config)
+            with self.assertRaises(InputError):
+                store.activate("user-a", "missing", None)
+            with patch("src.utils.files.Path.replace", side_effect=PermissionError), self.assertRaises(ModelProfilesError):
+                store.activate("user-a", None, None)
+            self.assertEqual(store.get("user-a"), config)
+            (root / "user-a" / "model-profiles.json").write_text("invalid", encoding="utf-8")
+            with self.assertRaises(ModelProfilesError):
+                store.get("user-a")
+
+    def test_invalid_reference_and_duplicates_are_rejected(self) -> None:
+        for model in ("bare", "unknown:model", "openrouter:", "ollama:with space"):
+            with self.subTest(model=model), self.assertRaises(ValidationError):
+                profile_config(profiles=[{"id": "example", "name": "Example", "models": {"chat": model}}])
+        with self.assertRaises(ValidationError):
+            profile_config(follow=["chat", "chat"])
+        with self.assertRaises(ValidationError):
+            profile_config(active="missing")
+
+
+class ModelProfileServiceTests(ModelFixture):
+    def save(self, **overrides) -> dict:
+        return self.service.save_model_profiles("user-one", profile_config(**overrides))
+
+    def models(self, chat: str | None = None) -> dict:
+        return self.service.get_chat_models("user-one", "agent-one", chat or self.chat)
+
+    def send(self) -> str:
+        list(self.service.send("user-one", "agent-one", self.chat, "A question"))
+        return self.used_models[("user-one", "agent-one")][-1]
+
+    def test_running_chat_follows_profile_until_unset_without_overwriting_default(self) -> None:
+        self.service.update_preferences("user-one", UserPreferences(default_llm_model="vendor/beta"))
+        self.assertEqual(self.send(), "vendor/beta")
+        self.save()
+        self.assertEqual(self.models()["model_source"], "profile")
+        self.assertEqual(self.models()["user_default_model"], "vendor/beta")
+        self.assertEqual(self.send(), CHAT_MODEL)
+        self._finish_workers()
+        self.service.set_chat_model("user-one", "agent-one", self.chat, "vendor/default")
+        self.assertEqual(self.send(), "vendor/default")
+        self._finish_workers()
+        self.service.set_chat_model("user-one", "agent-one", self.chat, None)
+        self.assertEqual(self.send(), CHAT_MODEL)
+        self.service.activate_model_profile("user-one", None)
+        self.assertEqual(self.send(), "vendor/beta")
+
+    def test_explicit_agent_model_needs_its_own_opt_in_row(self) -> None:
+        agent = AgentConfig(id="agent-one", name="Test", chat_config={"model": "vendor/default"})
+        profiles = [{"id": "example", "name": "Example", "models": {"chat": CHAT_MODEL}, "agents": {agent.id: OTHER_MODEL}}]
+        with patch.object(self.service, "_agent_config", return_value=agent):
+            self.save(profiles=profiles)
+            self.assertEqual(self.send(), "vendor/default")
+            self.save(profiles=profiles, follow=[], follow_agents=[agent.id])
+            self.assertEqual(self.models()["agent_default_model"], "vendor/default")
+            self.assertEqual(self.send(), OTHER_MODEL)
+
+    def test_worker_role_and_existing_agent_use_distinct_snapshots(self) -> None:
+        self.save(profiles=[{"id": "example", "name": "Example", "models": {"chat": CHAT_MODEL, "worker": OTHER_MODEL}}],
+                  follow=["chat", "worker"])
+        parent = RunContext("user-one", "agent-one", self.chat, Mock(), Mock())
+        worker = self.service.tasks._create_child_chat(parent, "worker", [], "", "")
+        target = self.service.tasks._create_child_chat(
+            parent, "target", [], "", "", target={"id": "agent-two", "remember": False},
+        )
+        explicit = self.service.tasks._create_child_chat(parent, "explicit", [], "", "vendor/default")
+        self.service.activate_model_profile("user-one", None)
+        self.assertEqual(self.models(worker)["model"]["id"], OTHER_MODEL)
+        self.assertEqual(self.models(explicit)["model"]["id"], "vendor/default")
+        self.assertEqual(self.service.get_chat_models("user-one", "agent-two", target)["model"]["id"], CHAT_MODEL)
+
+    def test_associative_and_compaction_use_profile_model_and_reset(self) -> None:
+        self.save(profiles=[{"id": "example", "name": "Example", "models": {
+            "associative_query": CHAT_MODEL, "compaction": OTHER_MODEL,
+        }}], follow=["associative_query", "compaction"])
+        self.send()
+        agent = self.agents[("user-one", "agent-one")]
+        provider = self.providers[("user-one", "agent-one")]
+        self.assertEqual(_query_model(agent), (provider, CHAT_MODEL, True))
+        self.assertEqual(agent._compaction_model(), (provider, OTHER_MODEL, True))
+        self.service.activate_model_profile("user-one", None)
+        self.send()
+        self.assertIsNone(agent.config.profile_associative_model)
+        self.assertIsNone(agent.config.profile_compaction_model)
+
+    def test_api_is_scoped_to_signed_in_person(self) -> None:
+        with patch.dict("os.environ", {"RECALL_SESSION_SECRET": "test-only"}):
+            client = TestClient(create_app(self.service))
+        url = "/api/model-profiles"
+        self.assertEqual(client.get(url).status_code, 401)
+        login(client, "user-one")
+        with patch("src.service.providers.is_signed_in", return_value=True), patch(
+            "src.service.providers.provider_rows", return_value=[{"id": "chatgpt_subscription:account-model"}],
+        ):
+            initial = client.get(url).json()
+        self.assertIsNone(initial["active"])
+        self.assertEqual(initial["supported_roles"], list(SUPPORTED_ROLES))
+        self.assertEqual(initial["profiles"][1]["models"]["chat"], "chatgpt_subscription:account-model")
+        self.assertEqual(client.put(url, json=profile_config().model_dump()).status_code, 200)
+        self.assertGreaterEqual(client.patch(f"{url}/active", json={"active": "missing"}).status_code, 400)
+        self.assertIsNone(client.patch(f"{url}/active", json={"active": None}).json()["active"])
+        self.assertEqual(client.patch(f"{url}/active", json={"active": "example"}).json()["active"], "example")
+        bad = profile_config(follow_agents=["foreign-agent"])
+        self.assertGreaterEqual(client.put(url, json=bad.model_dump()).status_code, 400)
+        login(client, "user-two")
+        self.assertIsNone(client.get(url).json()["active"])
+
+
+class ModelProfileAuxiliaryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        (root / "user-a").mkdir()
+        self.user = UserConfig(id="user-a", name="Test", max_level="admin", provider={"name": "openrouter"}, agents=["test-agent"])
+        with patch("src.service.chat.CONFIG_DIR", root):
+            self.service = ChatService(agent_factory=Mock(), dream=Mock())
+        self.addCleanup(self.service.close)
+        for name, value in {"_user": self.user, "language": "en", "reviewer_guidance": ""}.items():
+            mock = patch.object(self.service, name, return_value=value)
+            mock.start()
+            self.addCleanup(mock.stop)
+        self.conversations = Mock()
+        self.conversations.generated_title.return_value = None
+        self.conversations.load.return_value = [
+            {"role": "user", "content": "Sort the notes"}, {"role": "assistant", "content": "I'll sort them."},
+        ] * 8
+        mock = patch.object(self.service, "_conversations", return_value=self.conversations)
+        mock.start()
+        self.addCleanup(mock.stop)
+        self.model = "chatgpt_subscription:account-model"
+        roles = ["title", "approval_review", "approval_explain"]
+        self.service.save_model_profiles(self.user.id, profile_config(
+            profiles=[{"id": "example", "name": "Example", "models": dict.fromkeys(roles, self.model)}], follow=roles,
+        ))
+
+    def test_selected_provider_handles_title_review_and_explanation(self) -> None:
+        provider = Mock()
+        provider.invoke.side_effect = [
+            {"tool_calls": [{"name": "set_chat_title", "arguments": '{"title":"Sorting notes"}'}]},
+            {"tool_calls": [{"name": "decide", "arguments": json.dumps({
+                "verdict": "escalate", "enough_context": False, "explanation": "Ask first.",
+            })}]},
+            {"response": "  Lists the notes.  "},
+        ]
+        payload = {"agent_id": "test-agent", "chat_id": "chat", "tool": "terminal", "command": "ls"}
+        with patch("src.service.chat.provider_for", return_value=provider) as route:
+            self.service._name_chat(self.user.id, "test-agent", "chat")
+            self.assertEqual(self.service.review_approval(self.user.id, payload).verdict, "escalate")
+            self.assertEqual(self.service.explain_approval(self.user.id, payload), "Lists the notes.")
+        self.conversations.set_generated_title.assert_called_once_with("chat", "Sorting notes")
+        self.assertEqual(provider.invoke.call_count, 3)
+        for call in route.call_args_list:
+            self.assertEqual(call.args, ("chatgpt_subscription",))
+            self.assertEqual(call.kwargs["user_id"], self.user.id)
+        self.assertEqual(provider.invoke.call_args_list[1].kwargs["tools"][0]["function"]["name"], "decide")
+
+    def test_review_provider_failure_escalates_without_fallback(self) -> None:
+        payload = {"agent_id": "test-agent", "chat_id": "chat", "tool": "terminal", "command": "ls"}
+        with patch("src.service.chat.provider_for", side_effect=RuntimeError("unavailable")), patch(
+            "src.service.chat.claude_subscription_provider",
+        ) as fallback:
+            self.assertEqual(self.service.review_approval(self.user.id, payload).verdict, "escalate")
+        fallback.assert_not_called()
+
+    def test_personal_profile_does_not_route_shared_agent_calls(self) -> None:
+        space = self.user.model_copy(update={"kind": "space", "id": "space-00000000", "billing_user": self.user.id})
+        with patch.object(self.service._model_profiles, "get", side_effect=AssertionError("must not consult personal profiles")):
+            self.assertIsNone(self.service._profiles_for(space).model_for("approval_explain"))
+            self.assertIsNone(self.service._profiles_for(space).chat_for("test-agent", None))

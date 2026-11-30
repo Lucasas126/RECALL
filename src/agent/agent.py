@@ -9,7 +9,7 @@ from typing import Callable, Iterator, Optional, Union
 
 import src.providers.openrouter  # noqa: F401  (registers the openrouter provider)
 import src.providers.ollama  # noqa: F401  (registers the ollama provider)
-from src.config.model_refs import CLAUDE_SUBSCRIPTION, is_claude_subscription, is_subscription, prefix_of, provider_of
+from src.config.model_refs import CLAUDE_SUBSCRIPTION, OPENROUTER, is_claude_subscription, is_subscription, prefix_of, provider_of
 from src.providers.routing import provider_for
 from src.agent import usage
 from src.agent import associative
@@ -1248,6 +1248,11 @@ class Agent:
 
     def _compaction_model(self) -> tuple[LLMProvider, str, bool]:
         """The summary model: `compaction.model`, else the chat's own; ZDR applies only to OpenRouter models."""
+        if model := self.config.profile_compaction_model:
+            provider = provider_of(model, self.config.provider_name)
+            return self.provider_named(provider, "model profile: compaction"), model, (
+                provider == OPENROUTER and self.zdr_required
+            )
         model = self.config.compaction.model
         if model is None or model == self.config.models.chat:
             return self.provider, self.config.models.chat, self.zdr_required

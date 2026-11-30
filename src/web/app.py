@@ -20,6 +20,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from src.config.agents import AgentConflict, MaxLevelConflict, UnknownApprovalRule
 from src.config.levels import LevelField
 from src.config.favorites import FavoriteModelId, FavoritesError
+from src.config.model_profiles import ActiveModelProfile, ModelProfiles, ModelProfilesError
 from src.config.models import AgentConfig, ApprovalMode, DreamConfig, ReasoningEffort
 from src.core.sources.agent_files import MemoryTarget
 from src.config.preferences import PreferencesError, UserPreferences
@@ -421,11 +422,12 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
         logger.warning("model catalog unavailable: %s", exc)
         return localized_error(request, 502, exc)
 
+    @app.exception_handler(ModelProfilesError)
     @app.exception_handler(FavoritesError)
     @app.exception_handler(PreferencesError)
     @app.exception_handler(ChatMetadataError)
     def _preferences_error(
-        request: Request, exc: FavoritesError | PreferencesError | ChatMetadataError,
+        request: Request, exc: FavoritesError | ModelProfilesError | PreferencesError | ChatMetadataError,
     ):
         logger.error("preferences operation failed: %s", exc)
         return localized_error(request, 500, exc)
@@ -537,6 +539,18 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
         q: str = "", zdr: bool | None = None, user_id: str = Depends(current_user),
     ):
         return service.list_transcription_models(user_id, q, zdr=zdr)
+
+    @app.get("/api/model-profiles")
+    def get_model_profiles(user_id: str = Depends(current_user)):
+        return service.get_model_profiles(user_id)
+
+    @app.put("/api/model-profiles")
+    def put_model_profiles(body: ModelProfiles, user_id: str = Depends(current_user)):
+        return service.save_model_profiles(user_id, body)
+
+    @app.patch("/api/model-profiles/active")
+    def patch_model_profile(body: ActiveModelProfile, user_id: str = Depends(current_user)):
+        return service.activate_model_profile(user_id, body.active)
 
     @app.get("/api/models/favorites")
     def list_favorites(user_id: str = Depends(current_user)):

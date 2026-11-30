@@ -7,7 +7,7 @@ from contextlib import closing
 from time import perf_counter
 from typing import TYPE_CHECKING, Optional
 
-from src.config.model_refs import is_claude_subscription
+from src.config.model_refs import OPENROUTER, is_claude_subscription, provider_of
 from src.config.secrets import get_secret
 from src.config.settings import ASSOC
 from src.config.zdr import zdr_required
@@ -249,6 +249,11 @@ class RecallJob:
 
 def _query_model(agent: "Agent") -> tuple[LLMProvider, str, bool]:
     """The provider, model and ZDR flag for query proposal: the configured small model, else the chat's own."""
+    if model := getattr(agent.config, "profile_associative_model", None):
+        provider = provider_of(model, agent.config.provider_name)
+        return agent.provider_named(provider, "model profile: associative_query"), model, (
+            provider == OPENROUTER and zdr_required(agent.config.require_zdr, ASSOC.zdr)
+        )
     if ASSOC.query_model is None:
         return agent.provider, agent.config.models.chat, agent.zdr_required
     if is_claude_subscription(ASSOC.query_model):  # ZDR is an OpenRouter filter; it never applies here
