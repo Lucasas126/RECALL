@@ -1378,6 +1378,7 @@ html.resizing-sidebar #app { transition: none; }
 #usage-profile-controls { display: grid; gap: 6px; color: var(--text); overflow-wrap: anywhere; }
 #usage-profile-controls p, #usage-metrics p { margin: 0; }
 .usage-profile-actions { display: grid; gap: 4px; max-height: min(36dvh, 240px); overflow: auto; }
+.usage-profile-actions select { width: 100%; padding: 4px 8px; }
 .usage-profile-actions button { padding: 4px 8px; text-align: left; overflow-wrap: anywhere; }
 #usage-metrics { display: grid; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line-strong); }
 

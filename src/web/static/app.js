@@ -11035,6 +11035,20 @@ function renderUsageProfiles() {
     }
     return;
   }
+  if (config.profiles.length > 2) {
+    // many profiles: one drop-down instead of a growing stack of buttons
+    const select = element("select", { disabled: Boolean(profileUi.pending) });
+    select.setAttribute("aria-label", profileText("usage"));
+    select.append(new Option(profileText("none"), ""), ...config.profiles.map(({ id, name: label }) => new Option(label || id, id)));
+    select.value = config.active ?? "";
+    select.addEventListener("change", async () => {
+      const session = state.session;
+      await activateModelProfile(select.value || null);
+      if (session === state.session && !$("claude-usage-body").hidden) $("claude-usage-toggle").focus();
+    });
+    actions.append(select);
+    return;
+  }
   for (const { id, name } of profileQuickOptions(config)) {
     const active = id === config.active;
     const button = element("button", { type: "button", disabled: Boolean(profileUi.pending) || active, textContent: id === null ? profileText("deactivate") :

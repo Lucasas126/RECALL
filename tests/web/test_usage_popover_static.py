@@ -40,3 +40,7 @@ class UsagePopoverTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_many_profiles_use_a_drop_down(self) -> None:
+        self.assertIn("if (config.profiles.length > 2) {", JS)
+        self.assertIn("activateModelProfile(select.value || null)", JS)
