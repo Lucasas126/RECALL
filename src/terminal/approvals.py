@@ -46,6 +46,7 @@ class Outcome:
     approval_id: str = ""  # the card that was answered; empty when nobody was asked (a cap, a shutdown)
     scope: str = ""  # what an approval was granted for: once | session | agent; deny for an answered refusal; "" when not asked
     note: str = ""  # a problem that cut an "always" short (the approval stays a one-time one): text for the user
+    explanation: str = ""  # what the card said about the action when it was answered (reviewer's or the small model's words)
 
     @property
     def status(self) -> str:
@@ -163,7 +164,10 @@ class ApprovalBroker:
         finally:
             if waiting is not None:
                 _safe(waiting, False)
-        return item.outcome or Outcome(False, "cancelled")
+        outcome = item.outcome or Outcome(False, "cancelled")
+        if not outcome.explanation:
+            outcome.explanation = str(item.payload.get("explanation") or "")
+        return outcome
 
     # ---------------------------------------------------------------- explaining
     def _explain_async(self, item: _Pending) -> None:

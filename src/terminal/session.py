@@ -247,7 +247,8 @@ class TerminalSession:
             run.cancellation.raise_if_cancelled()  # the user interrupted: end the turn, not just this tool
         if outcome.approved:
             return Ruling(True, "", "approved:unrestricted-deny-card" if denied_by_rule else "approved", decision, decision.layer,
-                          decision.rule, approval_id, getattr(outcome, "scope", "") or "once", explanation, review_reason)
+                          decision.rule, approval_id, getattr(outcome, "scope", "") or "once",
+                          str(getattr(outcome, "explanation", "") or explanation), review_reason)
         return Ruling(
             False, f"Denied: the user did not approve this action ({outcome.reason}). {DENIED_HINT}",
             f"denied:{outcome.reason}", decision, decision.layer, decision.rule, approval_id, "deny", explanation, review_reason,
@@ -307,7 +308,16 @@ class TerminalSession:
 
     @staticmethod
     def approval_info(decision: str, ruling: Ruling | None = None) -> dict | None:
-        """How an action that ran WITHOUT a card was approved, for the UI: {kind, rule?, explanation?}; None when a card was answered."""
+        """How an action was approved, for the UI: {kind, rule?, explanation?, scope?}. Without a card: reviewer, rule, default...;
+        `user` when the user answered a card (with the card's explanation and what they granted: once, session or agent).
+        None for the second step of an operation already authorized."""
+        if decision in ("approved", "approved:unrestricted-deny-card"):
+            info = {"kind": "user", "scope": (ruling.scope if ruling is not None and ruling.scope else "once")}
+            if ruling is not None and ruling.explanation:
+                info["explanation"] = ruling.explanation
+            return info
+        if decision == "approved:session":
+            return {"kind": "user", "scope": "session"}
         kinds = {"approved:reviewer": "reviewer", "auto:unrestricted": "unrestricted", "auto:rule": "rule",
                  "auto:default": "default", "auto:dangerous": "dangerous", "auto:off": "off"}
         kind = kinds.get(decision)

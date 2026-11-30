@@ -115,6 +115,9 @@ test("the approval of a step that ran without a card becomes a small badge", () 
   const badge = (a) => plain(context.badge(a));
   assert.deepEqual(badge({ kind: "reviewer", explanation: "fits" }), { text: "auto-approved", title: "Auto-approved by the reviewer: fits" });
   assert.deepEqual(badge({ kind: "rule", rule: "agent:x" }), { text: "approved by rules", title: "Allowed by rule agent:x" });
+  assert.deepEqual(badge({ kind: "user", scope: "once" }), { text: "approved by you", title: "Approved by you" });
+  assert.equal(badge({ kind: "user", scope: "session" }).title, "Approved by you for this session");
+  assert.equal(badge({ kind: "user", scope: "agent" }).title, "Approved by you, always for this agent");
   assert.equal(badge({ kind: "rule" }).title, "Allowed by the agent rules");
   for (const kind of ["unrestricted", "default", "dangerous", "off"]) assert.equal(context.badge({ kind }), null);
   assert.equal(context.badge(undefined), null);
