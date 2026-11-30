@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Optional
 
 from src.config.model_refs import OPENROUTER, is_claude_subscription, provider_of
 from src.config.secrets import get_secret
+from src.config import platform_overrides
 from src.config.settings import ASSOC
 from src.config.zdr import zdr_required
 from src.core.chunking import excerpt
@@ -255,15 +256,16 @@ def _query_model(agent: "Agent") -> tuple[LLMProvider, str, bool]:
         return agent.provider_named(provider, "model profile: associative_query"), model, (
             provider == OPENROUTER and zdr_required(agent.config.require_zdr, ASSOC.zdr)
         )
-    if ASSOC.query_model is None:
+    query_model = platform_overrides.effective_model("associative_query", ASSOC.query_model)
+    if query_model is None:
         return agent.provider, agent.config.models.chat, agent.zdr_required
-    if is_claude_subscription(ASSOC.query_model):  # ZDR is an OpenRouter filter; it never applies here
-        return agent.claude_provider("associative_memory.query_model"), ASSOC.query_model, False
+    if is_claude_subscription(query_model):  # ZDR is an OpenRouter filter; it never applies here
+        return agent.claude_provider("associative_memory.query_model"), query_model, False
     zdr = zdr_required(agent.config.require_zdr, ASSOC.zdr)
     api_key = get_secret(ASSOC.api_key).strip()
     if not api_key:
         raise RuntimeError(f"associative query model needs the env var {ASSOC.api_key} to be set")
-    return OpenRouterProvider(api_key=api_key), ASSOC.query_model, zdr
+    return OpenRouterProvider(api_key=api_key), query_model, zdr
 
 
 def _propose_query(
