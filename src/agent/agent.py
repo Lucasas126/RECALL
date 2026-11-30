@@ -1066,6 +1066,7 @@ class Agent:
                 self.chat_id, text,
                 replace=self._checkpointed,
                 model=self.config.models.chat,
+                provider=provider_of(self.config.models.chat, self.config.provider_name),
                 reasoning=reasoning or None,
                 actions=self.last_actions or None,
                 media=self._turn_files or None,
@@ -1104,6 +1105,7 @@ class Agent:
         self.last_reply = reply
         extra = {
             "model": self.config.models.chat,
+            "provider": provider_of(self.config.models.chat, self.config.provider_name),
             "zdr": self.zdr_required,
             "reasoning": reasoning or None,
             "actions": self.last_actions or None,

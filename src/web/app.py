@@ -290,9 +290,15 @@ def _chat_replaced_stream(chat: dict, stream: Iterator[str]) -> Iterator[str]:
 def _event_stream(events, language: str, user_id: str, agent_id: str, chat_id: str) -> Iterator[str]:
     """Format a reply's events as SSE; failures are reported in-band and `done` always closes the stream."""
     generation_id = ""
+    turn_metadata = None
     try:
         for event in events:
             generation_id = event.generation_id
+            if event.kind in ("reasoning", "text", "interrupted") and event.data and event.data.get("provider"):
+                metadata = {key: event.data.get(key) for key in ("provider", "model")}
+                if metadata != turn_metadata:
+                    yield _sse("turn_metadata", metadata, generation_id)
+                    turn_metadata = metadata
             if event.kind == "interrupted":
                 data = {"content": event.text, **(event.data or {})}
             else:

@@ -78,6 +78,56 @@ class ProviderTests(unittest.TestCase):
         self.assertIs(payload["stream"], True)
         self.assertEqual(payload["instructions"], "sys")
 
+    def test_completed_summary_fallback_is_independent_of_answer_streaming(self):
+        output = [{"type": "reasoning", "encrypted_content": "opaque-payload", "summary": [
+            {"type": "summary_text", "text": "**First**"},
+            {"type": "reasoning_text", "text": "not-public"},
+            {"type": "summary_text", "text": "Second"},
+        ]}]
+        for stream in (True, False):
+            with self.subTest(stream=stream):
+                Handler.body = sse(
+                    {"type": "response.output_text.delta", "delta": "Answer"},
+                    {"type": "response.completed", "response": {"output": output}},
+                )
+                result = self.provider.invoke([], "gpt-5.5", stream=stream, reasoning=True)
+                if stream:
+                    events = list(result)
+                    self.assertEqual([e for e in events if isinstance(e, tuple)], [
+                        ("content", "Answer"), ("reasoning", "**First**\n\nSecond"),
+                    ])
+                    result = events[-1]
+                self.assertEqual(result["reasoning"], "**First**\n\nSecond")
+                self.assertEqual(Handler.seen[-1][2]["reasoning"]["summary"], "auto")
+
+    def test_completed_summary_does_not_duplicate_streamed_summary(self):
+        events = self.run_chat(sse(
+            {"type": "response.reasoning_summary_text.delta", "delta": "Summary"},
+            {"type": "response.completed", "response": {"output": [
+                {"type": "reasoning", "summary": [{"type": "summary_text", "text": "Summary"}]},
+            ]}},
+        ), reasoning=True)
+        self.assertEqual(events[:-1], [("reasoning", "Summary")])
+        self.assertEqual(events[-1]["reasoning"], "Summary")
+
+    def test_whitespace_delta_is_not_an_actual_streamed_summary(self):
+        events = self.run_chat(sse(
+            {"type": "response.reasoning_summary_text.delta", "delta": "  "},
+            {"type": "response.completed", "response": {"output": [
+                {"type": "reasoning", "summary": [{"type": "summary_text", "text": "Summary"}]},
+            ]}},
+        ), reasoning=True)
+        self.assertEqual(events[-1]["reasoning"], "Summary")
+        self.assertEqual(events[-2], ("reasoning", "Summary"))
+
+    def test_encrypted_or_raw_reasoning_is_never_a_summary(self):
+        events = self.run_chat(sse({"type": "response.completed", "response": {"output": [
+            {"type": "reasoning", "encrypted_content": "opaque-payload", "text": "not-public",
+             "summary": [{"type": "reasoning_text", "text": "not-public"}]},
+        ]}}), reasoning=True)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[-1]["reasoning"], "")
+
     def test_non_stream_returns_final(self):
         Handler.body = sse({"type": "response.output_text.delta", "delta": "x"}, {"type": "response.completed", "response": {}})
         final = self.provider.invoke([{"role": "user", "content": "hi"}], "gpt-5.5", stream=False)

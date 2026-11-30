@@ -47,6 +47,8 @@ class CheckpointTests(unittest.TestCase):
         turns = self.turns()
         self.assertEqual([t["role"] for t in turns], ["user", "assistant"])
         saved = turns[-1]
+        self.assertEqual(saved["provider"], "ollama")
+        self.assertEqual(saved["model"], self.agent.config.models.chat)
         self.assertTrue(saved["checkpoint"])
         self.assertTrue(saved["interrupted"])
         self.assertEqual(saved["content"], "Working on it")
@@ -75,6 +77,7 @@ class CheckpointTests(unittest.TestCase):
         turns = self.turns()
         self.assertEqual([t["role"] for t in turns], ["user", "assistant"])
         self.assertEqual(turns[-1]["content"], "All done")
+        self.assertEqual(turns[-1]["provider"], "ollama")
         self.assertNotIn("checkpoint", turns[-1])
         self.assertNotIn("interrupted", turns[-1])
         self.assertEqual(len(turns[-1]["actions"]), 2)

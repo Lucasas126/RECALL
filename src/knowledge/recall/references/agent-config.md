@@ -112,7 +112,7 @@ Enabling a server for an agent is one of three steps (catalog, user connection, 
 | `delegation.enabled` | false switches `task_start` off (true) |
 | `delegation.allowed_groups` | groups a task may be given: only `web` (web) |
 | `delegation.max_parallel` | running tasks per chat, 1-10; can only lower `settings.yaml` (5) |
-| `delegation.timeout_seconds` | per task, 10-3600; can only lower it (600) |
+| `delegation.timeout_seconds` | per task, at least 10 s, no fixed maximum; overrides the global default (600) |
 | `delegation.max_tokens` | in + out per task; only lowers it (default 5000000; 0 = no cap, not recommended) |
 | `delegation.default_model` | model of fresh workers (the chat's) |
 | `delegation.targets` | other agents it may hand tasks to: `{agent, remember}`; see `references/delegation-targets.md` |
@@ -146,4 +146,4 @@ Preferences (`preferences.json`, Settings dialog and Telegram `/settings`) are s
 Claude plan usage: the web chat shows a strip next to the message box (session and week, as colours and bars, under a header with the subscription, account e-mail and plan) and `/usage` (web chat and Telegram) answers the same numbers as text; both read the user's own Claude login and are hidden or explained when there is none.
 ChatGPT plan usage: when the user is signed in to their own ChatGPT subscription, the same web strip also shows a labelled ChatGPT section (5-hour and weekly windows with resets, from `GET /api/chatgpt/usage`, an unofficial endpoint); for a subscription model, the dots and panel show only that provider’s usage. `/usage` and Telegram stay Claude-only.
 
-**Model profiles** (Settings > Models or Subscription usage) are shared with Telegram. One profile is always active. A role follows the active profile, is fixed to one model, or keeps the saved preference; chat model pins win. Profiles do not change permissions or shared agents.
+Web ChatGPT subscription **Reasoning summary** uses sanitized Markdown and a short plain-text preview, never encrypted reasoning. Summary stays automatic; rendering follows the turn’s provider. Other providers keep plain-text thinking.
