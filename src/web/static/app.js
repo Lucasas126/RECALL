@@ -3581,6 +3581,20 @@ $("settings-open").addEventListener("click", async () => {
   }
 });
 
+// the section list folds to icons-only width; the choice is kept on this device
+function setSettingsNavCollapsed(collapsed) {
+  const nav = $("settings-nav");
+  nav.classList.toggle("collapsed", collapsed);
+  const label = tr(collapsed ? "Expand the list" : "Collapse the list");
+  const toggle = $("settings-nav-toggle");
+  toggle.setAttribute("aria-expanded", String(!collapsed));
+  toggle.title = label;
+  toggle.setAttribute("aria-label", label);
+  try { localStorage.setItem("recall.settingsNavCollapsed", collapsed ? "1" : "0"); } catch { /* private mode */ }
+}
+$("settings-nav-toggle").addEventListener("click", () => setSettingsNavCollapsed(!$("settings-nav").classList.contains("collapsed")));
+try { if (localStorage.getItem("recall.settingsNavCollapsed") === "1") setSettingsNavCollapsed(true); } catch { /* private mode */ }
+
 $("settings-nav").addEventListener("click", (event) => {
   const tab = event.target.closest("button[data-section]");
   if (tab) showSettingsSection(tab.dataset.section);
@@ -10764,7 +10778,9 @@ const PROFILE_TEXT = {
   title: ["Model profiles", "Perfiles de modelos"], source: ["Model profile", "Perfil de modelos"],
   current: ["Profile: {name}", "Perfil: {name}"], off: ["Profiles off", "Perfiles desactivados"],
   activeLabel: ["Active profile", "Perfil activo"], editLabel: ["Edit profile", "Editar perfil"], name: ["Profile name", "Nombre del perfil"],
-  none: ["No active profile", "Ningún perfil activo"], add: ["Add profile", "Añadir perfil"], newName: ["New profile {number}", "Perfil nuevo {number}"],
+  none: ["No active profile", "Ningún perfil activo"],
+  activationTitle: ["Active profile", "Perfil activo"], editTitle: ["Edit profiles", "Editar perfiles"],
+  activationNote: ["Choose which profile the models follow. Saved at once.", "Elige qué perfil siguen los modelos. Se guarda al instante."], add: ["Add profile", "Añadir perfil"], newName: ["New profile {number}", "Perfil nuevo {number}"],
   save: ["Save profiles", "Guardar perfiles"], note: ["Profile changes are saved separately from other settings.", "Los perfiles se guardan por separado de los demás ajustes."],
   fixed: ["Fixed", "Fijo"], follow: ["Per profile", "Por perfil"], agents: ["Owned agents", "Agentes propios"],
   unsupported: ["Fixed — profiles are not supported for this role yet.", "Fijo: este rol aún no admite perfiles."],
@@ -10799,7 +10815,9 @@ function profilePayload({ active, profiles, follow, follow_agents }) {
 }
 
 function profileDraftChanged() {
-  return Boolean(profileUi.draft && JSON.stringify(profilePayload(profileUi.draft)) !== JSON.stringify(profilePayload(profileUi.config)));
+  // the active profile is applied at once from its own section, so only the edited profiles count as unsaved
+  const edits = (config) => JSON.stringify({ ...profilePayload(config), active: null });
+  return Boolean(profileUi.draft && edits(profileUi.draft) !== edits(profileUi.config));
 }
 
 function profileOwnedAgents() {
@@ -10863,6 +10881,7 @@ async function requestModelProfiles(method = "GET", body) {
     const dirty = profileDraftChanged();
     profileUi.config = config;
     if ($("settings-dialog").open && (profileUi.draft || !$("settings-section-models").hidden) && (method === "PUT" || !dirty)) setProfileDraft(config);
+    else if (method === "PATCH" && profileUi.draft) profileUi.draft.active = config.active;  // activation is saved at once; edits stay unsaved
     if (writing) {
       try {
         // Read only effective model settings; don't reopen the chat or write its override.
@@ -10936,7 +10955,7 @@ function activateModelProfile(id) {
 }
 
 function renderProfileSettings() {
-  for (const [id, key] of [["title", "title"], ["note", "note"], ["active-label", "activeLabel"], ["select-label", "editLabel"], ["add", "add"], ["save", "save"]]) {
+  for (const [id, key] of [["activation-title", "activationTitle"], ["activation-note", "activationNote"], ["edit-title", "editTitle"], ["title", "title"], ["note", "note"], ["active-label", "activeLabel"], ["select-label", "editLabel"], ["add", "add"], ["save", "save"]]) {
     $(`settings-profiles-${id}`).textContent = profileText(key);
   }
   $("settings-profile-name-label").textContent = profileText("name");
@@ -10944,6 +10963,8 @@ function renderProfileSettings() {
   const draft = profileUi.draft;
   retry.hidden = Boolean(draft) || !profileUi.error || Boolean(profileUi.pending);
   retry.textContent = tr("Refresh");
+  $("settings-profiles-activation").hidden = !draft;
+  $("settings-profiles-active").disabled = Boolean(profileUi.pending);
   const editor = $("settings-profiles-editor");
   editor.hidden = !draft;
   editor.disabled = Boolean(profileUi.pending);
@@ -11065,9 +11086,9 @@ function renderUsageProfiles() {
 
 $("settings-profiles-retry").addEventListener("click", () => requestModelProfiles());
 $("settings-profiles-save").addEventListener("click", saveModelProfiles);
-$("settings-profiles-active").addEventListener("change", (event) => {
-  profileUi.draft.active = event.target.value || null;
-  editProfileDraft();
+$("settings-profiles-active").addEventListener("change", async (event) => {
+  await activateModelProfile(event.target.value || null);  // its own section: applied at once, no Save needed
+  renderProfileSettings();
 });
 $("settings-profiles-select").addEventListener("change", (event) => {
   profileUi.editId = event.target.value;

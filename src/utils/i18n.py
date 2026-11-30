@@ -373,6 +373,8 @@ _SPANISH = {
     "Default: {value}": "Predeterminado: {value}",
     "On": "Activado",
     "Settings sections": "Secciones de los ajustes",
+    "Collapse the list": "Contraer la lista",
+    "Expand the list": "Expandir la lista",
     "1 unsaved change": "1 cambio sin guardar",
     "{count} unsaved changes": "{count} cambios sin guardar",
     "You have unsaved changes. Close and discard them?": "Tienes cambios sin guardar. ¿Cerrar y descartarlos?",

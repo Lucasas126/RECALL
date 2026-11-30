@@ -72,7 +72,7 @@
 html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; height: 100vh; height: 100dvh; height: var(--app-h, 100dvh); background: var(--bg); color: var(--text); font: 400 var(--s0)/1.5 var(--sans); -webkit-font-smoothing: antialiased; font-feature-settings: "calt", "kern"; }
 [hidden] { display: none !important; }
-button, select, input, textarea { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); padding: 8px 12px; transition: border-color var(--ease), background var(--ease), color var(--ease); }
+button, select, input, textarea { font: inherit; font-size: .94em; color: var(--text); background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); padding: 5px 10px; transition: border-color var(--ease), background var(--ease), color var(--ease); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button:hover:not(:disabled) { background: var(--raised); }
 button.primary, #send, #login-form button[type="submit"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
@@ -139,7 +139,7 @@ main { position: relative; isolation: isolate; container: main / inline-size; di
 #model-dialog[open] { display: flex; flex-direction: column; }
 #model-dialog > * { flex-shrink: 0; }
 #model-dialog::backdrop { background: var(--backdrop); }
-#settings-dialog { color: var(--text); background: var(--bg); border: 1px solid var(--line-strong); border-radius: 14px; width: min(780px, calc(100vw - 32px)); height: min(640px, 85vh); max-height: 85vh; padding: 20px; }
+#settings-dialog { color: var(--text); background: var(--bg); border: 0; border-radius: 0; width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; padding: 20px clamp(16px, 4vw, 56px); box-sizing: border-box; }
 #settings-dialog[open] { display: flex; flex-direction: column; gap: 10px; }
 #settings-dialog::backdrop { background: var(--backdrop); }
 #settings-dialog > p { margin: 0; }
@@ -150,8 +150,17 @@ main { position: relative; isolation: isolate; container: main / inline-size; di
 #settings-dialog .app-version { margin: 0; }
 
 /* Settings dialog: section list on the left, one section at a time on the right */
-.settings-layout { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 18px; flex: 1; min-height: 0; }
-.settings-nav { display: flex; flex-direction: column; gap: 4px; align-self: start; }
+.settings-layout { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 24px; flex: 1; min-height: 0; max-width: 1100px; width: 100%; margin: 0 auto; }
+.settings-nav { display: flex; flex-direction: column; gap: 4px; align-self: start; width: 190px; transition: width var(--ease); }
+.settings-nav.collapsed { width: 44px; }
+.settings-nav.collapsed .settings-tab-text, .settings-nav.collapsed .settings-dot { display: none; }
+.settings-nav.collapsed button[data-section] { justify-content: center; padding: 8px 0; }
+.settings-nav-icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.settings-nav button[data-section] { justify-content: flex-start; }
+.settings-nav button[data-section] .settings-tab-text { flex: 1; }
+.settings-nav-toggle { align-self: flex-end; width: 32px; height: 32px; padding: 0; display: grid; place-items: center; background: none; border-color: transparent; color: var(--muted); }
+.settings-nav.collapsed .settings-nav-toggle { align-self: center; }
+.settings-nav.collapsed .settings-nav-toggle .icon { transform: rotate(180deg); }
 .settings-nav button { display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; background: none; border-color: transparent; }
 .settings-nav button[aria-pressed="true"] { background: var(--panel); border-color: var(--accent); }
 .settings-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
@@ -1396,3 +1405,24 @@ html.resizing-sidebar #app { transition: none; }
 .profile-row-model input { flex: 1 1 140px; min-width: 0; }
 .profile-editor-actions { margin-top: 10px; justify-content: flex-end; }
 .profile-editor-actions .model-note { margin-right: auto; }
+
+/* Compact, consistent controls. A drop-down is a quiet field with our own chevron instead of the browser's raised box. */
+select {
+  appearance: none; -webkit-appearance: none; cursor: pointer; min-height: 32px; padding-right: 30px;
+  background-color: var(--panel);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a8a8a8' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 9px center; background-size: 14px;
+}
+:root[data-theme="light"] select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234a4a45' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+}
+select:hover:not(:disabled) { border-color: var(--accent); }
+select:disabled { opacity: .5; cursor: default; }
+select option { background: var(--panel); color: var(--text); }
+input[type="text"], input[type="password"], input[type="search"], input[type="number"], input:not([type]), select { min-height: 32px; }
+textarea { padding: 6px 10px; line-height: 1.45; }
+
+/* Model profiles: activation and editing are two blocks */
+.profile-block { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.profile-block h4 { margin: 0 0 4px; font-size: 1em; }
+#settings-profiles-activation label { display: grid; gap: 4px; max-width: 22em; }
