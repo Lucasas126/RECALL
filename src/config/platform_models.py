@@ -79,11 +79,11 @@ def build_inventory(
             "setting": "models.embeddings (user.yaml)",
             "model": defaults.embeddings,
             "owner": "user",
-            "profile_role": None,
-            "personal_profiles_can_change": False,
+            "profile_role": "embeddings",
+            "personal_profiles_can_change": True,  # OpenRouter or Ollama only; each model keeps its own index
             "billing": USER_KEY,
             "key_variable": None,  # the embeddings provider of the user, else the user's chat provider
-            "profile_billing": None,
+            "profile_billing": USER_KEY,
             "zdr": None,
         },
     ]

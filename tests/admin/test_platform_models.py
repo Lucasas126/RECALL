@@ -32,8 +32,9 @@ class InventoryTests(unittest.TestCase):
         for name in ("speech_to_text", "embeddings"):
             self.assertEqual(rows[name]["owner"], "user")
             self.assertEqual(rows[name]["billing"], "user_key")
-            self.assertFalse(rows[name]["personal_profiles_can_change"])
             self.assertIsNone(rows[name]["key_variable"])
+        self.assertFalse(rows["speech_to_text"]["personal_profiles_can_change"])  # transcription is never profile-driven
+        self.assertTrue(rows["embeddings"]["personal_profiles_can_change"])
 
     def test_auxiliary_models_are_platform_set_and_name_their_variable(self) -> None:
         rows = self.rows(chat_naming=ChatNamingConfig(model="openai/gpt-4o-mini", api_key="PLATFORM_KEY"))
@@ -46,10 +47,10 @@ class InventoryTests(unittest.TestCase):
         review = self.rows()["approval_review"]
         self.assertEqual((review["billing"], review["key_variable"]), ("user_subscription", None))
 
-    def test_the_orchestrator_has_no_personal_profile_override(self) -> None:
+    def test_the_orchestrator_can_be_replaced_by_a_personal_profile(self) -> None:
         row = self.rows(orchestrator=OrchestratorConfig(enabled=True))["orchestrator"]
         self.assertTrue(row["enabled"])
-        self.assertFalse(row["personal_profiles_can_change"])
+        self.assertTrue(row["personal_profiles_can_change"])
         self.assertEqual(row["key_variable"], "OPENROUTER_API_KEY")
 
     def test_associative_without_a_small_model_is_the_users_own(self) -> None:
