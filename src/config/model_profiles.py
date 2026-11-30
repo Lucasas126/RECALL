@@ -17,7 +17,7 @@ Role = Literal[
 ]
 SUPPORTED_ROLES: tuple[Role, ...] = (
     "chat", "worker", "title", "approval_review", "approval_explain", "associative_query", "compaction",
-    "dream", "dream_worker",
+    "dream", "dream_worker", "telegram_router",
 )
 ProfileId = Annotated[str, Field(strict=True, pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 
