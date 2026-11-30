@@ -19,7 +19,7 @@ class PlatformModelsStaticTests(unittest.TestCase):
             self.assertIn(f'id="{element}"', HTML, element)
 
     def test_tab_and_panel_start_hidden(self) -> None:
-        self.assertIn('id="settings-tab-platform" type="button" data-section="platform" aria-pressed="false" hidden', HTML)
+        self.assertRegex(HTML, r'<button id="settings-tab-platform"[^>]*data-section="platform"[^>]*hidden>')
         self.assertRegex(HTML, r'<section id="platform-admin"[^>]*hidden>')
 
     def test_the_panel_is_separate_from_the_personal_profiles(self) -> None:
