@@ -44,6 +44,15 @@ def _slow_embedding_server() -> ThreadingHTTPServer:
 
 
 class StopDuringAssociativeSearchTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # Stand-ins that ignore cancellation block on this event (at most SLOW) instead of sleeping, so a
+        # case can release them once its assertions are done rather than wait SLOW seconds for them.
+        self._release = threading.Event()
+        self.addCleanup(lambda: self._release.set())  # whichever event is current when the test ends
+
+    def _block(self) -> None:
+        self._release.wait(SLOW)
+
     def _agent(self, mode: str, execution: str) -> Agent:
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -104,7 +113,7 @@ class StopDuringAssociativeSearchTests(unittest.TestCase):
         """A model that streams for a long time; the query proposal ignores cancellation like a blocking call."""
         def invoke(messages, model, *, cancellation=None, **kwargs):
             if messages[0]["content"] == associative._SYSTEM_PROMPT:
-                time.sleep(SLOW)
+                self._block()
                 yield "content", "cats"
                 return
             for _ in range(200):
@@ -119,9 +128,10 @@ class StopDuringAssociativeSearchTests(unittest.TestCase):
             for execution in ("sequential", "parallel"):
                 for stream in (True, False):
                     with self.subTest(mode=mode, execution=execution, stream=stream):
+                        self._release = threading.Event()
                         agent = self._agent(mode, execution)
                         self._provider_that_blocks()
-                        agent.query_memory = lambda *a, cancellation=None, **k: time.sleep(SLOW) or []
+                        agent.query_memory = lambda *a, cancellation=None, **k: self._block() or []
                         with patch("src.agent.associative._query_model", lambda a: (a.provider, "m", False)):
                             took, how = self._stop_after(agent, stream)
                         self.assertEqual(how, "cancelled")
@@ -129,7 +139,8 @@ class StopDuringAssociativeSearchTests(unittest.TestCase):
                         self.assertEqual(agent._assoc_outcome, "skipped")
                         self.assertEqual(agent.memory_event(), {"state": "skipped"})
                         self.assertIsNone(agent._assoc_job)
-                        self._wait_no_job(SLOW + 1)  # let the sleeping stand-ins end before the next case
+                        self._release.set()  # the turn already ended: free the blocking stand-ins
+                        self._wait_no_job(SLOW + 1)  # and let them end before the next case
 
     def test_the_search_receives_the_jobs_token_and_stops_with_the_turn(self) -> None:
         agent = self._agent("question_only", "parallel")
