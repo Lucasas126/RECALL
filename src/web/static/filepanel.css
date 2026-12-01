@@ -149,3 +149,4 @@ button.attachment-open:not(.icon-btn):not(.link):not(.primary) { min-height: 0; 
 .attachment-audio:has(> .attachment-open) > .attachment-label { grid-row: 2; }
 /* Both header buttons push to the right with an auto margin; side by side they would split the free space and drift apart. */
 #chat-make-disposable:not([hidden]) + #filepanel-toggle { margin-left: 0; }
+.attachment-name.file-card { border-radius: var(--radius); padding: 8px 12px; font-size: 1em; gap: 10px; cursor: default; }

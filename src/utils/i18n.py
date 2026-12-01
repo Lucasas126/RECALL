@@ -356,6 +356,7 @@ _SPANISH = {
     "{name}: maximum size of a data file is 100 MB": "{name}: el tamaño máximo de un archivo de datos es de 100 MB.",
     "Could not upload {name}": "No se pudo subir {name}.",
     "Data": "Datos",
+    "Data file, not read by the model": "Archivo de datos, el modelo no lo lee",
     "Data file: saved on the server and passed to the agent as a path, not read by the model": "Archivo de datos: se guarda en el servidor y se pasa al agente como ruta; el modelo no lo lee.",
     "{name}: maximum size is 10 MB": "{name}: el tamaño máximo es de 10 MB.",
     "Attachments exceed the 25 MB total limit": "Los adjuntos superan el límite total de 25 MB.",

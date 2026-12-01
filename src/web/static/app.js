@@ -6015,13 +6015,27 @@ function attachmentView(attachment) {
   item._attachment = attachment;
   if (!kind) {
     item.textContent = label;
-    if (attachment.modality === "data") {  // the same tag as on the pending chip: the model never reads this file
-      const badge = document.createElement("span");
-      badge.className = "data-badge";
-      badge.textContent = tr("Data");
-      item.classList.add("data-file");
+    if (attachment.modality === "data") {  // styled like the cards of files an agent hands over (.file-card)
+      item.classList.add("data-file", "file-card");
       item.title = tr("Data file: saved on the server and passed to the agent as a path, not read by the model");
-      item.prepend(badge);
+      const glyph = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      glyph.setAttribute("class", "icon"); glyph.setAttribute("viewBox", "0 0 24 24"); glyph.setAttribute("aria-hidden", "true");
+      glyph.innerHTML = '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>';
+      const text = document.createElement("span");
+      text.className = "file-card-text";
+      const name = document.createElement("span");
+      name.className = "file-card-name"; name.textContent = label;
+      const note = document.createElement("span");
+      note.className = "file-card-path"; note.textContent = tr("Data file, not read by the model");
+      text.append(name, note);
+      const extension = /\.([^.]+)$/.exec(label)?.[1];
+      item.replaceChildren(glyph, text);
+      if (extension) {
+        const tag = document.createElement("span");
+        tag.className = "file-card-kind"; tag.textContent = extension.toUpperCase();
+        item.append(tag);
+      }
+      return item;
     }
     if (download) { item.href = attachment.data_url; item.download = label; item.title = tr("Download"); }
     return item;
