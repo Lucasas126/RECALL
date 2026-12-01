@@ -621,6 +621,9 @@ class SubagentSettings(BaseModel):
     max_followups: int = Field(default=5, ge=0, le=50, strict=True)  # task_send follow-ups per task
     max_auto_wakes: int = Field(default=3, ge=1, le=20, strict=True)  # wake-started parent turns in a row without a user message
     wake_debounce_seconds: float = Field(default=1.5, ge=0, le=30)  # results ending within this window share one wake
+    closeout_attempts: int = Field(default=2, ge=0, le=5, strict=True)  # turns a worker gets to wrap up after a timeout, token cap or empty result; 0 = off
+    closeout_seconds: int = Field(default=60, ge=10, le=600, strict=True)  # wall clock of one closeout attempt
+    closeout_tokens: int = Field(default=20_000, ge=1_000, le=1_000_000, strict=True)  # tokens one closeout attempt may use beyond the task's cap
 
     @field_validator("max_tokens")
     @classmethod

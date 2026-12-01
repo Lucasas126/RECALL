@@ -192,3 +192,6 @@ subagents:
   max_followups: 5               # task_send follow-ups per task
   max_auto_wakes: 3              # parent turns started by a task result in a row, without a user message in between
   wake_debounce_seconds: 1.5     # results ending within this window are delivered as one message
+  closeout_attempts: 2           # 0-5; turns a worker gets to commit and write its final summary after a timeout, token cap or empty result (0 = off)
+  closeout_seconds: 60           # 10-600; wall clock of one closeout attempt
+  closeout_tokens: 20000         # 1000-1000000; tokens one closeout attempt may use beyond the task's token cap

@@ -44,6 +44,7 @@ Do not poll: after `task_start` keep helping the user and let the result arrive.
 | text of `goal`, `context`, `instructions`, steering | 20000 chars each | `delegation.task_text_max_chars` (0 = no limit) |
 | result text | 30000 chars | `subagents.result_max_chars`; the full text stays in the worker's hidden chat |
 | depth | 1 | fixed: a worker cannot launch tasks |
+| closeout | 2 turns of 60 s and 20000 extra tokens | `subagents.closeout_attempts`, `closeout_seconds`, `closeout_tokens`: after a timeout, token cap or empty result the worker is asked to commit, tidy up and write a final summary; the status keeps `timed_out` and the result is that summary (`closeout.ok`) |
 
 A limit error names the limit and what to do (for example `error: limit reached: 5 running task(s) in this chat; wait for one to finish (task_wait), then launch again`). Do not loop on it.
 

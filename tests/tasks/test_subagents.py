@@ -241,6 +241,8 @@ class SubagentFixture(steering.SteeringFixture):
         tavily.start()
         self.addCleanup(tavily.stop)
         self.child_behavior = "ok"
+        self.closeouts: list[str] = []  # the closeout messages the worker received
+        self.closeout_plan = ["answer"]  # per closeout attempt: "answer", "silent" (no text) or "hang"
         self.child_calls = 0
         self.child_systems: list[str] = []
         self.release_child = threading.Event()
@@ -293,6 +295,15 @@ class SubagentFixture(steering.SteeringFixture):
                 self.child_systems.append(system)
                 self.child_context_sizes.append(len(messages))
                 user_text = next(m for m in reversed(messages) if m["role"] == "user")["content"]
+                if "[RECALL closeout" in user_text:
+                    self.closeouts.append(user_text)
+                    plan = self.closeout_plan[min(len(self.closeouts), len(self.closeout_plan)) - 1]
+                    if plan == "hang":  # a provider call that ignores cancellation
+                        sleep(2.5)
+                    if plan == "answer":
+                        yield "content", f"CLOSEOUT summary {len(self.closeouts)}"
+                    yield {"usage": {"prompt_tokens": 10, "completion_tokens": 5}}
+                    return
                 if "Correction from the parent agent:" in user_text:
                     yield "content", "CORRECTED: " + user_text.split("Correction from the parent agent:\n", 1)[1].strip()
                     yield {"usage": {"prompt_tokens": 10, "completion_tokens": 5}}
@@ -302,6 +313,9 @@ class SubagentFixture(steering.SteeringFixture):
                     yield {"usage": {"prompt_tokens": 10, "completion_tokens": 5}}
                     return
                 goal = re.search(r"Goal:\n(.*)", user_text).group(1)
+                if self.child_behavior == "empty":  # the model forgot its final answer
+                    yield {"usage": {"prompt_tokens": 10, "completion_tokens": 5}}
+                    return
                 if self.child_behavior == "limit":
                     raise RuntimeError("Claude plan limit or rate limit reached: five hour window")
                 yield "content", f"RESULT for: {goal}"
@@ -437,6 +451,7 @@ class TaskStartToolTests(SubagentFixture):
 
 class WorkerLimitsTests(SubagentFixture):
     def test_wall_clock_timeout_ends_the_task_with_its_partial_result(self) -> None:
+        self.manager.closeout_attempts = 0  # the closeout has its own tests
         self.child_behavior = "slow"
         started = monotonic()
         result = self.run_task(limits=replace(LIMITS, timeout_seconds=1))
@@ -446,6 +461,7 @@ class WorkerLimitsTests(SubagentFixture):
         self.assertEqual(self.record(result["id"])["status"], "timed_out")
 
     def test_token_cap_stops_the_worker_at_once(self) -> None:
+        self.manager.closeout_attempts = 0  # the closeout has its own tests
         self.child_behavior = "tokens"
         result = self.run_task(limits=replace(LIMITS, max_tokens=100))
         self.assertEqual((result["status"], result["reason"]), ("timed_out", "token_limit"))

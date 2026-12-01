@@ -129,6 +129,7 @@ can request a shorter timeout, but not a longer one than the agent's effective t
 | launches in one turn | 5 |
 | wall clock per task | 600 s (10 min) |
 | input + output tokens per task (summed over every model call, `task_send` follow-ups restart the count) | 200 000 |
+| closeout turns after a timeout, token cap or empty result / each (wall clock, extra tokens) | 2 / 60 s, 20 000 |
 | result text returned to the agent | 30000 characters (the full text stays in the hidden chat) |
 | goal, context, instructions and steering text, each | 20000 characters (`delegation.task_text_max_chars`, per agent; 0 = no limit) |
 | follow-ups per task (`task_send`) | 5 |
@@ -138,7 +139,16 @@ can request a shorter timeout, but not a longer one than the agent's effective t
 
 The agent is told the numbers in the `task_start` description and in a short notice in its system prompt, and a limit error says which limit was hit and what
 to do (`limit reached: 5 running task(s) in this chat; wait for one to finish (task_wait), then launch again`). A task that hits the wall clock or the token cap is
-stopped and ends `timed_out` with its partial result; a user stopping the parent's reply cancels the task.
+stopped and ends `timed_out`; a user stopping the parent's reply cancels the task.
+
+**Closeout.** When a task hits the wall clock or the token cap, or its worker ends without any final text, the worker is not dropped at once: its reply is cancelled and
+it gets up to two *closeout* turns in the same chat (`subagents.closeout_attempts`), each limited to 60 seconds (`closeout_seconds`, approval waits do not extend it) and
+to 20 000 more tokens (`closeout_tokens`). The message says the budget is over and asks it to do only the final steps (commit what is done, leave files and repository
+consistent) and write a summary: what was done, what is left, the state of the files. The first attempt that yields a final answer ends the closeout. The status keeps
+its name (`timed_out`, reason `timeout` or `token_limit`) and the result is the closeout summary, or the partial text when there is none; the task record, the tools
+(`closeout: {attempts, ok}`) and the wake block (*closeout summary included*) say it. A worker that ended without an answer and gives one on a retry ends `done`; if both
+attempts fail it stays `failed` (`empty_result`). Stopping a task, a cancelled or deleted parent, a shutdown and a rate limit never trigger a closeout and cut one short.
+Set `closeout_attempts: 0` to turn it off. A provider call that ignores cancellation is still ended by the watchdog.
 
 **Unattended tasks (for scheduled jobs).** A task can also be started without any chat, by a program rather than by an agent: it runs with no one to approve anything, so terminal actions that would ask for approval (`manual` shorthand, dangerous commands) are **denied**, normal commands on a backend with the `dangerous` shorthand run, and protected paths are always refused. The same limits and the daily budget apply. Its result stays in the task record (visible in the Tasks panel, marked *scheduled*) or, when a target chat is given, arrives there as an ordinary task result. There is no scheduler, no screen to create jobs and no agent tool for this yet; the only entry point is the [admin CLI](admin-cli.md) (`python -m src.admin task run`), meant for testing.
 

@@ -275,6 +275,9 @@ subagents:
   max_followups: 5               # 0-50; task_send follow-ups per task
   max_auto_wakes: 3              # 1-20; parent turns started by a task result in a row, without a user message in between (the rest are held)
   wake_debounce_seconds: 1.5     # 0-30; results ending within this window are delivered as one message
+  closeout_attempts: 2           # 0-5; closeout turns after a timeout, token cap or empty result (0 = off)
+  closeout_seconds: 60           # 10-600; wall clock of one closeout attempt
+  closeout_tokens: 20000         # 1000-1000000; tokens one closeout attempt may use beyond the task's token cap
 ```
 
 A provider rate limit fails the task (reason `rate_limit`) and blocks launches for the cooldown; it is never retried. The same numbers are stated to the agent in
