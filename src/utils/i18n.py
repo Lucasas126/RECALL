@@ -985,6 +985,7 @@ _SPANISH = {
     "Manage permissions": "Gestionar permisos",
     "Telegram notices": "Avisos por Telegram",
     "Automations": "Automatizaciones",
+    "Notifications and workers": "Notificaciones y trabajadores",
     "Notifications off": "Notificaciones desactivadas",
     "Notifications on (only while this page is in the background)": "Notificaciones activadas (solo cuando esta página está en segundo plano)",
     "The browser blocked notifications for this site. Allow them in the browser settings.": "El navegador ha bloqueado las notificaciones de este sitio. Permítelas en los ajustes del navegador.",
