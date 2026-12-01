@@ -15,6 +15,7 @@ from tests.tasks import test_service_steering as steering
 from src.agent.agent import Agent
 from src.agent.tool_groups import DELEGATE_GRANTABLE_GROUPS, DISPOSABLE_BLOCKED_TOOLS, TOOL_GROUP_TOOLS
 from src.agent.tools import build_tools
+from src.config.models import SubagentSettings
 from src.agent.toolsets.delegate import TaskError, TaskLimits, build_delegate_tools, task_limits
 from src.config.field_defaults import agent_defaults
 from src.config.models import (
@@ -142,7 +143,7 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(
             (settings.max_parallel_per_parent, settings.max_parallel_per_user, settings.timeout_seconds,
              settings.max_tokens, settings.result_max_chars),
-            (5, 10, 600, 5_000_000, 8000),
+            (5, 10, 600, 5_000_000, 30_000),
         )
         self.assertEqual(SUBAGENTS, settings, "settings.yaml carries the same numbers")
         with self.assertRaises(ValueError):
@@ -161,6 +162,23 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual((lowered.max_parallel_per_parent, lowered.max_tokens), (1, 5000))
         with self.assertRaises(ValueError):
             AgentDelegationConfig(max_parallel=11)
+
+    def test_task_text_limit_defaults_and_validation(self) -> None:
+        self.assertEqual(task_limits(None).task_text_max_chars, 20_000)
+        self.assertEqual(task_limits(AgentDelegationConfig(task_text_max_chars=500)).task_text_max_chars, 500)
+        self.assertEqual(task_limits(AgentDelegationConfig(task_text_max_chars=0)).task_text_max_chars, 0)
+        with self.assertRaises(ValueError):
+            AgentDelegationConfig(task_text_max_chars=-1)
+        self.assertEqual(SubagentSettings().result_max_chars, 30_000)
+        SubagentSettings(result_max_chars=200_000)
+        with self.assertRaises(ValueError):
+            SubagentSettings(result_max_chars=200_001)
+
+    def test_notice_states_the_text_limit(self) -> None:
+        from src.agent.toolsets.delegate import _text_clause
+
+        self.assertIn("20,000", _text_clause(task_limits(None)))
+        self.assertIn("without a size limit", _text_clause(task_limits(AgentDelegationConfig(task_text_max_chars=0))))
 
     def test_explicit_agent_timeout_overrides_the_application_default(self) -> None:
         self.assertEqual(task_limits(None).timeout_seconds, 600)
@@ -392,7 +410,7 @@ class TaskStartToolTests(SubagentFixture):
     def test_the_tool_and_the_system_prompt_state_the_limits(self) -> None:
         agent = self._factory("user-one", "agent-one", self.chat)
         spec = next(s for s in agent._tool_specs if s["function"]["name"] == "task_start")["function"]
-        for needle in ("5 running task(s) per chat", "10 per user", "10 min", "5,000,000 tokens", "max_tokens", "8000 chars", "depth 1", "rate limit"):
+        for needle in ("5 running task(s) per chat", "10 per user", "10 min", "5,000,000 tokens", "max_tokens", "30000 chars", "up to 20,000 characters", "depth 1", "rate limit"):
             self.assertIn(needle, spec["description"])
         self.assertEqual(spec["parameters"]["properties"]["tools"]["items"]["enum"], ["web"])
         self.assertEqual(spec["parameters"]["required"], ["goal"])
@@ -626,8 +644,15 @@ class LimitErrorTests(SubagentFixture):
             self.launch(timeout_s=601)
         self.assertIn("timeout_s must be between 1 and 600", str(caught.exception))
         with self.assertRaises(TaskError) as caught:
-            self.launch(goal="x" * 9000)
+            self.launch(goal="x" * 9000, limits=replace(LIMITS, task_text_max_chars=8000))
         self.assertIn("goal is too long", str(caught.exception))
+
+    def test_zero_text_limit_is_unlimited(self) -> None:
+        live = self.launch(goal="x" * 50_000, context="y" * 50_000, limits=replace(LIMITS, task_text_max_chars=0))
+        live.done.wait(5)
+        with self.assertRaises(TaskError) as caught:
+            self.launch(context="y" * 101, limits=replace(LIMITS, task_text_max_chars=100))
+        self.assertIn("context is too long", str(caught.exception))
 
     def test_a_dead_executor_is_failed_as_owner_lost_and_frees_its_slot(self) -> None:
         store = self.manager.store
