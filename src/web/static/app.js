@@ -12074,7 +12074,10 @@ function contextPopover(data) {
   const turn = element("div", { className: "context-section" }, element("h4", { textContent: tr("Last turn") }));
   if (data.in != null) turn.append(contextRow(tr("Input"), thousands(data.in)));
   if (data.out != null) turn.append(contextRow(tr("Output"), thousands(data.out)));
-  if (data.cache_read != null) turn.append(contextRow(tr("Cache read"), thousands(data.cache_read)));
+  if (data.cache_read != null) {
+    const share = data.in ? ` · ${Math.min(100, data.cache_read / data.in * 100).toFixed(0)}%` : "";
+    turn.append(contextRow(tr("Cache read"), `${thousands(data.cache_read)}${share}`));
+  }
   if (data.cache_write != null) turn.append(contextRow(tr("Cache write"), thousands(data.cache_write)));
   if (typeof data.cost === "number") turn.append(contextRow(tr("Cost"), `$${data.cost.toFixed(4)}`));
   if (turn.children.length > 1) body.push(turn);
