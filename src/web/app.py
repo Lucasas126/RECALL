@@ -313,6 +313,8 @@ def _event_stream(events, language: str, user_id: str, agent_id: str, chat_id: s
                     else event.text
                 )
             yield _sse(event.kind, data, generation_id)
+            if event.kind == "usage" and event.data:  # the numbers of the report, for the context ring
+                yield _sse("usage_data", event.data, generation_id)
     except Exception as e:  # the response has started: report the failure in-band
         logger.exception("reply failed for %s/%s/%s", user_id, agent_id, chat_id)
         yield _sse("error", _error_payload(language, e), generation_id)

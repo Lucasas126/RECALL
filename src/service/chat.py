@@ -2275,7 +2275,7 @@ class ChatService:
                 **{
                     k: t[k] for k in (
                         "role", "content", "ts", "model", "provider", "reasoning", "actions", "timeline", "interrupted", "interrupted_by", "checkpoint", "media",
-                        "associative_matches", "associative_skipped", "usage", "usage_report",
+                        "associative_matches", "associative_skipped", "usage", "usage_report", "usage_data",
                         "associative_fragments", "associative_query",
                         "author",  # who wrote it in a shared agent
                         "source", "task_ids",  # a wake turn: a subagent result, not written by the user
@@ -4085,7 +4085,8 @@ class ChatService:
             report = agent.last_usage
             if agent.last_latency_report:
                 report += "\n\n" + agent.last_latency_report
-            yield ChatEvent("usage", report, generation_id=run.generation_id)
+            data = dict(agent.last_usage_data) if agent.last_usage_data else None
+            yield ChatEvent("usage", report, data, generation_id=run.generation_id)
         if task is None:  # a task's hidden chat is never named: that would be one more model call per task
             self._name_chat(user_id, agent_id, run.chat_id, profiles=run.model_profiles)
 
