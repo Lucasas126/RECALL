@@ -767,7 +767,7 @@ class ChatService:
         """Defaults and bounds of the agent form fields, generated from the configuration models, with the effective
         application values (settings.yaml) for the fields an agent leaves empty to follow the application."""
         self._user(user_id)
-        return agent_defaults(max_tool_hops=AGENT_MAX_TOOL_HOPS, subagents=SUBAGENTS)
+        return agent_defaults(max_tool_hops=AGENT_MAX_TOOL_HOPS, subagents=SUBAGENTS, memory=memory_limits())
 
     def levels(self, user_id: str) -> dict:
         """The permission levels as the agent form needs them: names, descriptions, the minimum level of every group and

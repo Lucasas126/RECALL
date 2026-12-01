@@ -376,6 +376,34 @@
                   <p class="setting-default model-note"></p>
                 </div>
               </fieldset>
+              <fieldset class="agent-section">
+                <legend id="agent-memory-limits-legend">Memory limits</legend>
+                <p id="agent-memory-limits-hint" class="model-note">Maximum characters of each file. Empty uses the application's default.</p>
+                <div class="setting-row">
+                  <div class="setting-main">
+                    <label for="agent-memory-soul" id="agent-memory-soul-label">SOUL.md</label>
+                  </div>
+                  <div class="setting-control"><input id="agent-memory-soul" type="text" inputmode="numeric" autocomplete="off" data-number data-unit="chars" data-step="1000"><button type="button" class="icon-btn setting-reset">↺</button></div>
+                  <p class="setting-default model-note"></p>
+                  <p class="setting-error error" role="alert"></p>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-main">
+                    <label for="agent-memory-memory" id="agent-memory-memory-label">MEMORY.md</label>
+                  </div>
+                  <div class="setting-control"><input id="agent-memory-memory" type="text" inputmode="numeric" autocomplete="off" data-number data-unit="chars" data-step="1000"><button type="button" class="icon-btn setting-reset">↺</button></div>
+                  <p class="setting-default model-note"></p>
+                  <p class="setting-error error" role="alert"></p>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-main">
+                    <label for="agent-memory-user" id="agent-memory-user-label">USER.md</label>
+                  </div>
+                  <div class="setting-control"><input id="agent-memory-user" type="text" inputmode="numeric" autocomplete="off" data-number data-unit="chars" data-step="1000"><button type="button" class="icon-btn setting-reset">↺</button></div>
+                  <p class="setting-default model-note"></p>
+                  <p class="setting-error error" role="alert"></p>
+                </div>
+              </fieldset>
             </details>
           </div>
           <div id="agent-panel-tools" class="agent-panel" hidden>
@@ -452,6 +480,15 @@
                 <p class="setting-default model-note"></p>
                 <p class="setting-error error" role="alert"></p>
               </div>
+                <div class="setting-row">
+                  <div class="setting-main">
+                    <label for="agent-delegation-text" id="agent-delegation-text-label">Text size limit per field</label>
+                  <p id="agent-delegation-text-hint" class="model-note">Longest goal, context, instructions or steering text of a task. 0 = no limit.</p>
+                  </div>
+                  <div class="setting-control"><input id="agent-delegation-text" type="text" inputmode="numeric" autocomplete="off" data-number data-unit="chars" data-step="1000"><button type="button" class="icon-btn setting-reset">↺</button></div>
+                  <p class="setting-default model-note"></p>
+                  <p class="setting-error error" role="alert"></p>
+                </div>
               <div class="setting-row wide">
                 <div class="setting-main">
                   <label for="agent-delegation-model" id="agent-delegation-model-label">Default worker model</label>
