@@ -4,9 +4,9 @@
 
 | Where | What | Limit | In the prompt |
 | --- | --- | --- | --- |
-| `SOUL.md` | identity, personality, lasting rules | `memory_limits.soul_chars` (15000) | always |
-| `memories/MEMORY.md` | your own notes and lessons | `memory_limits.memory_chars` (2500) | always, with a used/limit counter |
-| `memories/USER.md` | what you know about the user | `memory_limits.user_chars` (2500) | always, with a counter |
+| `SOUL.md` | identity, personality, lasting rules | `memory_limits.soul_chars` (20000) | always |
+| `memories/MEMORY.md` | your own notes and lessons | `memory_limits.memory_chars` (10000) | always, with a used/limit counter |
+| `memories/USER.md` | what you know about the user | `memory_limits.user_chars` (10000) | always, with a counter |
 | `skills/<name>/SKILL.md` | procedures you wrote; frontmatter `name` and `description`; supporting files under the folder | 50000 chars per file | index only; load with `skill_view` |
 | `mind_palace/` | free-form notes; `for_user.md` holds questions, ideas and findings for the user; `dream_tasks.md` holds work queued for your next dream | none | up to 3 open `for_user.md` items |
 | `conversations/` | every chat as JSONL | none | the current chat only |

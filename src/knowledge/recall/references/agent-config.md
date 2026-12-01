@@ -114,6 +114,7 @@ Enabling a server for an agent is one of three steps (catalog, user connection, 
 | `delegation.max_parallel` | running tasks per chat, 1-10; can only lower `settings.yaml` (5) |
 | `delegation.timeout_seconds` | per task, at least 10 s, no fixed maximum; overrides the global default (600) |
 | `delegation.max_tokens` | in + out per task; only lowers it (default 5000000; 0 = no cap, not recommended) |
+| `delegation.task_text_max_chars` | goal/context/instructions size (20000; 0 = none) |
 | `delegation.default_model` | model of fresh workers (the chat's) |
 | `delegation.targets` | other agents it may hand tasks to: `{agent, remember}`; see `references/delegation-targets.md` |
 

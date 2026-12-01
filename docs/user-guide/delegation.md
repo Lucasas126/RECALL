@@ -129,7 +129,8 @@ can request a shorter timeout, but not a longer one than the agent's effective t
 | launches in one turn | 5 |
 | wall clock per task | 600 s (10 min) |
 | input + output tokens per task (summed over every model call, `task_send` follow-ups restart the count) | 200 000 |
-| result text returned to the agent | 8000 characters (the full text stays in the hidden chat) |
+| result text returned to the agent | 30000 characters (the full text stays in the hidden chat) |
+| goal, context, instructions and steering text, each | 20000 characters (`delegation.task_text_max_chars`, per agent; 0 = no limit) |
 | follow-ups per task (`task_send`) | 5 |
 | `task_wait` | 120 s at most |
 | result-started turns in a row without a user message | 3 |

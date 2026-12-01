@@ -31,6 +31,10 @@ A user has model profiles (one is always active, shared with Telegram). Each rol
 
 An agent's DISPLAY NAME is `name` in its yaml; the SOUL holds the personality and is separate. When asked to change an agent's name (including your own), update BOTH and tell the user: the SOUL with `soul_edit` and the display name with `python -m src.admin agent set --user U --agent A --set name="NewName"`, then run `python -m src.admin agent check`. The `id` normally stays.
 
+## Change the memory file limits of one agent
+
+Set `memory_limits` with `agent_update` (`settings={"memory_limits": {"memory_chars": 20000}}`). Keys: `soul_chars` (1000-200000), `memory_chars` and `user_chars` (100-100000), each optional; a missing key (or `null`) follows the application default (`settings.yaml`: 20000/10000/10000). Lowering a limit never truncates existing text.
+
 ## Add a folder
 
 1. Ask for the absolute path as the server sees it (in Docker it must be mounted in the container first; that is a compose change by the administrator).
