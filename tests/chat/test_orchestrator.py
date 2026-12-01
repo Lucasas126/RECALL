@@ -320,6 +320,24 @@ class ProfileRouterTests(RouteMessageTests):
             self.assertIsNone(self.service.route_message("u", "hi"))
         self.session.post.assert_not_called()
 
+    def test_a_decision_model_in_the_profile_uses_the_decisions_api(self) -> None:
+        self.profiles.profiles[0].models["telegram_router"] = "openrouter:vendor/decider"
+        with patch("src.service.chat.is_openrouter_decision_model", return_value=True) as is_decision, \
+                patch.object(self.service, "_profile_provider", return_value=Mock(api_key="k")):
+            decision = self.service.route_message("u", "taxes")
+        is_decision.assert_called_once_with("vendor/decider")
+        self.assertEqual(decision.agent_id, "agent-b")
+        self.invoke.assert_not_called()  # no chat call: the Decisions API answered
+        self.assertEqual(self.session.post.call_args.kwargs["json"]["model"], "vendor/decider")
+
+    def test_a_chat_model_in_the_profile_still_uses_the_forced_tool_call(self) -> None:
+        self.profiles.profiles[0].models["telegram_router"] = "openrouter:vendor/chatty"
+        with patch("src.service.chat.is_openrouter_decision_model", return_value=False):
+            decision = self.service.route_message("u", "taxes")
+        self.assertEqual(decision.agent_id, "agent-b")
+        self.invoke.assert_called_once()
+        self.session.post.assert_not_called()
+
     def test_unset_role_keeps_the_decision_api(self) -> None:
         self.profiles.follow.clear()
         self.assertEqual(self.service.route_message("u", "hi").agent_id, "agent-b")

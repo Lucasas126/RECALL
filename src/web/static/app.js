@@ -4150,7 +4150,7 @@ function currentModelReference() {
     case "dream-worker-llm": return $("dream-delegate-model").value.trim() || undefined;
     case "agent-llm": return $("agent-model").value.trim() || state.preferences?.default_llm_model;
     case "agent-worker-llm": return $("agent-delegation-model").value.trim() || undefined;
-    case "profile-llm": case "profile-stt": return profileUi.picker?.input.value.trim();
+    case "profile-llm": case "profile-stt": case "profile-router": return profileUi.picker?.input.value.trim();
     case "platform-llm": return platformUi.current;
     default: return state.model?.id;
   }
@@ -5371,6 +5371,11 @@ function compareModels(a, b, order, favorites) {
   return (direction === "desc" ? -difference : difference) || byName();
 }
 
+// What the picker lists, by where it was opened: "stt" (transcription), "router" (decision models and chat models with tools) or "llm".
+function modelKind(target = state.modelTarget) {
+  return target.endsWith("-stt") ? "stt" : target.endsWith("-router") ? "router" : "llm";
+}
+
 const CAPABILITY_FILTERS = ["model-tools", "model-images", "model-reasoning", "model-audio", "model-video", "model-files", "model-cache", "model-imagegen"];
 
 function matchesCapabilities(model, { tools, images, reasoning, audio, video, files, cache, imagegen }) {
@@ -5395,17 +5400,18 @@ function renderModelList() {
     $("model-status").textContent = tr("Loading current model catalog...");
     return;
   }
-  const stt = state.modelTarget.endsWith("-stt");
+  const kind = modelKind();
+  const stt = kind === "stt";
   if (!state.modelProvider) {
     $("model-status").textContent = tr("No provider is available for this kind of model.");
     return;
   }
-  if (!state.modelCatalog || state.modelCatalogKind !== (stt ? "stt" : "llm") || state.modelCatalogZdr !== modelZdr()
+  if (!state.modelCatalog || state.modelCatalogKind !== kind || state.modelCatalogZdr !== modelZdr()
       || state.modelCatalogProvider !== state.modelProvider) {
     $("model-status").textContent = tr("Catalog unavailable. Use Refresh to retry.");
     return;
   }
-  const saved = new Set(stt ? [] : favoritesOf(state.modelProvider));
+  const saved = new Set(kind === "llm" ? favoritesOf(state.modelProvider) : []);
   const availableIds = new Set(state.modelCatalog.map((model) => model.id));
   const models = new Map(state.modelCatalog.map((model) => [model.id, model]));
   for (const id of saved) {
@@ -5424,7 +5430,7 @@ function renderModelList() {
   };
   const matches = [...models.values()].filter((model) =>
     (!state.modelFavoritesOnly || saved.has(model.id))
-    && (stt || matchesCapabilities(model, capabilities))
+    && (kind !== "llm" || matchesCapabilities(model, capabilities))
     && (!query || model.id.toLocaleLowerCase().includes(query) || model.name.toLocaleLowerCase().includes(query))
   ).sort((a, b) => compareModels(a, b, $("model-sort").value, saved));
   const zdrInPlay = Boolean(state.user?.require_zdr) || $("model-zdr").checked;
@@ -5475,6 +5481,7 @@ function renderModelList() {
     pricing.className = "model-price";
     if (stt) pricing.title = tr("Catalog price; the billing unit is not stated");
     pricing.textContent = !priced ? ""
+      : model.kind === "decision" ? `${money(model.pricing?.prompt)} ${tr("in")}`
       : stt ? (model.pricing?.prompt == null ? "n/a" : String(Number(model.pricing.prompt)))
       : `${money(model.pricing?.prompt)} ${tr("in")} · ${money(model.pricing?.completion)} ${tr("out")}`;
     const details = document.createElement("small");
@@ -5483,6 +5490,8 @@ function renderModelList() {
     const extra = [];
     if (priced && stt) {
       extra.push(`${tr("Catalog price")}: ${model.pricing?.prompt == null ? "n/a" : Number(model.pricing.prompt)} (${tr("the billing unit is not stated")})`);
+    } else if (priced && model.kind === "decision") {
+      extra.push(`USD / 1M tokens: ${tr("input")} ${money(model.pricing?.prompt)}`);
     } else if (priced) {
       extra.push(`USD / 1M tokens: ${tr("input")} ${money(model.pricing?.prompt)} | ${tr("output")} ${money(model.pricing?.completion)}`);
       if (model.pricing?.cache_read != null || model.pricing?.cache_write != null) {
@@ -5498,6 +5507,7 @@ function renderModelList() {
     if (model.input_modalities?.includes("image")) badges.append(Object.assign(document.createElement("small"), { className: "model-badge", textContent: "img", title: tr("Image input") }));
     if (matchesCapabilities(model, { tools: true, images: false, reasoning: false })) badges.append(Object.assign(document.createElement("small"), { className: "model-badge", textContent: "tools", title: tr("Tools") }));
     if (matchesCapabilities(model, { tools: false, images: false, reasoning: true })) badges.append(Object.assign(document.createElement("small"), { className: "model-badge", textContent: "reasoning", title: tr("Reasoning") }));
+    if (model.kind === "decision") badges.append(Object.assign(document.createElement("small"), { className: "model-badge", textContent: "decision", title: tr("Decision model: answers a typed question, no text") }));
     const line = document.createElement("span");
     line.className = "model-line";
     line.append(name);
@@ -5531,7 +5541,7 @@ function renderModelList() {
       info.setAttribute("aria-expanded", String(!details.hidden));
     });
     row.append(choose, info);
-    if (!stt) row.append(star);
+    if (kind === "llm") row.append(star);
     row.append(details);
     list.append(row);
   }
@@ -5541,18 +5551,20 @@ async function refreshModels(initial = false, recheck = initial) {
   if (state.modelBusy) return;
   const session = state.session;
   const request = ++state.modelRequest;
-  const stt = state.modelTarget.endsWith("-stt");
+  const kind = modelKind();
+  const stt = kind === "stt";
+  const capability = kind === "llm" ? "chat" : kind;
   state.modelLoading = true;
   $("model-error").textContent = "";
   renderModelList();
   try {
     const [status, favorites] = await Promise.all([
-      recheck ? api(`/api/providers/status?capability=${stt ? "stt" : "chat"}`, { cache: "no-store" }) : null,
+      recheck ? api(`/api/providers/status?capability=${capability}`, { cache: "no-store" }) : null,
       stt ? Promise.resolve([]) : api("/api/models/favorites"),
     ]);
     if (session !== state.session || request !== state.modelRequest) return;
     if (status) {
-      state.modelProviders = stt ? status.providers : withAnyProvider(status.providers);
+      state.modelProviders = kind === "llm" ? withAnyProvider(status.providers) : status.providers;
       state.modelProvider = initialProvider(state.modelProviders);
     } else if (state.modelProvider && !state.modelProviders?.some((row) => row.id === state.modelProvider && row.available)) {
       state.modelProvider = initialProvider(state.modelProviders ?? []);
@@ -5565,13 +5577,13 @@ async function refreshModels(initial = false, recheck = initial) {
     const zdr = modelZdr();
     renderProviderTabs();
     const catalog = await api(
-      `/api/models/catalog?capability=${stt ? "stt" : "chat"}${provider === ANY_PROVIDER ? "" : `&provider=${provider}`}${stt ? "" : `&zdr=${zdr}`}`,  // speech-to-text follows the server's policy
+      `/api/models/catalog?capability=${capability}${provider === ANY_PROVIDER ? "" : `&provider=${provider}`}${stt ? "" : `&zdr=${zdr}`}`,  // speech-to-text follows the server's policy
     );
     if (session !== state.session || request !== state.modelRequest) return;
     state.modelCatalog = stt ? catalog.models.map((model) => ({
       ...model, pricing: { prompt: model.pricing_prompt },
     })) : catalog.models;
-    state.modelCatalogKind = stt ? "stt" : "llm";
+    state.modelCatalogKind = kind;
     state.modelCatalogZdr = zdr;
     state.modelCatalogProvider = provider;
   } catch (err) {
@@ -5694,7 +5706,7 @@ function openModelPicker(target, profileField = null) {
   } else if (target === "agent-llm" || target === "agent-worker-llm") {
     if ($("agent-editor").hidden || state.agentForm.busy) return;
   } else if (!state.chatId || state.busy) return;
-  const previousStt = state.modelTarget.endsWith("-stt");
+  const previousKind = modelKind();
   state.modelTarget = target;
   profileUi.picker = profileField;
   state.modelProviders = null;
@@ -5705,14 +5717,16 @@ function openModelPicker(target, profileField = null) {
   $("model-error").textContent = "";
   $("model-zdr").checked = Boolean(state.user?.require_zdr);
   state.modelFavoritesOnly = false;  // the filter is off whenever the selector opens; favorites still sort first
-  $("model-favorites-only").hidden = stt;
-  $("model-capabilities").hidden = stt;
-  if (stt) $("model-sort").value = "name";
-  else if (previousStt) $("model-sort").value = "favorites";
+  const kind = modelKind(target);
+  $("model-favorites-only").hidden = kind !== "llm";
+  $("model-capabilities").hidden = kind !== "llm";
+  if (kind === "stt") $("model-sort").value = "name";
+  else if (previousKind !== kind) $("model-sort").value = kind === "llm" ? "favorites" : "name";
   for (const option of $("model-sort").querySelectorAll("option")) {
-    option.disabled = stt && (option.value === "favorites" || option.value !== "name");
+    option.disabled = kind === "stt" ? option.value !== "name"
+      : kind === "router" ? (option.value === "favorites" || option.value.startsWith("completion-")) : false;
   }
-  $("model-title").textContent = tr(stt ? "Speech-to-text models" : "Models");
+  $("model-title").textContent = tr(kind === "stt" ? "Speech-to-text models" : kind === "router" ? "Router models" : "Models");
   let subtitle = "Choose a model for this chat.";
   if (target === "dream-llm") subtitle = "Choose the model for this agent's dreams. Use user default leaves the field empty.";
   else if (target === "dream-worker-llm") subtitle = "Choose the model of the dream's reading workers. Use the dream's model clears the field.";
@@ -11265,7 +11279,7 @@ function renderProfileRow(profile, group, key, title) {
   if (group === "agents" || key !== "embeddings") {
     const browse = element("button", { type: "button", textContent: profileText("choose") });
     browse.setAttribute("aria-haspopup", "dialog");
-    browse.addEventListener("click", () => openModelPicker(group === "models" && key === "transcription" ? "profile-stt" : "profile-llm", { draft, input }));
+    browse.addEventListener("click", () => openModelPicker(group === "models" && key === "transcription" ? "profile-stt" : group === "models" && key === "telegram_router" ? "profile-router" : "profile-llm", { draft, input }));
     model.append(browse);
   }
   for (const button of modeButtons) {

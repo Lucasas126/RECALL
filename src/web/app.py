@@ -536,13 +536,13 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
 
     @app.get("/api/models/catalog")
     def model_catalog(
-        q: str = "", zdr: bool | None = None, capability: Literal["chat", "stt"] = "chat", provider: str | None = None,
+        q: str = "", zdr: bool | None = None, capability: Literal["chat", "stt", "router"] = "chat", provider: str | None = None,
         user_id: str = Depends(current_user),
     ):
         return service.model_catalog(user_id, q, zdr=zdr, capability=capability, provider=provider)
 
     @app.get("/api/providers/status")
-    def provider_status(capability: Literal["chat", "stt"] = "chat", user_id: str = Depends(current_user)):
+    def provider_status(capability: Literal["chat", "stt", "router"] = "chat", user_id: str = Depends(current_user)):
         return service.provider_status(user_id, capability)
 
     @app.get("/api/speech-to-text/models")

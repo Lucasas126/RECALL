@@ -17,7 +17,9 @@ from src.config.model_refs import (
 )
 from src.config.models import UserConfig
 from src.config.secrets import get_secret
-from src.providers.catalog import CatalogUnavailable, list_openrouter_models, list_openrouter_transcription_models
+from src.providers.catalog import (
+    CatalogUnavailable, list_openrouter_decision_models, list_openrouter_models, list_openrouter_transcription_models,
+)
 from src.providers.chatgpt_subscription.catalog import catalog_entries as chatgpt_catalog_entries
 from src.providers.chatgpt_subscription.credentials import credentials_source, is_signed_in
 from src.providers.claude_subscription.catalog import catalog_entries as claude_catalog_entries
@@ -26,7 +28,7 @@ from src.providers.claude_subscription.status import cli_status
 from src.providers.ollama import OllamaUnavailable, is_ollama_cloud, list_ollama_models, ollama_host
 from src.utils.i18n import InputError
 
-CatalogCapability = Literal["chat", "stt"]
+CatalogCapability = Literal["chat", "stt", "router"]
 CatalogError = CatalogUnavailable | OllamaUnavailable
 AVAILABILITY_TTL_SECONDS = 60.0
 
@@ -176,6 +178,12 @@ def provider_rows(user: UserConfig, provider: str, query: str = "", *, zdr: bool
         return []
     needle = model_name(query)
     if provider == OPENROUTER:
+        if capability == "router":
+            # the router takes decision models, and chat models that can call tools
+            chat = [m for m in list_openrouter_models(needle, zdr=zdr) if any("tools" in routes for routes in m.parameter_routes)]
+            rows = [m.model_dump() | {"kind": "chat"} for m in chat]
+            rows += [m.model_dump() for m in list_openrouter_decision_models(needle)]
+            return [_decorate(row | {"id": reference(OPENROUTER, row["id"], main)}, OPENROUTER, main) for row in rows]
         found = (list_openrouter_models(needle, zdr=zdr) if capability == "chat"
                  else list_openrouter_transcription_models(needle, zdr=zdr))
         return [_decorate(m.model_dump() | {"id": reference(OPENROUTER, m.id, main)}, OPENROUTER, main) for m in found]
