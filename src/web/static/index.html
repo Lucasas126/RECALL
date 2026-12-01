@@ -612,8 +612,9 @@
                 <span id="user-memory-status" class="model-note" role="status"></span>
               </div>
             </section>
-            <fieldset class="agent-section">
-              <legend id="agent-memory-limits-legend">Memory limits</legend>
+            <details class="settings-group agent-group" data-group="agent-memory-limits" open>
+              <summary class="settings-group-title"><span id="agent-memory-limits-legend">Memory limits</span></summary>
+              <fieldset class="settings-group-body agent-group-body">
               <p id="agent-memory-limits-hint" class="model-note">Maximum characters of each file. Empty uses the application's default.</p>
               <div class="setting-row">
                 <div class="setting-main">
@@ -644,6 +645,7 @@
                 <span id="agent-memory-limits-status" class="model-note" role="status"></span>
               </div>
             </fieldset>
+            </details>
             <p id="memory-entries-note" class="model-note">Separate memory entries with a line holding only §.</p>
           </div>
           <form id="dream-form" class="agent-panel" hidden>
