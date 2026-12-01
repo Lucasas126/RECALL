@@ -1399,7 +1399,7 @@ html.resizing-sidebar #app { transition: none; }
 .profile-editor-fields select { max-width: 100%; }
 #settings-profile-name-field, #settings-profile-rows { margin-top: 10px; }
 #settings-profile-rows h4 { margin-bottom: 6px; }
-.profile-row { display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; padding: 6px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.profile-row { display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; padding: 6px 0; overflow-wrap: anywhere; }
 .profile-row-model { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
 .profile-row-model input { flex: 1 1 140px; min-width: 0; }
 .profile-editor-actions { margin-top: 10px; justify-content: flex-end; }
@@ -1499,3 +1499,9 @@ select option { background: var(--panel); color: var(--text); }
 .thinking-text.thinking-markdown { white-space: normal; }
 .thinking-markdown > :first-child { margin-top: 0; }
 .thinking-markdown > :last-child { margin-bottom: 0; }
+
+/* Profile rows: a soft gap instead of a line under every row; the strong line stays between groups */
+.profile-row { border-bottom: 0; padding: 8px 0; }
+.profile-section .settings-group-body { gap: 2px; }
+.profile-section { margin-bottom: 12px; padding-bottom: 10px; }
+.profile-editor-actions { display: none; }
