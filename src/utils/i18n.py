@@ -544,6 +544,7 @@ _SPANISH = {
     "Approval": "Aprobación",
     "Approval mode": "Modo de aprobación",
     "Context window": "Ventana de contexto",
+    "Context size unknown": "Tamaño de contexto desconocido",
     "Context size is unknown for this model": "Se desconoce el tamaño de contexto de este modelo",
     "No usage recorded for this chat yet": "Aún no hay uso registrado en este chat",
     "Breakdown": "Desglose",

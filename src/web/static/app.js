@@ -12050,6 +12050,14 @@ function contextPercent(data) {
   return Math.round(data.context_tokens / data.max_context * 1000) / 10;
 }
 
+// The short text next to the ring: whole percent, "<1%" for a sliver, "?" without a known window, "" before any report.
+function contextLabel(data) {
+  if (!data) return "";
+  if (!(data.max_context > 0)) return "?";
+  const raw = data.context_tokens / data.max_context * 100;
+  return raw > 0 && raw < 1 ? "<1%" : `${Math.round(raw)}%`;
+}
+
 function formatSeconds(value) {
   return value < 10 ? `${value.toFixed(1)} s` : `${Math.round(value)} s`;
 }
@@ -12112,8 +12120,12 @@ function renderContextRing() {
   ring.dataset.level = contextLevel(data);
   $("context-ring-arc").setAttribute("stroke-dasharray", `${(fraction * CONTEXT_RING_LENGTH).toFixed(2)} ${CONTEXT_RING_LENGTH.toFixed(2)}`);
   $("context-ring-unknown").hidden = !(unknown && data);
-  const percent = contextPercent(data);
-  const title = percent === null ? tr("Context") : `${tr("Context")} · ${percent.toFixed(0)}%`;
+  const label = contextLabel(data);
+  const text = $("context-usage-label");
+  text.textContent = label;
+  text.hidden = !label;
+  text.dataset.level = contextLevel(data);
+  const title = !label ? tr("Context") : label === "?" ? `${tr("Context")} · ${tr("Context size unknown")}` : `${tr("Context")} · ${label}`;
   $("context-usage-toggle").title = title;
   $("context-usage-toggle").setAttribute("aria-label", title);
   $("context-usage-body").setAttribute("aria-label", tr("Context"));
