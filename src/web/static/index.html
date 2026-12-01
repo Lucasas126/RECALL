@@ -179,8 +179,9 @@
         <div class="agent-main">
         <form id="agent-form" class="agent-form-body">
           <div id="agent-panel-basic" class="agent-panel">
-            <fieldset class="agent-section">
-              <legend id="agent-identity-legend">Identity</legend>
+            <details class="settings-group agent-group" data-group="agent-identity" open>
+              <summary class="settings-group-title"><span id="agent-identity-legend">Identity</span></summary>
+              <fieldset class="settings-group-body agent-group-body">
               <p id="agent-shared-note" class="model-note" hidden></p>
               <label>
                 <span id="agent-name-label">Name</span>
@@ -198,9 +199,11 @@
                 <textarea id="agent-prompt" rows="10" maxlength="15000"></textarea>
                 <span id="agent-prompt-hint" class="model-note">Saved as the agent's SOUL.md. Leave it empty to start with the default SOUL.md; edit it later in the Soul &amp; memory tab.</span>
               </label>
-            </fieldset>
-            <fieldset id="agent-share-section" class="agent-section" hidden>
-              <legend id="agent-share-legend">Share</legend>
+              </fieldset>
+            </details>
+            <details id="agent-share-section" class="settings-group agent-group" data-group="agent-share" open hidden>
+              <summary class="settings-group-title"><span id="agent-share-legend">Share</span></summary>
+              <fieldset class="settings-group-body agent-group-body">
               <p id="agent-share-hint" class="model-note">Invite another user by their user id. They get access to this agent and all its chats.</p>
               <ul id="agent-share-members" class="share-list share-members"></ul>
               <div id="agent-share-form" class="share-row">
@@ -216,9 +219,11 @@
                   <button id="agent-unshare" type="button" class="danger" hidden>Unshare</button>
                 </div>
               </div>
-            </fieldset>
-            <fieldset id="agent-avatar-section" class="agent-section">
-              <legend id="agent-avatar-legend">Profile picture</legend>
+              </fieldset>
+            </details>
+            <details id="agent-avatar-section" class="settings-group agent-group" data-group="agent-avatar">
+              <summary class="settings-group-title"><span id="agent-avatar-legend">Profile picture</span></summary>
+              <fieldset class="settings-group-body agent-group-body">
               <div class="avatar-field">
                 <span id="agent-avatar-preview" class="avatar-preview" aria-hidden="true"></span>
                 <div class="avatar-controls">
@@ -233,18 +238,22 @@
                   <p id="agent-avatar-error" class="error" role="alert"></p>
                 </div>
               </div>
-            </fieldset>
-            <fieldset id="agent-level-section" class="agent-section" hidden>
-              <legend id="agent-level-legend">Permission level</legend>
+              </fieldset>
+            </details>
+            <details id="agent-level-section" class="settings-group agent-group" data-group="agent-level" open hidden>
+              <summary class="settings-group-title"><span id="agent-level-legend">Permission level</span></summary>
+              <fieldset class="settings-group-body agent-group-body">
               <label>
                 <span class="level-label-row"><span id="agent-level-label">Level</span><span id="agent-level-info" class="info-tip" tabindex="0" role="img" aria-label="Level information">&#9432;</span></span>
                 <select id="agent-level"></select>
               </label>
               <ul id="agent-level-description" class="level-parts"></ul>
               <p id="agent-level-message" class="error" role="alert"></p>
-            </fieldset>
-            <fieldset class="agent-section">
-              <legend id="agent-model-legend">Model and reasoning</legend>
+              </fieldset>
+            </details>
+            <details class="settings-group agent-group" data-group="agent-model" open>
+              <summary class="settings-group-title"><span id="agent-model-legend">Model and reasoning</span></summary>
+              <fieldset class="settings-group-body agent-group-body">
               <div class="setting-row wide">
                 <div class="setting-main">
                   <label for="agent-model" id="agent-model-label">Default model</label>
@@ -286,11 +295,11 @@
                 <p class="setting-default model-note"></p>
                 <p class="setting-error error" role="alert"></p>
               </div>
-            </fieldset>
-            <details id="agent-advanced" class="agent-advanced">
-              <summary id="agent-advanced-summary">Advanced</summary>
-              <fieldset class="agent-section agent-behavior">
-                <legend id="agent-behavior-label">Chat behavior</legend>
+              </fieldset>
+            </details>
+              <details class="settings-group agent-group" data-group="agent-behavior">
+                <summary class="settings-group-title"><span id="agent-behavior-label">Chat behavior</span></summary>
+                <fieldset class="settings-group-body agent-group-body">
                 <div class="setting-row">
                   <div class="setting-main">
                     <label class="model-filter"><input id="agent-stream" type="checkbox"> <span id="agent-stream-label">Stream replies</span></label>
@@ -377,8 +386,8 @@
                   <div class="setting-control"><input id="agent-compaction-model" maxlength="256" autocomplete="off"><button type="button" class="icon-btn setting-reset">↺</button></div>
                   <p class="setting-default model-note"></p>
                 </div>
-              </fieldset>
-            </details>
+                </fieldset>
+              </details>
           </div>
           <div id="agent-panel-tools" class="agent-panel" hidden>
             <div class="setting-row">
@@ -389,11 +398,14 @@
               <div class="setting-control"><button type="button" class="icon-btn setting-reset">↺</button></div>
               <p class="setting-default model-note"></p>
             </div>
-            <fieldset id="agent-tool-groups" class="model-capabilities">
-              <legend id="agent-tool-groups-label">Tool groups</legend>
-            </fieldset>
-            <fieldset id="agent-terminal" class="agent-terminal" hidden disabled>
-              <legend id="agent-terminal-legend">Terminal</legend>
+            <details id="agent-tool-groups-group" class="settings-group agent-group" data-group="agent-toolgroups" open>
+              <summary class="settings-group-title"><span id="agent-tool-groups-label">Tool groups</span></summary>
+              <fieldset id="agent-tool-groups" class="settings-group-body agent-group-body model-capabilities">
+              </fieldset>
+            </details>
+            <details id="agent-terminal" class="settings-group agent-group" data-group="agent-terminal" open hidden>
+              <summary class="settings-group-title"><span id="agent-terminal-legend">Terminal</span></summary>
+              <fieldset id="agent-terminal-fields" class="settings-group-body agent-group-body" disabled>
               <p id="agent-terminal-no-backends" class="model-note" hidden>No terminal backends are configured. Add one under terminal_backends in your user configuration; see docs/user-guide/terminal.md.</p>
               <div id="agent-terminal-backends" class="terminal-backends"></div>
               <label>
@@ -409,9 +421,11 @@
                 <p class="setting-error error" role="alert"></p>
               </div>
               <p id="agent-terminal-error" class="error" role="alert"></p>
-            </fieldset>
-            <fieldset id="agent-delegation" class="agent-terminal" hidden disabled>
-              <legend id="agent-delegation-legend">Delegation</legend>
+              </fieldset>
+            </details>
+            <details id="agent-delegation" class="settings-group agent-group" data-group="agent-delegation" hidden>
+              <summary class="settings-group-title"><span id="agent-delegation-legend">Delegation</span></summary>
+              <fieldset id="agent-delegation-fields" class="settings-group-body agent-group-body" disabled>
               <div class="setting-row">
                 <div class="setting-main">
                   <label class="model-filter"><input id="agent-delegation-enabled" type="checkbox"> <span id="agent-delegation-enabled-label">Delegation enabled</span></label>
@@ -473,9 +487,11 @@
                 <p class="setting-default model-note"></p>
               </div>
               <p id="agent-delegation-error" class="error" role="alert"></p>
-            </fieldset>
-            <fieldset id="agent-approvals" class="agent-terminal" hidden disabled>
-              <legend id="agent-approvals-legend">Terminal approvals</legend>
+              </fieldset>
+            </details>
+            <details id="agent-approvals" class="settings-group agent-group" data-group="agent-approvals" hidden>
+              <summary class="settings-group-title"><span id="agent-approvals-legend">Terminal approvals</span></summary>
+              <fieldset id="agent-approvals-fields" class="settings-group-body agent-group-body" disabled>
               <div id="agent-rules" class="approval-rules">
                 <label>
                   <span id="agent-rules-default-label">When no rule matches</span>
@@ -512,7 +528,8 @@
                   <p id="agent-approval-rules-error" class="error" role="alert"></p>
                 </div>
               </details>
-            </fieldset>
+              </fieldset>
+            </details>
           </div>
           <div id="agent-panel-mcp" class="agent-panel" hidden>
             <p id="agent-mcp-note" class="model-note">MCP servers act on each user's own account. Connect accounts in Settings &gt; Connections.</p>
@@ -590,8 +607,9 @@
           </div>
           <form id="dream-form" class="agent-panel" hidden>
             <p id="dream-note" class="model-note">In a dream the agent reviews its recent chats in the background and updates its own SOUL, memories, skills and notes. Nothing is sent to you during a dream.</p>
-            <fieldset>
-              <legend id="dream-schedule-label">Schedule</legend>
+            <details class="settings-group agent-group" data-group="dream-schedule" open>
+              <summary class="settings-group-title"><span id="dream-schedule-label">Schedule</span></summary>
+              <fieldset class="settings-group-body agent-group-body">
               <label class="model-filter"><input id="dream-mode-manual" type="radio" name="dream-mode" value="manual">
                 <span id="dream-mode-manual-label">Manual only</span></label>
               <label class="model-filter"><input id="dream-mode-every" type="radio" name="dream-mode" value="every">
@@ -609,9 +627,11 @@
                 <div class="setting-control"><button type="button" class="icon-btn setting-reset">↺</button></div>
                 <p class="setting-default model-note"></p>
               </div>
-            </fieldset>
-            <fieldset>
-              <legend id="dream-model-legend">Model and limits</legend>
+              </fieldset>
+            </details>
+            <details class="settings-group agent-group" data-group="dream-model">
+              <summary class="settings-group-title"><span id="dream-model-legend">Model and limits</span></summary>
+              <fieldset class="settings-group-body agent-group-body">
               <div class="setting-row wide">
                 <div class="setting-main">
                   <label for="dream-model" id="dream-model-label">Model</label>
@@ -645,24 +665,32 @@
                 <p class="setting-default model-note"></p>
                 <p class="setting-error error" role="alert"></p>
               </div>
-            </fieldset>
-            <fieldset>
-              <legend id="dream-tools-legend">Dream reading tools</legend>
+              </fieldset>
+            </details>
+            <details class="settings-group agent-group" data-group="dream-tools">
+              <summary class="settings-group-title"><span id="dream-tools-legend">Dream reading tools</span></summary>
+              <fieldset class="settings-group-body agent-group-body">
               <span id="dream-tools-hint" class="model-note">Chats, mind palace and the agent's own files are always available.</span>
               <label class="model-filter"><input id="dream-tool-web" type="checkbox" value="web">
                 <span id="dream-tool-web-label">Web search (needs Tavily)</span></label>
               <label class="model-filter"><input id="dream-tool-folders" type="checkbox" value="folders">
                 <span id="dream-tool-folders-label">User folders, read-only (needs a folder in the Folders tab)</span></label>
-            </fieldset>
-            <fieldset>
-              <legend id="dream-prompt-legend">Dream prompt</legend>
+              </fieldset>
+            </details>
+            <details class="settings-group agent-group" data-group="dream-prompt">
+              <summary class="settings-group-title"><span id="dream-prompt-legend">Dream prompt</span></summary>
+              <fieldset class="settings-group-body agent-group-body">
               <textarea id="dream-prompt" rows="10" maxlength="20000" aria-labelledby="dream-prompt-legend"></textarea>
               <span id="dream-prompt-hint" class="model-note">Empty uses the built-in prompt, shown as the placeholder.</span>
               <div class="agent-actions">
                 <button id="dream-prompt-copy" type="button">Edit a copy of the default</button>
                 <button id="dream-prompt-reset" type="button">Reset to default</button>
               </div>
-            </fieldset>
+              </fieldset>
+            </details>
+            <details class="settings-group agent-group" data-group="dream-after">
+              <summary class="settings-group-title"><span id="dream-after-legend">Notifications and workers</span></summary>
+              <div class="settings-group-body agent-group-body">
             <div class="setting-row">
               <div class="setting-main">
                 <label class="model-filter"><input id="dream-notify" type="checkbox"> <span id="dream-notify-label">Notify me on Telegram when a session ends</span></label>
@@ -686,6 +714,8 @@
               <div class="setting-control"><input id="dream-delegate-model" maxlength="256" placeholder="The dream's model" autocomplete="off"><button id="dream-delegate-model-browse" type="button">Browse</button><button type="button" class="icon-btn setting-reset">↺</button></div>
               <p class="setting-default model-note"></p>
             </div>
+              </div>
+            </details>
             <p id="dream-error" class="error" role="alert"></p>
             <div class="agent-actions">
               <button id="dream-save" type="submit" class="primary">Save dream settings</button>

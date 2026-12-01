@@ -1221,7 +1221,7 @@ html.resizing-sidebar #app { transition: none; }
 
 /* Agent editor: section list on the left (like the settings dialog), content scrolls on its own, actions are a footer of the
    layout instead of floating over the text. Nothing in the editor is sticky or overlaps. */
-#agents-view:has(#agent-editor:not([hidden])) { overflow: hidden; display: flex; flex-direction: column; flex-wrap: nowrap; }
+#agents-view:has(#agent-editor:not([hidden])) { overflow: hidden; overflow: clip; display: flex; flex-direction: column; flex-wrap: nowrap; }
 #agents-view:has(#agent-editor:not([hidden])) { --gutter: max(24px, calc((100% - 1180px) / 2)); }
 #agent-editor { flex: 1 1 auto; min-height: 0; max-width: none; display: grid; grid-template-columns: 200px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; gap: 12px 32px; }
 #agent-editor > h3 { grid-column: 1 / -1; }
@@ -1562,3 +1562,12 @@ select option { background: var(--panel); color: var(--text); }
 #mic .mic-cancel { display: none; }
 #mic.starting .mic-icon { display: none; }
 #mic.starting .mic-cancel { display: block; order: 1; }  /* a second press cancels: the cross says so in place of the microphone */
+
+/* Agent editor: the same collapsible groups as Settings */
+.agent-form .agent-group { margin: 0; padding: 0 0 6px; }
+.agent-form .agent-group:last-of-type { border-bottom: 0; }
+.agent-form fieldset.agent-group-body { border: 0; background: none; padding: 4px 0 0; margin: 0; gap: 10px; }
+.agent-form .agent-group-body.settings-group-body { padding-top: 4px; }
+.agent-form .agent-group > .settings-group-title ~ :not(.settings-group-body) { margin-top: 0; }
+.agent-form .agent-group[hidden] { display: none; }
+.agent-form .approval-section { margin: 0; }
