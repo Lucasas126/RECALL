@@ -10899,8 +10899,8 @@ const PROFILE_TEXT = {
   remove: ["Delete profile", "Eliminar perfil"],
   removeActive: ["The active profile cannot be deleted. Activate another one first.", "No se puede eliminar el perfil activo. Activa otro antes."],
   removeOnly: ["At least one profile must remain.", "Debe quedar al menos un perfil."],
-  removeMessage: ["Delete the profile “{name}”? The change is saved with Save profiles.", "¿Eliminar el perfil «{name}»? El cambio se guarda con Guardar perfiles."],
-  save: ["Save profiles", "Guardar perfiles"], note: ["Profile changes are saved with Save settings, or here.", "Los cambios de perfiles se guardan con Guardar ajustes, o aquí."],
+  removeMessage: ["Delete the profile “{name}”? The change is saved with Save settings.", "¿Eliminar el perfil «{name}»? El cambio se guarda con Guardar ajustes."],
+  note: ["Profile changes are saved with Save settings.", "Los cambios de perfiles se guardan con Guardar ajustes."],
   same: ["Same in all profiles", "Igual en todos"], follow: ["Per profile", "Por perfil"], agents: ["Agents", "Agentes"],
   modeLabel: ["Applies to", "Se aplica a"],
   rowNote: ["Leave a model empty to use the application default. Chat overrides still take priority.", "Deja un modelo vacío para usar el valor por defecto de la aplicación. La selección del chat tiene prioridad."],
@@ -11111,7 +11111,6 @@ function editProfileDraft() {
 }
 
 function updateProfileSettingsStatus() {
-  $("settings-profiles-save").disabled = Boolean(profileUi.pending) || !profileDraftChanged();
   updateSettingsUi();
   $("settings-profiles-error").textContent = profileUi.error;
   $("settings-profiles-status").textContent = profileUi.pending ? profileText(profileUi.pending === "GET" ? "loading" : "saving") : profileUi.saved ? tr("Saved") : "";
@@ -11151,8 +11150,21 @@ function activateModelProfile(id) {
   return requestModelProfiles("PATCH", { active: id });
 }
 
+// A collapsible group of rows with the same look and remembered state as the other Settings groups.
+function profileGroup(key, title, children) {
+  const group = element("details", { className: "settings-group profile-section" });
+  group.dataset.group = `models-${key}`;
+  const saved = readSettingsGroups()[group.dataset.group];
+  group.open = typeof saved === "boolean" ? saved : true;
+  group.addEventListener("toggle", () => saveSettingsGroup(group.dataset.group, group.open));
+  const summary = element("summary", { className: "settings-group-title" });
+  summary.append(element("span", { textContent: title }));
+  group.append(summary, element("div", { className: "settings-group-body" }, ...children));
+  return group;
+}
+
 function renderProfileSettings() {
-  for (const [id, key] of [["activation-title", "activationTitle"], ["activation-note", "activationNote"], ["edit-title", "editTitle"], ["title", "title"], ["note", "note"], ["active-label", "activeLabel"], ["select-label", "editLabel"], ["add", "add"], ["delete", "remove"], ["save", "save"]]) {
+  for (const [id, key] of [["activation-title", "activationTitle"], ["activation-note", "activationNote"], ["edit-title", "editTitle"], ["title", "title"], ["note", "note"], ["active-label", "activeLabel"], ["select-label", "editLabel"], ["add", "add"], ["delete", "remove"]]) {
     $(`settings-profiles-${id}`).textContent = profileText(key);
   }
   $("settings-profile-name-label").textContent = profileText("name");
@@ -11187,16 +11199,19 @@ function renderProfileSettings() {
   for (const [heading, roles] of PROFILE_GROUPS) {
     const supported = roles.filter((role) => draft.supported_roles.includes(role));
     if (!supported.length) continue;
-    rows.append(element("h5", { className: "profile-group-title", textContent: profileText(heading) }));
+    const children = [];
     for (const role of supported) {
-      rows.append(renderProfileRow(profile, "models", role, profileRoleName(role)));
-      if (role === "transcription") rows.append(language);
+      children.push(renderProfileRow(profile, "models", role, profileRoleName(role)));
+      if (role === "transcription") children.push(language);
     }
+    rows.append(profileGroup(heading, profileText(heading), children));
   }
   const agents = profileOwnedAgents();
   if (agents.length) {
-    rows.append(element("h5", { className: "profile-group-title", textContent: profileText("agents") }), element("p", { className: "model-note", textContent: profileText("agentNote") }));
-    for (const agent of agents) rows.append(renderProfileRow(profile, "agents", agent.id, agent.name));
+    rows.append(profileGroup("agents", profileText("agents"), [
+      element("p", { className: "model-note", textContent: profileText("agentNote") }),
+      ...agents.map((agent) => renderProfileRow(profile, "agents", agent.id, agent.name)),
+    ]));
   }
 }
 
@@ -11314,7 +11329,6 @@ function renderUsageProfiles() {
 }
 
 $("settings-profiles-retry").addEventListener("click", () => requestModelProfiles());
-$("settings-profiles-save").addEventListener("click", saveModelProfiles);
 $("settings-profiles-active").addEventListener("change", async (event) => {
   await activateModelProfile(event.target.value);  // its own section: applied at once, no Save needed
   renderProfileSettings();

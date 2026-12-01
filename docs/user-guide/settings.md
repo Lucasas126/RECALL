@@ -58,7 +58,7 @@ default value back. The theme and the accent colour apply immediately and are sa
 Numbers use a field with **−** / **+** buttons and a unit. Enter or leaving the field commits the value; a value outside the range is
 moved to the nearest bound with a message under the field, and text that is not a whole number blocks saving.
 
-Changes are saved with **Save settings**, which is enabled only when something changed; edits to the model profiles are saved by the same button (the profile editor also has its own **Save profiles**). A line next to it counts the unsaved changes and a dot
+Changes are saved with **Save settings**, which is enabled only when something changed; edits to the model profiles are saved by the same button. A line next to it counts the unsaved changes and a dot
 on a section tab shows which section holds them; after saving, **Saved** appears and the dialog stays open. Closing the dialog (the close
 button or Escape) with unsaved changes asks for confirmation first.
 
