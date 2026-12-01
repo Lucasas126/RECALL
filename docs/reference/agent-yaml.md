@@ -80,7 +80,7 @@ delegation:                          # the `delegate` tool group (see the delega
   timeout_seconds: null              # wall clock per task, at least 10 s, no fixed maximum; null inherits subagents.timeout_seconds
   max_tokens: null                   # input + output tokens per task, 1000-5000000; can only lower subagents.max_tokens (default: 5000000; 0 = no cap, not recommended)
   task_text_max_chars: 20000         # longest goal, context, instructions or steering text of a task, each; 0 = no limit
-  default_model: null                # model of fresh workers when task_start names none (`provider:model`); null = the model of the launching chat
+  default_model: null                # model of fresh workers when neither `model` nor a profile worker role applies (`provider:model`); null = the model of the launching chat
   targets: []                        # other agents of this user a task may be handed to: [{agent: scout, remember: false}]; empty = fresh workers only
 ```
 

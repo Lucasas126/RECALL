@@ -13,12 +13,12 @@ from src.utils.files import atomic_write_text, exclusive_file_lock
 from src.utils.i18n import InputError, UserMessageError
 
 Role = Literal[
-    "chat", "worker", "title", "approval_review", "approval_explain", "associative_query",
-    "compaction", "dream", "dream_worker", "telegram_router", "embeddings", "transcription",
+    "chat", "worker_low", "worker_medium", "worker_high", "title", "approval_review", "approval_explain",
+    "associative_query", "compaction", "dream", "dream_worker", "telegram_router", "embeddings", "transcription",
 ]
 SUPPORTED_ROLES: tuple[Role, ...] = (
-    "chat", "worker", "title", "approval_review", "approval_explain", "associative_query", "compaction",
-    "dream", "dream_worker", "telegram_router", "embeddings", "transcription",
+    "chat", "worker_low", "worker_medium", "worker_high", "title", "approval_review", "approval_explain",
+    "associative_query", "compaction", "dream", "dream_worker", "telegram_router", "embeddings", "transcription",
 )
 DEFAULT_PROFILE_ID = "default"
 ProfileId = Annotated[str, Field(strict=True, pattern=r"^[A-Za-z0-9_-]{1,64}$")]
@@ -113,6 +113,17 @@ class ModelProfiles(BaseModel):
         return self.model_for("chat") if not agent_default else None
 
 
+def _rename_worker(data: object) -> object:
+    """The role `worker` of older files is `worker_medium` (in `follow`, `fixed` and each profile's `models`)."""
+    if not isinstance(data, dict):
+        return data
+    roles = lambda value: [("worker_medium" if r == "worker" else r) for r in value] if isinstance(value, list) else value
+    keys = lambda value: {("worker_medium" if k == "worker" else k): v for k, v in value.items()} if isinstance(value, dict) else value
+    profiles = [p | {"models": keys(p.get("models"))} if isinstance(p, dict) else p for p in data.get("profiles") or []]
+    data = data | {"follow": roles(data.get("follow", [])), "fixed": keys(data.get("fixed", {}))}
+    return data | {"profiles": profiles} if "profiles" in data and data["profiles"] is not None else data
+
+
 class ModelProfilesError(UserMessageError, RuntimeError):
     """Model profiles could not be read or saved."""
 
@@ -147,7 +158,7 @@ class ModelProfilesStore:
             profiles = data.get("profiles") or [default_profile().model_dump()]
             data = data | {"profiles": profiles, "active": profiles[0].get("id") if isinstance(profiles[0], dict) else None,
                            "follow": [], "follow_agents": []}
-        return data
+        return _rename_worker(data)
 
     def save(self, user_id: str, config: ModelProfiles) -> ModelProfiles:
         return self._update(user_id, config=config)

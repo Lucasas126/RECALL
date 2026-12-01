@@ -1728,14 +1728,23 @@ class ChatService:
             update["stt"] = transcription
         return defaults.model_copy(update=update) if update else defaults
 
+    @staticmethod
+    def _worker_model(profiles: ModelProfiles, complexity: str) -> str | None:
+        """The model of the active profile for a fresh worker: its level's role, else the medium one."""
+        return profiles.model_for(f"worker_{complexity}") or profiles.model_for("worker_medium")  # type: ignore[arg-type]
+
+    def worker_profile_model(self, user_id: str, complexity: str) -> str | None:
+        """The active profile's model for a fresh worker of this complexity (empty = medium), None if it sets none."""
+        return self._worker_model(self._profiles_for(self._user(user_id)), complexity or "medium")
+
     def _snapshot_task_profile(
-        self, user_id: str, agent_id: str, conversations: ConversationsSource, chat_id: str, *, worker: bool,
+        self, user_id: str, agent_id: str, conversations: ConversationsSource, chat_id: str, *, worker: str | None,
         inherited: ChatModel | None = None,
     ) -> None:
         """Pin a profile-derived task model so switching profiles cannot reroute it."""
         user = self._user(user_id)
         profiles = self._profiles_for(user)
-        model = profiles.model_for("worker") if worker else None
+        model = self._worker_model(profiles, worker) if worker else None
         if model is None and inherited is not None:
             conversations.set_model(chat_id, inherited.id, zdr=inherited.zdr, main=inherited.provider)
             return

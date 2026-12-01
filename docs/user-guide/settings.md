@@ -21,7 +21,7 @@ role, whether it follows the active profile, is **fixed** to one model shared by
 Use **Subscription usage** beside the composer to switch quickly. The active choice is shared with Telegram. An explicit chat
 model still wins; an agent with its own model keeps it unless that agent follows profiles or is fixed to a model.
 
-Profiles can select models for chat, workers, titles, Smart approval review, approval explanations, associative queries,
+Profiles can select models for chat, workers (three roles by complexity: low, medium, high), titles, Smart approval review, approval explanations, associative queries,
 compaction, dreams, the Telegram agent router, embeddings and speech to text (role `transcription`). Precedence for a role:
 the followed profile's value, then the fixed model, then the saved preference (`default_llm_model`, `default_stt_model`;
 the preferences screen and the Telegram menu keep writing it, but a fixed value overrides it), then `user.yaml` or the

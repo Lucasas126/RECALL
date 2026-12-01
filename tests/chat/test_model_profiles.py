@@ -56,6 +56,23 @@ class TranscriptionRoleTests(unittest.TestCase):
         self.assertIn("transcription", SUPPORTED_ROLES)
 
 
+class WorkerRoleMigrationTests(unittest.TestCase):
+    def test_the_old_worker_role_is_read_as_worker_medium(self) -> None:
+        old = {"active": "example", "profiles": [{"id": "example", "name": "Example", "models": {"worker": OTHER_MODEL}}],
+               "follow": ["worker"], "fixed": {"worker": CHAT_MODEL}}
+        with TemporaryDirectory() as root:
+            (Path(root) / "user-a").mkdir()
+            (Path(root) / "user-a" / "model-profiles.json").write_text(json.dumps(old), encoding="utf-8")
+            config = ModelProfilesStore(Path(root)).get("user-a")
+        self.assertEqual(config.follow, ["worker_medium"])
+        self.assertEqual(config.model_for("worker_medium"), OTHER_MODEL)
+        self.assertNotIn("worker", SUPPORTED_ROLES)
+        for role in ("worker_low", "worker_medium", "worker_high"):
+            self.assertIn(role, SUPPORTED_ROLES)
+        with self.assertRaises(ValidationError):
+            profile_config(profiles=[{"id": "example", "name": "Example", "models": {"worker": OTHER_MODEL}}])
+
+
 class ModelProfileStoreTests(unittest.TestCase):
     def test_atomic_save_activation_and_invalid_file(self) -> None:
         with TemporaryDirectory() as directory:
@@ -141,18 +158,46 @@ class ModelProfileServiceTests(ModelFixture):
             self.assertEqual(self.send(), OTHER_MODEL)
 
     def test_worker_role_and_existing_agent_use_distinct_snapshots(self) -> None:
-        self.save(profiles=[{"id": "example", "name": "Example", "models": {"chat": CHAT_MODEL, "worker": OTHER_MODEL}}],
-                  follow=["chat", "worker"])
+        self.save(profiles=[{"id": "example", "name": "Example", "models": {"chat": CHAT_MODEL, "worker_medium": OTHER_MODEL}}],
+                  follow=["chat", "worker_medium"])
         parent = RunContext("user-one", "agent-one", self.chat, Mock(), Mock())
-        worker = self.service.tasks._create_child_chat(parent, "worker", [], "", "")
+        worker = self.service.tasks._create_child_chat(parent, "worker_medium", [], "", "")
         target = self.service.tasks._create_child_chat(
             parent, "target", [], "", "", target={"id": "agent-two", "remember": False},
         )
         explicit = self.service.tasks._create_child_chat(parent, "explicit", [], "", "vendor/default")
-        self.save(profiles=[{"id": "other", "name": "Other"}], active="other", follow=["chat", "worker"])
+        self.save(profiles=[{"id": "other", "name": "Other"}], active="other", follow=["chat", "worker_medium"])
         self.assertEqual(self.models(worker)["model"]["id"], OTHER_MODEL)
         self.assertEqual(self.models(explicit)["model"]["id"], "vendor/default")
         self.assertEqual(self.service.get_chat_models("user-one", "agent-two", target)["model"]["id"], CHAT_MODEL)
+
+    def test_worker_complexity_resolution_and_pinning(self) -> None:
+        low = "openrouter:vendor/low"
+        self.save(profiles=[{"id": "example", "name": "Example", "models": {
+            "chat": CHAT_MODEL, "worker_low": low, "worker_medium": OTHER_MODEL}}],
+            follow=["chat", "worker_low", "worker_medium", "worker_high"])
+        parent = RunContext("user-one", "agent-one", self.chat, Mock(), Mock())
+        create = self.service.tasks._create_child_chat
+        chats = {
+            "low": create(parent, "t1", [], "", "", complexity="low"),
+            "empty": create(parent, "t2", [], "", ""),
+            "high": create(parent, "t3", [], "", "", complexity="high"),  # no high role: worker_medium
+            "model": create(parent, "t4", [], "", "vendor/default", complexity=""),
+        }
+        self.save(profiles=[{"id": "other", "name": "Other"}], active="other", follow=["chat", "worker_low"])
+        got = {name: self.models(chat)["model"]["id"] for name, chat in chats.items()}
+        self.assertEqual(got, {"low": low, "empty": OTHER_MODEL, "high": OTHER_MODEL, "model": "vendor/default"})
+
+    def test_default_model_applies_only_without_a_profile_worker_role(self) -> None:
+        self.save(profiles=[{"id": "example", "name": "Example", "models": {"chat": CHAT_MODEL}}], follow=["chat"])
+        parent = RunContext("user-one", "agent-one", self.chat, Mock(), Mock())
+        create = self.service.tasks._create_child_chat
+        chat = create(parent, "t1", [], "", "", default_model="vendor/default")
+        self.assertEqual(self.models(chat)["model"]["id"], "vendor/default")
+        self.save(profiles=[{"id": "example", "name": "Example", "models": {"chat": CHAT_MODEL, "worker_medium": OTHER_MODEL}}],
+                  follow=["chat", "worker_medium"])
+        chat = create(parent, "t2", [], "", "", default_model="vendor/default")
+        self.assertEqual(self.models(chat)["model"]["id"], OTHER_MODEL)
 
     def test_associative_and_compaction_use_profile_model_and_reset(self) -> None:
         self.save(profiles=[{"id": "example", "name": "Example", "models": {
@@ -204,7 +249,7 @@ class ModelProfileServiceTests(ModelFixture):
         self.assertEqual(set(initial["effective"]), set(SUPPORTED_ROLES))
         self.assertEqual(initial["effective"]["chat"], "vendor/default")
         self.assertEqual(initial["effective"]["transcription"], "vendor/saved-stt")
-        self.assertIsNone(initial["effective"]["worker"])
+        self.assertIsNone(initial["effective"]["worker_medium"])
         self.assertIsNotNone(initial["effective"]["title"])
         self.assertFalse((self.service._model_profiles.root / "user-one" / "model-profiles.json").exists())
 

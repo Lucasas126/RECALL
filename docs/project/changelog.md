@@ -5,6 +5,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Delegation: `task_start` takes `complexity` (`low`, `medium`, `high`) for fresh workers. Model profiles replace the `worker` role with `worker_low`, `worker_medium` and `worker_high` (the profiles editor shows three rows; stored `worker` values become `worker_medium`). `model` is now exceptional: only for a model the user explicitly asked for, and not together with `complexity`. The resolved model is pinned when the task starts.
 - Delegation: an agent’s task timeout overrides the application default. Timeout settings have no fixed maximum; agents without an override still inherit the application default.
 
 ## 0.8.3 (29 November 2026)
