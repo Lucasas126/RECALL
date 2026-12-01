@@ -8,8 +8,8 @@ const source = readFileSync(path.join(__dirname, "..", "..", "..", "src", "web",
 const grab = (name) => source.match(new RegExp(`function ${name}\\([\\s\\S]*?\\r?\\n\\}\\r?\\n`))[0];
 const context = vm.createContext({});
 vm.runInContext(
-  `const CONTEXT_RING_LENGTH = 2 * Math.PI * 9;\n${["contextFraction", "contextLevel", "contextPercent", "formatSeconds"].map(grab).join("\n")}
-   this.fraction = contextFraction; this.level = contextLevel; this.percent = contextPercent; this.seconds = formatSeconds;`,
+  `const CONTEXT_RING_LENGTH = 2 * Math.PI * 9;\n${["contextFraction", "contextLevel", "contextPercent", "contextLabel", "formatSeconds"].map(grab).join("\n")}
+   this.fraction = contextFraction; this.level = contextLevel; this.percent = contextPercent; this.label = contextLabel; this.seconds = formatSeconds;`,
   context,
 );
 
@@ -42,6 +42,17 @@ test("percent keeps one decimal; seconds are short", () => {
   assert.equal(context.percent({ context_tokens: 1234, max_context: 10_000 }), 12.3);
   assert.equal(context.seconds(1.234), "1.2 s");
   assert.equal(context.seconds(42.4), "42 s");
+});
+
+test("the label is a whole percent, <1% for a sliver, ? without a window, empty without a report", () => {
+  const at = (tokens, max = 1000) => context.label({ context_tokens: tokens, max_context: max });
+  assert.equal(at(412), "41%");
+  assert.equal(at(4), "<1%");
+  assert.equal(at(0), "0%");
+  assert.equal(at(500, null), "?");
+  assert.equal(at(1040), "104%");
+  assert.equal(context.level({ context_tokens: 1040, max_context: 1000 }), "crit");
+  assert.equal(context.label(null), "");
 });
 
 test("the ring is stored and shown per chat, history restores it, Escape and outside click close the popover", () => {

@@ -32,6 +32,15 @@ class ContextRingStaticTests(unittest.TestCase):
         self.assertIn('.context-ring[data-level="warn"]', CSS)
         self.assertIn('.context-ring[data-level="crit"]', CSS)
 
+    def test_label_sits_inside_the_toggle_with_level_colors_and_tabular_numbers(self) -> None:
+        toggle = HTML[HTML.index('id="context-usage-toggle"'):HTML.index('id="context-usage-body"')]
+        self.assertIn('id="context-usage-label"', toggle)
+        label = re.search(r"\.context-usage-label \{([^}]*)\}", CSS).group(1)
+        self.assertIn("tabular-nums", label)
+        self.assertIn('.context-usage-label[data-level="warn"]', CSS)
+        self.assertIn('.context-usage-label[data-level="crit"]', CSS)
+        self.assertIn("function contextLabel(", JS)
+
     def test_history_and_stream_feed_the_ring(self) -> None:
         self.assertIn('event === "usage_data"', JS)
         self.assertIn("m.usage_data", JS)
