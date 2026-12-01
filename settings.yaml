@@ -50,6 +50,7 @@ pdf:
 
 uploads:
   retention_days: 30          # days a server-side copy of a file sent in a chat is kept (every file type); older ones are removed
+  max_data_file_mib: 100      # largest data file (CSV, TSV, JSON, XLSX, Parquet, ZIP...) a person can attach; kept on the server, never read by the model
 
 speech_to_text:
   # zdr: false  # optional override of the user's require_zdr (user.yaml) for transcription; unset follows it

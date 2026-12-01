@@ -159,7 +159,7 @@ on HTTPS or `localhost`; where it is unavailable the button stays disabled.
 Every file you send in a chat (image, PDF, audio, video or any document, from the web or Telegram) is also saved as it
 arrived, before RECALL converts it: the PDF itself, the original recording, the original video. Copies live in
 `data/<user_id>/.uploads/<chat_id>/<timestamp>-<name>`; names are cleaned (no folders, no leading dots, at most 80
-characters) and an existing file is never overwritten. No new size limit applies.
+characters) and an existing file is never overwritten. Data files have their own limit, see below.
 
 - **What the agent sees:** one line per file appended to your message for the model, such as
   `[FILE] Original of 'report.pdf' saved at /abs/path/... (read-only source address: uploads:<chat_id>/<file>)`. The
@@ -171,6 +171,29 @@ characters) and an existing file is never overwritten. No new size limit applies
 - **Retention:** `uploads.retention_days` in [settings.yaml](../reference/settings-yaml.md) (default 30, for every file type).
   Expired copies are removed at start-up and then daily. A chat that mentions a removed file still opens: the message keeps
   its own attachment, only the saved copy is gone. Deleting a chat does not remove its copies; the retention does.
+
+## data files
+
+Besides images, audio, video and PDFs, the web UI accepts data files: CSV, TSV, JSON, JSONL/NDJSON, XLSX, Parquet, TXT,
+YAML/YML, XML, LOG and ZIP (matched by file extension, since browsers report unreliable MIME types for them). A data file
+is **not** processed as model content: the model never receives its bytes. It is only saved on the server (see above) and
+the agent is given its path to work with through scripts, for example with the terminal.
+
+- **Upload:** the page streams each data file to `POST /api/agents/<agent_id>/chats/<chat_id>/uploads?name=<file name>`
+  (raw `application/octet-stream` body written to disk in chunks, so the file never travels inside the message JSON).
+  The reply carries a reference (`<chat_id>/<stored file>`) and the message only carries that reference. A reference can
+  only name a file in the sender's own uploads of that chat; anything else is refused. The page shows the progress.
+- **Limit:** `uploads.max_data_file_mib` in [settings.yaml](../reference/settings-yaml.md) (default 100 MiB per file),
+  enforced while streaming: an upload over it is stopped, nothing is kept and the answer is `413`. The 10 MB / 25 MB limits
+  of images, audio, video and PDFs are unchanged, and data files do not count towards them.
+- **What the agent sees:** the usual `[FILE]` line plus one `[DATA]` line with the size and, for CSV/TSV/JSONL, the row
+  count and the header (truncated when long); for TXT, JSON, YAML, XML and LOG the line count; for XLSX, Parquet and ZIP only
+  the size. The summary reads the stored file in a stream; nothing is executed and archives are never unpacked.
+- **In the page:** a data file waiting to be sent shows a "Data" badge; hover it for "Data file: saved on the server and
+  passed to the agent as a path, not read by the model".
+- **Retention:** the same `uploads.retention_days` as every saved copy (default 30), counted from the upload; a file
+  uploaded but never sent is removed the same way. To keep a file longer, ask the agent to copy it elsewhere.
+- **Telegram:** not supported yet; data documents are still refused there.
 
 ## files and notices from the agent
 

@@ -20,6 +20,7 @@ One list of ideas and planned work. Implemented behaviour is documented in the
 - **Recall mode**: the agent enters its mind palace with a context trimmed to the last messages, searches and reads what it needs, and returns only the relevant information, dropping the retrieval process from its context. Complements [dream mode](../user-guide/dream.md): dreams write the palace, recall reads it cheaply.
 - **Warnings section** for configuration mismatches: a reasoning effort or token budget the selected model does not support, a tool that is unavailable, a model that is not offered. (Today the reasoning selector is disabled with an explanation when unsupported; there is no general warnings area.)
 
+- **Data files from Telegram**: the web UI accepts data files (CSV, XLSX, ZIP...) up to `uploads.max_data_file_mib`; Telegram documents of those types are still refused (the bot downloads into memory with a 22 MB cap, so it needs a streamed save into the uploads folder).
 - **Hand a web chat over to Telegram**: a voluntary action that sets the chat's `origin` to `telegram` (the marker in `<chat_id>.origin.json`, already exposed in chat summaries) and notifies the user, so the bot continues it. The origin marker is the base; nothing else exists yet.
 - **Orchestrator follow-ups**: a default routed agent for the web UI, per-agent routing hints beyond the description, and a log of routing decisions to tune descriptions.
 
