@@ -3,10 +3,15 @@
 The notes of each release are on the GitHub Releases page. This file groups what changed by topic, starting with 0.4.0, which
 sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases between 5 and 15 November.
 
-## Unreleased
+## 0.8.6 (1 December 2026)
 
-- Delegation: `task_start` takes `complexity` (`low`, `medium`, `high`) for fresh workers. Model profiles replace the `worker` role with `worker_low`, `worker_medium` and `worker_high` (the profiles editor shows three rows; stored `worker` values become `worker_medium`). `model` is now exceptional: only for a model the user explicitly asked for, and not together with `complexity`. The resolved model is pinned when the task starts.
-- Delegation: an agent’s task timeout overrides the application default. Timeout settings have no fixed maximum; agents without an override still inherit the application default.
+- Models: the model picker shows providers, prices, context and capability chips; a router class lists decision models and chat models with tools.
+- Memory: SOUL, MEMORY and USER limits default to 20000 / 10000 / 10000 characters and each agent can override them (agent editor, Soul & memory). Delegated task text has its own per-agent limit and worker results default to 30000 characters.
+- Chat: messages sent during a reply are queued, kept on disk and sent as one turn; hold-to-record voice notes with listening before sending; a context ring with a usage popover.
+- Uploads: data files (CSV, XLSX, ZIP...) can be attached; they are kept on the server and never read by the model (`uploads.max_data_file_mib`).
+- Delegation: workers get closeout turns after a timeout, token cap or empty result (`subagents.closeout_*`).
+- Delegation: `task_start` takes `complexity` (`low`, `medium`, `high`); an agent's task timeout overrides the application default.
+- Migration: saved model profiles with the old `worker` role are converted to `worker_medium` when read. Existing `settings.yaml` files keep their old memory limits until edited.
 
 ## 0.8.3 (29 November 2026)
 
