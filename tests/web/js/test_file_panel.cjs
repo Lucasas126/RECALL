@@ -179,3 +179,16 @@ test("urls carry agent, root, path and the download flag", () => {
   assert.equal(url, "/api/files/content?agent=nova&root=uploads&path=a+b%2Fc.pdf&download=1");
   assert.match(client.pdfPageUrl("nova", "uploads", "c.pdf", 2, 600), /page=2&width=600/);
 });
+
+test("locations that need approval always come last, the rest keep the server order", () => {
+  const roots = [
+    { id: "mind_palace", kind: "source" },
+    { id: "backend:orion", kind: "backend", open: false, granted: false },
+    { id: "backend:dev", kind: "backend", open: true, granted: true },
+    { id: "uploads", kind: "source" },
+    { id: "backend:atlas", kind: "backend", open: false, granted: false },
+    { id: "backend:desktop", kind: "backend", open: false, granted: true },
+  ];
+  assert.deepEqual(fp.orderRoots(roots).map((r) => r.id), ["mind_palace", "backend:dev", "uploads", "backend:desktop", "backend:orion", "backend:atlas"]);
+  assert.equal(fp.isLockedRoot({ kind: "source" }), false);
+});
