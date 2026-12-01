@@ -61,7 +61,11 @@ with the [new user guide](new-user-guide.md) (agents, models, Telegram, memory).
 ## tests
 
 ```bash
-uv run python -m unittest discover -s tests
+uv sync                  # also installs the test runner (a dev dependency group)
+uv run pytest            # the whole suite, on two worker processes
 ```
+
+`python -m unittest discover -s tests` runs the same tests on one process. Only one full run is active at a
+time on a machine: a second one waits for the first (see `tests/README.md`).
 
 Some tests read `.env` or `.config`; run them on a configured checkout.
