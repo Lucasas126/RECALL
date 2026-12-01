@@ -347,7 +347,7 @@ an empty interrupted reply, without calling the provider.
 Focused regression checks (no configured providers or private data required):
 
 ```shell
-uv run python -m unittest discover -s tests -p "test_*.py" -v
+uv run pytest -v
 node --check src/web/static/app.js
 for f in tests/web/js/*.cjs; do node --test "$f"; done
 ```

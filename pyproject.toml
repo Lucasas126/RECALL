@@ -28,3 +28,14 @@ dependencies = [
     "vl-convert-python>=1.9.0.post1",
     "playwright>=1.65.2",
 ]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-xdist>=3",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "-n 2 -p no:cacheprovider"
