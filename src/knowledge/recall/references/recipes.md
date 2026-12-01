@@ -33,7 +33,7 @@ An agent's DISPLAY NAME is `name` in its yaml; the SOUL holds the personality an
 
 ## Change the memory file limits of one agent
 
-Set `memory_limits` with `agent_update` (`settings={"memory_limits": {"memory_chars": 20000}}`). Keys: `soul_chars` (1000-200000), `memory_chars` and `user_chars` (100-100000), each optional; a missing key (or `null`) follows the application default (`settings.yaml`: 20000/10000/10000). Lowering a limit never truncates existing text.
+Set `memory_limits` with `agent_update` (`settings={"memory_limits": {"memory_chars": 20000}}`). Keys: soul_chars (1000-200000), memory_chars and user_chars (100-100000), each optional; a missing key (or `null`) follows the application default (`settings.yaml`: 20000/10000/10000). Lowering a limit never truncates existing text.
 
 ## Add a folder
 
