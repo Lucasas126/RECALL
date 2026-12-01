@@ -74,9 +74,9 @@ test("validation checks per-profile and shared models, and the payload carries t
   assert.deepEqual(Object.keys(plain(context.profilePayload(c))).sort(), ["active", "fixed", "fixed_agents", "follow", "follow_agents", "profiles"]);
 });
 
-test("the worker roles are three rows under the chat group, in both languages", () => {
-  assert.match(source, /\["groupChat", \["chat", "worker_low", "worker_medium", "worker_high"\]\]/);
-  assert.equal(context.profileRoleName("worker_low"), "Worker: low complexity");
-  assert.equal(context.profileRoleName("worker_high"), "Worker: high complexity");
+test("the worker roles are three rows in their own workers group, in both languages", () => {
+  assert.match(source, /\["groupWorkers", \["worker_low", "worker_medium", "worker_high"\]\]/);
+  assert.equal(context.profileRoleName("worker_low"), "Low complexity");
+  assert.equal(context.profileRoleName("worker_high"), "High complexity");
   assert.equal(context.profileRoleName("worker"), "worker");
 });

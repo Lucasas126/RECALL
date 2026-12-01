@@ -11377,9 +11377,9 @@ function writeHeaderHeight(storage, px) {
 
 // ---- model profiles
 const PROFILE_ROLES = {
-  chat: ["Chat (default LLM model)", "Chat (modelo LLM por defecto)"], worker_low: ["Worker: low complexity", "Trabajador: complejidad baja"],
-  worker_medium: ["Worker: medium complexity", "Trabajador: complejidad media"],
-  worker_high: ["Worker: high complexity", "Trabajador: complejidad alta"], title: ["Chat title", "Título del chat"],
+  chat: ["Chat (default LLM model)", "Chat (modelo LLM por defecto)"], worker_low: ["Low complexity", "Complejidad baja"],
+  worker_medium: ["Medium complexity", "Complejidad media"],
+  worker_high: ["High complexity", "Complejidad alta"], title: ["Chat title", "Título del chat"],
   approval_review: ["Approval review", "Revisión de aprobaciones"], approval_explain: ["Approval explanation", "Explicación de aprobaciones"],
   associative_query: ["Associative memory query", "Consulta de memoria asociativa"], compaction: ["Compaction", "Compactación"],
   dream: ["Dream", "Sueño"], dream_worker: ["Dream worker", "Trabajador de sueños"], telegram_router: ["Telegram router", "Enrutador de Telegram"],
@@ -11388,7 +11388,7 @@ const PROFILE_ROLES = {
 
 // The editor shows the roles under these headings, in this order.
 const PROFILE_GROUPS = [
-  ["groupChat", ["chat", "worker_low", "worker_medium", "worker_high"]], ["groupTitles", ["title", "approval_review", "approval_explain"]],
+  ["groupChat", ["chat"]], ["groupWorkers", ["worker_low", "worker_medium", "worker_high"]], ["groupTitles", ["title", "approval_review", "approval_explain"]],
   ["groupMemory", ["associative_query", "compaction", "embeddings"]], ["groupDreams", ["dream", "dream_worker"]],
   ["groupVoice", ["transcription", "telegram_router"]],
 ];
@@ -11411,7 +11411,11 @@ const PROFILE_TEXT = {
   rowNote: ["Leave a model empty to use the application default. Chat overrides still take priority.", "Deja un modelo vacío para usar el valor por defecto de la aplicación. La selección del chat tiene prioridad."],
   agentNote: ["Agents without a model of their own use the Chat model.", "Los agentes sin modelo propio usan el modelo de Chat."],
   currently: ["Currently: {model}", "Actualmente: {model}"], appDefault: ["Application default", "Valor por defecto de la aplicación"],
-  groupChat: ["Chat and subtasks", "Chat y subtareas"], groupTitles: ["Titles and approvals", "Títulos y aprobaciones"],
+  groupChat: ["Chat", "Chat"], groupWorkers: ["Workers (subtasks)", "Trabajadores (subtareas)"],
+  workersNote: ["Workers are short-lived helper agents that an agent starts with task_start. The agent picks a level by how hard the task is; with no level it gets medium. A model named explicitly for one task wins over the level.", "Los trabajadores son agentes auxiliares de corta vida que un agente lanza con task_start. El agente elige un nivel según lo difícil que sea la tarea; si no indica ninguno, usa el medio. Un modelo indicado expresamente para una tarea tiene prioridad sobre el nivel."],
+  worker_lowNote: ["Quick, simple jobs: lookups, short summaries, formatting. Pick a small, cheap model.", "Trabajos rápidos y simples: consultas, resúmenes cortos, formato. Elige un modelo pequeño y barato."],
+  worker_mediumNote: ["The default: research, drafts, everyday code. Use your usual model.", "El valor por defecto: investigación, borradores, código habitual. Usa tu modelo de siempre."],
+  worker_highNote: ["Hard reasoning, long or delicate work. Pick your strongest model.", "Razonamiento difícil, trabajo largo o delicado. Elige tu modelo más potente."], groupTitles: ["Titles and approvals", "Títulos y aprobaciones"],
   groupMemory: ["Memory and context", "Memoria y contexto"], groupDreams: ["Dreams", "Sueños"], groupVoice: ["Voice and routing", "Voz y enrutado"],
   choose: ["Choose model", "Elegir modelo"], picker: ["Choose a model for this profile, not for the current chat.", "Elige un modelo para este perfil, no para el chat actual."],
   switchTo: ["Switch to {name}", "Cambiar a {name}"],
@@ -11705,8 +11709,10 @@ function renderProfileSettings() {
     const supported = roles.filter((role) => draft.supported_roles.includes(role));
     if (!supported.length) continue;
     const children = [];
+    if (heading === "groupWorkers") children.push(element("p", { className: "model-note", textContent: profileText("workersNote") }));
     for (const role of supported) {
       children.push(renderProfileRow(profile, "models", role, profileRoleName(role)));
+      if (heading === "groupWorkers") children.push(element("p", { className: "model-note profile-row-hint", textContent: profileText(`${role}Note`) }));
       if (role === "transcription") children.push(language);
     }
     rows.append(profileGroup(heading, profileText(heading), children));
