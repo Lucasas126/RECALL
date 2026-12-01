@@ -19,7 +19,8 @@ approval/sandbox split, Meta's *Agents Rule of Two*, OWASP LLM06 (excessive agen
 ## Levels and services
 
 `yes` = allowed, `ask` = allowed with approval according to the rules, `no` = not allowed. `terminal` includes `sandbox_read`,
-`sandbox_write`, `sandbox_patch` and `sandbox_search`.
+`sandbox_write`, `sandbox_patch`, `sandbox_search` and `upload_to_backend`. A terminal's level is the highest requirement of its
+backends (`terminal_sandbox` L2, `terminal_ssh` L4 for a machine, `terminal_root` and `terminal_local` L5; none resolvable: L4).
 
 | Service | L0 Minimal | L1 Reader | L2 Assistant | L3 Collaborator | L4 Operator | L5 Admin |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -32,8 +33,8 @@ approval/sandbox split, Meta's *Agents Rule of Two*, OWASP LLM06 (excessive agen
 | `folders_edit` | no | no | no | ask | ask | ask |
 | MCP (servers the user allows the agent) | no | no | no | ask | ask | ask |
 | `delegate`: workers limited to `web` | no | no | no | yes | yes | yes |
-| `terminal` on a disposable sandbox backend | no | no | no | no | ask | ask |
-| `terminal` on a real machine, unprivileged | no | no | no | no | ask (always) | ask |
+| `terminal` on a disposable sandbox backend (ssh, `kind: sandbox`, not root) | no | no | ask | ask | ask | ask |
+| `terminal` on a real machine (ssh, `kind: machine`), unprivileged | no | no | no | no | ask | ask |
 | `terminal` on a real machine with sudo/root, and the `local` backend | no | no | no | no | no | ask |
 | `delegate`: hand tasks to the user's other agents | no | no | no | no | yes | yes |
 | `charts`: draw charts and diagrams as PNG files in a writable source | no | no | yes | yes | yes | yes |
@@ -346,7 +347,7 @@ One module, `src/config/ceiling.py`, derives from an effective level what is all
 
 | Where | Effect |
 | --- | --- |
-| Chat tools (`build_tools`) | groups above the level are dropped, terminal backends are limited to their class (ssh without root = operator, `local` or a root ssh user = admin), delegate tools need collaborator and `agent` targets operator, and a final per-tool gate removes anything the level does not cover. `skill_view` is never gated (it is how skills are used). |
+| Chat tools (`build_tools`) | groups above the level are dropped, terminal backends are limited to their class (ssh sandbox without root = assistant, ssh machine without root = operator, `local` or a root ssh user = admin), delegate tools need collaborator and `agent` targets operator, and a final per-tool gate removes anything the level does not cover. `skill_view` is never gated (it is how skills are used). |
 | MCP (`build_mcp_tools`, refresh each turn) | no MCP tool and no note below collaborator. |
 | Dispatch (chats and dreams) | a call to a tool the level does not cover is refused with a tool error even if a handler exists; a name that is neither built in nor an MCP tool is refused as well. |
 | Delegation | a worker's level is `min(target's own level, launcher's level)` (stored in the task mark); launching needs collaborator, handing a task to another agent needs the launcher at operator; groups, backends and delegation targets of a worker above its level are dropped. |

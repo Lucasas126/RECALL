@@ -81,7 +81,8 @@ class FakeSandbox(FakeBackend):
                 return Result(6, f"{len(raw)}\n")
             return Result(0, base64.b64encode(raw).decode() + "\n")
         if "mktemp" in command:  # write
-            self.files[path] = (stdin or b"").decode("utf-8")
+            self.files[path] = (stdin or b"").decode("utf-8", errors="replace")
+            self.raw[path] = bytes(stdin or b"")
             return Result(0)
         if path not in self.files and "find " not in command and "grep -rIn" not in command:
             return Result(3)

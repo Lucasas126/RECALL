@@ -342,7 +342,7 @@ class GrantTests(TerminalGrantFixture):
         self.assertTrue(worker._disposable)
         self.assertEqual(sorted(worker._tool_handlers), [
             "process_list", "process_read", "process_start", "process_stop", "process_wait",
-            "sandbox_patch", "sandbox_read", "sandbox_search", "sandbox_write", "terminal",
+            "sandbox_patch", "sandbox_read", "sandbox_search", "sandbox_write", "terminal", "upload_to_backend",
         ])
         for blocked in ("memory", "memory_edit", "skill_manage", "soul_edit", "task_start"):
             self.assertNotIn(blocked, worker._tool_handlers)

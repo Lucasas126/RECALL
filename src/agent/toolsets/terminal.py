@@ -17,7 +17,9 @@ from src.terminal.backends import Backend, build_backend
 from src.terminal.output import clean
 from src.terminal.rules import RuleSet
 from src.terminal.session import TerminalSession
+from src.utils.i18n import InputError
 from src.utils.logger import get_logger
+from src.utils.uploads import UploadStore, sanitise_name
 
 logger = get_logger("terminal")
 
@@ -26,7 +28,7 @@ BACKEND_HELP = "which backend (machine) to use; omit for the default"
 TERMINAL_NOTICE = (
     "## Terminal\n\n"
     "You can run commands through the `terminal` tool, plus `sandbox_read`, `sandbox_write`, `sandbox_patch` and "
-    "`sandbox_search` for files, on the machines (backends) listed below. They act ONLY on the chosen backend's "
+    "`sandbox_search` for files (and `upload_to_backend` to copy one of the user's saved attachments into a backend's `inbox/` folder), on the machines (backends) listed below. They act ONLY on the chosen backend's "
     "filesystem, never on the user's folders or your memory. Pass `backend` to pick one; without it the default is used. "
     "A backend is a disposable sandbox only if its description says so: otherwise it is one of the user's real "
     "machines, where files and actions are real and mistakes can be hard to undo, so act with care there. Only what "
@@ -211,6 +213,33 @@ def build_terminal_tools(
         return error or files.sandbox_write(session, path, content)
 
     @tool
+    def upload_to_backend(
+        upload: Annotated[str, "one of the user's saved attachments, as 'uploads:<chat>/<file>' or '<chat>/<file>'"],
+        backend: Annotated[str | None, BACKEND_HELP] = None,
+        name: Annotated[str | None, "file name to give it in the inbox (default: the stored name)"] = None,
+    ) -> str:
+        """Copy one of the user's own saved attachments to `inbox/` under the backend's working directory, which is
+        created if needed; a file of the same name there is replaced. Attachments live on the RECALL server, so a
+        backend cannot see them otherwise. At most 50 MiB. Goes through the same approval as sandbox_write; if
+        denied, do not retry. Returns the destination path."""
+        session, error = pick(backend)
+        if session is None:
+            return error
+        reference = (upload or "").strip().removeprefix("uploads:").lstrip("/")
+        try:
+            source = UploadStore(DATA_DIR).resolve_reference(config.user_id, reference)
+            leaf = sanitise_name(name) if (name or "").strip() else source.name
+            size = source.stat().st_size
+            if size > files.MAX_UPLOAD_BYTES:
+                return f"error: the file is {size // 1024 // 1024} MiB; the limit is 50 MiB"
+            data = source.read_bytes()
+        except InputError as exc:
+            return f"error: {exc}"
+        except OSError as exc:
+            return f"error: could not read the saved attachment: {exc.strerror or exc}"
+        return files.upload_bytes(session, leaf, data)
+
+    @tool
     def sandbox_patch(
         path: Annotated[str, "existing text file on the backend"],
         old: Annotated[str, "the exact text to replace; must match exactly one place unless replace_all"],
@@ -238,7 +267,7 @@ def build_terminal_tools(
         return error or _search(session, pattern, path, glob, files)
 
     terminal.sessions = sessions  # type: ignore[attr-defined]  # `send_file` and `view_image` fetch files through them
-    tools = [terminal, sandbox_read, sandbox_write, sandbox_patch, sandbox_search,
+    tools = [terminal, sandbox_read, sandbox_write, sandbox_patch, sandbox_search, upload_to_backend,
              *build_process_tools(sessions, default, DATA_DIR, agent_id=config.id, user_id=config.user_id)]
     for func in tools:  # the schema lists the allowed names; a single backend needs no parameter at all
         properties = func.tool_spec["function"]["parameters"]["properties"]

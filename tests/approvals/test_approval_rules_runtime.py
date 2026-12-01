@@ -416,7 +416,7 @@ class LoadTests(AdminFixture):
         self.assertEqual(resolved.user_approval_rules.rules[0].command, "ls")
         self.assertEqual(resolved.approval_rules.default, "deny")
         self.assertEqual(resolved.terminal_backends["sandbox"].backend_kind, "sandbox")
-        self.assertEqual(resolved.level, Level.OPERATOR)
+        self.assertEqual(resolved.level, Level.ASSISTANT)
 
     def test_an_invalid_rule_is_a_load_error_that_names_the_field(self) -> None:
         from src.config.agents import AgentConfigError

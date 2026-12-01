@@ -5,13 +5,35 @@ machine, normally a small container or VM) and/or your own PC, reached over SSH.
 once; each has its own working directory and approval mode, and the model picks one per call. It is off by default and enabled per agent. Every action goes through an approval
 policy, every action is written to an audit file, and a few actions are refused whatever anyone approves.
 
-Five tools make up the group: `terminal` (run a command), `sandbox_read` (numbered, paginated reads), `sandbox_write`
-(atomic whole-file write), `sandbox_patch` (unique find-and-replace returning a diff) and `sandbox_search` (regex over
-contents or glob over names). They act **only** on the chosen backend's filesystem, never on the user's folders or the agent's
+Six tools make up the group: `terminal` (run a command), `sandbox_read` (numbered, paginated reads), `sandbox_write`
+(atomic whole-file write), `sandbox_patch` (unique find-and-replace returning a diff), `sandbox_search` (regex over
+contents or glob over names) and `upload_to_backend` (copy a saved [attachment](#attachments-on-a-backend) to the backend); background
+processes have their own tools. They act **only** on the chosen backend's filesystem, never on the user's folders or the agent's
 memory. Each takes an optional `backend` argument (see [configuration](#configuration)). File contents travel on the standard input of the remote command, never inside the command line.
 
 Status: phase 1. Commands run in the foreground and are killed at the timeout; there is no background `process` tool yet
 (see the [backlog](../project/backlog.md)).
+
+## levels
+
+The level an agent needs depends on the backends it uses (the highest requirement wins; the agent form shows the result live):
+
+| backend | level |
+| --- | --- |
+| ssh, `kind: sandbox`, user other than root | `assistant` |
+| ssh, `kind: machine` (the default), user other than root | `operator` |
+| ssh with user `root`, and `local` | `admin` |
+
+A `terminal` group whose backends do not resolve to any defined backend needs `operator`. Approvals do not depend on the level (default
+`ask`), and a blanket allow rule still needs `admin` on a machine. Dreams never get a terminal.
+
+## attachments on a backend
+
+Files attached to chats are stored on the RECALL server (source `uploads:`), which an ssh backend cannot see. `upload_to_backend(upload, backend, name)`
+copies one of the user's own saved attachments (`uploads:<chat>/<file>` or `<chat>/<file>`) to `inbox/<file name>` under the backend's working
+directory, creating `inbox/` and replacing a file of the same name. Only the user's own uploads can be named (no `..`, no links), at most
+50 MiB, and the destination never leaves `inbox/` (`name` is reduced to a plain file name). It asks exactly like `sandbox_write`: the same
+rules (`tool: file_write`, `path` = the destination), cards and audit line apply, and the card does not show the content.
 
 ## backends
 

@@ -86,7 +86,7 @@ class LevelsEndpointTests(UiApiFixture):
                 self.assertEqual(body["groups"][group], ceiling.GROUP_MIN_LEVEL[group].label)
         self.assertEqual(body["mcp"], "collaborator")
         self.assertEqual(body["delegation_targets"], "operator")
-        self.assertEqual(body["backend_rules"], {"local": "admin", "ssh_root": "admin", "ssh": "operator"})
+        self.assertEqual(body["backend_rules"], {"local": "admin", "ssh_root": "admin", "ssh": "operator", "ssh_sandbox": "assistant"})
 
     def test_descriptions_are_the_lines_of_the_levels_help(self) -> None:
         body = self.admin.get("/api/levels").json()

@@ -44,7 +44,7 @@ _ORDER = (
     "web_search", "web_retrieve",
     "notify_telegram", "send_file", "set_display_name",
     "automation_create", "automation_list", "automation_edit", "automation_pause", "automation_resume", "automation_delete",
-    "terminal", "sandbox_read", "sandbox_write", "sandbox_patch", "sandbox_search",
+    "terminal", "sandbox_read", "sandbox_write", "sandbox_patch", "sandbox_search", "upload_to_backend",
     "process_start", "process_list", "process_read", "process_wait", "process_stop",
     "task_start", "task_list", "task_result", "task_steer", "task_send", "task_stop", "task_wait",
     "agents_list", "agent_get_permissions", "permission_levels_help",
