@@ -190,7 +190,7 @@ the agent is given its path to work with through scripts, for example with the t
   count and the header (truncated when long); for TXT, JSON, YAML, XML and LOG the line count; for XLSX, Parquet and ZIP only
   the size. The summary reads the stored file in a stream; nothing is executed and archives are never unpacked.
 - **In the page:** a data file waiting to be sent shows a "Data" badge; hover it for "Data file: saved on the server and
-  passed to the agent as a path, not read by the model".
+  passed to the agent as a path, not processed directly".
 - **Retention:** the same `uploads.retention_days` as every saved copy (default 30), counted from the upload; a file
   uploaded but never sent is removed the same way. To keep a file longer, ask the agent to copy it elsewhere.
 - **Telegram:** not supported yet; data documents are still refused there.
