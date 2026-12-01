@@ -226,7 +226,7 @@ main { position: relative; isolation: isolate; container: main / inline-size; di
 .model-filter { display: flex; align-items: center; gap: 6px; }
 .model-options { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin: 8px 0; font-size: .85em; }
 .model-toolbar { margin-bottom: 2px; }
-.model-inherit { align-self: stretch; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; text-align: left; padding: 6px 12px; font-size: .9em; margin: 4px 0 6px; border-style: dashed; }
+.model-inherit { align-self: stretch; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; text-align: left; padding: 6px 12px; font-size: .9em; margin: 4px 0 6px; border-color: var(--accent); }
 .model-inherit small { color: var(--muted); font-size: .85em; overflow-wrap: anywhere; }
 .model-inherit[hidden] { display: none; }
 .model-sort-label { display: flex; align-items: center; gap: 8px; color: var(--muted); min-width: 0; }
@@ -254,10 +254,10 @@ main { position: relative; isolation: isolate; container: main / inline-size; di
 .model-badges { display: flex; gap: 3px; flex: 0 0 auto; }
 .model-badge { border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; font-size: .7em; color: var(--muted); }
 .model-choice small.model-price { flex: 0 0 auto; font-size: .75em; }
-.model-info-toggle { align-self: center; flex: 0 0 auto; display: inline-grid; place-items: center; width: 30px; height: 30px; padding: 0; border-radius: 6px; color: var(--muted); line-height: 1; }
+.model-row button.model-info-toggle:not(.icon-btn):not(.link) { align-self: center; flex: 0 0 auto; display: inline-grid; place-items: center; width: 30px; height: 30px; padding: 0; min-height: 0; border-radius: 6px; color: var(--muted); line-height: 1; }
 .model-info-toggle:hover:not(:disabled), .model-info-toggle[aria-expanded="true"] { color: var(--accent); }
 .model-info-toggle svg { width: 16px; height: 16px; display: block; }
-.model-row .model-star { align-self: center; display: inline-grid; place-items: center; width: 30px; height: 30px; padding: 0; line-height: 1; }
+.model-row button.model-star:not(.icon-btn):not(.link) { align-self: center; display: inline-grid; place-items: center; width: 30px; height: 30px; padding: 0; min-height: 0; line-height: 1; }
 .model-details { flex: 1 0 100%; white-space: pre-line; color: var(--muted); font-size: .8em; padding: 2px 10px 6px; }
 .model-details[hidden] { display: none; }
 .model-choice { flex: 1; min-width: 0; text-align: left; }
