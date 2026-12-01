@@ -1140,6 +1140,7 @@ _SPANISH = {
     "Can only lower the application's limit. Empty uses the application's limit.": "Solo puede bajar el límite de la aplicación. Vacío usa el límite de la aplicación.",
     "Time limit per task": "Límite de tiempo por tarea",
     "Token limit per task": "Límite de tokens por tarea",
+    "Notifications and workers": "Notificaciones y trabajadores",
     "Text size limit per field": "Límite de tamaño de texto por campo",
     "Longest goal, context, instructions or steering text of a task. 0 = no limit.": "Texto más largo del objetivo, el contexto, las instrucciones o la corrección de una tarea. 0 = sin límite.",
     "Save limits": "Guardar límites",
