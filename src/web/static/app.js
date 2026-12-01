@@ -6015,6 +6015,14 @@ function attachmentView(attachment) {
   item._attachment = attachment;
   if (!kind) {
     item.textContent = label;
+    if (attachment.modality === "data") {  // the same tag as on the pending chip: the model never reads this file
+      const badge = document.createElement("span");
+      badge.className = "data-badge";
+      badge.textContent = tr("Data");
+      item.classList.add("data-file");
+      item.title = tr("Data file: saved on the server and passed to the agent as a path, not read by the model");
+      item.prepend(badge);
+    }
     if (download) { item.href = attachment.data_url; item.download = label; item.title = tr("Download"); }
     return item;
   }
