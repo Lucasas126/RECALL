@@ -312,7 +312,6 @@ _SPANISH = {
     "Allowed by the agent rules": "Permitido por las reglas del agente",
     "Auto-approved": "Aprobado automáticamente",
     "auto-approved": "auto-aprobado",
-    "approved by rules": "aprobado por reglas",
     "Reviewer": "Revisor",
     "Explanation": "Explicación",
     "approved by you": "aprobado por ti",
