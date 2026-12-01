@@ -32,6 +32,7 @@ class OpenRouterModel(BaseModel):
     input_modalities: list[str] = Field(default_factory=list)
     parameter_routes: list[list[str]] = Field(default_factory=list)
     context_length: int | None = None
+    output_modalities: list[str] = Field(default_factory=list)
 
 
 class OpenRouterTranscriptionModel(BaseModel):
@@ -86,6 +87,12 @@ def _price_per_million(prices: Iterable[Decimal | None]) -> str | None:
     return format((min(known) * 1_000_000).normalize(), "f") if known else None
 
 
+def _catalog_price(prices: Iterable[Decimal | None]) -> str | None:
+    """The lowest known catalog number as is (no unit conversion), for models whose billing unit is not stated."""
+    known = [price for price in prices if price is not None and price >= 0]
+    return format(min(known).normalize(), "f") if known else None
+
+
 def list_openrouter_models(query: str = "", *, zdr: bool = False) -> list[OpenRouterModel]:
     """Search public chat models, requiring active ZDR routes only when `zdr` is set."""
     try:
@@ -132,6 +139,7 @@ def list_openrouter_models(query: str = "", *, zdr: bool = False) -> list[OpenRo
                 if zdr else [model.supported_parameters]
             ),
             context_length=model.context_length,
+            output_modalities=model.architecture.output_modalities,
             pricing=ModelPricing(
                 prompt=_price_per_million(
                     price.prompt if price is not None else None for price in prices
@@ -192,7 +200,7 @@ def list_openrouter_transcription_models(
         result.append(OpenRouterTranscriptionModel(
             id=model.id,
             name=model.name,
-            pricing_prompt=_price_per_million(
+            pricing_prompt=_catalog_price(
                 price.prompt if price is not None else None for price in prices
             ),
             zdr_providers=sorted({endpoint.provider_name for endpoint in model_routes}),

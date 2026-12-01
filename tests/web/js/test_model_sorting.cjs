@@ -159,8 +159,11 @@ test("profile STT picker uses its own catalog, prices and no LLM favorites or ca
   assert.equal(choice.children[1].textContent, "stt/cheap");
   assert.equal(choice.attributes["aria-pressed"], "true");
   const details = rows[0].children[2];
-  assert.match(details.textContent, /USD \/ 1M tokens: input \$2/);
+  // STT prices have no stated unit: the catalog number is shown as is, never as USD per 1M tokens
+  assert.match(details.textContent, /Catalog price: 2 /);
+  assert.equal(details.textContent.includes("1M tokens"), false);
   assert.equal(details.textContent.includes("output"), false);
+  assert.equal(rows[0].children[0].children[0].children.at(-1).textContent, "2");
 });
 
 test("resetting the LLM chat override calls the nullable endpoint without saving user preferences", async () => {

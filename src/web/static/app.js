@@ -811,7 +811,8 @@ function translateModelDialog() {
   for (const option of $("model-sort").options) option.textContent = tr(SORT_LABELS[option.value]);
   for (const [id, text] of [
     ["model-sort-text", "Sort"], ["model-tools-text", "Tools"], ["model-images-text", "Image input"],
-    ["model-reasoning-text", "Reasoning"],
+    ["model-reasoning-text", "Reasoning"], ["model-audio-text", "Audio input"], ["model-video-text", "Video input"],
+    ["model-files-text", "Files"], ["model-cache-text", "Cache"], ["model-imagegen-text", "Image output"],
   ]) $(id).textContent = tr(text);
   $("model-capabilities").setAttribute("aria-label", tr("Model capabilities"));
   $("model-search").placeholder = tr("Search by model name or ID");
@@ -5177,7 +5178,7 @@ function updateModelControls() {
   $("model-favorites-only").setAttribute("aria-pressed", String(state.modelFavoritesOnly));
   $("model-favorites-only").title = tr(state.modelFavoritesOnly ? "Show all models" : "Show favorites only");
   $("model-favorites-only").setAttribute("aria-label", tr("Favorites only"));
-  const activeFilters = ["model-tools", "model-images", "model-reasoning"]
+  const activeFilters = CAPABILITY_FILTERS
     .filter((id) => $(id).checked).length;
   $("model-filters-label").textContent = activeFilters ? `${tr("Filters")} (${activeFilters})` : tr("Filters");
   $("model-filters").dataset.active = String(activeFilters > 0);
@@ -5361,8 +5362,15 @@ function compareModels(a, b, order, favorites) {
   return (direction === "desc" ? -difference : difference) || byName();
 }
 
-function matchesCapabilities(model, { tools, images, reasoning }) {
+const CAPABILITY_FILTERS = ["model-tools", "model-images", "model-reasoning", "model-audio", "model-video", "model-files", "model-cache", "model-imagegen"];
+
+function matchesCapabilities(model, { tools, images, reasoning, audio, video, files, cache, imagegen }) {
   if (images && !model.input_modalities?.includes("image")) return false;
+  if (audio && !model.input_modalities?.includes("audio")) return false;
+  if (video && !model.input_modalities?.includes("video")) return false;
+  if (files && !model.input_modalities?.includes("file")) return false;
+  if (cache && model.pricing?.cache_read == null) return false;
+  if (imagegen && !model.output_modalities?.includes("image")) return false;
   if (!tools && !reasoning) return true;
   return (model.parameter_routes ?? []).some((parameters) =>
     (!tools || parameters.includes("tools"))
@@ -5399,6 +5407,11 @@ function renderModelList() {
     tools: $("model-tools").checked,
     images: $("model-images").checked,
     reasoning: $("model-reasoning").checked,
+    audio: $("model-audio").checked,
+    video: $("model-video").checked,
+    files: $("model-files").checked,
+    cache: $("model-cache").checked,
+    imagegen: $("model-imagegen").checked,
   };
   const matches = [...models.values()].filter((model) =>
     (!state.modelFavoritesOnly || saved.has(model.id))
@@ -5451,16 +5464,18 @@ function renderModelList() {
     const priced = !(subscription || local);
     const pricing = document.createElement("small");
     pricing.className = "model-price";
+    if (stt) pricing.title = tr("Catalog price; the billing unit is not stated");
     pricing.textContent = !priced ? ""
-      : stt ? `${money(model.pricing?.prompt)} ${tr("in")}`
+      : stt ? (model.pricing?.prompt == null ? "n/a" : String(Number(model.pricing.prompt)))
       : `${money(model.pricing?.prompt)} ${tr("in")} · ${money(model.pricing?.completion)} ${tr("out")}`;
     const details = document.createElement("small");
     details.className = "model-details";
     details.hidden = true;
     const extra = [];
-    if (priced) {
-      extra.push(`USD / 1M tokens: ${tr("input")} ${money(model.pricing?.prompt)}`
-        + (stt ? "" : ` | ${tr("output")} ${money(model.pricing?.completion)}`));
+    if (priced && stt) {
+      extra.push(`${tr("Catalog price")}: ${model.pricing?.prompt == null ? "n/a" : Number(model.pricing.prompt)} (${tr("the billing unit is not stated")})`);
+    } else if (priced) {
+      extra.push(`USD / 1M tokens: ${tr("input")} ${money(model.pricing?.prompt)} | ${tr("output")} ${money(model.pricing?.completion)}`);
       if (model.pricing?.cache_read != null || model.pricing?.cache_write != null) {
         extra.push(`${tr("Cache")}: ${tr("read")} ${money(model.pricing?.cache_read)} | ${tr("write")} ${money(model.pricing?.cache_write)}`);
       }
@@ -5683,10 +5698,10 @@ function openModelPicker(target, profileField = null) {
   state.modelFavoritesOnly = false;  // the filter is off whenever the selector opens; favorites still sort first
   $("model-favorites-only").hidden = stt;
   $("model-capabilities").hidden = stt;
-  if (stt) $("model-sort").value = "prompt-asc";
+  if (stt) $("model-sort").value = "name";
   else if (previousStt) $("model-sort").value = "favorites";
   for (const option of $("model-sort").querySelectorAll("option")) {
-    option.disabled = stt && (option.value === "favorites" || option.value.startsWith("completion-"));
+    option.disabled = stt && (option.value === "favorites" || option.value !== "name");
   }
   $("model-title").textContent = tr(stt ? "Speech-to-text models" : "Models");
   let subtitle = "Choose a model for this chat.";
@@ -5714,7 +5729,7 @@ $("model-favorites-only").addEventListener("click", () => {
   renderModelList();
 });
 $("model-sort").addEventListener("change", renderModelList);
-for (const id of ["model-tools", "model-images", "model-reasoning"]) {
+for (const id of CAPABILITY_FILTERS) {
   $(id).addEventListener("change", renderModelList);
 }
 $("model-zdr").addEventListener("change", () => refreshModels());
@@ -5850,7 +5865,7 @@ function resetStreams() {
   state.modelProvider = null;
   state.modelCatalogProvider = null;
   $("model-sort").value = "favorites";
-  for (const id of ["model-tools", "model-images", "model-reasoning"]) $(id).checked = false;
+  for (const id of CAPABILITY_FILTERS) $(id).checked = false;
   state.modelFavorites = [];
   state.modelFavoritesOnly = false;
   state.modelBusy = false;
