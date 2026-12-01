@@ -8416,18 +8416,20 @@ function delegationTargetRows(agents, selfId, saved) {
 // untouched, so saving the agent never drops a customised block back to the defaults.
 function buildDelegationConfig(saved, groupChecked, fields) {
   if (!groupChecked) return saved ?? null;
-  return {
+  const block = {
     ...(saved ?? {}),
     enabled: Boolean(fields.enabled),
     allowed_groups: [...(fields.allowedGroups ?? [])],
     max_parallel: fields.maxParallel ?? null,
     timeout_seconds: fields.timeout ?? null,
     max_tokens: fields.maxTokens ?? null,
-    // empty keeps the default of the model; 0 = no limit
-    ...(fields.taskTextMaxChars == null ? {} : { task_text_max_chars: fields.taskTextMaxChars }),
     default_model: (fields.defaultModel ?? "").trim() || null,
     targets: (fields.targets ?? []).filter((row) => row.allowed).map((row) => ({ agent: row.id, remember: Boolean(row.remember) })),
   };
+  // empty = the model's default (20000), so the key is dropped; 0 = no limit
+  if (fields.taskTextMaxChars != null) block.task_text_max_chars = fields.taskTextMaxChars;
+  else delete block.task_text_max_chars;
+  return block;
 }
 
 // Save errors about the delegation block belong next to it.

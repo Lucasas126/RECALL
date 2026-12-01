@@ -69,3 +69,10 @@ test("delegation save errors are recognised", () => {
   assert.equal(f.isDelegationError("delegation.targets lists agents that are not yours: x"), true);
   assert.equal(f.isDelegationError("Something else"), false);
 });
+
+test("the task text limit is sent when set (0 included) and dropped when empty", () => {
+  const send = (taskTextMaxChars, from = null) => plain(f.buildDelegationConfig(from, true, { enabled: true, allowedGroups: [], targets: [], taskTextMaxChars }));
+  assert.equal(send(5000).task_text_max_chars, 5000);
+  assert.equal(send(0).task_text_max_chars, 0);
+  assert.equal("task_text_max_chars" in send(null, { task_text_max_chars: 9000 }), false);
+});
