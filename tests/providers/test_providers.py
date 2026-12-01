@@ -212,6 +212,23 @@ class ProvidersApiTests(unittest.TestCase):
         self.client.cookies.clear()
         self.assertEqual(self.client.get("/api/providers/status").status_code, 401)
 
+    def test_router_catalog_lists_decision_models_and_chat_models_with_tools(self) -> None:
+        from src.providers.catalog import OpenRouterDecisionModel, OpenRouterModel
+        chat = [
+            OpenRouterModel(id="vendor/tooled", name="Tooled", description="", zdr_providers=[], parameter_routes=[["tools"]]),
+            OpenRouterModel(id="vendor/plain", name="Plain", description="", zdr_providers=[], parameter_routes=[["temperature"]]),
+        ]
+        decide = [OpenRouterDecisionModel(id="vendor/decider", name="Decider", description="")]
+        with patch("src.service.providers.list_openrouter_models", return_value=chat), \
+                patch("src.service.providers.list_openrouter_decision_models", return_value=decide):
+            response = self.client.get("/api/models/catalog", params={"capability": "router", "provider": "openrouter"})
+        self.assertEqual(response.status_code, 200, response.text)
+        rows = {row["id"]: row for row in response.json()["models"]}
+        self.assertEqual(set(rows), {"vendor/tooled", "vendor/decider"})
+        self.assertEqual(rows["vendor/decider"]["kind"], "decision")
+        self.assertEqual(rows["vendor/tooled"]["kind"], "chat")
+        self.assertEqual(list(self.status("router")), ["openrouter", "ollama", "claude_subscription", "chatgpt_subscription"])
+
     def test_every_unavailable_reason_is_reported(self) -> None:
         self.service._availability.forget()
         self.mocks["ollama"].side_effect = OllamaUnavailable("Ollama at http://x did not answer: ConnectError")

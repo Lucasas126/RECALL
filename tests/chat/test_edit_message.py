@@ -50,7 +50,7 @@ class TruncateStoreTests(unittest.TestCase):
     def test_delete_chat_removes_the_sidecar(self) -> None:
         self.source.truncate_from(self.chat, 3)
         self.source.delete_chat(self.chat)
-        self.assertEqual(list(self.root.iterdir()), [])
+        self.assertEqual(self.source.list(), [])
 
     def test_generated_title_is_dropped_with_the_first_message_but_a_chosen_one_stays(self) -> None:
         self.source.set_generated_title(self.chat, "Generated")

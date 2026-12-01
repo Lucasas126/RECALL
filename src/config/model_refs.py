@@ -19,12 +19,12 @@ MAIN_PROVIDERS: tuple[str, ...] = (OPENROUTER, OLLAMA)
 CLAUDE_SUBSCRIPTION_PREFIX = f"{CLAUDE_SUBSCRIPTION}:"
 CHATGPT_SUBSCRIPTION_PREFIX = f"{CHATGPT_SUBSCRIPTION}:"
 
-Capability = Literal["chat", "stt", "embeddings"]
+Capability = Literal["chat", "stt", "embeddings", "router"]
 CAPABILITIES: dict[str, frozenset[str]] = {
-    OPENROUTER: frozenset({"chat", "stt", "embeddings"}),
-    OLLAMA: frozenset({"chat", "embeddings"}),
-    CLAUDE_SUBSCRIPTION: frozenset({"chat"}),
-    CHATGPT_SUBSCRIPTION: frozenset({"chat"}),
+    OPENROUTER: frozenset({"chat", "stt", "embeddings", "router"}),
+    OLLAMA: frozenset({"chat", "embeddings", "router"}),
+    CLAUDE_SUBSCRIPTION: frozenset({"chat", "router"}),
+    CHATGPT_SUBSCRIPTION: frozenset({"chat", "router"}),
 }
 LABELS = {
     OPENROUTER: "OpenRouter", OLLAMA: "Ollama", CLAUDE_SUBSCRIPTION: "Claude subscription",

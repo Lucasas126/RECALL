@@ -31,7 +31,7 @@ class VoiceButtonStaticTests(unittest.TestCase):
         html = (_STATIC / "index.html").read_text(encoding="utf-8")
         script = (_STATIC / "app.js").read_text(encoding="utf-8")
         self.assertIn('id="mic"', html)
-        for needle in ("getUserMedia", "new MediaRecorder", '$("mic").addEventListener("click"'):
+        for needle in ("getUserMedia", "new MediaRecorder", '$("mic").addEventListener("click"', '$("mic").addEventListener("pointerdown"'):
             self.assertIn(needle, script)
 
 

@@ -35,6 +35,7 @@ from src.service.chat import (
     UnknownAgent,
     UnknownInvitation,
     UnknownChat,
+    UnknownQueueItem,
     UnknownTask,
     UnknownAutomation,
     UnknownDreamSession,
@@ -86,6 +87,11 @@ class MessageIn(BaseModel):
     recordings: list[str | None] | None = Field(default=None, max_length=20)
     # edits only: the heard text was edited inside `content`, so recordings stay as players without a transcript
     transcripts_in_text: bool = False
+
+
+class QueueIn(BaseModel):
+    content: str = ""
+    attachments: list[ChatAttachment] = Field(default_factory=list)
 
 
 class AutomationTriggerIn(BaseModel):
@@ -392,6 +398,7 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
     @app.exception_handler(UnknownAgent)
     @app.exception_handler(UnknownInvitation)
     @app.exception_handler(UnknownChat)
+    @app.exception_handler(UnknownQueueItem)
     @app.exception_handler(UnknownTask)
     @app.exception_handler(UnknownAutomation)
     @app.exception_handler(ApprovalNotFound)
@@ -536,13 +543,13 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
 
     @app.get("/api/models/catalog")
     def model_catalog(
-        q: str = "", zdr: bool | None = None, capability: Literal["chat", "stt"] = "chat", provider: str | None = None,
+        q: str = "", zdr: bool | None = None, capability: Literal["chat", "stt", "router"] = "chat", provider: str | None = None,
         user_id: str = Depends(current_user),
     ):
         return service.model_catalog(user_id, q, zdr=zdr, capability=capability, provider=provider)
 
     @app.get("/api/providers/status")
-    def provider_status(capability: Literal["chat", "stt"] = "chat", user_id: str = Depends(current_user)):
+    def provider_status(capability: Literal["chat", "stt", "router"] = "chat", user_id: str = Depends(current_user)):
         return service.provider_status(user_id, capability)
 
     @app.get("/api/speech-to-text/models")
@@ -872,6 +879,34 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
     @app.post("/api/agents/{agent_id}/chats/{chat_id}/stop", status_code=202)
     def stop_chat(agent_id: str, chat_id: str, owner: str = Depends(agent_owner)):
         return service.stop_chat(owner, agent_id, chat_id)
+
+    @app.post("/api/agents/{agent_id}/chats/{chat_id}/queue", status_code=202)
+    def queue_add(
+        agent_id: str, chat_id: str, body: QueueIn, user_id: str = Depends(current_user), owner: str = Depends(agent_owner),
+    ):
+        return service.queue_add(
+            owner, agent_id, chat_id, body.content, [attachment.model_dump() for attachment in body.attachments],
+            author=user_id if owner != user_id else None,
+        )
+
+    @app.get("/api/agents/{agent_id}/chats/{chat_id}/queue")
+    def queue_list(agent_id: str, chat_id: str, owner: str = Depends(agent_owner)):
+        return service.queue_list(owner, agent_id, chat_id)
+
+    @app.delete("/api/agents/{agent_id}/chats/{chat_id}/queue/{item_id}")
+    def queue_remove(agent_id: str, chat_id: str, item_id: str, owner: str = Depends(agent_owner)):
+        return service.queue_remove(owner, agent_id, chat_id, item_id)
+
+    @app.post("/api/agents/{agent_id}/chats/{chat_id}/queue/send")
+    def queue_send_now(
+        agent_id: str, chat_id: str, user_id: str = Depends(current_user), owner: str = Depends(agent_owner),
+    ):
+        language = service.language(user_id)
+        events = service.queue_send_now(owner, agent_id, chat_id)
+        return StreamingResponse(
+            _event_stream(events, language, owner, agent_id, chat_id), media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
 
     @app.post("/api/agents/{agent_id}/chats/{chat_id}/read")
     def mark_chat_read(agent_id: str, chat_id: str, owner: str = Depends(agent_owner)):

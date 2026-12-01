@@ -288,7 +288,7 @@ def _stt_label(model: dict[str, Any], index: int, current: str | None) -> str:
     return (
         f"{'✅ ' if model['id'] == current else ''}"
         f"{index}. {model['name'][:34]} | "
-        f"${model.get('pricing_prompt') or 'n/d'} / 1M tokens"
+        f"{model.get('pricing_prompt') or 'n/d'}"
     )
 
 

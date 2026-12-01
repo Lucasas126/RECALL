@@ -9,7 +9,7 @@ const ICONS = {
   alert: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7.5v5.5\"/><path d=\"M12 16.5h.01\"/></svg>",
   send: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M12 19V5\"/><path d=\"m5 12 7-7 7 7\"/></svg>",
   stop: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><rect x=\"6\" y=\"6\" width=\"12\" height=\"12\" rx=\"1.5\" fill=\"currentColor\"/></svg>",
-  steer: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><polygon points=\"3 11 22 2 13 21 11 13 3 11\"/></svg>",
+  queue: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M4 5h16M4 11h16M4 17h8m6-3v6m-3-3h6\"/></svg>",
   pencil: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M12 20h9\"/><path d=\"M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z\"/></svg>",
   trash: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M3 6h18\"/><path d=\"M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6\"/><path d=\"M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2\"/></svg>",
   star: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><polygon points=\"12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2\"/></svg>",
@@ -25,7 +25,7 @@ const state = {
   requests: new Set(), latest: null, sendQueue: Promise.resolve(),
   // message containers of chats with a reply in flight, so they keep updating while another chat is open
   view: null, views: new Map(), usages: new Map(),
-  attachments: [],
+  attachments: [], messageQueue: null, failedQueueDrafts: new Map(),
   model: null, modelCatalog: null, modelCatalogZdr: null, modelFavorites: [],
   agentSwitch: 0, modelBusy: false, modelLoading: false, modelRequest: 0,
   modelFavoritesOnly: false,
@@ -221,6 +221,22 @@ function serialRunner() {
   };
 }
 // ---- end confirm dialog
+
+// Queue UI strings: the server translation table has no entry for them, so the Spanish text lives here.
+const QUEUE_ES = {
+  "Queue": "Poner en cola",
+  "Queued": "En cola",
+  "Queue a message…": "Pon un mensaje en cola…",
+  "Send the queue now": "Enviar la cola ahora",
+  "Discard queued message": "Descartar mensaje en cola",
+  "Queue help": "Mientras se genera una respuesta, los mensajes nuevos esperan en la cola. Pulsa Corregir en un mensaje en cola para enviar toda la cola ahora.",
+};
+const QUEUE_EN_HELP = "While a reply runs, new messages wait in the queue. Use Steer on a queued message to send the entire queue now.";
+
+function queueLabel(key) {
+  if (state.preferences?.language === "es") return QUEUE_ES[key];
+  return key === "Queue help" ? QUEUE_EN_HELP : key;
+}
 
 function tr(template, values = {}) {
   const text = state.preferences?.language === "es" ? state.translations[template] : template;
@@ -806,18 +822,14 @@ const SORT_LABELS = {
   "prompt-desc": "Input price: high to low", "completion-asc": "Output price: low to high",
   "completion-desc": "Output price: high to low",
 };
-const INFO_NOTES = [
-  "Prices are starting rates in USD per 1M tokens; provider, context tiers, caching and extras may change charges.",
-  "Capability filters use catalog metadata, not a routing guarantee. Image input describes the model; the composer also accepts image, video and audio attachments when the selected model declares support. PDFs are converted to text on the server and work with any model. Filters do not enable tools or reasoning in the agent.",
-];
 
 // static texts of the model picker dialog that translateInterface's id/text pairs do not reach
 function translateModelDialog() {
   for (const option of $("model-sort").options) option.textContent = tr(SORT_LABELS[option.value]);
   for (const [id, text] of [
     ["model-sort-text", "Sort"], ["model-tools-text", "Tools"], ["model-images-text", "Image input"],
-    ["model-reasoning-text", "Reasoning"], ["model-info-summary", "Information"],
-    ["model-note-prices", INFO_NOTES[0]], ["model-note-capabilities", INFO_NOTES[1]],
+    ["model-reasoning-text", "Reasoning"], ["model-audio-text", "Audio input"], ["model-video-text", "Video input"],
+    ["model-files-text", "Files"], ["model-cache-text", "Cache"], ["model-imagegen-text", "Image output"],
   ]) $(id).textContent = tr(text);
   $("model-capabilities").setAttribute("aria-label", tr("Model capabilities"));
   $("model-search").placeholder = tr("Search by model name or ID");
@@ -831,6 +843,9 @@ function translateModelDialog() {
 
 function translateInterface() {
   renderVersion();
+  $("message-queue-help").textContent = queueLabel("Queue help");
+  renderMessageQueue();
+  updateSendButton();
   for (const [id, text] of [
     ["settings-title", "User settings"], ["settings-save", "Save settings"],
     ["tasks-title", "Automations"],
@@ -889,8 +904,7 @@ function translateInterface() {
     ["openrouter-key-save", "Save key"], ["openrouter-key-remove", "Remove key"],
     ["model-zdr-text", "ZDR only (OpenRouter)"],
     ["agent-label", "Agent"], ["chat-model-label", "Chat model"], ["chat-effort-text", "Reasoning effort"],
-    ["model-inherit", "Use user default"],
-    ["model-scope-note", "Choosing a model for a chat sets only that chat's override. The default entry removes it (the agent's default model, else yours). Defaults in Settings are saved with Save settings. Favorites are shared across your agents."],
+    
     ["model-zdr-warning", "ZDR is not required for your next selection. Providers may retain your prompts and replies. Your OpenRouter account may still enforce ZDR."],
     ["tab-chats", "Chats"], ["tab-agents", "Agents"],
     ["agent-hidden-label", "Hidden"],
@@ -977,7 +991,7 @@ function translateInterface() {
     ["agent-compaction-model-hint", "Empty uses the chat's own model."],
     ["agent-max-hops-hint", "How many tool round-trips the agent may do before it must answer. Empty uses the application value."],
     ["agent-save", "Save agent"], ["agent-delete", "Delete agent"],
-    ["agent-tab-basic", "Basic"], ["agent-advanced-summary", "Advanced"], ["agent-tab-tools", "Tools"],
+    ["agent-tab-basic", "Basic"], ["agent-tab-tools", "Tools"],
     ["agent-tab-mcp", "MCP"], ["agent-tab-soul", "Soul & memory"], ["agent-tab-dream", "Dream"],
     ["agent-tab-sessions", "Dream sessions"],
     ["soul-note", "These files are part of every chat's system prompt. Changes apply to new chats."],
@@ -1012,7 +1026,7 @@ function translateInterface() {
     ["agent-folder-add", "Add folder"], ["index-title", "Memory index"], ["index-reindex", "Reindex"],
     ["index-rebuild", "Rebuild from scratch"],
     ["index-hint", "Reindex scans every source now, folders included, and embeds only what changed. Rebuilding embeds everything again."],
-    ["dream-prompt-legend", "Dream prompt"],
+    ["dream-prompt-legend", "Dream prompt"], ["dream-after-legend", "Notifications and workers"],
     ["dream-prompt-hint", "Empty uses the built-in prompt, shown as the placeholder."],
     ["dream-prompt-copy", "Edit a copy of the default"], ["dream-prompt-reset", "Reset to default"],
     ["dream-notify-label", "Notify me on Telegram when a session ends"],
@@ -1467,7 +1481,7 @@ function renderAgentBanner() {
   $("agent-title").textContent = name || "—";
   renderAvatar($("agent-avatar"), state.user?.agents.find((a) => a.id === state.agentId)?.avatar, name);
   const prompt = state.busy
-    ? "Steer the response..."
+    ? queueLabel("Queue a message…")
     : name ? `Message ${name}...` : "Write a message...";
   $("input").setAttribute("aria-label", prompt);   // the visible prompt is the overlay #input-hint (a placeholder cannot be ellipsised)
   $("input-hint-text").textContent = prompt;
@@ -2011,7 +2025,6 @@ function fillAgentForm(agent) {
   const selected = new Set(config.tool_groups
     ?? state.toolGroupCatalog.filter((group) => group.default !== false).map((group) => group.id));
   $("agent-tool-groups").replaceChildren(
-    Object.assign(document.createElement("legend"), { id: "agent-tool-groups-label", textContent: tr("Tool groups") }),
     ...state.toolGroupCatalog.map((group) => {
       const label = document.createElement("label");
       label.className = "model-filter";
@@ -2306,9 +2319,9 @@ function terminalGroupChecked() {
 function updateTerminalBlock() {
   const enabled = terminalGroupChecked();
   $("agent-terminal").hidden = !enabled;
-  $("agent-terminal").disabled = !enabled;  // a disabled fieldset is not validated, so hidden fields never block saving
+  $("agent-terminal-fields").disabled = !enabled;  // a disabled fieldset is not validated, so hidden fields never block saving
   $("agent-approvals").hidden = !enabled;
-  $("agent-approvals").disabled = !enabled;
+  $("agent-approvals-fields").disabled = !enabled;
 }
 
 // One readable line for a rule of the agent's approval list: "allow terminal: git status [box] (exact)".
@@ -2402,7 +2415,7 @@ function delegationGroupChecked() {
 function updateDelegationBlock() {
   const enabled = delegationGroupChecked();
   $("agent-delegation").hidden = !enabled;
-  $("agent-delegation").disabled = !enabled;  // a disabled fieldset is not validated, so hidden fields never block saving
+  $("agent-delegation-fields").disabled = !enabled;  // a disabled fieldset is not validated, so hidden fields never block saving
 }
 
 function renderDelegationBlock(agent) {
@@ -3366,6 +3379,7 @@ function applyChatModels(models) {
   state.modelOverride = models.model_override;
   state.modelSource = models.model_source;
   state.agentDefaultModel = models.agent_default_model ?? null;
+  state.userDefaultModel = models.user_default_model ?? null;
   state.reasoningEffort = models.reasoning_effort;
   state.approvalMode = models.approval_mode ?? null;
   updateModelControls();
@@ -3636,6 +3650,14 @@ function initSettingsGroups() {
   });
 }
 initSettingsGroups();
+function initAgentGroups() {
+  const state = readSettingsGroups();
+  document.querySelectorAll("#agent-editor details.agent-group[data-group]").forEach((group) => {
+    if (typeof state[group.dataset.group] === "boolean") group.open = state[group.dataset.group];
+    group.addEventListener("toggle", () => saveSettingsGroup(group.dataset.group, group.open));
+  });
+}
+initAgentGroups();
 
 $("settings-nav").addEventListener("click", (event) => {
   const tab = event.target.closest("button[data-section]");
@@ -4179,7 +4201,7 @@ function currentModelReference() {
     case "dream-worker-llm": return $("dream-delegate-model").value.trim() || undefined;
     case "agent-llm": return $("agent-model").value.trim() || state.preferences?.default_llm_model;
     case "agent-worker-llm": return $("agent-delegation-model").value.trim() || undefined;
-    case "profile-llm": case "profile-stt": return profileUi.picker?.input.value.trim();
+    case "profile-llm": case "profile-stt": case "profile-router": return profileUi.picker?.input.value.trim();
     case "platform-llm": return platformUi.current;
     default: return state.model?.id;
   }
@@ -4218,43 +4240,62 @@ function modelZdr() {
 }
 
 function renderProviderTabs() {
-  const tabs = $("model-providers");
+  const box = $("model-providers");
   const rows = state.modelProviders;
-  tabs.hidden = !rows;
+  box.hidden = !rows;
   if (!rows) {
-    delete tabs.dataset.key;
-    tabs.replaceChildren();
+    delete box.dataset.key;
+    box.replaceChildren();
     return;
   }
   const key = JSON.stringify([rows.map((row) => [row.id, row.available, row.reason]), state.preferences?.language]);
-  if (tabs.dataset.key !== key) {
-    tabs.dataset.key = key;
-    tabs.setAttribute("aria-label", tr("Provider"));
-    tabs.replaceChildren(...rows.map((row) => {
-      const tab = document.createElement("button");
-      tab.type = "button";
-      tab.className = "provider-tab";
-      tab.dataset.provider = row.id;
-      tab.setAttribute("role", "tab");
-      tab.disabled = !row.available;
-      tab.title = row.detail ?? "";
+  if (box.dataset.key !== key) {
+    box.dataset.key = key;
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "provider-select";
+    toggle.setAttribute("aria-haspopup", "listbox");
+    toggle.setAttribute("aria-expanded", "false");
+    toggle.setAttribute("aria-label", tr("Provider"));
+    toggle.append(
+      Object.assign(document.createElement("span"), { className: "provider-select-label" }),
+      Object.assign(document.createElement("span"), { className: "provider-select-chevron", innerHTML: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"m6 9 6 6 6-6\"/></svg>" }),
+    );
+    const menu = document.createElement("div");
+    menu.className = "provider-menu";
+    menu.setAttribute("role", "listbox");
+    menu.hidden = true;
+    const close = () => { menu.hidden = true; toggle.setAttribute("aria-expanded", "false"); };
+    toggle.addEventListener("click", () => {
+      menu.hidden = !menu.hidden;
+      toggle.setAttribute("aria-expanded", String(!menu.hidden));
+    });
+    box.addEventListener("focusout", (event) => { if (!box.contains(event.relatedTarget)) close(); });
+    box.addEventListener("keydown", (event) => { if (event.key === "Escape" && !menu.hidden) { event.stopPropagation(); close(); toggle.focus(); } });
+    menu.append(...rows.map((row) => {
+      const option = document.createElement("button");
+      option.type = "button";
+      option.className = "provider-option";
+      option.dataset.provider = row.id;
+      option.setAttribute("role", "option");
+      option.disabled = !row.available;
       const any = row.id === ANY_PROVIDER;
-      if (any) tab.title = tr("Models of every available provider");
-      tab.append(Object.assign(document.createElement("strong"), { textContent: any ? tr("Any") : row.label }));
-      const experimental = tr("experimental");
-      const note = row.available ? (row.experimental ? experimental : "") : providerReason(row);
+      option.title = any ? tr("Models of every available provider") : (row.detail ?? "");
+      option.append(Object.assign(document.createElement("strong"), { textContent: any ? tr("Any") : row.label }));
+      const note = row.available ? (row.experimental ? tr("experimental") : "") : providerReason(row);
       if (note) {
-        // status as a small dot plus tooltip, so the chip stays on one line
-        tab.append(Object.assign(document.createElement("span"), { className: "provider-dot", ariaHidden: "true" }));
-        tab.title = row.available ? note : `${note}${row.detail ? ` (${row.detail})` : ""}`;
-        tab.setAttribute("aria-label", `${any ? tr("Any") : row.label}: ${note}`);
-        tab.dataset.status = row.available ? "info" : "warn";
+        option.append(Object.assign(document.createElement("small"), { className: "provider-note", textContent: note }));
+        option.title = row.available ? note : `${note}${row.detail ? ` (${row.detail})` : ""}`;
+        option.dataset.status = row.available ? "info" : "warn";
       }
-      tab.addEventListener("click", () => chooseProvider(row.id));
-      return tab;
+      option.addEventListener("click", () => { close(); chooseProvider(row.id); });
+      return option;
     }));
+    box.replaceChildren(toggle, menu);
   }
-  for (const tab of tabs.children) tab.setAttribute("aria-selected", String(tab.dataset.provider === state.modelProvider));
+  const current = rows.find((row) => row.id === state.modelProvider);
+  box.querySelector(".provider-select-label").textContent = current ? (current.id === ANY_PROVIDER ? tr("Any") : current.label) : tr("Provider");
+  for (const option of box.querySelectorAll(".provider-option")) option.setAttribute("aria-selected", String(option.dataset.provider === state.modelProvider));
 }
 
 function chooseProvider(id) {
@@ -5102,6 +5143,7 @@ async function openChatNow(chatId, { keepPosition = false } = {}) {
   if (session !== state.session || agentId !== state.agentId || revision !== state.chatModelRevision || state.modelBusy) return;
   state.chatId = chatId;
   state.chatInfo = data.chat;
+  rememberLiveSummary(agentId, chatId, data.chat);
   renderChatHeader(data.chat);
   markChatRead(agentId, chatId);
   applyChatModels(data);
@@ -5115,6 +5157,7 @@ async function openChatNow(chatId, { keepPosition = false } = {}) {
     // a reply started elsewhere (another tab, an earlier page load) is still running: replay it and follow it live
     if (data.chat.active) followReply(agentId, chatId);
   }
+  restoreQueueDraft();
   updateBusy();
   syncApprovals(agentId, chatId);
   ensureTaskPolling();  // task cards and wake replies of this chat
@@ -5195,16 +5238,24 @@ function updateModelControls() {
   $("model-inherit").hidden = /^(default|profile|platform)-/.test(state.modelTarget);
   $("model-inherit").disabled = fieldTarget ? state.modelBusy : (!state.chatId || state.busy || state.modelBusy);
   // in a chat the entry falls back to the agent's default when it has one; elsewhere it empties the field
-  $("model-inherit").textContent = tr(state.modelTarget === "chat-llm" && state.agentDefaultModel
+  const inheritModel = state.modelTarget === "chat-llm" ? (state.agentDefaultModel || state.userDefaultModel) : null;
+  const inheritLabel = state.modelTarget === "chat-llm" && state.agentDefaultModel
     ? "Use agent default" : state.modelTarget === "agent-worker-llm" ? "Use chat model"
-      : state.modelTarget === "dream-worker-llm" ? "Use the dream's model" : "Use user default");
+      : state.modelTarget === "dream-worker-llm" ? "Use the dream's model" : "Use user default";
+  const inherit = $("model-inherit");
+  inherit.replaceChildren(Object.assign(document.createElement("strong"), { textContent: tr(inheritLabel) }));
+  if (inheritModel) {
+    inherit.append(Object.assign(document.createElement("small"), {
+      textContent: `${providerName(providerOfReference(inheritModel))} · ${inheritModel.replace(/^[a-z_]+:/, "")}`,
+    }));
+  }
   renderSettingsModels();
   $("model-zdr-warning").hidden = $("model-zdr").checked || !zdrApplies || !state.user?.require_zdr;
   renderProviderTabs();
   $("model-favorites-only").setAttribute("aria-pressed", String(state.modelFavoritesOnly));
   $("model-favorites-only").title = tr(state.modelFavoritesOnly ? "Show all models" : "Show favorites only");
   $("model-favorites-only").setAttribute("aria-label", tr("Favorites only"));
-  const activeFilters = ["model-tools", "model-images", "model-reasoning"]
+  const activeFilters = CAPABILITY_FILTERS
     .filter((id) => $(id).checked).length;
   $("model-filters-label").textContent = activeFilters ? `${tr("Filters")} (${activeFilters})` : tr("Filters");
   $("model-filters").dataset.active = String(activeFilters > 0);
@@ -5268,7 +5319,7 @@ function updateApprovalModeControls() {
   $("approval-mode-icon").innerHTML = approvalModeIcon(mode?.effective);
   const { label, source } = approvalModeSummary(mode, tr);
   const toggle = $("approval-mode-toggle");
-  $("approval-mode-label").textContent = mode ? `${label}${mode.override == null ? ` · ${tr("default")}` : ""}` : label;
+  $("approval-mode-label").textContent = label;
   $("approval-mode").dataset.mode = mode?.effective ?? "";
   toggle.disabled = !mode || approvalModeBusy;
   toggle.title = mode ? `${tr("Approval mode")}: ${label} (${source})` : tr("Approval mode");
@@ -5388,8 +5439,20 @@ function compareModels(a, b, order, favorites) {
   return (direction === "desc" ? -difference : difference) || byName();
 }
 
-function matchesCapabilities(model, { tools, images, reasoning }) {
+// What the picker lists, by where it was opened: "stt" (transcription), "router" (decision models and chat models with tools) or "llm".
+function modelKind(target = state.modelTarget) {
+  return target.endsWith("-stt") ? "stt" : target.endsWith("-router") ? "router" : "llm";
+}
+
+const CAPABILITY_FILTERS = ["model-tools", "model-images", "model-reasoning", "model-audio", "model-video", "model-files", "model-cache", "model-imagegen"];
+
+function matchesCapabilities(model, { tools, images, reasoning, audio, video, files, cache, imagegen }) {
   if (images && !model.input_modalities?.includes("image")) return false;
+  if (audio && !model.input_modalities?.includes("audio")) return false;
+  if (video && !model.input_modalities?.includes("video")) return false;
+  if (files && !model.input_modalities?.includes("file")) return false;
+  if (cache && model.pricing?.cache_read == null) return false;
+  if (imagegen && !model.output_modalities?.includes("image")) return false;
   if (!tools && !reasoning) return true;
   return (model.parameter_routes ?? []).some((parameters) =>
     (!tools || parameters.includes("tools"))
@@ -5405,17 +5468,18 @@ function renderModelList() {
     $("model-status").textContent = tr("Loading current model catalog...");
     return;
   }
-  const stt = state.modelTarget.endsWith("-stt");
+  const kind = modelKind();
+  const stt = kind === "stt";
   if (!state.modelProvider) {
     $("model-status").textContent = tr("No provider is available for this kind of model.");
     return;
   }
-  if (!state.modelCatalog || state.modelCatalogKind !== (stt ? "stt" : "llm") || state.modelCatalogZdr !== modelZdr()
+  if (!state.modelCatalog || state.modelCatalogKind !== kind || state.modelCatalogZdr !== modelZdr()
       || state.modelCatalogProvider !== state.modelProvider) {
     $("model-status").textContent = tr("Catalog unavailable. Use Refresh to retry.");
     return;
   }
-  const saved = new Set(stt ? [] : favoritesOf(state.modelProvider));
+  const saved = new Set(kind === "llm" ? favoritesOf(state.modelProvider) : []);
   const availableIds = new Set(state.modelCatalog.map((model) => model.id));
   const models = new Map(state.modelCatalog.map((model) => [model.id, model]));
   for (const id of saved) {
@@ -5426,10 +5490,15 @@ function renderModelList() {
     tools: $("model-tools").checked,
     images: $("model-images").checked,
     reasoning: $("model-reasoning").checked,
+    audio: $("model-audio").checked,
+    video: $("model-video").checked,
+    files: $("model-files").checked,
+    cache: $("model-cache").checked,
+    imagegen: $("model-imagegen").checked,
   };
   const matches = [...models.values()].filter((model) =>
     (!state.modelFavoritesOnly || saved.has(model.id))
-    && (stt || matchesCapabilities(model, capabilities))
+    && (kind !== "llm" || matchesCapabilities(model, capabilities))
     && (!query || model.id.toLocaleLowerCase().includes(query) || model.name.toLocaleLowerCase().includes(query))
   ).sort((a, b) => compareModels(a, b, $("model-sort").value, saved));
   const zdrInPlay = Boolean(state.user?.require_zdr) || $("model-zdr").checked;
@@ -5474,23 +5543,39 @@ function renderModelList() {
       : !zdrInPlay ? ""
       : model.zdr_providers?.length ? `ZDR routes: ${model.zdr_providers.join(", ")}`
       : "No active ZDR routes"];
-    const price = subscription || local ? "" : `${tokenPrice(model.pricing?.prompt)}`;
+    const money = (value) => (value == null ? "n/a" : tokenPriceFormat.format(value));
+    const priced = !(subscription || local);
     const pricing = document.createElement("small");
     pricing.className = "model-price";
-    pricing.textContent = price.replace("from ", "");
+    if (stt) pricing.title = tr("Catalog price; the billing unit is not stated");
+    pricing.textContent = !priced ? ""
+      : model.kind === "decision" ? `${money(model.pricing?.prompt)} ${tr("in")}`
+      : stt ? (model.pricing?.prompt == null ? "n/a" : String(Number(model.pricing.prompt)))
+      : `${money(model.pricing?.prompt)} ${tr("in")} · ${money(model.pricing?.completion)} ${tr("out")}`;
     const details = document.createElement("small");
     details.className = "model-details";
     details.hidden = true;
+    const extra = [];
+    if (priced && stt) {
+      extra.push(`${tr("Catalog price")}: ${model.pricing?.prompt == null ? "n/a" : Number(model.pricing.prompt)} (${tr("the billing unit is not stated")})`);
+    } else if (priced && model.kind === "decision") {
+      extra.push(`USD / 1M tokens: ${tr("input")} ${money(model.pricing?.prompt)}`);
+    } else if (priced) {
+      extra.push(`USD / 1M tokens: ${tr("input")} ${money(model.pricing?.prompt)} | ${tr("output")} ${money(model.pricing?.completion)}`);
+      if (model.pricing?.cache_read != null || model.pricing?.cache_write != null) {
+        extra.push(`${tr("Cache")}: ${tr("read")} ${money(model.pricing?.cache_read)} | ${tr("write")} ${money(model.pricing?.cache_write)}`);
+      }
+    }
+    if (model.context_length) extra.push(`${tr("Context")}: ${new Intl.NumberFormat("en-US").format(model.context_length)} tokens`);
     details.textContent = [...notes, subscription ? tr("Counts against your Claude plan limits; no per-token price.")
-      : local ? tr("Local model; no per-token price.")
-      : `USD / 1M tokens: input ${tokenPrice(model.pricing?.prompt)}`
-        + (stt ? "" : ` | output ${tokenPrice(model.pricing?.completion)}`), model.description]
+      : local ? tr("Local model; no per-token price.") : "", ...extra, model.description]
       .filter(Boolean).join("\n");
     const badges = document.createElement("span");
     badges.className = "model-badges";
     if (model.input_modalities?.includes("image")) badges.append(Object.assign(document.createElement("small"), { className: "model-badge", textContent: "img", title: tr("Image input") }));
     if (matchesCapabilities(model, { tools: true, images: false, reasoning: false })) badges.append(Object.assign(document.createElement("small"), { className: "model-badge", textContent: "tools", title: tr("Tools") }));
     if (matchesCapabilities(model, { tools: false, images: false, reasoning: true })) badges.append(Object.assign(document.createElement("small"), { className: "model-badge", textContent: "reasoning", title: tr("Reasoning") }));
+    if (model.kind === "decision") badges.append(Object.assign(document.createElement("small"), { className: "model-badge", textContent: "decision", title: tr("Decision model: answers a typed question, no text") }));
     const line = document.createElement("span");
     line.className = "model-line";
     line.append(name);
@@ -5515,7 +5600,7 @@ function renderModelList() {
     const info = document.createElement("button");
     info.type = "button";
     info.className = "model-info-toggle";
-    info.textContent = "i";
+    info.innerHTML = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.5h.01"/></svg>';
     info.setAttribute("aria-label", tr("Information"));
     info.setAttribute("aria-expanded", "false");
     info.title = tr("Information");
@@ -5524,7 +5609,7 @@ function renderModelList() {
       info.setAttribute("aria-expanded", String(!details.hidden));
     });
     row.append(choose, info);
-    if (!stt) row.append(star);
+    if (kind === "llm") row.append(star);
     row.append(details);
     list.append(row);
   }
@@ -5534,18 +5619,20 @@ async function refreshModels(initial = false, recheck = initial) {
   if (state.modelBusy) return;
   const session = state.session;
   const request = ++state.modelRequest;
-  const stt = state.modelTarget.endsWith("-stt");
+  const kind = modelKind();
+  const stt = kind === "stt";
+  const capability = kind === "llm" ? "chat" : kind;
   state.modelLoading = true;
   $("model-error").textContent = "";
   renderModelList();
   try {
     const [status, favorites] = await Promise.all([
-      recheck ? api(`/api/providers/status?capability=${stt ? "stt" : "chat"}`, { cache: "no-store" }) : null,
+      recheck ? api(`/api/providers/status?capability=${capability}`, { cache: "no-store" }) : null,
       stt ? Promise.resolve([]) : api("/api/models/favorites"),
     ]);
     if (session !== state.session || request !== state.modelRequest) return;
     if (status) {
-      state.modelProviders = stt ? status.providers : withAnyProvider(status.providers);
+      state.modelProviders = kind === "llm" ? withAnyProvider(status.providers) : status.providers;
       state.modelProvider = initialProvider(state.modelProviders);
     } else if (state.modelProvider && !state.modelProviders?.some((row) => row.id === state.modelProvider && row.available)) {
       state.modelProvider = initialProvider(state.modelProviders ?? []);
@@ -5558,13 +5645,13 @@ async function refreshModels(initial = false, recheck = initial) {
     const zdr = modelZdr();
     renderProviderTabs();
     const catalog = await api(
-      `/api/models/catalog?capability=${stt ? "stt" : "chat"}${provider === ANY_PROVIDER ? "" : `&provider=${provider}`}${stt ? "" : `&zdr=${zdr}`}`,  // speech-to-text follows the server's policy
+      `/api/models/catalog?capability=${capability}${provider === ANY_PROVIDER ? "" : `&provider=${provider}`}${stt ? "" : `&zdr=${zdr}`}`,  // speech-to-text follows the server's policy
     );
     if (session !== state.session || request !== state.modelRequest) return;
     state.modelCatalog = stt ? catalog.models.map((model) => ({
       ...model, pricing: { prompt: model.pricing_prompt },
     })) : catalog.models;
-    state.modelCatalogKind = stt ? "stt" : "llm";
+    state.modelCatalogKind = kind;
     state.modelCatalogZdr = zdr;
     state.modelCatalogProvider = provider;
   } catch (err) {
@@ -5687,7 +5774,7 @@ function openModelPicker(target, profileField = null) {
   } else if (target === "agent-llm" || target === "agent-worker-llm") {
     if ($("agent-editor").hidden || state.agentForm.busy) return;
   } else if (!state.chatId || state.busy) return;
-  const previousStt = state.modelTarget.endsWith("-stt");
+  const previousKind = modelKind();
   state.modelTarget = target;
   profileUi.picker = profileField;
   state.modelProviders = null;
@@ -5698,14 +5785,16 @@ function openModelPicker(target, profileField = null) {
   $("model-error").textContent = "";
   $("model-zdr").checked = Boolean(state.user?.require_zdr);
   state.modelFavoritesOnly = false;  // the filter is off whenever the selector opens; favorites still sort first
-  $("model-favorites-only").hidden = stt;
-  $("model-capabilities").hidden = stt;
-  if (stt) $("model-sort").value = "prompt-asc";
-  else if (previousStt) $("model-sort").value = "favorites";
+  const kind = modelKind(target);
+  $("model-favorites-only").hidden = kind !== "llm";
+  $("model-capabilities").hidden = kind !== "llm";
+  if (kind === "stt") $("model-sort").value = "name";
+  else if (previousKind !== kind) $("model-sort").value = kind === "llm" ? "favorites" : "name";
   for (const option of $("model-sort").querySelectorAll("option")) {
-    option.disabled = stt && (option.value === "favorites" || option.value.startsWith("completion-"));
+    option.disabled = kind === "stt" ? option.value !== "name"
+      : kind === "router" ? (option.value === "favorites" || option.value.startsWith("completion-")) : false;
   }
-  $("model-title").textContent = tr(stt ? "Speech-to-text models" : "Models");
+  $("model-title").textContent = tr(kind === "stt" ? "Speech-to-text models" : kind === "router" ? "Router models" : "Models");
   let subtitle = "Choose a model for this chat.";
   if (target === "dream-llm") subtitle = "Choose the model for this agent's dreams. Use user default leaves the field empty.";
   else if (target === "dream-worker-llm") subtitle = "Choose the model of the dream's reading workers. Use the dream's model clears the field.";
@@ -5714,7 +5803,6 @@ function openModelPicker(target, profileField = null) {
   if (target === "platform-llm") subtitle = "Choose the platform model for this entry. It is saved at once and applies to every user.";
   $("model-subtitle").textContent = profileField ? profileText("picker") : tr(subtitle);
   $("model-filters").open = false;
-  $("model-info").open = false;
   $("model-dialog").showModal();
   $("model-search").focus();
   refreshModels(true);
@@ -5732,7 +5820,7 @@ $("model-favorites-only").addEventListener("click", () => {
   renderModelList();
 });
 $("model-sort").addEventListener("change", renderModelList);
-for (const id of ["model-tools", "model-images", "model-reasoning"]) {
+for (const id of CAPABILITY_FILTERS) {
   $(id).addEventListener("change", renderModelList);
 }
 $("model-zdr").addEventListener("change", () => refreshModels());
@@ -5740,7 +5828,7 @@ $("model-zdr").addEventListener("change", () => refreshModels());
 // ------------------------------------------------------------------ messages
 
 // The voice recorder's state (see the voice message section below); declared first because setComposer reads it.
-const voice = { recorder: null, stream: null, chunks: [], timer: null, startedAt: 0, discard: false, meter: null };
+const voice = { attempt: 0, starting: false, held: false, holdTimer: null, pointerId: null, recorder: null, stream: null, chunks: [], timer: null, startedAt: 0, discard: false, meter: null };
 
 function setComposer(enabled) {
   $("input").disabled = !enabled || state.modelBusy;
@@ -5752,6 +5840,7 @@ function setComposer(enabled) {
 function updateBusy() {
   // busy refers to the open chat only; other chats may keep generating in the background
   state.busy = isGenerating(state.agentId, state.chatId);
+  $("message-queue-help").hidden = !state.busy;
   $("agent-select").disabled = state.modelBusy || state.settingsBusy;
   $("new-chat").disabled = state.modelBusy || state.settingsBusy;
   $("new-disposable-chat").disabled = state.modelBusy || state.settingsBusy;
@@ -5771,15 +5860,21 @@ function updateBusy() {
   renderAgentBanner();
 }
 
-// While a reply streams the button stops it; with text (or attachments) in the box it steers (sends) instead.
-function sendMode() {
-  if (!state.busy) return "send";
-  return $("input").value.trim() || state.attachments.length ? "steer" : "stop";
+// Slash commands the client answers itself: never queued.
+function isComposerCommand(content, hasAttachments) {
+  return !hasAttachments && (DREAM_COMMAND.test(content) || COMPACT_COMMAND.test(content) || USAGE_COMMAND.test(content));
+}
+
+// A busy composer stops on empty input, queues ordinary messages and still sends slash commands directly.
+function sendMode(busy, content, hasAttachments) {
+  content = content.trim();
+  if (!busy || isComposerCommand(content, hasAttachments)) return "send";
+  return content || hasAttachments ? "queue" : "stop";
 }
 
 function updateSendButton() {
-  const mode = sendMode();
-  const label = tr({ send: "Send", steer: "Steer", stop: "Stop" }[mode]);
+  const mode = sendMode(state.busy, $("input").value.trim(), state.attachments.length > 0);
+  const label = mode === "queue" ? queueLabel("Queue") : tr(mode === "stop" ? "Stop" : "Send");
   $("send").innerHTML = ICONS[mode];
   $("send").dataset.mode = mode;
   $("send").title = label;
@@ -5844,6 +5939,8 @@ function resetStreams() {
   state.view = null;
   state.latest = null;
   state.sendQueue = Promise.resolve();
+  state.messageQueue = null;
+  state.failedQueueDrafts.clear();
   state.preferences = null;
   renderUsageProfiles();
   renderProfileSettings();
@@ -5853,6 +5950,7 @@ function resetStreams() {
   state.modelOverride = undefined;
   state.modelSource = undefined;
   state.agentDefaultModel = null;
+  state.userDefaultModel = null;
   state.reasoningEffort = null;
   state.approvalMode = null;
   state.modelTarget = "chat-llm";
@@ -5868,7 +5966,7 @@ function resetStreams() {
   state.modelProvider = null;
   state.modelCatalogProvider = null;
   $("model-sort").value = "favorites";
-  for (const id of ["model-tools", "model-images", "model-reasoning"]) $(id).checked = false;
+  for (const id of CAPABILITY_FILTERS) $(id).checked = false;
   state.modelFavorites = [];
   state.modelFavoritesOnly = false;
   state.modelBusy = false;
@@ -5890,9 +5988,18 @@ function isCurrent(request) {
   return sameSession(request) && request.agentId === state.agentId && request.chatId === state.chatId;
 }
 
-function activateView(container) {
+// The queue box sits after the transcript: live replies append freely and queued items never count as stored turns.
+function mountChatView(container) {
   state.view = container;
-  $("messages").replaceChildren(container);
+  $("messages").replaceChildren(container, $("message-queue"));
+  const queue = messageQueueForOpenChat();
+  if (queue) queue.items = null;
+  renderMessageQueue();
+  if (queue) void refreshMessageQueue(queue);
+}
+
+function activateView(container) {
+  mountChatView(container);
   scrollDown(true);
 }
 
@@ -5943,6 +6050,10 @@ function visibleUserText(text, media) {
   }
   if (typeof text !== "string") return text;
   let shown = text.replace(/^\[FILE\] Original of '.*' saved at .* \(read-only source address: [^)\n]*\)[ \t]*$/gm, "");
+  // a PDF reaches the model as "Attached document: <name>" + its page text; the person only sees the attached file
+  if ((media || []).some((item) => item.modality === "document")) {
+    shown = shown.replace(/^Attached document: [^\n]*\n[\s\S]*$/m, "");
+  }
   for (const item of media || []) {
     if (item.modality === "audio" && item.transcript) shown = shown.split(`[AUDIO] Audio transcription:\n${item.transcript}`).join(item.transcript);
   }
@@ -6212,8 +6323,7 @@ function renderMessages(messages, window = null, limit = CHAT_PAGE, keepPosition
   container.className = "chat-view";
   container.historyLimit = limit;
   container.history = { hidden: window?.hidden ?? 0, total: window?.total ?? messages.length, firstIndex: window?.first_index ?? null, loading: false };
-  state.view = container;
-  $("messages").replaceChildren(container);
+  mountChatView(container);
   if (!messages.length && !(window?.total > 0)) container.append(emptyChatHero());
   drawMessages(container, messages, { usage: true });
   updateHistoryBar(container);
@@ -6600,19 +6710,25 @@ function toolStepFinish(step, payload) {
 }
 
 // Badge and tooltip for the approval source saved with a tool step (`action.approval`).
-// Reviewer approvals, explicit rules and user approvals get a badge; default policy and unrestricted mode do not.
+// Reviewer approvals and user approvals get a badge; rules, default policy and unrestricted mode do not (a rule's
+// source is only noted inside the opened step, see `ruleApprovalNote`).
 function autoApprovalBadge(approval, translate = (text) => text) {
   if (!approval || typeof approval !== "object") return null;
-  const rule = typeof approval.rule === "string" ? approval.rule : "";
   switch (approval.kind) {
     case "reviewer": return { text: translate("auto-approved"), title: typeof approval.explanation === "string" && approval.explanation ? `${translate("Auto-approved by the reviewer")}: ${approval.explanation}` : translate("Auto-approved by the reviewer") };
     case "user": {
       const scope = approval.scope === "session" ? translate("Approved by you for this session") : approval.scope === "agent" ? translate("Approved by you, always for this agent") : translate("Approved by you");
       return { text: translate("approved by you"), title: scope };
     }
-    case "rule": return { text: translate("approved by rules"), title: rule ? translate("Allowed by rule {rule}").replace("{rule}", rule) : translate("Allowed by the agent rules") };
     default: return null;
   }
+}
+
+// Text for the opened step when a rule allowed the command ("" otherwise): no badge on the line, just this note.
+function ruleApprovalNote(approval, translate = (text) => text) {
+  if (approval?.kind !== "rule") return "";
+  const rule = typeof approval.rule === "string" ? approval.rule : "";
+  return rule ? translate("Allowed by rule {rule}").replace("{rule}", rule) : translate("Allowed by the agent rules");
 }
 
 // The reviewer's failure reason (fixed English texts of the server with a variable tail) in the user's language.
@@ -7060,8 +7176,9 @@ function actionStep(action) {
   }
   item.append(summary);
   const argsText = actionArgsText(action);
+  const ruleNote = ruleApprovalNote(action.approval, tr);
   const why = ["reviewer", "user"].includes(action.approval?.kind) && typeof action.approval.explanation === "string" ? action.approval.explanation : "";
-  for (const [label, text] of [[tr("Arguments"), argsText], ...(why ? [[action.approval.kind === "reviewer" ? tr("Reviewer") : tr("Explanation"), why]] : []), [tr("Result"), String(action.result ?? "")]]) {
+  for (const [label, text] of [[tr("Arguments"), argsText], ...(why ? [[action.approval.kind === "reviewer" ? tr("Reviewer") : tr("Explanation"), why]] : []), ...(ruleNote ? [[tr("Approval"), ruleNote]] : []), [tr("Result"), String(action.result ?? "")]]) {
     if (!text) continue;
     const block = document.createElement("div");
     block.className = "action-block";
@@ -8828,8 +8945,7 @@ function errorCard(source, onDismiss) {
 function renderNoAgents() {
   const container = document.createElement("div");
   container.className = "chat-view";
-  state.view = container;
-  $("messages").replaceChildren(container);
+  mountChatView(container);
   const panel = document.createElement("section");
   panel.className = "empty-state";
   const create = Object.assign(document.createElement("button"), {
@@ -8933,6 +9049,15 @@ function recordingExtension(type) {
   const base = type.split(";")[0].trim().toLowerCase();
   return audioFormat(base) ?? (base.includes("ogg") ? "ogg" : "webm");
 }
+// A recording is named after its length: voice-42s.webm (at least one second).
+function voiceFileName(extension, milliseconds) {
+  return `voice-${Math.max(1, Math.round(milliseconds / 1000))}s.${extension}`;
+}
+// On a touch screen, holding the button this long makes it push-to-talk: letting go stops the recording.
+const VOICE_HOLD_MS = 500;
+function isVoiceHold(milliseconds) {
+  return milliseconds >= VOICE_HOLD_MS;
+}
 // ---- end audio formats
 
 function readAttachment(file) {
@@ -8963,6 +9088,15 @@ function renderPendingAttachments() {
     const item = document.createElement("span");
     item.className = "pending-attachment";
     item.textContent = attachment.name;
+    if (attachment.modality === "audio") {
+      // listen before sending: recordings pile up here and all look alike
+      item.classList.add("with-player");
+      const player = document.createElement("audio");
+      player.controls = true;
+      player.preload = "metadata";
+      player.src = attachment.data_url;
+      item.prepend(player);
+    }
     const remove = document.createElement("button");
     remove.type = "button";
     remove.textContent = "×";
@@ -8970,6 +9104,7 @@ function renderPendingAttachments() {
     remove.addEventListener("click", () => {
       state.attachments.splice(index, 1);
       renderPendingAttachments();
+      updateSendButton();
     });
     item.append(remove);
     return item;
@@ -9057,8 +9192,65 @@ function voiceTick() {
   if (!$("mic").classList.contains("silent")) $("mic").title = tr("Stop recording ({time})", { time });
 }
 
+// Opening the microphone and the first sound reaching the recorder are two different waits, and on a phone both can
+// take a while: the button only turns red once recorded audio has actually arrived, so "red" means "speak now".
+const VOICE_READY_TIMEOUT_MS = 2000;
+// A phone hands over the stream before the hardware captures: the first moments are digital silence (every sample
+// exactly zero). A live microphone always carries some noise, so the first non-flat sample means it is really listening.
+function voiceSignal(stream, timeoutMs) {
+  const Context = window.AudioContext || window.webkitAudioContext;
+  if (!Context) return new Promise((resolve) => setTimeout(resolve, 400));
+  return new Promise((resolve) => {
+    let context;
+    let done = false;
+    const finish = () => { if (done) return; done = true; context?.close().catch(() => {}); resolve(); };
+    try {
+      context = new Context();
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 256;
+      context.createMediaStreamSource(stream).connect(analyser);
+      const samples = new Uint8Array(analyser.fftSize);
+      const look = () => {
+        if (done) return;
+        analyser.getByteTimeDomainData(samples);
+        if (samples.some((sample) => sample !== 128)) finish(); else requestAnimationFrame(look);
+      };
+      look();
+    } catch (err) {
+      finish();
+    }
+    setTimeout(finish, timeoutMs);
+  });
+}
+// Cancelling while the microphone opens takes effect at once: the button goes back to normal without waiting for
+// the system, and the attempt's own late answer (a stream that arrives afterwards) is closed and ignored.
+function voiceCancelStart() {
+  voice.attempt += 1;
+  voice.starting = false;
+  voice.stopWhenReady = false;
+  $("mic").classList.remove("starting");
+  if (voice.recorder) { voice.discard = true; voice.recorder.stop(); }  // already recording, only waiting for sound
+}
 async function voiceStart() {
-  voice.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const attempt = ++voice.attempt;
+  const cancelled = () => attempt !== voice.attempt;
+  voice.starting = true;
+  voice.stopWhenReady = false;
+  $("mic").classList.add("starting");  // feedback at once, but neutral: not recording yet
+  const clearStarting = () => { if (cancelled()) return; voice.starting = false; $("mic").classList.remove("starting"); };
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (err) {
+    if (cancelled()) return;  // cancelled already: a late refusal is not news
+    clearStarting();
+    throw err;
+  }
+  if (cancelled()) {  // cancelled while the microphone was opening: close what just arrived
+    stream.getTracks().forEach((track) => track.stop());
+    return;
+  }
+  voice.stream = stream;
   voice.chunks = [];
   voice.discard = false;
   const wanted = recordingType((type) => MediaRecorder.isTypeSupported(type));
@@ -9069,10 +9261,11 @@ async function voiceStart() {
     const chunks = voice.chunks;
     const type = voice.recorder?.mimeType || chunks[0]?.type || "audio/webm";
     const discard = voice.discard;
+    const duration = Date.now() - voice.startedAt;
     voiceStopTracks();
     if (discard || !chunks.length) return;
     try {
-      const file = new File(chunks, `voice.${recordingExtension(type)}`, { type });
+      const file = new File(chunks, voiceFileName(recordingExtension(type), duration), { type });
       if (file.size > MAX_FILE_BYTES) throw new Error(tr("{name}: maximum size is 10 MB", { name: file.name }));
       const total = state.attachments.reduce((sum, item) => sum + item.size, 0) + file.size;
       if (total > MAX_TOTAL_FILE_BYTES) throw new Error(tr("Attachments exceed the 25 MB total limit"));
@@ -9083,8 +9276,21 @@ async function voiceStart() {
       addMessage("assistant").error(err);
     }
   });
-  voice.recorder.start();
+  let firstChunk;
+  const ready = new Promise((resolve) => { firstChunk = resolve; });
+  voice.recorder.addEventListener("dataavailable", firstChunk, { once: true });
+  voice.recorder.start(100);  // a chunk every 100 ms: the first one proves audio is flowing
   voice.startedAt = Date.now();
+  await Promise.race([Promise.all([ready, voiceSignal(voice.stream, VOICE_READY_TIMEOUT_MS)]), new Promise((resolve) => setTimeout(resolve, VOICE_READY_TIMEOUT_MS))]);
+  if (cancelled()) return;  // voiceCancelStart already stopped and discarded it
+  clearStarting();
+  if (voice.stopWhenReady) {  // let go of a held press before it was ready: keep what was said
+    voice.stopWhenReady = false;
+    voice.recorder.stop();
+    return;
+  }
+  voice.startedAt = Date.now();
+  navigator.vibrate?.(30);  // audio is flowing: a short buzz says so on a phone, where nobody watches the button
   voiceMeterStart(voice.stream);
   $("mic").classList.add("recording");
   $("mic-time").hidden = false;
@@ -9093,7 +9299,8 @@ async function voiceStart() {
   voice.timer = setInterval(voiceTick, 1000);
 }
 
-$("mic").addEventListener("click", async () => {
+async function voiceToggle() {
+  if (voice.starting) { voiceCancelStart(); return; }
   if (voice.recorder) { voice.recorder.stop(); return; }
   try {
     await voiceStart();
@@ -9101,6 +9308,36 @@ $("mic").addEventListener("click", async () => {
     voiceStopTracks();
     addMessage("assistant").error(err?.name === "NotAllowedError" ? new Error(tr("Microphone access was denied")) : err);
   }
+}
+
+// Touch and mouse: the recording starts on press. A short tap keeps recording until the next tap; holding the button for
+// VOICE_HOLD_MS makes it push-to-talk, and letting go stops it (sliding off the button or a system cancel discards it).
+// The keyboard keeps press to start, press to stop.
+let micTouch = null;
+$("mic").addEventListener("pointerdown", (event) => {
+  if ((event.pointerType !== "touch" && event.pointerType !== "mouse") || event.button > 0 || $("mic").disabled) return;
+  event.preventDefault();
+  if (voice.recorder || voice.starting) { voiceToggle(); return; }  // a tap while recording stops it
+  micTouch = { id: event.pointerId, at: Date.now() };
+  $("mic").setPointerCapture?.(event.pointerId);
+  voiceToggle();
+});
+function micTouchEnd(event, cancelled) {
+  if (!micTouch || event.pointerId !== micTouch.id) return;
+  const held = isVoiceHold(Date.now() - micTouch.at);
+  micTouch = null;
+  if (cancelled) voice.discard = true;
+  if (cancelled || held) {
+    if (voice.starting) { if (cancelled) voiceCancelStart(); else voice.stopWhenReady = true; }
+    else if (voice.recorder) voice.recorder.stop();
+  }
+}
+$("mic").addEventListener("pointerup", (event) => micTouchEnd(event, false));
+$("mic").addEventListener("pointercancel", (event) => micTouchEnd(event, true));
+$("mic").addEventListener("contextmenu", (event) => event.preventDefault());
+$("mic").addEventListener("click", (event) => {
+  if (event.detail !== 0) return;  // a touch or mouse press already acted on pointerdown; its click would undo it
+  voiceToggle();  // keyboard (Enter or Space on the focused button)
 });
 // Adds files to the message being written (the clip button, pasting and dropping share this): same type and size checks.
 async function addFiles(files) {
@@ -9185,16 +9422,198 @@ $("input").addEventListener("paste", (event) => {
   window.addEventListener("dragend", clear);
 }
 
+// ---- persisted message queue
+
+// Normalizes the answers of POST/GET/DELETE /queue: the items to draw, or `follow` when the server already sent it.
+function queueSnapshot(response) {
+  if (response?.status === "sent") return { items: null, follow: true };
+  return { items: (response?.status === "queued" ? response.queue : response?.items) ?? [], follow: false };
+}
+
+// What the server sends on "send now": the texts joined by a blank line and all attachments, in queue order.
+function mergedQueueTurn(items) {
+  return {
+    text: items.map((item) => item.text).filter(Boolean).join("\n\n"),
+    attachments: items.flatMap((item) => item.attachments ?? []),
+  };
+}
+
+function isQueueChange(data) {
+  try { return JSON.parse(data)?.kind === "queue"; } catch { return false; }
+}
+
+function queueUrl(agentId, chatId) {
+  return `/api/agents/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(chatId)}/queue`;
+}
+
+function messageQueueForOpenChat() {
+  if (!state.user || !state.chatId) {
+    state.messageQueue = null;
+    return null;
+  }
+  if (!state.messageQueue || !isCurrent(state.messageQueue)) {
+    state.messageQueue = {
+      userId: state.user.id, session: state.session, agentId: state.agentId, chatId: state.chatId,
+      items: null, revision: 0, acting: false,
+    };
+  }
+  return state.messageQueue;
+}
+
+function queueIsOpen(queue) {
+  return state.messageQueue === queue && isCurrent(queue);
+}
+
+// Drawn from server state only; the signature skips redraws of an unchanged queue (keeps focus and the text selection).
+function renderMessageQueue() {
+  const box = $("message-queue");
+  if (!box) return;
+  const queue = state.messageQueue;
+  const items = queue && queueIsOpen(queue) ? queue.items ?? [] : [];
+  const signature = JSON.stringify([state.preferences?.language, queue?.acting, items]);
+  if (box.dataset.snapshot === signature) return;
+  box.dataset.snapshot = signature;
+  const focused = document.activeElement && box.contains(document.activeElement) ? document.activeElement.dataset : null;
+  const sendLabel = queueLabel("Send the queue now");
+  const discardLabel = queueLabel("Discard queued message");
+  const buttons = new Map();
+  box.replaceChildren(...items.map((item) => {
+    const body = element("button", { type: "button", className: "queue-body", title: sendLabel });
+    const summary = item.text || item.attachments?.map((attachment) => attachment.name).join(", ");
+    body.setAttribute("aria-label", summary ? `${sendLabel}: ${summary}` : sendLabel);
+    body.append(element("span", { className: "queue-label", textContent: queueLabel("Queued") }));
+    if (item.text) body.append(element("span", { className: "queue-text", textContent: item.text }));
+    if (item.attachments?.length) body.append(element("span", { className: "queue-attachments" },
+      ...item.attachments.map(({ name }) => element("span", { className: "attachment-name", textContent: name }))));
+    const steer = element("button", { type: "button", className: "queue-steer", title: sendLabel });
+    steer.innerHTML = ICONS.send;   // the same arrow as the send button
+    steer.setAttribute("aria-label", sendLabel);
+    const discard = element("button", { type: "button", textContent: "×", title: discardLabel });
+    discard.setAttribute("aria-label", discardLabel);
+    for (const [action, button] of Object.entries({ body, steer, discard })) {
+      button.disabled = queue.acting;
+      button.dataset.item = item.id;
+      button.dataset.action = action;
+      button.addEventListener("click", () => actOnMessageQueue(queue, action === "discard" ? item.id : null));
+    }
+    buttons.set(item.id, { body, steer, discard });
+    return element("div", { className: "msg user queued-message" }, body,
+      element("div", { className: "queue-actions" }, discard, steer));
+  }));
+  if (focused && !queue?.acting) {
+    const button = buttons.get(focused.item)?.[focused.action] ?? buttons.values().next().value?.body;
+    if (button) button.focus({ preventScroll: true });
+    else focusComposer();
+  }
+}
+
+async function refreshMessageQueue(queue = messageQueueForOpenChat()) {
+  if (!queue || !queueIsOpen(queue)) return;
+  const revision = ++queue.revision;
+  try {
+    const response = await api(queueUrl(queue.agentId, queue.chatId));
+    if (!queueIsOpen(queue) || revision !== queue.revision) return;
+    queue.items = queueSnapshot(response).items;
+    renderMessageQueue();
+  } catch { /* transient read failure: keep the previous snapshot and retry on the next sync */ }
+}
+
+// Like /messages, serialize acceptance (not generation), including across direct sends and queue mutations.
+function queueAcceptance(request, send) {
+  const response = state.sendQueue.then(() => {
+    if (!sameSession(request)) throw new DOMException("Session changed", "AbortError");
+    return send();
+  });
+  state.sendQueue = response.then(() => undefined, () => undefined);
+  return response;
+}
+
+// A failed send is put back in front of whatever was typed meanwhile.
+function mergeQueueDraft(first, second) {
+  return {
+    text: [first?.text, second.text].filter(Boolean).join("\n\n"),
+    attachments: [...(first?.attachments ?? []), ...second.attachments],
+  };
+}
+
+function restoreQueueDraft() {
+  const key = chatKey(state.agentId, state.chatId);
+  const failed = state.failedQueueDrafts.get(key);
+  if (!failed) return;
+  const input = $("input");
+  const draft = mergeQueueDraft(failed, { text: input.value, attachments: state.attachments });
+  state.failedQueueDrafts.delete(key);
+  input.value = draft.text;
+  state.attachments = draft.attachments;
+  renderPendingAttachments();
+  updateSendButton();
+}
+
+async function enqueueMessage(content, attachments, draft) {
+  const queue = messageQueueForOpenChat();
+  const { agentId, chatId } = queue;
+  const view = state.view;
+  let response;
+  try {
+    response = await queueAcceptance(queue, () => api(queueUrl(agentId, chatId), {
+      method: "POST",
+      body: JSON.stringify({ content, attachments: attachments.map(({ size, ...attachment }) => attachment) }),
+    }));
+  } catch (err) {
+    if (!sameSession(queue)) return;
+    const key = chatKey(agentId, chatId);
+    state.failedQueueDrafts.set(key, mergeQueueDraft(state.failedQueueDrafts.get(key), { text: draft, attachments }));
+    if (isCurrent(queue)) {
+      restoreQueueDraft();
+      addMessage("assistant", state.view).error(err);
+    } else addMessage("assistant", view).error(err);
+    return;
+  }
+  if (!isCurrent(queue)) return;
+  // {"status":"sent"}: the reply had just ended and the server sent the message itself, so follow that reply.
+  if (queueSnapshot(response).follow && !isGenerating(agentId, chatId)) void followReply(agentId, chatId);
+  // Re-read after acceptance: another tab or the reply worker may already have changed the queue.
+  await refreshMessageQueue();
+}
+
+async function actOnMessageQueue(queue, itemId) {
+  if (!queueIsOpen(queue) || queue.acting) return;
+  queue.acting = true;
+  renderMessageQueue();
+  try {
+    if (itemId === null) await followReply(queue.agentId, queue.chatId, 0, { sendNow: queue.items ?? [] });
+    else {
+      const revision = ++queue.revision;
+      const response = await queueAcceptance(queue, () => api(`${queueUrl(queue.agentId, queue.chatId)}/${encodeURIComponent(itemId)}`, { method: "DELETE" }));
+      if (queueIsOpen(queue) && revision === queue.revision) queue.items = queueSnapshot(response).items;
+    }
+  } catch (err) {
+    if (queueIsOpen(queue)) addMessage("assistant", state.view).error(err);
+  } finally {
+    queue.acting = false;
+    if (queueIsOpen(queue)) {
+      renderMessageQueue();
+      void refreshMessageQueue(queue);
+    }
+  }
+}
+
 $("composer").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const content = $("input").value.trim();
-  if (sendMode() === "stop" && state.user && state.chatId && !state.modelBusy) { await stopReply(); return; }
-  if ((!content && !state.attachments.length) || !state.user || !state.chatId || state.modelBusy) return;
+  if (!state.user || !state.chatId || state.modelBusy) return;
+  const draft = $("input").value;
+  const content = draft.trim();
+  const mode = sendMode(state.busy, content, state.attachments.length > 0);
+  if (mode === "stop") { await stopReply(); return; }
+  if (!content && !state.attachments.length) return;
   const attachments = state.attachments.splice(0);
   renderPendingAttachments();
   $("input").value = "";
-  await dispatchMessage(content, attachments);
+  updateSendButton();
+  if (mode === "queue") await enqueueMessage(content, attachments, draft);
+  else await dispatchMessage(content, attachments);
 });
+
 
 // Sends a message and streams the reply below it. `edit` ({index, el, shown}) rewinds the chat to that
 // stored user message first: its bubble and everything after it disappear and the new text takes its place.
@@ -9211,7 +9630,7 @@ async function dispatchMessage(content, attachments, edit = null) {
   userMessage.text(content);
   userMessage.attachments(edit ? edit.shown : attachments);
   // /dream and /compact are answered by RECALL itself (not stored, not the model): shown as a system reply
-  const command = !edit && !attachments.length && (DREAM_COMMAND.test(content) || COMPACT_COMMAND.test(content) || USAGE_COMMAND.test(content));
+  const command = !edit && isComposerCommand(content, attachments.length > 0);
   const mentioned = !edit && !command ? mentionedAgent(content, state.user?.agents, state.agentId) : null;
   const author = mentioned ? replyAuthor(mentioned, null, state.user?.agents, state.agentId) : null;
   const reply = addMessage(command ? "command" : "assistant", state.view, author);
@@ -9257,6 +9676,7 @@ async function dispatchMessage(content, attachments, edit = null) {
               syncApprovals(request.agentId, request.chatId);
             }
             else await syncEditIndexes(request);
+            void refreshMessageQueue();
           }
         } catch (err) {
           if (isCurrent(request)) reply.error(err);
@@ -9491,8 +9911,7 @@ $("input").addEventListener("keydown", (e) => {
 
 async function streamReply(content, attachments, request, editIndex = null, recordings = null, transcriptsInText = false) {
   // Serialize acceptance, not generation, so rapid sends reach the service in order.
-  const response = state.sendQueue.then(async () => {
-    if (!sameSession(request)) throw new DOMException("Session changed", "AbortError");
+  const res = await queueAcceptance(request, async () => {
     await refreshPreferences();
     if (!sameSession(request)) throw new DOMException("Session changed", "AbortError");
     return fetch(`/api/agents/${request.agentId}/chats/${request.chatId}/messages`, {
@@ -9507,8 +9926,6 @@ async function streamReply(content, attachments, request, editIndex = null, reco
       signal: request.controller.signal,
     });
   });
-  state.sendQueue = response.then(() => undefined, () => undefined);
-  const res = await response;
   if (res.status === 401) {
     const error = tr("not logged in");
     if (sameSession(request)) showLogin();
@@ -9566,8 +9983,18 @@ function afterFollow({ outcome, current, generating, active, attempt }) {
 
 // Attaches to a reply that runs without a request of this page (another tab, a page load, a reload): the server
 // replays what it produced so far and then streams the rest. Leaving the chat never stops the reply or this reader.
-async function followReply(agentId, chatId, attempt = 0) {
+// With `sendNow` the reply is the SSE answer of POST /queue/send instead of GET /stream: the server sends the whole
+// queue as one turn and interrupts the running reply. `sendNow` (the queued items) draws the merged turn above the new
+// reply at once, removed again if the request fails; when the stream ends the saved chat replaces it with the real turn.
+async function followReply(agentId, chatId, attempt = 0, { sendNow = null } = {}) {
   const key = chatKey(agentId, chatId);
+  let sent = null;
+  if (sendNow) {
+    const turn = mergedQueueTurn(sendNow);
+    sent = addMessage("user", state.view, userAuthor(state.user?.agents?.find((a) => a.id === agentId)?.shared, state.user));
+    sent.text(turn.text);
+    sent.attachments(turn.attachments);
+  }
   const reply = addMessage("assistant", state.view);
   const note = element("div", { className: "generating-note", textContent: tr("Generating…") });
   note.setAttribute("role", "status");
@@ -9582,20 +10009,24 @@ async function followReply(agentId, chatId, attempt = 0) {
   updateBusy();
   let outcome = "ended";
   try {
-    const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(chatId)}/stream`, {
-      headers: { "Accept-Language": state.preferences?.language ?? "en" }, signal: request.controller.signal,
-    });
+    const options = { headers: { "Accept-Language": state.preferences?.language ?? "en" }, signal: request.controller.signal };
+    const res = sendNow
+      ? await queueAcceptance(request, () => fetch(`${queueUrl(agentId, chatId)}/send`, { ...options, method: "POST" }))
+      : await fetch(`/api/agents/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(chatId)}/stream`, options);
     if (res.status === 401) {
       if (sameSession(request)) showLogin();
       throw new Error(tr("not logged in"));
     }
     if (!res.ok) throw httpError(await res.json().catch(() => ({})), res.status);
+    request.accepted = true;
+    if (sendNow && isCurrent(request)) void refreshMessageQueue();
     if (res.status !== 204) await readEvents(res, request);
   } catch (err) {
     request.controller.abort();
     if (err.name === "AbortError") outcome = "aborted";
     else {
       outcome = "failed";
+      if (sendNow && !request.accepted) sent?.el.remove();
       if (sameSession(request)) reply.error(err);
     }
   } finally {
@@ -9620,6 +10051,7 @@ async function followReply(agentId, chatId, attempt = 0) {
       outcome, current: isCurrent(request), generating: isGenerating(agentId, chatId), active: data.chat.active, attempt,
     });
     if (next === "stop") return;
+    rememberLiveSummary(agentId, chatId, data.chat);
     forgetApprovals(agentId, chatId);
     renderMessages(data.messages, data.window, state.view?.historyLimit, true);
     if (next === "follow") followReply(agentId, chatId, attempt + 1);
@@ -9648,6 +10080,8 @@ function adoptReplacedChat(request, chat) {
   if (!wasCurrent) return;
   state.chatId = chat.id;
   state.chatInfo = chat;
+  renderMessageQueue();
+  void refreshMessageQueue();
   rememberChat(request.agentId, chat.id, true);
 }
 
@@ -10745,8 +11179,19 @@ checkboxRow("agent-tools", chatDefault("tools"));
 const compactionDefault = (name) => () => agentDefault(`compaction.${name}`);
 checkboxRow("agent-compaction-enabled", compactionDefault("enabled"), syncCompactionUnits);
 selectRow("agent-compaction-mode", compactionDefault("mode"), syncCompactionUnits);
-numberRow("agent-compaction-trigger", () => agentDefaultSpec("compaction.trigger"), () => "");
-numberRow("agent-compaction-keep", () => agentDefaultSpec("compaction.keep_recent"), () => "");
+// the allowed range depends on the units: the server caps percent at 95 / 90 and wants at least 1000 tokens
+function compactionSpec(name) {
+  const spec = { ...agentDefaultSpec(`compaction.${name}`) };
+  if ($("agent-compaction-mode")?.value === "tokens") {
+    if (name === "trigger") spec.min = 1000;
+    spec.default = name === "trigger" ? 100_000 : 20_000;   // the same fallback compactionBody() sends
+  } else {
+    spec.max = name === "trigger" ? 95 : 90;
+  }
+  return spec;
+}
+numberRow("agent-compaction-trigger", () => compactionSpec("trigger"), () => "");
+numberRow("agent-compaction-keep", () => compactionSpec("keep_recent"), () => "");
 registerRow("agent-compaction-model", {
   getDefault: compactionDefault("model"), describe: () => tr("the model of the chat"),
   read: () => $("agent-compaction-model").value.trim() || null, write: (value) => { $("agent-compaction-model").value = value ?? ""; },
@@ -11309,7 +11754,7 @@ function renderProfileRow(profile, group, key, title) {
   if (group === "agents" || key !== "embeddings") {
     const browse = element("button", { type: "button", textContent: profileText("choose") });
     browse.setAttribute("aria-haspopup", "dialog");
-    browse.addEventListener("click", () => openModelPicker(group === "models" && key === "transcription" ? "profile-stt" : "profile-llm", { draft, input }));
+    browse.addEventListener("click", () => openModelPicker(group === "models" && key === "transcription" ? "profile-stt" : group === "models" && key === "telegram_router" ? "profile-router" : "profile-llm", { draft, input }));
     model.append(browse);
   }
   for (const button of modeButtons) {
@@ -11332,7 +11777,7 @@ function renderProfileRow(profile, group, key, title) {
 function renderUsageProfiles() {
   const config = profileUi.config;
   const name = config?.profiles.find(({ id }) => id === config.active)?.name;
-  const label = name ? profileText("current", { name }) : profileText("title");
+  const label = name || profileText("title");
   $("usage-profile-label").textContent = label;
   const title = `${profileText("usage")} · ${label}`;
   $("claude-usage-toggle").title = title;
@@ -11596,12 +12041,26 @@ function liveSyncStream() {
   const source = new EventSource(chatsUrl(`/${chatId}/events`));
   liveSync.source = source;
   liveSync.sourceKey = key;
-  source.addEventListener("change", () => { if (liveSync.source === source) liveSyncCheck(true); });
+  source.onopen = () => { if (liveSync.source === source) void refreshMessageQueue(); };
+  source.addEventListener("change", (event) => {
+    if (liveSync.source !== source || agentId !== state.agentId || chatId !== state.chatId) return;
+    if (isQueueChange(event.data)) void refreshMessageQueue();
+    else void liveSyncCheck(true);
+  });
   source.onerror = () => {  // closed, unreachable or 404: fall back to the fast poll, which handles a lost chat
     if (liveSync.source !== source) return;
     liveSyncClose();
     liveSync.retryAt = Date.now() + LIVE_SYNC_RETRY_MS;
   };
+}
+
+function isQueueChange(data) {
+  try { return JSON.parse(data)?.kind === "queue"; } catch { return false; }
+}
+
+function rememberLiveSummary(agentId, chatId, chat) {
+  liveSync.key = chatKey(agentId, chatId);
+  liveSync.seen = { turns: chat.turns, active: Boolean(chat.active) };
 }
 
 async function liveSyncCheck(pushed = false) {
@@ -11613,14 +12072,16 @@ async function liveSyncCheck(pushed = false) {
   const session = state.session;
   liveSync.busy = true;
   liveSync.last = Date.now();
+  if (!pushed) void refreshMessageQueue();  // recover from missed events or an unavailable SSE connection
   try {
     const data = await api(chatsUrl(`/${chatId}?limit=1`));
     if (session !== state.session || key !== chatKey(state.agentId, state.chatId)) return;
     const current = { turns: data.chat.turns, active: Boolean(data.chat.active) };
     const previous = liveSync.key === key ? liveSync.seen : null;
-    liveSync.key = key;
-    liveSync.seen = current;
-    if (liveSyncAction(previous, current, isGenerating(agentId, chatId)) === "reload") await openChatNow(chatId, { keepPosition: true });
+    // A reply may finish and auto-drain while our reader still owns the view: do not lose that change.
+    if (isGenerating(agentId, chatId)) return;
+    if (liveSyncAction(previous, current, false) === "reload") await openChatNow(chatId, { keepPosition: true });
+    else rememberLiveSummary(agentId, chatId, data.chat);
   } catch (err) {
     if (err?.status === 404) { liveSyncClose(); chatGone(agentId, chatId, session); }  // else: the next tick tries again
   } finally { liveSync.busy = false; }

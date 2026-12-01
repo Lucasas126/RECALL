@@ -161,8 +161,8 @@ See [shared user preferences](../reference/user-yaml.md#shared-user-preferences)
 `ChatService.send` validates and schedules immediately. A transient worker per
 (user, agent) generates replies independently of event consumption, so an idle,
 slow or disconnected channel does not block a later steering message. Workers
-exit when their queue is empty. Scheduling is in-process, not a durable queue;
-multiple server processes do not coordinate active generations.
+exit when their queue is empty. Reply scheduling is in-process; multiple server processes do not coordinate active generations.
+The web message queue below persists unsent input separately.
 
 A new message to the active chat cancels its unfinished generation, preserves
 the partial reply and appends the new user input before generating again. A burst
@@ -193,26 +193,28 @@ metadata in `get_chat` are implemented. Telegram uses the same service events,
 including streaming text, steering cancellation, and validated image, audio
 and video attachments.
 
-### web steering
+### web message queue and steering
 
-The composer remains enabled while a reply is generating. Its button is `Stop`
-while the box is empty (`POST .../chats/<chat_id>/stop` cancels the reply on the
-server and keeps the partial answer) and `Steer` once there is text or an
-attachment. Sending another message stops the previous generation on the server,
-not just the browser fetch. Each stream has its own reply view. The partial
-answer remains visible with an interruption label, also when reopening history;
-the interruption snapshot replaces text/reasoning and adds missing actions
-without duplicating already displayed ones.
+The composer stays enabled during a reply. Sending normally queues the message
+without interrupting the reply. Once the chat has no active or pending reply,
+its queued messages go out as one new turn, in order, with a blank line between
+texts and attachments kept in order. **Steer** sends the queue immediately and
+interrupts the current reply, keeping the partial answer. **Stop** interrupts the
+reply but leaves the message queue untouched. Messages can also be removed from
+the queue individually. Slash commands such as `/compact`, `/dream` and `/usage`
+are sent directly. Telegram still steers immediately when another message arrives.
 
-Rapid sends wait only for the previous HTTP response headers (acceptance), not
-its generated answer, to preserve input order. Changing agents, opening/creating
-chats and switching between chats are allowed while replies are generating: each
-chat with a reply in flight keeps its own message view in the browser, which
-keeps receiving the stream while another chat is open and is restored as-is when
-the chat is reopened. The chat list marks generating chats, and a generating chat
-cannot be deleted. `Steer`, the model picker and the usage panel only apply to
-the open chat. Chats of the same agent generate in parallel too; only messages
-targeting the same chat are ordered and steered together.
+Each chat's queue is stored in a `<chat_id>.queue.json` sidecar, outside transcript
+listings and indexing. Files are saved and converted only when the batch is sent.
+On web service startup, idle chats with a queue are scheduled for delivery. The
+recorded user turn carries the queue item's IDs: if the service dies after writing
+the turn but before removing its items, startup removes them without sending the
+turn again. Recovery does not resume a reply whose user turn was already written.
+
+Changing agents and switching chats do not stop their replies. Chats of the same
+agent generate independently; the chat list marks active chats, which cannot be
+deleted. See the [queue API](../reference/api.md#web-message-queue).
+
 A reply also survives a page reload or a second tab: the service keeps a bounded,
 merged copy of the running reply's events (`_RunFeed`, one queue per viewer), and
 `GET .../chats/<chat_id>/stream` replays it and follows the rest live (see the

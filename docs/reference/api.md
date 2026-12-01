@@ -167,7 +167,7 @@ and a non-boolean value `422`. See [disposable chats](../user-guide/memory.md#di
 ## Following a running reply
 
 Leaving a chat never stops its reply: the run belongs to the service, not to the HTTP request that started it, and only
-steering (a new message) or `interrupted` ends it early. Chat summaries (`GET /api/chats`, `GET .../chats`, the `chat` of
+explicit steering or Stop ends it early. Chat summaries (`GET /api/chats`, `GET .../chats`, the `chat` of
 `GET .../chats/<chat_id>`) carry `active` (boolean), true while the chat has a reply running or queued.
 
 `GET /api/agents/<agent_id>/chats/<chat_id>/stream` attaches another viewer (another tab, a page load) to the reply that is
@@ -187,9 +187,33 @@ not infer a historical provider from the chat's current selection. Older turns m
 ### stopping a reply
 
 `POST /api/agents/<agent_id>/chats/<chat_id>/stop` answers `202 {"status": "stopping"}` and cancels the chat's running
-reply and any queued ones. The stream of the cancelled reply ends with `interrupted` (the partial answer is kept in the
-chat, marked `interrupted`) and `done`. With nothing running it is a no-op that still answers `202`; an unknown chat
-is `404`. The web UI's send button becomes Stop while a reply runs and the box is empty (with text it steers).
+reply and any pending reply runs. It does not discard unsent messages in the persistent queue.
+The stream of the cancelled reply ends with `interrupted` (the partial answer is kept in the chat)
+and `done`. With nothing running it is a no-op that still answers `202`; an unknown chat is `404`.
+
+### web message queue
+
+All paths below are relative to `/api/agents/<agent_id>/chats/<chat_id>` and use the same session
+and agent ownership checks as `/messages` (including shared agents).
+
+| Method and path | Request and response |
+| --- | --- |
+| `POST /queue` | `{"content": "", "attachments": []}` (both fields optional; attachments use the `/messages` schema). Returns `202` with `{"status":"queued","item":{...},"queue":[...]}` while busy, or `{"status":"sent"}` if idle. |
+| `GET /queue` | `200 {"items":[...]}` in arrival order. |
+| `DELETE /queue/<item_id>` | Removes one item and returns `200 {"items":[...]}`. |
+| `POST /queue/send` | **Steer**: sends all items as one turn, interrupting a running reply. Returns `200` with the same SSE format as `/messages`. |
+
+An item is `{"id": "<uuid hex>", "text": "...", "ts": "<ISO 8601>", "attachments": [...]}` plus
+`author` when a shared-agent member queued it. Attachment previews contain only `name`, `modality`,
+`mime_type` and `size` (decoded bytes); original data URLs stay on disk. A merged turn uses the
+first item's author. The limit is 20 items and 40 MiB of encoded attachment data per chat queue.
+Empty input, an empty send, exceeding limits, and internal task chats return `400`; invalid request
+schemas return `422`, and unknown queue items return `404` (`unknown_queue_item`).
+
+Emptying the queue removes its sidecar. When a reply ends without Stop and no other reply is pending,
+the service sends the queue as a new, non-steering turn. Listen for `{ "kind": "queue" }` change notices
+on `GET .../events` and use `/stream` to follow an automatically started reply. Call `/messages` directly
+for slash commands or edits. Telegram continues to steer immediately; `/messages` retains that behavior.
 
 ### Claude plan usage
 
