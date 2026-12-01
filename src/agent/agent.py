@@ -445,7 +445,10 @@ class Agent:
         config = load_agent(user_id, agent_id)
         provider = main_provider(config)
         sources = SourceRegistry.for_agent(config.user_id, config.id, **chat_folder_options(config))
-        profile = load_profile(sources, recall_knowledge=config.recall_knowledge, space_members=config.space_members)
+        profile = load_profile(
+            sources, recall_knowledge=config.recall_knowledge, space_members=config.space_members,
+            overrides=config.memory_limits,
+        )
         logger.debug(
             "loaded agent user=%s agent=%s provider=%s model=%s",
             config.user_id, config.id, config.provider_name, config.models.chat,

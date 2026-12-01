@@ -4,7 +4,7 @@ import re
 from datetime import datetime
 from dataclasses import dataclass, field
 
-from src.config.models import MemoryLimits
+from src.config.models import AgentMemoryLimits, MemoryLimits
 from src.config.settings import memory_limits
 from src.config.spaces import scaled_user_chars
 from src.core.sources.agent_files import SkillInfo, join_memory
@@ -47,16 +47,18 @@ def open_items(text: str, limit: int = MAX_PROMPT_FOR_USER) -> list[str]:
 
 def load_profile(
     sources: SourceRegistry, *, recall_knowledge: bool = True, space_members: dict[str, str] | None = None,
+    overrides: AgentMemoryLimits | None = None,
 ) -> AgentProfile:
     """Read SOUL, memories, skill index and the open `for_user.md` items; a missing SOUL.md is an empty personality."""
     files = sources.agent_files()
     palace = sources.mind_palace()
     for_user = palace.read(FOR_USER_FILE) if palace.exists(FOR_USER_FILE) else ""
+    limits = memory_limits(overrides)
     shared = {}
     if space_members:  # a space-owned agent: USER.md has one section per member and a bigger limit
         shared = {
             "user_text": files.memory_text("user"), "user_names": dict(space_members),
-            "user_chars": scaled_user_chars(memory_limits().user_chars, len(space_members)),
+            "user_chars": scaled_user_chars(limits.user_chars, len(space_members)),
         }
     return AgentProfile(
         soul=files.soul_text(),
@@ -65,7 +67,7 @@ def load_profile(
         **shared,
         skills=files.skills(include_builtin=recall_knowledge),
         for_user=open_items(for_user),
-        limits=memory_limits(),
+        limits=limits,
         loaded_at=datetime.now().astimezone().isoformat(timespec="seconds"),
     )
 

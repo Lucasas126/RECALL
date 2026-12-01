@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, Any, Callable, Iterable
 from types import SimpleNamespace
 
 from src.agent.toolsets.delegate import (
-    MAX_CONTEXT_CHARS, MAX_GOAL_CHARS, MAX_INSTRUCTIONS_CHARS, TaskError, TaskLimits, task_limits,
+    TaskError, TaskLimits, task_limits,
 )
 from src.agent.tool_groups import AUTOMATION_EXTRA_GROUPS, DEFAULT_TOOL_GROUPS, DELEGATE_GRANTABLE_GROUPS
 from src.config.ceiling import delegation_targets_allowed, group_allowed, worker_level, workers_allowed
@@ -597,9 +597,9 @@ class TaskManager:
         goal, context, instructions = (goal or "").strip(), (context or "").strip(), (instructions or "").strip()
         if not goal:
             raise TaskError("goal is empty; say what the worker must achieve")
-        for name, text, cap in (("goal", goal, MAX_GOAL_CHARS), ("context", context, MAX_CONTEXT_CHARS),
-                                ("instructions", instructions, MAX_INSTRUCTIONS_CHARS)):
-            if len(text) > cap:
+        cap = limits.task_text_max_chars
+        for name, text in (("goal", goal), ("context", context), ("instructions", instructions)):
+            if cap and len(text) > cap:
                 raise TaskError(f"{name} is too long ({len(text)} characters, at most {cap}); shorten it")
         groups = list(dict.fromkeys(groups))
         launcher = launcher_level if launcher_level is not None else self._agent_level(user_id, parent.agent_id)
@@ -755,16 +755,16 @@ class TaskManager:
         goal, context, instructions = (goal or "").strip(), (context or "").strip(), (instructions or "").strip()
         if not goal:
             raise TaskError("goal is empty; say what the worker must achieve")
-        for name, text, cap in (("goal", goal, MAX_GOAL_CHARS), ("context", context, MAX_CONTEXT_CHARS),
-                                ("instructions", instructions, MAX_INSTRUCTIONS_CHARS)):
-            if len(text) > cap:
-                raise TaskError(f"{name} is too long ({len(text)} characters, at most {cap}); shorten it")
         try:
             service._owned_agent(user_id, agent_id)  # owner check: the user's own agents only
             config = service._agent_config(user_id, agent_id)
         except Exception:
             raise TaskError(f"agent '{agent_id}' is not available (it does not exist or is not one of this user's agents)") from None
         limits = task_limits(config.delegation)
+        cap = limits.task_text_max_chars
+        for name, text in (("goal", goal), ("context", context), ("instructions", instructions)):
+            if cap and len(text) > cap:
+                raise TaskError(f"{name} is too long ({len(text)} characters, at most {cap}); shorten it")
         timeout_s = int(timeout_s or 0)
         if timeout_s < 0 or timeout_s > limits.timeout_seconds:
             raise TaskError(f"limit: timeout_s must be between 1 and {limits.timeout_seconds} seconds (0 = {limits.timeout_seconds})")
@@ -1562,15 +1562,23 @@ class TaskManager:
         now = self.store.get(user_id, record["id"]) or record
         return {"id": record["id"], "status": now["status"]}
 
+    def _parent_limits(self, user_id: str, record: dict) -> TaskLimits:
+        """The limits of the agent that launched the task (the application's when its configuration cannot be read)."""
+        try:
+            return task_limits(self._service._agent_config(user_id, record["parent"]["agent_id"]).delegation)
+        except Exception:
+            return task_limits(None)
+
     def steer(self, user_id: str, task_id: str, text: str, owner: tuple[str, str] | None = None) -> dict:
         """Send a correction to a running task: its generation is interrupted (the partial reply is kept), the
         correction is appended and it continues. Uses the ordinary steering of the worker's chat."""
         text = (text or "").strip()
         if not text:
             raise TaskError("text is empty")
-        if len(text) > MAX_GOAL_CHARS:
-            raise TaskError(f"text is too long ({len(text)} characters, at most {MAX_GOAL_CHARS})")
         record = self._record(user_id, task_id, owner)
+        cap = self._parent_limits(user_id, record).task_text_max_chars
+        if cap and len(text) > cap:
+            raise TaskError(f"text is too long ({len(text)} characters, at most {cap})")
         with self._guard:
             live = self._live.get((user_id, record["id"]))
         if live is None and record["status"] == "running" and self._elsewhere(user_id, record["id"]):
@@ -1607,8 +1615,9 @@ class TaskManager:
         text = (text or "").strip()
         if not text:
             raise TaskError("text is empty")
-        if len(text) > MAX_GOAL_CHARS:
-            raise TaskError(f"text is too long ({len(text)} characters, at most {MAX_GOAL_CHARS})")
+        cap = limits.task_text_max_chars
+        if cap and len(text) > cap:
+            raise TaskError(f"text is too long ({len(text)} characters, at most {cap})")
         record = self._record(user_id, task_id, owner)
         if record["status"] == "running" and not self._is_live(user_id, record["id"]) and self._elsewhere(user_id, record["id"]):
             return self._queue(user_id, record, "send", text)  # a finished task is continued here; a running one by its executor

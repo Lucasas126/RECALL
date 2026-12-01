@@ -616,7 +616,7 @@ class SubagentSettings(BaseModel):
     max_launches_per_turn: int = Field(default=5, ge=1, le=50, strict=True)  # task_start calls in one parent turn
     timeout_seconds: int = Field(default=600, ge=10, strict=True)  # wall clock unless the agent overrides it
     max_tokens: int = Field(default=5_000_000, ge=0, le=5_000_000, strict=True)  # input + output tokens of one task, summed over every model call (cached reads included); 0 = no cap (not recommended)
-    result_max_chars: int = Field(default=8000, ge=500, le=100_000, strict=True)  # result text returned to the parent
+    result_max_chars: int = Field(default=30_000, ge=500, le=200_000, strict=True)  # result text returned to the parent
     rate_limit_cooldown_seconds: int = Field(default=300, ge=60, le=86_400, strict=True)  # no launches after a 429
     max_followups: int = Field(default=5, ge=0, le=50, strict=True)  # task_send follow-ups per task
     max_auto_wakes: int = Field(default=3, ge=1, le=20, strict=True)  # wake-started parent turns in a row without a user message
@@ -651,6 +651,7 @@ class AgentDelegationConfig(BaseModel):
     max_parallel: Optional[int] = Field(default=None, ge=1, le=10, strict=True)  # per parent chat; None = application's
     timeout_seconds: Optional[int] = Field(default=None, ge=10, strict=True)
     max_tokens: Optional[int] = Field(default=None, ge=1_000, le=5_000_000, strict=True)
+    task_text_max_chars: int = Field(default=20_000, ge=0, strict=True)  # per field; 0 = unlimited
     # the model of fresh workers when task_start gets none (`<provider>:<model>` or a bare id of the main provider);
     # None = the model of the chat that launches the task
     default_model: Optional[str] = Field(default=None, strict=True, min_length=1, max_length=256)
@@ -899,14 +900,28 @@ class DreamConfig(BaseModel):
         return self
 
 
+SoulChars = Annotated[int, Field(ge=1_000, le=200_000, strict=True)]
+MemoryChars = Annotated[int, Field(ge=100, le=100_000, strict=True)]
+
+
 class MemoryLimits(BaseModel):
     """Application-wide character limits of SOUL.md and of the memory files injected in every system prompt."""
 
     model_config = ConfigDict(extra="forbid")
 
-    soul_chars: int = Field(default=15_000, ge=1_000, le=100_000, strict=True)
-    memory_chars: int = Field(default=2500, ge=100, le=50_000, strict=True)
-    user_chars: int = Field(default=2500, ge=100, le=50_000, strict=True)
+    soul_chars: SoulChars = 20_000
+    memory_chars: MemoryChars = 10_000
+    user_chars: MemoryChars = 10_000
+
+
+class AgentMemoryLimits(BaseModel):
+    """Optional per-file overrides of the application limits."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    soul_chars: SoulChars | None = None
+    memory_chars: MemoryChars | None = None
+    user_chars: MemoryChars | None = None
 
 
 # source names the agent's own data already uses; a folder cannot take them
@@ -952,6 +967,7 @@ class AgentConfig(BaseModel):
     dream: DreamConfig = Field(default_factory=DreamConfig)
     folders: list[FolderConfig] = Field(default_factory=list, max_length=20)  # user folders, each a source
     terminal: Optional[AgentTerminalConfig] = None  # required by the `terminal` tool group
+    memory_limits: AgentMemoryLimits | None = None
     delegation: Optional[AgentDelegationConfig] = None  # the `delegate` tool group; defaults when the group is selected
     # permission level, at most the owner's max_level; None = not declared (the lowest level covering the config applies)
     level: Optional[LevelField] = None
@@ -1030,6 +1046,7 @@ class ResolvedAgent(BaseModel):
     dream: DreamConfig = Field(default_factory=DreamConfig)
     folders: list[FolderConfig] = Field(default_factory=list)
     terminal: Optional[AgentTerminalConfig] = None
+    memory_limits: AgentMemoryLimits | None = None
     delegation: Optional[AgentDelegationConfig] = None
     # the user's backends named by `terminal.backends` that resolved, by name; empty = the tools are not built
     terminal_backends: dict[str, TerminalBackendConfig] = Field(default_factory=dict)

@@ -777,7 +777,7 @@ class ChatService:
         """Defaults and bounds of the agent form fields, generated from the configuration models, with the effective
         application values (settings.yaml) for the fields an agent leaves empty to follow the application."""
         self._user(user_id)
-        return agent_defaults(max_tool_hops=AGENT_MAX_TOOL_HOPS, subagents=SUBAGENTS)
+        return agent_defaults(max_tool_hops=AGENT_MAX_TOOL_HOPS, subagents=SUBAGENTS, memory=memory_limits())
 
     def levels(self, user_id: str) -> dict:
         """The permission levels as the agent form needs them: names, descriptions, the minimum level of every group and
@@ -1134,8 +1134,10 @@ class ChatService:
         config = self._check_agent_model(user, config, None)
         created = self._agents.create(user_id, config)
         files = self._agent_files(user_id, created.id)
-        if files.soul() is None:  # a reused data folder keeps its SOUL.md, even an empty one
-            files.write_soul(default_soul())
+        # A reused file is kept, and a template larger than the effective limit is not installed.
+        soul = default_soul()
+        if files.soul() is None and len(soul) <= memory_limits(created.memory_limits).soul_chars:
+            files.write_soul(soul, overrides=created.memory_limits)
         return self._agent_view(user_id, created)
 
     def update_agent(self, user_id: str, agent_id: str, config: AgentConfig) -> dict:
@@ -4550,12 +4552,14 @@ class ChatService:
     def get_soul(self, user_id: str, agent_id: str) -> dict:
         self._owned_agent(user_id, agent_id)
         content = self._agent_files(user_id, agent_id).soul_text()
-        return {"content": content, "chars": len(content), "max_chars": memory_limits().soul_chars, "default": default_soul()}
+        limit = memory_limits(self._agent_config(user_id, agent_id).memory_limits).soul_chars
+        return {"content": content, "chars": len(content), "max_chars": limit, "default": default_soul()}
 
     def update_soul(self, user_id: str, agent_id: str, content: str) -> dict:
         """Replace SOUL.md (the previous version goes to the history); applies to new chats."""
         self._owned_agent(user_id, agent_id)
-        self._agent_files(user_id, agent_id).write_soul(content)
+        config = self._agent_config(user_id, agent_id)
+        self._agent_files(user_id, agent_id).write_soul(content, overrides=config.memory_limits)
         return self.get_soul(user_id, agent_id)
 
     def soul_history(self, user_id: str, agent_id: str) -> list[dict]:
@@ -4574,15 +4578,16 @@ class ChatService:
         """Make a saved SOUL version current; the replaced one is saved to the history first."""
         self._owned_agent(user_id, agent_id)
         try:
-            self._agent_files(user_id, agent_id).restore_soul(version)
+            config = self._agent_config(user_id, agent_id)
+            self._agent_files(user_id, agent_id).restore_soul(version, overrides=config.memory_limits)
         except FileNotFoundError as exc:
             raise UnknownDreamSession("unknown SOUL version: {version}", version=version) from exc
         return self.get_soul(user_id, agent_id)
 
     @staticmethod
-    def _memory_limit(owner: UserConfig, target: MemoryTarget) -> int:
+    def _memory_limit(owner: UserConfig, config: AgentConfig, target: MemoryTarget) -> int:
         """Char limit of a memory file; USER.md of a space agent scales with the members (as the memory tool does)."""
-        limits = memory_limits()
+        limits = memory_limits(config.memory_limits)
         if target == "memory":
             return limits.memory_chars
         return scaled_user_chars(limits.user_chars, len(owner.members)) if owner.kind == "space" else limits.user_chars
@@ -4593,16 +4598,17 @@ class ChatService:
         content = files.memory_text(target)
         return {
             "target": target, "content": content, "chars": len(content),
-            "limit": self._memory_limit(owner, target),
+            "limit": self._memory_limit(owner, self._agent_config(user_id, agent_id), target),
             "entries": files.memory_entries(target),
         }
 
     def update_memory(self, user_id: str, agent_id: str, target: MemoryTarget, content: str) -> dict:
         """Replace MEMORY.md or USER.md; entries are separated by a line holding only `§`."""
-        limit = self._memory_limit(self._owned_agent(user_id, agent_id), target)
+        owner = self._owned_agent(user_id, agent_id)
+        limit = self._memory_limit(owner, self._agent_config(user_id, agent_id), target)
         if len(content) > limit:
             raise InputError(
-                "the {target} memory cannot exceed {limit} characters; shorten it; the limit is set in settings.yaml (memory_limits)",
+                "the {target} memory cannot exceed {limit} characters; shorten it",
                 target=target, limit=limit,
             )
         files = self._agent_files(user_id, agent_id)

@@ -79,6 +79,7 @@ delegation:                          # the `delegate` tool group (see the delega
   max_parallel: null                 # running tasks per chat, 1-10; can only lower settings.yaml subagents.max_parallel_per_parent (5)
   timeout_seconds: null              # wall clock per task, at least 10 s, no fixed maximum; null inherits subagents.timeout_seconds
   max_tokens: null                   # input + output tokens per task, 1000-5000000; can only lower subagents.max_tokens (default: 5000000; 0 = no cap, not recommended)
+  task_text_max_chars: 20000         # longest goal, context, instructions or steering text of a task, each; 0 = no limit
   default_model: null                # model of fresh workers when task_start names none (`provider:model`); null = the model of the launching chat
   targets: []                        # other agents of this user a task may be handed to: [{agent: scout, remember: false}]; empty = fresh workers only
 ```
@@ -111,9 +112,12 @@ as that agent (its own SOUL and settings, its tool groups intersected with the g
 task excluded from learning with memory writes blocked; `remember: true` makes it a hidden but ordinary chat the target's Dream may review, and the target keeps
 its own `memory_read`/`memory_edit`/`self` tools (not `soul_edit`/`skill_manage`). A `remember` task is refused while the target is replying elsewhere.
 
-The size limits of `SOUL.md`, `MEMORY.md` and `USER.md` are not agent settings: they are application-wide and set in the
-`memory_limits` block of [settings.yaml](settings-yaml.md#memory-limits). A `memory_limits` key left over in an older agent
-file is ignored when loading and is not written again when the agent is saved.
+### Memory limits
+
+Optional `memory_limits` block: `soul_chars` (1000-200000), `memory_chars` and `user_chars` (100-100000) override, for this
+agent only, the application defaults of the [`memory_limits` block of settings.yaml](settings-yaml.md#memory-limits). Each key is
+optional; one left out (or the whole block) follows the application. A space agent multiplies the effective `user_chars` by its
+members. The Agents tab shows the three fields under Advanced; empty means the application's default.
 
 the agent's personality lives only in `data/<user_id>/<agent_id>/SOUL.md` (a
 missing file is an empty personality; the agent YAML has no personality field),

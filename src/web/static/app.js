@@ -585,6 +585,7 @@ function unitLabel(unit) {
     case "days": return tr("days");
     case "steps": return tr("steps");
     case "tokens": return tr("tokens");
+    case "chars": return tr("characters");
     case "minutes": return tr("minutes");
     case "seconds": return tr("seconds");
     case "messages": return tr("messages");
@@ -970,6 +971,10 @@ function translateInterface() {
     ["agent-delegation-timeout-label", "Time limit per task"], ["agent-delegation-tokens-label", "Token limit per task"],
     ["agent-delegation-tokens-hint", "Input plus output tokens of one task, summed over every model call (cached reads included). 0 = no limit, not recommended."],
     ["agent-delegation-targets-label", "Agents it may hand tasks to"],
+    ["agent-delegation-text-label", "Text size limit per field"],
+    ["agent-delegation-text-hint", "Longest goal, context, instructions or steering text of a task. 0 = no limit."],
+    ["agent-memory-limits-legend", "Memory limits"],
+    ["agent-memory-limits-save", "Save limits"], ["agent-memory-limits-hint", "Maximum characters of each file. Empty uses the application's default."],
     ["agent-delegation-model-label", "Default worker model"],
     ["agent-delegation-model-hint", "Model of fresh workers when the agent names none. Empty uses the model of the chat."],
     ["agent-delegation-targets-hint", "Without any, it can only use fresh workers. An agent that can write its own memory keeps what it learns from the task."],
@@ -994,7 +999,7 @@ function translateInterface() {
     ["soul-history-note", "The last versions are saved before every change."], ["soul-version-close", "Close"],
     ["memory-title", "Agent notes (MEMORY.md)"], ["memory-save", "Save MEMORY.md"],
     ["user-memory-title", "About the user (USER.md)"], ["user-memory-save", "Save USER.md"],
-    ["memory-entries-note", "Separate memory entries with a line holding only §. Limits are set in the Dream tab."],
+    ["memory-entries-note", "Separate memory entries with a line holding only §."],
     ["dream-note", "In a dream the agent reviews its recent chats in the background and updates its own SOUL, memories, skills and notes. Nothing is sent to you during a dream."],
     ["dream-schedule-label", "Schedule"], ["dream-mode-manual-label", "Manual only"],
     ["dream-mode-every-label", "Every"], ["dream-hours-label", "hours"], ["dream-mode-daily-label", "Daily at"],
@@ -2043,6 +2048,9 @@ function fillAgentForm(agent) {
   );
   renderTerminalBlock(agent);
   renderDelegationBlock(agent);
+  setNumberValue($("agent-memory-soul"), agent.memory_limits?.soul_chars ?? null);
+  setNumberValue($("agent-memory-memory"), agent.memory_limits?.memory_chars ?? null);
+  setNumberValue($("agent-memory-user"), agent.memory_limits?.user_chars ?? null);
   $("agent-tool-groups").append(Object.assign(document.createElement("p"), {
     className: "model-note", textContent: tr("The folder groups need at least one folder, set in the Folders tab."),
   }));
@@ -2417,6 +2425,7 @@ function renderDelegationBlock(agent) {
   setNumberValue($("agent-delegation-parallel"), saved?.max_parallel ?? null);
   setNumberValue($("agent-delegation-timeout"), saved?.timeout_seconds ?? null);
   setNumberValue($("agent-delegation-tokens"), saved?.max_tokens ?? null);
+  setNumberValue($("agent-delegation-text"), saved?.task_text_max_chars ?? null);
   $("agent-delegation-model").value = saved?.default_model ?? "";
   renderDelegationTargets(delegationTargetRows(state.agentConfigs, state.agentForm.originalId, saved));
   $("agent-delegation-error").textContent = "";
@@ -2902,6 +2911,15 @@ function agentIdFromName(name) {
   return slug || `agent-${Date.now().toString(36)}`;
 }
 
+// null when every field is empty, so the agent follows the application's limits
+function memoryLimitsBody() {
+  const limits = {
+    soul_chars: numberValue("agent-memory-soul"), memory_chars: numberValue("agent-memory-memory"),
+    user_chars: numberValue("agent-memory-user"),
+  };
+  return Object.values(limits).every((value) => value == null) ? null : limits;
+}
+
 function agentFormBody() {
   const optionalNumber = numberValue;
   const name = $("agent-name").value.trim();
@@ -2914,6 +2932,7 @@ function agentFormBody() {
     hidden: $("agent-hidden").checked,
     // edited in the Dream tab; sent back unchanged so saving the agent does not reset it
     ...(saved ? { dream: saved.dream } : {}),
+    memory_limits: memoryLimitsBody(),
     folders: agentFoldersBody(),
     ...levelPayload($("agent-level").value, state.agentForm.initialLevel, state.agentForm.levelTouched),
     ...ruleEditorPayload(),
@@ -2925,7 +2944,8 @@ function agentFormBody() {
     delegation: buildDelegationConfig(saved?.delegation, delegationGroupChecked(), {
       enabled: $("agent-delegation-enabled").checked, allowedGroups: readDelegationGroups(),
       maxParallel: numberValue("agent-delegation-parallel"), timeout: numberValue("agent-delegation-timeout"),
-      maxTokens: numberValue("agent-delegation-tokens"), defaultModel: $("agent-delegation-model").value,
+      maxTokens: numberValue("agent-delegation-tokens"), taskTextMaxChars: numberValue("agent-delegation-text"),
+      defaultModel: $("agent-delegation-model").value,
       targets: readDelegationTargetFields(),
     }),
     chat_config: {
@@ -3022,12 +3042,14 @@ $("agent-tokens-enabled").addEventListener("change", () => {
 $("agent-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (state.agentForm.busy) return;
-  const invalid = firstInvalidNumber($("agent-form"));
+  const invalid = firstInvalidNumber($("agent-form")) || firstInvalidNumber($("agent-panel-soul"));
   if (invalid) { revealField(invalid); return; }
   const session = state.session;
   const previousId = state.agentForm.originalId;
   const body = JSON.stringify(agentFormBody());
   const soul = previousId ? "" : $("agent-prompt").value;
+  // saving the limits from the Soul & memory tab must not throw the user back to Basic
+  const stayOnSoul = $("agent-tab-soul").getAttribute("aria-pressed") === "true";
   setAgentBusy(true);
   $("agent-error").textContent = "";
   $("agent-save-error").textContent = "";
@@ -3043,6 +3065,7 @@ $("agent-form").addEventListener("submit", async (event) => {
     state.agentForm.originalId = saved.id;
     $("agent-delete").hidden = false;
     fillAgentForm(saved);
+    if (stayOnSoul) showAgentPanel("soul");
     await refreshAgents(previousId, saved.id);
     // the open chat may now inherit another default model
     if (saved.id === state.agentId) await refreshChatModels(session, state.preferencesRequest);
@@ -3051,6 +3074,8 @@ $("agent-form").addEventListener("submit", async (event) => {
       await api(`/api/agents/${saved.id}/soul`, { method: "PUT", body: JSON.stringify({ content: soul }) });
     }
     $("agent-status").textContent = tr("Agent saved.");
+    $("agent-memory-limits-status").textContent = tr("Agent saved.");
+    await refreshMemoryLimitCounters();
   } catch (err) {
     if (session === state.session) {
       if (isLevelErrorCode(err.code)) {
@@ -8513,7 +8538,7 @@ function delegationTargetRows(agents, selfId, saved) {
 // untouched, so saving the agent never drops a customised block back to the defaults.
 function buildDelegationConfig(saved, groupChecked, fields) {
   if (!groupChecked) return saved ?? null;
-  return {
+  const block = {
     ...(saved ?? {}),
     enabled: Boolean(fields.enabled),
     allowed_groups: [...(fields.allowedGroups ?? [])],
@@ -8523,6 +8548,10 @@ function buildDelegationConfig(saved, groupChecked, fields) {
     default_model: (fields.defaultModel ?? "").trim() || null,
     targets: (fields.targets ?? []).filter((row) => row.allowed).map((row) => ({ agent: row.id, remember: Boolean(row.remember) })),
   };
+  // empty = the model's default (20000), so the key is dropped; 0 = no limit
+  if (fields.taskTextMaxChars != null) block.task_text_max_chars = fields.taskTextMaxChars;
+  else delete block.task_text_max_chars;
+  return block;
 }
 
 // Save errors about the delegation block belong next to it.
@@ -10399,6 +10428,28 @@ async function loadMemory(target) {
   }
 }
 
+// After the agent's limits change: update the counters and maxLength of the three files without touching their text.
+async function refreshMemoryLimitCounters() {
+  if (!state.dream.loaded?.has("soul") || !state.agentForm.originalId) return;
+  const session = state.session;
+  const token = state.dream.token;
+  try {
+    const soul = await api(dreamUrl("/soul"));
+    if (!dreamCurrent(session, token)) return;
+    $("soul-content").dataset.max = soul.max_chars;
+    $("soul-content").maxLength = soul.max_chars;
+    renderCount("soul-count", $("soul-content").value.length, soul.max_chars);
+    for (const target of ["memory", "user"]) {
+      const memory = await api(dreamUrl(`/memories/${target}`));
+      if (!dreamCurrent(session, token)) return;
+      state.dream.memoryLimits[target] = memory.limit;
+      renderCount(`${MEMORY_IDS[target]}-count`, $(`${MEMORY_IDS[target]}-content`).value.length, memory.limit);
+    }
+  } catch (err) {
+    // the counters stay as they were; the save itself succeeded
+  }
+}
+
 async function saveMemory(target) {
   const session = state.session;
   const token = state.dream.token;
@@ -11152,6 +11203,11 @@ numberRow("agent-delegation-parallel", () => agentDefaultSpec("delegation.max_pa
 numberRow("agent-delegation-timeout", () => agentDefaultSpec("delegation.timeout_seconds"), () => tr("the application's default"), { inherits: true });
 numberRow("agent-delegation-tokens", () => agentDefaultSpec("delegation.max_tokens"), () => tr("the application's limit"),
   { inherits: true, zeroText: () => tr("no limit") });
+numberRow("agent-delegation-text", () => agentDefaultSpec("delegation.task_text_max_chars"), () => tr("the application's default"),
+  { inherits: true, zeroText: () => tr("no limit") });
+for (const [id, name] of [["agent-memory-soul", "soul_chars"], ["agent-memory-memory", "memory_chars"], ["agent-memory-user", "user_chars"]]) {
+  numberRow(id, () => agentDefaultSpec(`memory_limits.${name}`), () => tr("the application's default"), { inherits: true });
+}
 registerRow("agent-delegation-groups", {
   getDefault: () => DELEGATION_DEFAULT_GROUPS.join(","), describe: (value) => value || tr("none"),
   read: () => readDelegationGroups().join(","), write: (value) => renderDelegationGroups(value ? value.split(",") : []),

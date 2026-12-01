@@ -40,7 +40,8 @@ Do not poll: after `task_start` keep helping the user and let the result arrive.
 | launches in one turn | 5 | `settings.yaml` |
 | wall clock per task | 600 s | `delegation.timeout_seconds` overrides `subagents.timeout_seconds` when set (at least 10 s, no fixed maximum) |
 | input + output tokens per task | 5000000 | `subagents.max_tokens` (0 = no cap, not recommended; the count sums every model call, cached reads included); `delegation.max_tokens` and `task_start(max_tokens=...)` can only lower it |
-| result text | 8000 chars | `subagents.result_max_chars`; the full text stays in the worker's hidden chat |
+| text of `goal`, `context`, `instructions`, steering | 20000 chars each | `delegation.task_text_max_chars` (0 = no limit) |
+| result text | 30000 chars | `subagents.result_max_chars`; the full text stays in the worker's hidden chat |
 | depth | 1 | fixed: a worker cannot launch tasks |
 
 A limit error names the limit and what to do (for example `error: limit reached: 5 running task(s) in this chat; wait for one to finish (task_wait), then launch again`). Do not loop on it.

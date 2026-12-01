@@ -406,8 +406,8 @@ dream:
 folders: []                  # user folders, edited in the agent's Folders tab (see [files and media](files-and-media.md) and [memory](memory.md))
 ```
 
-The maximum sizes of `SOUL.md`, `MEMORY.md` and `USER.md` are application-wide (`memory_limits` in
-[settings.yaml](../reference/settings-yaml.md#memory-limits)); an agent file has no such key.
+The maximum sizes of `SOUL.md`, `MEMORY.md` and `USER.md` default to the application's `memory_limits` in
+[settings.yaml](../reference/settings-yaml.md#memory-limits); an agent can override them with its own `memory_limits` block.
 
 the schedule runs in whichever process is up (web or Telegram), checked every
 minute; the lock and the `last_started_at` in `review_state.json` stop double

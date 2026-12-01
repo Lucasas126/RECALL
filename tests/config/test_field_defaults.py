@@ -27,6 +27,14 @@ class FieldDefaultsTests(unittest.TestCase):
         self.assertEqual(defaults["compaction"]["model"]["default"], "claude_subscription:haiku")
         self.assertEqual(defaults["terminal"]["timeout_seconds"], {"default": 60, "min": 1, "max": 600})
 
+    def test_memory_limits_and_task_text_specs(self) -> None:
+        from src.config.models import MemoryLimits
+
+        defaults = agent_defaults(memory=MemoryLimits(memory_chars=700))
+        self.assertEqual(defaults["memory_limits"]["memory_chars"], {"default": 700, "min": 100, "max": 100_000})
+        self.assertEqual(defaults["memory_limits"]["soul_chars"]["max"], 200_000)
+        self.assertEqual(defaults["delegation"]["task_text_max_chars"], {"default": 20_000, "min": 0, "max": None})
+
     def test_bounds_are_enforced_by_the_models(self) -> None:
         for model, name, valid, invalid in (
             (DreamConfig, "every_hours", (1, 720), (0, 721)),

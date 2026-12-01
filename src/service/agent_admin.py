@@ -49,7 +49,7 @@ MAX_DIFF_LINES = 24    # SOUL diff lines on a card
 MAX_DIFF_LINE_CHARS = 160
 # `agent_update(settings=...)`: any key of the agent's configuration, by its name in the yaml. Flat names of the chat
 # settings (`reasoning_effort`, `max_tool_hops`, `tool_groups`, `mcp`...) are accepted next to the top-level fields
-# (`level`, `approval_rules`, `terminal`, `delegation`, `folders`, `dream`, `avatar_style`, `hidden`) and a `chat_config` object.
+# (`level`, `approval_rules`, `terminal`, `delegation`, `folders`, `dream`, `memory_limits`, `avatar_style`, `hidden`) and a `chat_config` object.
 # The approval card is the control; the limits below are enforced by the service, not by the key list.
 _TOP_FIELDS = tuple(name for name in AgentConfig.model_fields if name not in ("id", "name", "description", "chat_config"))
 _CHAT_FIELDS = tuple(ChatConfig.model_fields)
@@ -334,7 +334,7 @@ class AgentAdmin:
                 config = self._service._check_agent_model(user, config, None)
             except (ValidationError, ValueError) as exc:
                 raise PermissionRefused(f"invalid model: {self._errors(exc)}") from exc
-        soul_text = self._soul_text(soul) if str(soul or "").strip() else template_soul
+        soul_text = self._soul_text(soul, config) if str(soul or "").strip() else template_soul
         try:
             config = AgentConfig.model_validate(config.model_dump(mode="json"))
         except ValidationError as exc:
@@ -421,7 +421,7 @@ class AgentAdmin:
             self._check_bounds(user, target, updated, caller, is_self)
             self._check_mcp_catalog(set(updated.chat_config.mcp) - set(target.chat_config.mcp))
         old_soul = self._soul(user_id, target.id) if soul is not None else None
-        new_soul = self._soul_text(soul) if soul is not None else None
+        new_soul = self._soul_text(soul, updated) if soul is not None else None
         before_plain, after_plain = _plain(target), _plain(updated)
         lines: list[str] = []
         keys = [key for key in dict.fromkeys([*before_plain, *after_plain]) if before_plain.get(key) != after_plain.get(key)]
@@ -621,7 +621,7 @@ class AgentAdmin:
         return text
 
     @staticmethod
-    def _soul_text(value: object) -> str:
+    def _soul_text(value: object, config: AgentConfig) -> str:
         if not isinstance(value, str):
             raise PermissionRefused("soul must be text")
         text = value.replace("\r\n", "\n")
@@ -629,7 +629,7 @@ class AgentAdmin:
             raise PermissionRefused("soul cannot be empty")
         if _CONTROL.search(text):
             raise PermissionRefused("soul cannot contain control characters")
-        limit = memory_limits().soul_chars
+        limit = memory_limits(config.memory_limits).soul_chars
         if len(text) > limit:
             raise PermissionRefused(f"soul is too long ({len(text)} characters; at most {limit})")
         return text

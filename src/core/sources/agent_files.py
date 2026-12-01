@@ -10,6 +10,7 @@ from typing import Literal
 import yaml
 
 from src import knowledge
+from src.config.models import AgentMemoryLimits
 from src.config.settings import memory_limits
 from src.core.sources.base import Source, scan_files
 from src.utils.files import atomic_write_text, exclusive_file_lock
@@ -120,9 +121,9 @@ class AgentFilesSource(Source):
         """SOUL.md's text; a missing file is an empty personality."""
         return self.soul() or ""
 
-    def write_soul(self, content: str) -> bool:
+    def write_soul(self, content: str, *, overrides: AgentMemoryLimits | None = None) -> bool:
         """Replace SOUL.md, saving the previous version to `soul_history/` first; False when unchanged."""
-        limit = memory_limits().soul_chars
+        limit = memory_limits(overrides).soul_chars
         if len(content) > limit:
             raise InputError("SOUL.md cannot exceed {limit} characters", limit=limit)
         with self._lock():
@@ -160,10 +161,10 @@ class AgentFilesSource(Source):
             raise FileNotFoundError(f"SOUL version not found: {version}")
         return path.read_text(encoding="utf-8")
 
-    def restore_soul(self, version: str) -> str:
+    def restore_soul(self, version: str, *, overrides: AgentMemoryLimits | None = None) -> str:
         """Make a saved version the current SOUL.md (the current one is saved first) and return it."""
         content = self.soul_version(version)
-        self.write_soul(content)
+        self.write_soul(content, overrides=overrides)
         return content
 
     def _snapshot_soul(self, content: str) -> None:

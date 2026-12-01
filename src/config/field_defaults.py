@@ -10,7 +10,7 @@ from typing import Any
 from pydantic import BaseModel
 from pydantic_core import PydanticUndefined
 
-from src.config.models import AgentDelegationConfig, SubagentSettings, AgentTerminalConfig, ChatConfig, CompactionConfig, DreamConfig
+from src.config.models import AgentDelegationConfig, MemoryLimits, SubagentSettings, AgentTerminalConfig, ChatConfig, CompactionConfig, DreamConfig
 
 
 def field_spec(model: type[BaseModel], name: str) -> dict[str, Any]:
@@ -29,7 +29,9 @@ def _specs(model: type[BaseModel], names: tuple[str, ...]) -> dict[str, dict[str
     return {name: field_spec(model, name) for name in names}
 
 
-def agent_defaults(max_tool_hops: int | None = None, subagents: SubagentSettings | None = None) -> dict[str, dict[str, dict[str, Any]]]:
+def agent_defaults(
+    max_tool_hops: int | None = None, subagents: SubagentSettings | None = None, memory: MemoryLimits | None = None,
+) -> dict[str, dict[str, dict[str, Any]]]:
     """Defaults and bounds of the agent form, grouped like the agent YAML: chat_config, dream, terminal, delegation.
 
     Fields that are empty in the model because they follow settings.yaml (`max_tool_hops`, the delegation limits) get the
@@ -47,7 +49,8 @@ def agent_defaults(max_tool_hops: int | None = None, subagents: SubagentSettings
         )),
         "compaction": _specs(CompactionConfig, ("enabled", "mode", "trigger", "keep_recent", "model")),
         "terminal": _specs(AgentTerminalConfig, ("timeout_seconds", "max_output_chars")),
-        "delegation": _specs(AgentDelegationConfig, ("enabled", "max_parallel", "timeout_seconds", "max_tokens")),
+        "delegation": _specs(AgentDelegationConfig, ("enabled", "max_parallel", "timeout_seconds", "max_tokens", "task_text_max_chars")),
+        "memory_limits": _specs(MemoryLimits, ("soul_chars", "memory_chars", "user_chars")),
     }
     if max_tool_hops is not None:
         defaults["chat_config"]["max_tool_hops"]["default"] = max_tool_hops
@@ -55,4 +58,7 @@ def agent_defaults(max_tool_hops: int | None = None, subagents: SubagentSettings
         for name, value in (("max_parallel", subagents.max_parallel_per_parent), ("timeout_seconds", subagents.timeout_seconds),
                             ("max_tokens", subagents.max_tokens)):
             defaults["delegation"][name]["default"] = value
+    if memory is not None:
+        for name, spec in defaults["memory_limits"].items():
+            spec["default"] = getattr(memory, name)
     return defaults
