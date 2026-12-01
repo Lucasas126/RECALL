@@ -5775,7 +5775,7 @@ $("model-zdr").addEventListener("change", () => refreshModels());
 // ------------------------------------------------------------------ messages
 
 // The voice recorder's state (see the voice message section below); declared first because setComposer reads it.
-const voice = { recorder: null, stream: null, chunks: [], timer: null, startedAt: 0, discard: false, meter: null };
+const voice = { attempt: 0, starting: false, held: false, holdTimer: null, pointerId: null, recorder: null, stream: null, chunks: [], timer: null, startedAt: 0, discard: false, meter: null };
 
 function setComposer(enabled) {
   $("input").disabled = !enabled || state.modelBusy;
@@ -8976,6 +8976,15 @@ function recordingExtension(type) {
   const base = type.split(";")[0].trim().toLowerCase();
   return audioFormat(base) ?? (base.includes("ogg") ? "ogg" : "webm");
 }
+// A recording is named after its length: voice-42s.webm (at least one second).
+function voiceFileName(extension, milliseconds) {
+  return `voice-${Math.max(1, Math.round(milliseconds / 1000))}s.${extension}`;
+}
+// On a touch screen, holding the button this long makes it push-to-talk: letting go stops the recording.
+const VOICE_HOLD_MS = 500;
+function isVoiceHold(milliseconds) {
+  return milliseconds >= VOICE_HOLD_MS;
+}
 // ---- end audio formats
 
 function readAttachment(file) {
@@ -9006,6 +9015,15 @@ function renderPendingAttachments() {
     const item = document.createElement("span");
     item.className = "pending-attachment";
     item.textContent = attachment.name;
+    if (attachment.modality === "audio") {
+      // listen before sending: recordings pile up here and all look alike
+      item.classList.add("with-player");
+      const player = document.createElement("audio");
+      player.controls = true;
+      player.preload = "metadata";
+      player.src = attachment.data_url;
+      item.prepend(player);
+    }
     const remove = document.createElement("button");
     remove.type = "button";
     remove.textContent = "×";
@@ -9100,8 +9118,65 @@ function voiceTick() {
   if (!$("mic").classList.contains("silent")) $("mic").title = tr("Stop recording ({time})", { time });
 }
 
+// Opening the microphone and the first sound reaching the recorder are two different waits, and on a phone both can
+// take a while: the button only turns red once recorded audio has actually arrived, so "red" means "speak now".
+const VOICE_READY_TIMEOUT_MS = 2000;
+// A phone hands over the stream before the hardware captures: the first moments are digital silence (every sample
+// exactly zero). A live microphone always carries some noise, so the first non-flat sample means it is really listening.
+function voiceSignal(stream, timeoutMs) {
+  const Context = window.AudioContext || window.webkitAudioContext;
+  if (!Context) return new Promise((resolve) => setTimeout(resolve, 400));
+  return new Promise((resolve) => {
+    let context;
+    let done = false;
+    const finish = () => { if (done) return; done = true; context?.close().catch(() => {}); resolve(); };
+    try {
+      context = new Context();
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 256;
+      context.createMediaStreamSource(stream).connect(analyser);
+      const samples = new Uint8Array(analyser.fftSize);
+      const look = () => {
+        if (done) return;
+        analyser.getByteTimeDomainData(samples);
+        if (samples.some((sample) => sample !== 128)) finish(); else requestAnimationFrame(look);
+      };
+      look();
+    } catch (err) {
+      finish();
+    }
+    setTimeout(finish, timeoutMs);
+  });
+}
+// Cancelling while the microphone opens takes effect at once: the button goes back to normal without waiting for
+// the system, and the attempt's own late answer (a stream that arrives afterwards) is closed and ignored.
+function voiceCancelStart() {
+  voice.attempt += 1;
+  voice.starting = false;
+  voice.stopWhenReady = false;
+  $("mic").classList.remove("starting");
+  if (voice.recorder) { voice.discard = true; voice.recorder.stop(); }  // already recording, only waiting for sound
+}
 async function voiceStart() {
-  voice.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const attempt = ++voice.attempt;
+  const cancelled = () => attempt !== voice.attempt;
+  voice.starting = true;
+  voice.stopWhenReady = false;
+  $("mic").classList.add("starting");  // feedback at once, but neutral: not recording yet
+  const clearStarting = () => { if (cancelled()) return; voice.starting = false; $("mic").classList.remove("starting"); };
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (err) {
+    if (cancelled()) return;  // cancelled already: a late refusal is not news
+    clearStarting();
+    throw err;
+  }
+  if (cancelled()) {  // cancelled while the microphone was opening: close what just arrived
+    stream.getTracks().forEach((track) => track.stop());
+    return;
+  }
+  voice.stream = stream;
   voice.chunks = [];
   voice.discard = false;
   const wanted = recordingType((type) => MediaRecorder.isTypeSupported(type));
@@ -9112,10 +9187,11 @@ async function voiceStart() {
     const chunks = voice.chunks;
     const type = voice.recorder?.mimeType || chunks[0]?.type || "audio/webm";
     const discard = voice.discard;
+    const duration = Date.now() - voice.startedAt;
     voiceStopTracks();
     if (discard || !chunks.length) return;
     try {
-      const file = new File(chunks, `voice.${recordingExtension(type)}`, { type });
+      const file = new File(chunks, voiceFileName(recordingExtension(type), duration), { type });
       if (file.size > MAX_FILE_BYTES) throw new Error(tr("{name}: maximum size is 10 MB", { name: file.name }));
       const total = state.attachments.reduce((sum, item) => sum + item.size, 0) + file.size;
       if (total > MAX_TOTAL_FILE_BYTES) throw new Error(tr("Attachments exceed the 25 MB total limit"));
@@ -9126,8 +9202,21 @@ async function voiceStart() {
       addMessage("assistant").error(err);
     }
   });
-  voice.recorder.start();
+  let firstChunk;
+  const ready = new Promise((resolve) => { firstChunk = resolve; });
+  voice.recorder.addEventListener("dataavailable", firstChunk, { once: true });
+  voice.recorder.start(100);  // a chunk every 100 ms: the first one proves audio is flowing
   voice.startedAt = Date.now();
+  await Promise.race([Promise.all([ready, voiceSignal(voice.stream, VOICE_READY_TIMEOUT_MS)]), new Promise((resolve) => setTimeout(resolve, VOICE_READY_TIMEOUT_MS))]);
+  if (cancelled()) return;  // voiceCancelStart already stopped and discarded it
+  clearStarting();
+  if (voice.stopWhenReady) {  // let go of a held press before it was ready: keep what was said
+    voice.stopWhenReady = false;
+    voice.recorder.stop();
+    return;
+  }
+  voice.startedAt = Date.now();
+  navigator.vibrate?.(30);  // audio is flowing: a short buzz says so on a phone, where nobody watches the button
   voiceMeterStart(voice.stream);
   $("mic").classList.add("recording");
   $("mic-time").hidden = false;
@@ -9136,7 +9225,8 @@ async function voiceStart() {
   voice.timer = setInterval(voiceTick, 1000);
 }
 
-$("mic").addEventListener("click", async () => {
+async function voiceToggle() {
+  if (voice.starting) { voiceCancelStart(); return; }
   if (voice.recorder) { voice.recorder.stop(); return; }
   try {
     await voiceStart();
@@ -9144,6 +9234,36 @@ $("mic").addEventListener("click", async () => {
     voiceStopTracks();
     addMessage("assistant").error(err?.name === "NotAllowedError" ? new Error(tr("Microphone access was denied")) : err);
   }
+}
+
+// Touch and mouse: the recording starts on press. A short tap keeps recording until the next tap; holding the button for
+// VOICE_HOLD_MS makes it push-to-talk, and letting go stops it (sliding off the button or a system cancel discards it).
+// The keyboard keeps press to start, press to stop.
+let micTouch = null;
+$("mic").addEventListener("pointerdown", (event) => {
+  if ((event.pointerType !== "touch" && event.pointerType !== "mouse") || event.button > 0 || $("mic").disabled) return;
+  event.preventDefault();
+  if (voice.recorder || voice.starting) { voiceToggle(); return; }  // a tap while recording stops it
+  micTouch = { id: event.pointerId, at: Date.now() };
+  $("mic").setPointerCapture?.(event.pointerId);
+  voiceToggle();
+});
+function micTouchEnd(event, cancelled) {
+  if (!micTouch || event.pointerId !== micTouch.id) return;
+  const held = isVoiceHold(Date.now() - micTouch.at);
+  micTouch = null;
+  if (cancelled) voice.discard = true;
+  if (cancelled || held) {
+    if (voice.starting) { if (cancelled) voiceCancelStart(); else voice.stopWhenReady = true; }
+    else if (voice.recorder) voice.recorder.stop();
+  }
+}
+$("mic").addEventListener("pointerup", (event) => micTouchEnd(event, false));
+$("mic").addEventListener("pointercancel", (event) => micTouchEnd(event, true));
+$("mic").addEventListener("contextmenu", (event) => event.preventDefault());
+$("mic").addEventListener("click", (event) => {
+  if (event.detail !== 0) return;  // a touch or mouse press already acted on pointerdown; its click would undo it
+  voiceToggle();  // keyboard (Enter or Space on the focused button)
 });
 // Adds files to the message being written (the clip button, pasting and dropping share this): same type and size checks.
 async function addFiles(files) {
