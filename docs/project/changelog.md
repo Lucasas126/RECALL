@@ -50,6 +50,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
   - Admin `space` and `agent share|unshare` commands.
 - Web UI: any open chat follows changes made elsewhere at once (another tab or device of the same person, or another member of a shared agent): the server pushes a notice (`GET /api/agents/{a}/chats/{c}/events`, SSE) and the page reloads the chat or attaches to the running reply; a slow poll is the fallback.
 - Fix (web): the agent editor no longer throws "chats is not defined" when it draws approval rules (it affected every agent editor since mid-November).
+- Web UI: a context ring under the message box shows how full the context window is, with a panel for the breakdown, the last turn and the latency (stream event `usage_data`, stored as `usage_data` in the turn).
 - Web UI: the plan usage panel names the subscription, the account e-mail and the plan ("Claude subscription · user@example.com · Max"), shown only to the user whose login it is.
 - Mentions: `@agent` is recognised anywhere in a message (start or after a space, not in emails), also for private agents; the first valid mention decides and only one agent runs per message.
 
