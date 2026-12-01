@@ -19,11 +19,13 @@ GROUP_FIRST_LEVEL = {
     "memory_read": L.READER, "folders_read": L.READER,
     "memory_edit": L.ASSISTANT, "self": L.ASSISTANT, "web": L.ASSISTANT, "notify": L.ASSISTANT, "charts": L.ASSISTANT, "files_send": L.READER, "viewer": L.ASSISTANT, "identity": L.READER, "automations": L.ASSISTANT,
     "folders_edit": L.COLLABORATOR, "delegate": L.COLLABORATOR,
-    "terminal": L.OPERATOR, "permissions": L.OPERATOR, "agents": L.OPERATOR, "reviewer": L.OPERATOR, "secrets": L.ADMIN,
+    "terminal": L.ASSISTANT, "permissions": L.OPERATOR, "agents": L.OPERATOR, "reviewer": L.OPERATOR, "secrets": L.ADMIN,
 }
 SSH = {"type": "ssh", "host": "box.example", "key_file": "/k", "known_hosts_file": "/h"}
 BACKENDS = {
-    "box": {**SSH, "user": "deploy"},      # unprivileged ssh: a sandbox or a real machine
+    "box": {**SSH, "user": "deploy"},      # unprivileged ssh on a real machine (kind machine is the default)
+    "dock": {**SSH, "user": "deploy", "kind": "sandbox"},   # unprivileged ssh on a disposable sandbox
+    "rootdock": {**SSH, "user": "root", "kind": "sandbox"},  # a sandbox with root is still root
     "atlas": {**SSH, "user": "root"},       # root over ssh
     "local": {"type": "local", "workdir": "/app"},
 }
@@ -64,7 +66,7 @@ class GroupTableTests(unittest.TestCase):
                 self.assertEqual(caps.mcp, level >= L.COLLABORATOR)
                 self.assertEqual(caps.delegation_workers, level >= L.COLLABORATOR)
                 self.assertEqual(caps.delegation_targets, level >= L.OPERATOR)
-                self.assertEqual(caps.terminal_machine, level >= L.OPERATOR)
+                self.assertEqual(caps.terminal_machine, level >= L.ASSISTANT)
                 self.assertEqual(caps.terminal_privileged, level >= L.ADMIN)
                 self.assertEqual(set(caps.groups), {g for g, first in GROUP_FIRST_LEVEL.items() if level >= first})
 
@@ -76,10 +78,12 @@ class GroupTableTests(unittest.TestCase):
         for level in Level:
             with self.subTest(level=level.label):
                 self.assertEqual(ceiling.backend_allowed(level, classes["box"]), level >= L.OPERATOR)
+                self.assertEqual(ceiling.backend_allowed(level, classes["dock"]), level >= L.ASSISTANT)
+                self.assertEqual(ceiling.backend_allowed(level, classes["rootdock"]), level >= L.ADMIN)
                 self.assertEqual(ceiling.backend_allowed(level, classes["atlas"]), level >= L.ADMIN)
                 self.assertEqual(ceiling.backend_allowed(level, classes["local"]), level >= L.ADMIN)
                 self.assertEqual(set(ceiling.usable_backends(level, classes)), {
-                    name for name, minimum in (("box", L.OPERATOR), ("atlas", L.ADMIN), ("local", L.ADMIN)) if level >= minimum
+                    name for name, minimum in (("dock", L.ASSISTANT), ("rootdock", L.ADMIN), ("box", L.OPERATOR), ("atlas", L.ADMIN), ("local", L.ADMIN)) if level >= minimum
                 })
 
     def test_every_catalogued_tool_has_a_minimum_and_unknown_names_are_refused(self) -> None:
@@ -98,7 +102,7 @@ class GroupTableTests(unittest.TestCase):
         samples = {
             "search": L.READER, "folder_read": L.READER, "write": L.ASSISTANT, "soul_edit": L.ASSISTANT,
             "web_search": L.ASSISTANT, "folder_write": L.COLLABORATOR, "task_start": L.COLLABORATOR,
-            "terminal": L.OPERATOR, "sandbox_write": L.OPERATOR,
+            "terminal": L.ASSISTANT, "sandbox_write": L.ASSISTANT,
         }
         for name, first in samples.items():
             for level in Level:
@@ -128,7 +132,7 @@ class WorkerLevelTests(unittest.TestCase):
 
     def test_grantable_groups_follow_the_launchers_level(self) -> None:
         self.assertEqual(ceiling.grantable_groups(L.ASSISTANT, ["web"]), [])  # cannot launch workers at all
-        self.assertEqual(ceiling.grantable_groups(L.COLLABORATOR, ["web", "terminal"]), ["web"])
+        self.assertEqual(ceiling.grantable_groups(L.COLLABORATOR, ["web", "terminal"]), ["web", "terminal"])
         self.assertEqual(ceiling.grantable_groups(L.OPERATOR, ["web", "terminal"]), ["web", "terminal"])
 
 
@@ -144,7 +148,7 @@ class DreamTableTests(unittest.TestCase):
                 self.assertEqual(caps.self_files, level >= L.ASSISTANT)
                 self.assertEqual(caps.web, level >= L.ASSISTANT)
                 self.assertEqual(caps.mcp_read_only, level >= L.COLLABORATOR)
-                self.assertEqual(caps.sandbox_read, level >= L.OPERATOR)
+                self.assertEqual(caps.sandbox_read, level >= L.OPERATOR)  # dreams keep the operator line
                 self.assertEqual(caps.limited_delegate, level >= L.COLLABORATOR)
                 self.assertFalse(caps.terminal_exec or caps.handoff or caps.permissions)
 
@@ -170,6 +174,33 @@ class ConfigRuleTests(unittest.TestCase):
         level, why = required_level_reason(agent(["terminal"], ["atlas"]), user().terminal_backends)
         self.assertEqual((level, why), (L.ADMIN, "terminal backend 'atlas' (ssh user root)"))
         self.assertEqual(required_level(agent([])), L.MINIMAL)
+
+    def test_terminal_level_follows_the_backend_class(self) -> None:
+        backends = user().terminal_backends
+        cases = {
+            ("dock",): (L.ASSISTANT, "terminal backend 'dock' (ssh kind sandbox)"),
+            ("box",): (L.OPERATOR, "terminal backend 'box' (ssh kind machine)"),
+            ("dock", "box"): (L.OPERATOR, "terminal backend 'box' (ssh kind machine)"),
+            ("dock", "atlas"): (L.ADMIN, "terminal backend 'atlas' (ssh user root)"),
+            ("rootdock",): (L.ADMIN, "terminal backend 'rootdock' (ssh user root)"),
+            ("dock", "local"): (L.ADMIN, "terminal backend 'local' (type local)"),
+        }
+        for names, expected in cases.items():
+            with self.subTest(backends=names):
+                self.assertEqual(required_level_reason(agent(["terminal"], list(names)), backends), expected)
+        # no resolvable backend: the conservative machine level
+        self.assertEqual(
+            required_level_reason(agent(["terminal"], ["gone"]), backends), (L.OPERATOR, "tool group 'terminal'"),
+        )
+        self.assertEqual(required_level_reason(agent(["terminal"]), backends), (L.OPERATOR, "tool group 'terminal'"))
+
+    def test_a_sandbox_agent_is_valid_from_assistant(self) -> None:
+        config = agent(["memory_read", "terminal"], ["dock"])
+        check_agent_level(config.model_copy(update={"level": L.ASSISTANT}), user("assistant"), L.ASSISTANT)
+        with self.assertRaises(LevelRequiredAboveMax):
+            check_agent_level(config, user("reader"), L.READER)
+        with self.assertRaises(LevelBelowRequired):
+            check_agent_level(config.model_copy(update={"level": L.READER}), user(), L.ADMIN)
 
     def test_the_rule_for_every_declared_level_and_maximum(self) -> None:
         config = agent(["web"])  # needs assistant

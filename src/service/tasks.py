@@ -666,7 +666,7 @@ class TaskManager:
             if group_allowed(cap, "terminal"):
                 backends = list(dict.fromkeys([*backends, *(grantable_backends or [])]))
         if backends and not group_allowed(cap, "terminal"):
-            raise TaskError(f"level: the terminal needs the level operator and the worker would run at {cap.label}")
+            raise TaskError(f"level: the terminal is not allowed at the level the worker would run at: {cap.label}")
         if backends:  # a terminal grant: only backends the parent has, and only with the parent's own terminal group
             if bad := [name for name in backends if name not in (grantable_backends or [])]:
                 raise TaskError(

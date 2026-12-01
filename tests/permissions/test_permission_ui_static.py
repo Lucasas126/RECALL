@@ -32,6 +32,8 @@ NEW_IDS = (
 BACKENDS = {
     "pc": SimpleNamespace(type="ssh", user="deploy"), "box": SimpleNamespace(type="ssh", user="deploy"),
     "rootbox": SimpleNamespace(type="ssh", user="root"), "local": SimpleNamespace(type="local"),
+    "dock": SimpleNamespace(type="ssh", user="deploy", backend_kind="sandbox"),
+    "rootdock": SimpleNamespace(type="ssh", user="root", backend_kind="sandbox"),
 }
 NODE = r"""
 const { readFileSync } = require("node:fs");
@@ -57,7 +59,7 @@ def scenarios() -> list[tuple[dict, AgentConfig]]:
         cases.append((base, {"tool_groups": [group]}))
     cases.append(({"toolGroups": ["memory_read", "web"], "mcp": True, "backends": [], "delegationTargets": False},
                   {"tool_groups": ["memory_read", "web"], "mcp": {"srv": {}}}))
-    for names in (["pc"], ["box"], ["pc", "rootbox"], ["local"], ["pc", "gone"]):
+    for names in (["pc"], ["box"], ["pc", "rootbox"], ["local"], ["pc", "gone"], ["dock"], ["dock", "pc"], ["rootdock"], ["gone"]):
         cases.append((
             {"toolGroups": ["terminal"], "mcp": False, "delegationTargets": False,
              "backends": [{"name": n, "min_level": None} for n in names]},

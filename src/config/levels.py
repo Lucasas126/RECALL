@@ -75,6 +75,7 @@ SERVICE_MIN_LEVEL: dict[str, Level] = {
     "agents": Level.OPERATOR,
     "reviewer": Level.OPERATOR,
     "secrets": Level.ADMIN,
+    "terminal_sandbox": Level.ASSISTANT,
     "terminal_ssh": Level.OPERATOR,
     "delegation_targets": Level.OPERATOR,
     "terminal_local": Level.ADMIN,
@@ -141,11 +142,17 @@ def selected_tool_groups(agent: Any) -> list[str]:
 
 
 def backend_min_level(backend: Any) -> Level:
-    """The lowest level that may use a terminal backend: `local` and an ssh `root` user are admin, any other ssh is operator."""
+    """The lowest level that may use a terminal backend.
+
+    `local` and an ssh `root` user are admin; an ssh backend of kind `machine` is operator; an ssh `sandbox` without
+    root is assistant.
+    """
     if backend.type == "local":
         return SERVICE_MIN_LEVEL["terminal_local"]
     if getattr(backend, "user", None) == "root":
         return SERVICE_MIN_LEVEL["terminal_root"]
+    if getattr(backend, "backend_kind", "machine") == "sandbox":
+        return SERVICE_MIN_LEVEL["terminal_sandbox"]
     return SERVICE_MIN_LEVEL["terminal_ssh"]
 
 
@@ -156,7 +163,7 @@ def required_level_reason(
 
     `agent` is an AgentConfig or a ResolvedAgent; `user_terminal_backends` maps backend names to the user's backend
     configs (`.type`, and `.user` for ssh). A backend name the user does not define is ignored (it never resolves),
-    but selecting the `terminal` group at all needs at least the ssh level.
+    but selecting the `terminal` group with no resolvable backend needs the ssh machine level.
     """
     groups = selected_tool_groups(agent)
     needed, service = Level.MINIMAL, "no service"
@@ -172,16 +179,21 @@ def required_level_reason(
     if mcp:
         raise_to(SERVICE_MIN_LEVEL["mcp"], "chat_config.mcp")
     if "terminal" in groups:
-        raise_to(SERVICE_MIN_LEVEL["terminal_ssh"], "tool group 'terminal'")
         defined = user_terminal_backends if user_terminal_backends is not None else getattr(agent, "terminal_backends", {})
-        for name in (agent.terminal.backends if agent.terminal is not None else {}):
-            backend = (defined or {}).get(name)
-            if backend is None:
-                continue
-            kind = "type local" if backend.type == "local" else "ssh user root"
-            level = backend_min_level(backend)
-            if level >= SERVICE_MIN_LEVEL["terminal_root"]:
-                raise_to(level, f"terminal backend '{name}' ({kind})")
+        resolved = {
+            name: (defined or {}).get(name) for name in (agent.terminal.backends if agent.terminal is not None else {})
+        }
+        resolved = {name: backend for name, backend in resolved.items() if backend is not None}
+        if not resolved:  # no backend to judge the class by: assume the conservative ssh machine level
+            raise_to(SERVICE_MIN_LEVEL["terminal_ssh"], "tool group 'terminal'")
+        for name, backend in resolved.items():
+            if backend.type == "local":
+                kind = "type local"
+            elif getattr(backend, "user", None) == "root":
+                kind = "ssh user root"
+            else:
+                kind = f"ssh kind {getattr(backend, 'backend_kind', 'machine')}"
+            raise_to(backend_min_level(backend), f"terminal backend '{name}' ({kind})")
     delegation = agent.delegation
     if "delegate" in groups and delegation is not None and delegation.enabled and delegation.targets:
         raise_to(SERVICE_MIN_LEVEL["delegation_targets"], "delegation.targets")

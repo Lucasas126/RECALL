@@ -14,8 +14,8 @@ from typing import Any, Mapping
 from src.agent.tool_groups import TOOL_GROUP_TOOLS
 from src.config.levels import SERVICE_MIN_LEVEL, Level, backend_min_level
 
-# the tool groups of a chat, by the lowest level that may hold them (`terminal` is the ssh class; the local backend and
-# a root ssh user need more, see `backend_allowed`)
+# the tool groups of a chat, by the lowest level that may hold them (`terminal` is the sandbox class; machines, the
+# local backend and a root ssh user need more, see `backend_allowed`)
 GROUP_MIN_LEVEL: dict[str, Level] = {
     "memory_read": SERVICE_MIN_LEVEL["memory_read"],
     "folders_read": SERVICE_MIN_LEVEL["folders_read"],
@@ -34,7 +34,7 @@ GROUP_MIN_LEVEL: dict[str, Level] = {
     "agents": SERVICE_MIN_LEVEL["agents"],
     "reviewer": SERVICE_MIN_LEVEL["reviewer"],
     "secrets": SERVICE_MIN_LEVEL["secrets"],
-    "terminal": SERVICE_MIN_LEVEL["terminal_ssh"],
+    "terminal": SERVICE_MIN_LEVEL["terminal_sandbox"],
 }
 
 # reading the agent's own skills is how a skill is used at all, so it is never level-gated
@@ -77,7 +77,7 @@ def mcp_allowed(level: Level) -> bool:
 
 
 def backend_allowed(level: Level, backend: Any) -> bool:
-    """Terminal backend classes: ssh without root needs operator; the `local` backend and a root ssh user need admin."""
+    """Terminal backend classes: an ssh sandbox needs assistant, an ssh machine operator; `local` and a root ssh user admin."""
     return level >= backend_min_level(backend)
 
 

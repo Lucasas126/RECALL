@@ -28,11 +28,11 @@ const catalog = {
   })),
   groups: {
     memory_read: "reader", folders_read: "reader", memory_edit: "assistant", self: "assistant", web: "assistant",
-    folders_edit: "collaborator", delegate: "collaborator", permissions: "operator", terminal: "operator",
+    folders_edit: "collaborator", delegate: "collaborator", permissions: "operator", terminal: "assistant",
   },
-  services: { terminal_ssh: "operator", terminal_root: "admin", terminal_local: "admin" },
+  services: { terminal_sandbox: "assistant", terminal_ssh: "operator", terminal_root: "admin", terminal_local: "admin" },
   mcp: "collaborator", delegation_targets: "operator",
-  backend_rules: { local: "admin", ssh_root: "admin", ssh: "operator" },
+  backend_rules: { local: "admin", ssh_root: "admin", ssh: "operator", ssh_sandbox: "assistant" },
 };
 const groupName = (id) => id.toUpperCase();
 const nothing = { toolGroups: [], mcp: false, backends: [], delegationTargets: false };
@@ -55,6 +55,8 @@ test("the required level is the highest minimum of the choices, with what sets i
   assert.deepEqual([mcp.level, mcp.reason.kind], ["collaborator", "mcp"]);
   const terminal = plain(f.requiredLevelFor(catalog, { ...nothing, toolGroups: ["terminal"] }));
   assert.deepEqual([terminal.level, terminal.reason], ["operator", { kind: "group", name: "terminal" }]);
+  const sandbox = plain(f.requiredLevelFor(catalog, { ...nothing, toolGroups: ["terminal"], backends: [{ name: "dock", min_level: "assistant" }] }));
+  assert.deepEqual([sandbox.level, sandbox.reason.kind], ["assistant", "group"]);
 });
 
 test("a local or root backend needs admin, other ssh backends stay at operator, only with the terminal group", () => {
@@ -114,7 +116,7 @@ test("groups that need more than the selected level get a badge, and are marked 
   assert.equal(badges.memory_read, undefined);
   assert.deepEqual(badges.web, { level: "assistant", overMax: false });
   assert.deepEqual(badges.folders_edit, { level: "collaborator", overMax: false });
-  assert.deepEqual(badges.terminal, { level: "operator", overMax: true });
+  assert.deepEqual(badges.terminal, { level: "assistant", overMax: false });
   assert.deepEqual(Object.keys(plain(f.toolGroupBadges(catalog, "admin", "admin"))), []);
   assert.deepEqual(plain(f.toolGroupBadges(null, "admin", "admin")), {});
 });
