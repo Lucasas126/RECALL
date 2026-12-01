@@ -10773,8 +10773,19 @@ checkboxRow("agent-tools", chatDefault("tools"));
 const compactionDefault = (name) => () => agentDefault(`compaction.${name}`);
 checkboxRow("agent-compaction-enabled", compactionDefault("enabled"), syncCompactionUnits);
 selectRow("agent-compaction-mode", compactionDefault("mode"), syncCompactionUnits);
-numberRow("agent-compaction-trigger", () => agentDefaultSpec("compaction.trigger"), () => "");
-numberRow("agent-compaction-keep", () => agentDefaultSpec("compaction.keep_recent"), () => "");
+// the allowed range depends on the units: the server caps percent at 95 / 90 and wants at least 1000 tokens
+function compactionSpec(name) {
+  const spec = { ...agentDefaultSpec(`compaction.${name}`) };
+  if ($("agent-compaction-mode")?.value === "tokens") {
+    if (name === "trigger") spec.min = 1000;
+    spec.default = name === "trigger" ? 100_000 : 20_000;   // the same fallback compactionBody() sends
+  } else {
+    spec.max = name === "trigger" ? 95 : 90;
+  }
+  return spec;
+}
+numberRow("agent-compaction-trigger", () => compactionSpec("trigger"), () => "");
+numberRow("agent-compaction-keep", () => compactionSpec("keep_recent"), () => "");
 registerRow("agent-compaction-model", {
   getDefault: compactionDefault("model"), describe: () => tr("the model of the chat"),
   read: () => $("agent-compaction-model").value.trim() || null, write: (value) => { $("agent-compaction-model").value = value ?? ""; },
