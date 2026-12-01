@@ -255,7 +255,7 @@ class FollowApiTests(steering.SteeringFixture):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.headers["content-type"].startswith("text/event-stream"))
         events = terminal_web._events(response)
-        self.assertEqual([e["event"] for e in events], ["turn_metadata", "text", "text", "usage", "done"])
+        self.assertEqual([e["event"] for e in events], ["turn_metadata", "text", "text", "usage", "usage_data", "done"])
         self.assertEqual(events[0]["data"]["provider"], "ollama")
         self.assertEqual(events[1]["data"], "Partial")
         thread.join(5)

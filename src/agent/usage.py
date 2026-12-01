@@ -146,3 +146,30 @@ def format_context(b: dict, approx: bool, max_context: int | None) -> str:
         f"{_context_line(b['in'], max_context, approx)}"
         f"input        ~ {_parts(b)}"
     )
+
+
+def structured(b: dict, approx: bool, max_context: int | None, cache: tuple[int, int] | None = None,
+               cost: float | None = None, latency: dict | None = None) -> dict:
+    """The numbers of a usage report as plain data (the web context ring); `b` is a turn or context breakdown."""
+    loaded = b["in"]
+    data: dict = {
+        "context_tokens": loaded,
+        "max_context": max_context or None,
+        "pct": round(loaded / max_context * 100, 1) if max_context else None,
+        "approx": approx,
+        "in": loaded,
+        "out": b.get("out"),
+        "cache_read": cache[0] if cache else None,
+        "cache_write": cache[1] if cache else None,
+        "breakdown": {
+            "system": b["system_tokens"], "tools": b["tool_tokens"],
+            "history": b["user_tokens"] + b["agent_tokens"],
+            "user": b["user_tokens"], "agent": b["agent_tokens"],
+        },
+        "cost": float(cost) if isinstance(cost, (int, float)) and not isinstance(cost, bool) else None,
+    }
+    if "response" in b:
+        data["output_breakdown"] = {"text": b["response"], "thinking": b["thinking"]}
+    if latency is not None:
+        data["latency"] = {k: (round(v, 3) if v is not None else None) for k, v in latency.items()}
+    return data

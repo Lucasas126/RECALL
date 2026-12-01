@@ -398,6 +398,9 @@ class Agent:
         # formatted usage breakdown of the last reply (for the caller to display)
         self.last_usage: str = ""
         self.last_latency_report: str = ""
+        self._usage_data: Optional[dict] = None
+        self.last_usage_data: Optional[dict] = None  # structured twin of last_usage + latency (the web context ring)
+        self._first_token_at: Optional[float] = None
         self.last_reply: str = ""
         # the user's own cap on associative fragments per turn (None = application default)
         self.associative_max_matches: int | None = None
@@ -630,6 +633,9 @@ class Agent:
         self.last_reasoning = ""
         self.last_usage = ""
         self.last_latency_report = ""
+        self.last_usage_data = None
+        self._first_token_at = None
+        self._usage_data = None
         self.last_reply = ""
         extra_author = {"author": author} if author else {}
         try:
@@ -793,6 +799,8 @@ class Agent:
                                 call_token.raise_if_cancelled()
                             if isinstance(chunk, tuple):
                                 kind, text = chunk
+                                if self._first_token_at is None and text:
+                                    self._first_token_at = perf_counter()
                                 if kind == "reasoning":
                                     reasoning += text
                                 else:
@@ -846,7 +854,7 @@ class Agent:
                 yield ("memory", self.memory_event())
             usage_report = self._format_usage_report(context, reply, reasoning, api_usage)
             with cancellation._commit():
-                self._remember_reply(reply, reasoning, api_usage, usage_report=usage_report)
+                self._remember_reply(reply, reasoning, api_usage, usage_report=usage_report, usage_data=self._usage_data)
             self._track_usage(context, reply, reasoning, api_usage)
             self._record_latency_report()
             return
@@ -946,7 +954,7 @@ class Agent:
                 context, reply, reasoning, result.get("usage")
             )
             self._remember_reply(
-                reply, reasoning, result.get("usage"), usage_report=usage_report
+                reply, reasoning, result.get("usage"), usage_report=usage_report, usage_data=self._usage_data
             )
             self._track_usage(context, reply, reasoning, result.get("usage"))
             self._record_latency_report()
@@ -1098,7 +1106,7 @@ class Agent:
 
     def _remember_reply(
         self, reply: str, reasoning: str, api_usage, interrupted: bool = False,
-        usage_report: Optional[str] = None,
+        usage_report: Optional[str] = None, usage_data: Optional[dict] = None,
     ) -> None:
         """Append the assistant reply to memory and persist the turn (with its real usage)."""
         message = {"role": "assistant", "content": self._reply_content(reply, interrupted)}
@@ -1119,6 +1127,7 @@ class Agent:
             "associative_fragments": (self._assoc_fragments or None) if self._assoc_outcome == "found" else None,
             "associative_query": self._assoc_query if self._assoc_outcome in ("found", "none") else None,
             "usage_report": usage_report or self.last_usage or None,
+            "usage_data": usage_data,
         }
         if interrupted:
             extra["interrupted"] = True
@@ -1398,10 +1407,31 @@ class Agent:
             api_usage.get("completion_tokens"),
             self._tool_specs or None,
         )
+        cache = usage.cache_tokens(api_usage)
+        self._usage_data = usage.structured(
+            breakdown, approx, self._max_context or None, cache=cache,
+            cost=api_usage.get("cost"), latency=self._latency_data(breakdown["out"]),
+        )
         return usage.format_turn(
             breakdown, self._prev_breakdown, approx, self._max_context or None,
-            cache=usage.cache_tokens(api_usage),
+            cache=cache,
         ) + usage.subscription_note(api_usage)
+
+    def _latency_data(self, out_tokens: int | None) -> dict:
+        """Wall-clock numbers of the turn so far: time to first token, total seconds, output tokens per second."""
+        now = perf_counter()
+        total = max(0.0, now - self._turn_started_at)
+        ttft = None
+        if self._first_token_at is not None:
+            ttft = max(0.0, self._first_token_at - self._turn_started_at)
+        rate = None
+        if out_tokens and self._model_spans:
+            start, end = self._model_spans[-1]
+            if self._first_token_at is not None and start <= self._first_token_at <= end:
+                start = self._first_token_at
+            if end - start > 0.05:
+                rate = out_tokens / (end - start)
+        return {"ttft_seconds": ttft, "total_seconds": total, "tokens_per_second": rate}
 
     def _record_latency_report(self) -> None:
         """Format ephemeral wall-clock timings for the latest completed response."""
@@ -1436,6 +1466,7 @@ class Agent:
         self._ensure_max_context()
         self._prev_breakdown = breakdown
         self.last_usage = usage.format_context(breakdown, approx, self._max_context or None)
+        self.last_usage_data = usage.structured(breakdown, approx, self._max_context or None)
         logger.info("usage\n%s", self.last_usage)
 
     def _track_usage(self, context: list[dict], reply: str, reasoning: str, api_usage) -> None:
@@ -1452,5 +1483,9 @@ class Agent:
             cache=usage.cache_tokens(api_usage),
         )
         self._prev_breakdown = breakdown
+        self.last_usage_data = self._usage_data or usage.structured(
+            breakdown, approx, self._max_context or None, cache=usage.cache_tokens(api_usage),
+            cost=api_usage.get("cost"), latency=self._latency_data(breakdown["out"]),
+        )
         self._ctx_input_tokens = breakdown["in"]  # for the next reconstruct
         logger.info("usage\n%s", self.last_usage)

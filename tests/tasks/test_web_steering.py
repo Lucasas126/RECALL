@@ -62,7 +62,7 @@ class WebSteeringTests(steering.SteeringFixture):
         self.assertEqual([e["event"] for e in old], ["turn_metadata", "text", "interrupted", "done"])
         self.assertEqual(old[1]["data"], "Partial")
         self.assertEqual(old[2]["data"], {"content": "Partial", "reasoning": "", "actions": [], "reason": "replaced", "model": old[0]["data"]["model"], "provider": old[0]["data"]["provider"]})
-        self.assertEqual([e["event"] for e in new], ["turn_metadata", "text", "usage", "done"])
+        self.assertEqual([e["event"] for e in new], ["turn_metadata", "text", "usage", "usage_data", "done"])
         self.assertEqual(new[1]["data"], "Answer: Correction")
         self.assertTrue(old[1]["id"])
         self.assertTrue(all(e["id"] == old[1]["id"] for e in old))
@@ -162,7 +162,7 @@ class WebSteeringTests(steering.SteeringFixture):
             response = self.client.post(self.messages_url, json={"content": "Question"})
 
         events = _events(response)
-        self.assertEqual([event["event"] for event in events], ["memory", "memory", "turn_metadata", "text", "usage", "done"])
+        self.assertEqual([event["event"] for event in events], ["memory", "memory", "turn_metadata", "text", "usage", "usage_data", "done"])
         self.assertEqual(events[0]["data"], {"state": "searching"})
         self.assertEqual(events[1]["data"], {"state": "done", "matches": 2})
         report = self.agents[("user-one", "agent-one")].last_latency_report
@@ -192,6 +192,13 @@ class WebSteeringTests(steering.SteeringFixture):
         self.assertTrue(history[-1]["usage_report"].startswith("context "))
         self.assertNotIn("latency:", history[-1]["usage_report"])
         self.assertEqual(history[-1]["usage"], {"in": 10, "out": 5})
+        sent = events[5]["data"]  # the structured twin of the report: streamed and stored with the turn
+        self.assertEqual(events[5]["event"], "usage_data")
+        self.assertEqual(sent["context_tokens"], 10)
+        self.assertEqual(sent["out"], 5)
+        self.assertEqual(sorted(sent["breakdown"])[:3], ["agent", "history", "system"])
+        self.assertGreaterEqual(sent["latency"]["total_seconds"], 0.02)
+        self.assertEqual(history[-1]["usage_data"]["context_tokens"], 10)
 
     def _slow_model(self) -> None:
         provider = self.providers[("user-one", "agent-one")]

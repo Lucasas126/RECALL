@@ -24,7 +24,7 @@ const state = {
   versionInfo: null, user: null, agentId: null, chatId: null, busy: false, session: 0,
   requests: new Set(), latest: null, sendQueue: Promise.resolve(),
   // message containers of chats with a reply in flight, so they keep updating while another chat is open
-  view: null, views: new Map(), usages: new Map(),
+  view: null, views: new Map(), usages: new Map(), contexts: new Map(),
   attachments: [], messageQueue: null, failedQueueDrafts: new Map(),
   model: null, modelCatalog: null, modelCatalogZdr: null, modelFavorites: [],
   agentSwitch: 0, modelBusy: false, modelLoading: false, modelRequest: 0,
@@ -5935,6 +5935,7 @@ function resetStreams() {
   state.requests.clear();
   state.views.clear();
   state.usages.clear();
+  state.contexts.clear();
   resetApprovals();
   state.view = null;
   state.latest = null;
@@ -6326,6 +6327,7 @@ function renderMessages(messages, window = null, limit = CHAT_PAGE, keepPosition
   mountChatView(container);
   if (!messages.length && !(window?.total > 0)) container.append(emptyChatHero());
   drawMessages(container, messages, { usage: true });
+  renderContextRing();
   updateHistoryBar(container);
   if (keep === null) scrollDown(true);
   else {
@@ -6400,6 +6402,11 @@ function drawMessages(container, messages, { usage }) {
     }
     if (m.interrupted) view.interrupted(null, m.interrupted_by);
     if (!usage) continue;
+    if (m.role === "assistant" && state.chatId) {
+      const key = chatKey(state.agentId, state.chatId);
+      const data = m.usage_data || (m.usage?.in != null ? { context_tokens: m.usage.in, max_context: null, out: m.usage.out ?? null, cache_read: m.usage.cache_read ?? null, cache_write: m.usage.cache_write ?? null } : null);
+      if (data) state.contexts.set(key, data);
+    }
     if (m.usage_report) showUsage(m.usage_report);
     else if (m.role === "assistant" && m.usage?.in != null) {
       const output = m.usage.out == null ? "unknown" : m.usage.out;
@@ -9625,6 +9632,7 @@ async function dispatchMessage(content, attachments, edit = null) {
     while (edit.el.nextElementSibling) edit.el.nextElementSibling.remove();
     edit.el.remove();
     state.usages.delete(key);  // the numbers of the removed replies no longer describe the chat
+    state.contexts.delete(key);
   }
   const userMessage = addMessage("user", state.view, userAuthor(state.user?.agents?.find((a) => a.id === state.agentId)?.shared, state.user));
   userMessage.text(content);
@@ -9662,6 +9670,7 @@ async function dispatchMessage(content, attachments, edit = null) {
         const finalKey = chatKey(request.agentId, request.chatId);  // the chat may have been replaced meanwhile
         state.views.delete(finalKey);
         state.usages.delete(finalKey);
+        state.contexts.delete(finalKey);
       }
       updateBusy();
       if (!isGenerating(request.agentId, request.chatId)) {
@@ -10041,6 +10050,7 @@ async function followReply(agentId, chatId, attempt = 0, { sendNow = null } = {}
   if (!isCurrent(request)) {
     state.views.delete(key);
     state.usages.delete(key);
+    state.contexts.delete(key);
   }
   updateBusy();
   try {
@@ -10133,6 +10143,10 @@ function handleEvent(raw, request) {
   else if (event === "done") {
     reply.settleMemory();
     request.done = true;
+  }
+  else if (event === "usage_data" && request === state.latest) {
+    state.contexts.set(chatKey(request.agentId, request.chatId), payload);
+    if (isCurrent(request)) renderContextRing();
   }
   else if (event === "usage" && request === state.latest) {
     state.usages.set(chatKey(request.agentId, request.chatId), payload);
@@ -12011,6 +12025,117 @@ document.addEventListener("keydown", (event) => {
 });
 try { localStorage.removeItem("claude-usage-open"); } catch { /* storage may be blocked */ }
 usageTimer = setInterval(() => { if (!document.hidden) refreshSubscriptionUsage(); }, USAGE_REFRESH_MS);
+
+// ------------------------------------------------------------------ context ring
+
+const CONTEXT_RING_LENGTH = 2 * Math.PI * 9;  // circumference of the r=9 circle of the ring icon
+
+// How much of the ring is drawn for a context: nothing when unknown/empty, at least 3% once there is something, capped at the full ring.
+function contextFraction(data) {
+  const used = data?.context_tokens, max = data?.max_context;
+  if (!(used > 0) || !(max > 0)) return 0;
+  return Math.min(1, Math.max(0.03, used / max));
+}
+
+// neutral until 60%, amber up to 85%, red above
+function contextLevel(data) {
+  const used = data?.context_tokens, max = data?.max_context;
+  if (!(used > 0) || !(max > 0)) return "ok";
+  const share = used / max;
+  return share > 0.85 ? "crit" : share >= 0.6 ? "warn" : "ok";
+}
+
+function contextPercent(data) {
+  if (!(data?.max_context > 0)) return null;
+  return Math.round(data.context_tokens / data.max_context * 1000) / 10;
+}
+
+function formatSeconds(value) {
+  return value < 10 ? `${value.toFixed(1)} s` : `${Math.round(value)} s`;
+}
+
+function contextRow(label, value) {
+  return element("div", { className: "context-row" }, element("span", { textContent: label }), element("span", { textContent: value }));
+}
+
+// The popover: the same panel as the usage one, filled with sections for the context, the breakdown, the last turn and the latency.
+function contextPopover(data) {
+  const body = [];
+  if (!data) return [element("p", { textContent: tr("No usage recorded for this chat yet") })];
+  const percent = contextPercent(data);
+  const context = element("div", { className: "context-section" }, element("h4", { textContent: tr("Context window") }));
+  if (percent === null) {
+    context.append(contextRow(tr("Context"), `${thousands(data.context_tokens)} ${tr("tokens")}`), element("p", { textContent: tr("Context size is unknown for this model") }));
+  } else {
+    const bar = element("div", { className: "context-bar" }, element("span"));
+    bar.dataset.level = contextLevel(data);
+    bar.firstChild.style.width = `${Math.max(3, Math.min(100, percent))}%`;
+    context.append(contextRow(`${thousands(data.context_tokens)} / ${thousands(data.max_context)}`, `${percent.toFixed(1)}%`), bar);
+  }
+  body.push(context);
+  const parts = Object.entries({ system: tr("System"), tools: tr("Tools"), history: tr("History") }).filter(([key]) => data.breakdown?.[key] != null);
+  if (parts.length) {
+    const section = element("div", { className: "context-section" }, element("h4", { textContent: tr("Breakdown") }));
+    for (const [key, label] of parts) section.append(contextRow(label, thousands(data.breakdown[key])));
+    body.push(section);
+  }
+  const turn = element("div", { className: "context-section" }, element("h4", { textContent: tr("Last turn") }));
+  if (data.in != null) turn.append(contextRow(tr("Input"), thousands(data.in)));
+  if (data.out != null) turn.append(contextRow(tr("Output"), thousands(data.out)));
+  if (data.cache_read != null) {
+    const share = data.in ? ` · ${Math.min(100, data.cache_read / data.in * 100).toFixed(0)}%` : "";
+    turn.append(contextRow(tr("Cache read"), `${thousands(data.cache_read)}${share}`));
+  }
+  if (data.cache_write != null) turn.append(contextRow(tr("Cache write"), thousands(data.cache_write)));
+  if (typeof data.cost === "number") turn.append(contextRow(tr("Cost"), `$${data.cost.toFixed(4)}`));
+  if (turn.children.length > 1) body.push(turn);
+  const latency = data.latency;
+  if (latency) {
+    const section = element("div", { className: "context-section" }, element("h4", { textContent: tr("Latency") }));
+    if (latency.ttft_seconds != null) section.append(contextRow(tr("First token"), formatSeconds(latency.ttft_seconds)));
+    if (latency.total_seconds != null) section.append(contextRow(tr("Total"), formatSeconds(latency.total_seconds)));
+    if (latency.tokens_per_second != null) section.append(contextRow(tr("Speed"), `${latency.tokens_per_second.toFixed(1)} tok/s`));
+    if (section.children.length > 1) body.push(section);
+  }
+  return body;
+}
+
+// Draws the ring and its popover for the open chat's last known usage (never another chat's).
+function renderContextRing() {
+  const box = $("context-usage");
+  if (!state.chatId) { box.hidden = true; setContextOpen(false); return; }
+  const data = state.contexts.get(chatKey(state.agentId, state.chatId)) || null;
+  box.hidden = false;
+  const unknown = !(data?.max_context > 0);
+  const fraction = contextFraction(data);
+  const ring = $("context-ring");
+  ring.dataset.level = contextLevel(data);
+  $("context-ring-arc").setAttribute("stroke-dasharray", `${(fraction * CONTEXT_RING_LENGTH).toFixed(2)} ${CONTEXT_RING_LENGTH.toFixed(2)}`);
+  $("context-ring-unknown").hidden = !(unknown && data);
+  const percent = contextPercent(data);
+  const title = percent === null ? tr("Context") : `${tr("Context")} · ${percent.toFixed(0)}%`;
+  $("context-usage-toggle").title = title;
+  $("context-usage-toggle").setAttribute("aria-label", title);
+  $("context-usage-body").setAttribute("aria-label", tr("Context"));
+  if (!$("context-usage-body").hidden) $("context-usage-body").replaceChildren(...contextPopover(data));
+}
+
+function setContextOpen(open) {
+  const body = $("context-usage-body");
+  body.hidden = !open;
+  $("context-usage-toggle").setAttribute("aria-expanded", String(open));
+  if (open) {
+    const data = state.contexts.get(chatKey(state.agentId, state.chatId)) || null;
+    body.replaceChildren(...contextPopover(data));
+  }
+}
+$("context-usage-toggle").addEventListener("click", () => setContextOpen($("context-usage-body").hidden));
+document.addEventListener("pointerdown", (event) => {
+  if (!$("context-usage-body").hidden && !$("context-usage").contains(event.target)) setContextOpen(false);
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !$("context-usage-body").hidden) { setContextOpen(false); $("context-usage-toggle").focus(); }
+});
 
 // the chat list shows which chats are working, waiting for an approval or have an unread answer: keep it current
 setInterval(() => {
