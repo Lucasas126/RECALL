@@ -805,18 +805,14 @@ const SORT_LABELS = {
   "prompt-desc": "Input price: high to low", "completion-asc": "Output price: low to high",
   "completion-desc": "Output price: high to low",
 };
-const INFO_NOTES = [
-  "Prices are starting rates in USD per 1M tokens; provider, context tiers, caching and extras may change charges.",
-  "Capability filters use catalog metadata, not a routing guarantee. Image input describes the model; the composer also accepts image, video and audio attachments when the selected model declares support. PDFs are converted to text on the server and work with any model. Filters do not enable tools or reasoning in the agent.",
-];
 
 // static texts of the model picker dialog that translateInterface's id/text pairs do not reach
 function translateModelDialog() {
   for (const option of $("model-sort").options) option.textContent = tr(SORT_LABELS[option.value]);
   for (const [id, text] of [
     ["model-sort-text", "Sort"], ["model-tools-text", "Tools"], ["model-images-text", "Image input"],
-    ["model-reasoning-text", "Reasoning"], ["model-info-summary", "Information"],
-    ["model-note-prices", INFO_NOTES[0]], ["model-note-capabilities", INFO_NOTES[1]],
+    ["model-reasoning-text", "Reasoning"], ["model-audio-text", "Audio input"], ["model-video-text", "Video input"],
+    ["model-files-text", "Files"], ["model-cache-text", "Cache"], ["model-imagegen-text", "Image output"],
   ]) $(id).textContent = tr(text);
   $("model-capabilities").setAttribute("aria-label", tr("Model capabilities"));
   $("model-search").placeholder = tr("Search by model name or ID");
@@ -888,8 +884,7 @@ function translateInterface() {
     ["openrouter-key-save", "Save key"], ["openrouter-key-remove", "Remove key"],
     ["model-zdr-text", "ZDR only (OpenRouter)"],
     ["agent-label", "Agent"], ["chat-model-label", "Chat model"], ["chat-effort-text", "Reasoning effort"],
-    ["model-inherit", "Use user default"],
-    ["model-scope-note", "Choosing a model for a chat sets only that chat's override. The default entry removes it (the agent's default model, else yours). Defaults in Settings are saved with Save settings. Favorites are shared across your agents."],
+    
     ["model-zdr-warning", "ZDR is not required for your next selection. Providers may retain your prompts and replies. Your OpenRouter account may still enforce ZDR."],
     ["tab-chats", "Chats"], ["tab-agents", "Agents"],
     ["agent-hidden-label", "Hidden"],
@@ -3341,6 +3336,7 @@ function applyChatModels(models) {
   state.modelOverride = models.model_override;
   state.modelSource = models.model_source;
   state.agentDefaultModel = models.agent_default_model ?? null;
+  state.userDefaultModel = models.user_default_model ?? null;
   state.reasoningEffort = models.reasoning_effort;
   state.approvalMode = models.approval_mode ?? null;
   updateModelControls();
@@ -4154,7 +4150,7 @@ function currentModelReference() {
     case "dream-worker-llm": return $("dream-delegate-model").value.trim() || undefined;
     case "agent-llm": return $("agent-model").value.trim() || state.preferences?.default_llm_model;
     case "agent-worker-llm": return $("agent-delegation-model").value.trim() || undefined;
-    case "profile-llm": case "profile-stt": return profileUi.picker?.input.value.trim();
+    case "profile-llm": case "profile-stt": case "profile-router": return profileUi.picker?.input.value.trim();
     case "platform-llm": return platformUi.current;
     default: return state.model?.id;
   }
@@ -4193,43 +4189,62 @@ function modelZdr() {
 }
 
 function renderProviderTabs() {
-  const tabs = $("model-providers");
+  const box = $("model-providers");
   const rows = state.modelProviders;
-  tabs.hidden = !rows;
+  box.hidden = !rows;
   if (!rows) {
-    delete tabs.dataset.key;
-    tabs.replaceChildren();
+    delete box.dataset.key;
+    box.replaceChildren();
     return;
   }
   const key = JSON.stringify([rows.map((row) => [row.id, row.available, row.reason]), state.preferences?.language]);
-  if (tabs.dataset.key !== key) {
-    tabs.dataset.key = key;
-    tabs.setAttribute("aria-label", tr("Provider"));
-    tabs.replaceChildren(...rows.map((row) => {
-      const tab = document.createElement("button");
-      tab.type = "button";
-      tab.className = "provider-tab";
-      tab.dataset.provider = row.id;
-      tab.setAttribute("role", "tab");
-      tab.disabled = !row.available;
-      tab.title = row.detail ?? "";
+  if (box.dataset.key !== key) {
+    box.dataset.key = key;
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "provider-select";
+    toggle.setAttribute("aria-haspopup", "listbox");
+    toggle.setAttribute("aria-expanded", "false");
+    toggle.setAttribute("aria-label", tr("Provider"));
+    toggle.append(
+      Object.assign(document.createElement("span"), { className: "provider-select-label" }),
+      Object.assign(document.createElement("span"), { className: "provider-select-chevron", innerHTML: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"m6 9 6 6 6-6\"/></svg>" }),
+    );
+    const menu = document.createElement("div");
+    menu.className = "provider-menu";
+    menu.setAttribute("role", "listbox");
+    menu.hidden = true;
+    const close = () => { menu.hidden = true; toggle.setAttribute("aria-expanded", "false"); };
+    toggle.addEventListener("click", () => {
+      menu.hidden = !menu.hidden;
+      toggle.setAttribute("aria-expanded", String(!menu.hidden));
+    });
+    box.addEventListener("focusout", (event) => { if (!box.contains(event.relatedTarget)) close(); });
+    box.addEventListener("keydown", (event) => { if (event.key === "Escape" && !menu.hidden) { event.stopPropagation(); close(); toggle.focus(); } });
+    menu.append(...rows.map((row) => {
+      const option = document.createElement("button");
+      option.type = "button";
+      option.className = "provider-option";
+      option.dataset.provider = row.id;
+      option.setAttribute("role", "option");
+      option.disabled = !row.available;
       const any = row.id === ANY_PROVIDER;
-      if (any) tab.title = tr("Models of every available provider");
-      tab.append(Object.assign(document.createElement("strong"), { textContent: any ? tr("Any") : row.label }));
-      const experimental = tr("experimental");
-      const note = row.available ? (row.experimental ? experimental : "") : providerReason(row);
+      option.title = any ? tr("Models of every available provider") : (row.detail ?? "");
+      option.append(Object.assign(document.createElement("strong"), { textContent: any ? tr("Any") : row.label }));
+      const note = row.available ? (row.experimental ? tr("experimental") : "") : providerReason(row);
       if (note) {
-        // status as a small dot plus tooltip, so the chip stays on one line
-        tab.append(Object.assign(document.createElement("span"), { className: "provider-dot", ariaHidden: "true" }));
-        tab.title = row.available ? note : `${note}${row.detail ? ` (${row.detail})` : ""}`;
-        tab.setAttribute("aria-label", `${any ? tr("Any") : row.label}: ${note}`);
-        tab.dataset.status = row.available ? "info" : "warn";
+        option.append(Object.assign(document.createElement("small"), { className: "provider-note", textContent: note }));
+        option.title = row.available ? note : `${note}${row.detail ? ` (${row.detail})` : ""}`;
+        option.dataset.status = row.available ? "info" : "warn";
       }
-      tab.addEventListener("click", () => chooseProvider(row.id));
-      return tab;
+      option.addEventListener("click", () => { close(); chooseProvider(row.id); });
+      return option;
     }));
+    box.replaceChildren(toggle, menu);
   }
-  for (const tab of tabs.children) tab.setAttribute("aria-selected", String(tab.dataset.provider === state.modelProvider));
+  const current = rows.find((row) => row.id === state.modelProvider);
+  box.querySelector(".provider-select-label").textContent = current ? (current.id === ANY_PROVIDER ? tr("Any") : current.label) : tr("Provider");
+  for (const option of box.querySelectorAll(".provider-option")) option.setAttribute("aria-selected", String(option.dataset.provider === state.modelProvider));
 }
 
 function chooseProvider(id) {
@@ -5170,16 +5185,24 @@ function updateModelControls() {
   $("model-inherit").hidden = /^(default|profile|platform)-/.test(state.modelTarget);
   $("model-inherit").disabled = fieldTarget ? state.modelBusy : (!state.chatId || state.busy || state.modelBusy);
   // in a chat the entry falls back to the agent's default when it has one; elsewhere it empties the field
-  $("model-inherit").textContent = tr(state.modelTarget === "chat-llm" && state.agentDefaultModel
+  const inheritModel = state.modelTarget === "chat-llm" ? (state.agentDefaultModel || state.userDefaultModel) : null;
+  const inheritLabel = state.modelTarget === "chat-llm" && state.agentDefaultModel
     ? "Use agent default" : state.modelTarget === "agent-worker-llm" ? "Use chat model"
-      : state.modelTarget === "dream-worker-llm" ? "Use the dream's model" : "Use user default");
+      : state.modelTarget === "dream-worker-llm" ? "Use the dream's model" : "Use user default";
+  const inherit = $("model-inherit");
+  inherit.replaceChildren(Object.assign(document.createElement("strong"), { textContent: tr(inheritLabel) }));
+  if (inheritModel) {
+    inherit.append(Object.assign(document.createElement("small"), {
+      textContent: `${providerName(providerOfReference(inheritModel))} · ${inheritModel.replace(/^[a-z_]+:/, "")}`,
+    }));
+  }
   renderSettingsModels();
   $("model-zdr-warning").hidden = $("model-zdr").checked || !zdrApplies || !state.user?.require_zdr;
   renderProviderTabs();
   $("model-favorites-only").setAttribute("aria-pressed", String(state.modelFavoritesOnly));
   $("model-favorites-only").title = tr(state.modelFavoritesOnly ? "Show all models" : "Show favorites only");
   $("model-favorites-only").setAttribute("aria-label", tr("Favorites only"));
-  const activeFilters = ["model-tools", "model-images", "model-reasoning"]
+  const activeFilters = CAPABILITY_FILTERS
     .filter((id) => $(id).checked).length;
   $("model-filters-label").textContent = activeFilters ? `${tr("Filters")} (${activeFilters})` : tr("Filters");
   $("model-filters").dataset.active = String(activeFilters > 0);
@@ -5363,8 +5386,20 @@ function compareModels(a, b, order, favorites) {
   return (direction === "desc" ? -difference : difference) || byName();
 }
 
-function matchesCapabilities(model, { tools, images, reasoning }) {
+// What the picker lists, by where it was opened: "stt" (transcription), "router" (decision models and chat models with tools) or "llm".
+function modelKind(target = state.modelTarget) {
+  return target.endsWith("-stt") ? "stt" : target.endsWith("-router") ? "router" : "llm";
+}
+
+const CAPABILITY_FILTERS = ["model-tools", "model-images", "model-reasoning", "model-audio", "model-video", "model-files", "model-cache", "model-imagegen"];
+
+function matchesCapabilities(model, { tools, images, reasoning, audio, video, files, cache, imagegen }) {
   if (images && !model.input_modalities?.includes("image")) return false;
+  if (audio && !model.input_modalities?.includes("audio")) return false;
+  if (video && !model.input_modalities?.includes("video")) return false;
+  if (files && !model.input_modalities?.includes("file")) return false;
+  if (cache && model.pricing?.cache_read == null) return false;
+  if (imagegen && !model.output_modalities?.includes("image")) return false;
   if (!tools && !reasoning) return true;
   return (model.parameter_routes ?? []).some((parameters) =>
     (!tools || parameters.includes("tools"))
@@ -5380,17 +5415,18 @@ function renderModelList() {
     $("model-status").textContent = tr("Loading current model catalog...");
     return;
   }
-  const stt = state.modelTarget.endsWith("-stt");
+  const kind = modelKind();
+  const stt = kind === "stt";
   if (!state.modelProvider) {
     $("model-status").textContent = tr("No provider is available for this kind of model.");
     return;
   }
-  if (!state.modelCatalog || state.modelCatalogKind !== (stt ? "stt" : "llm") || state.modelCatalogZdr !== modelZdr()
+  if (!state.modelCatalog || state.modelCatalogKind !== kind || state.modelCatalogZdr !== modelZdr()
       || state.modelCatalogProvider !== state.modelProvider) {
     $("model-status").textContent = tr("Catalog unavailable. Use Refresh to retry.");
     return;
   }
-  const saved = new Set(stt ? [] : favoritesOf(state.modelProvider));
+  const saved = new Set(kind === "llm" ? favoritesOf(state.modelProvider) : []);
   const availableIds = new Set(state.modelCatalog.map((model) => model.id));
   const models = new Map(state.modelCatalog.map((model) => [model.id, model]));
   for (const id of saved) {
@@ -5401,10 +5437,15 @@ function renderModelList() {
     tools: $("model-tools").checked,
     images: $("model-images").checked,
     reasoning: $("model-reasoning").checked,
+    audio: $("model-audio").checked,
+    video: $("model-video").checked,
+    files: $("model-files").checked,
+    cache: $("model-cache").checked,
+    imagegen: $("model-imagegen").checked,
   };
   const matches = [...models.values()].filter((model) =>
     (!state.modelFavoritesOnly || saved.has(model.id))
-    && (stt || matchesCapabilities(model, capabilities))
+    && (kind !== "llm" || matchesCapabilities(model, capabilities))
     && (!query || model.id.toLocaleLowerCase().includes(query) || model.name.toLocaleLowerCase().includes(query))
   ).sort((a, b) => compareModels(a, b, $("model-sort").value, saved));
   const zdrInPlay = Boolean(state.user?.require_zdr) || $("model-zdr").checked;
@@ -5449,23 +5490,39 @@ function renderModelList() {
       : !zdrInPlay ? ""
       : model.zdr_providers?.length ? `ZDR routes: ${model.zdr_providers.join(", ")}`
       : "No active ZDR routes"];
-    const price = subscription || local ? "" : `${tokenPrice(model.pricing?.prompt)}`;
+    const money = (value) => (value == null ? "n/a" : tokenPriceFormat.format(value));
+    const priced = !(subscription || local);
     const pricing = document.createElement("small");
     pricing.className = "model-price";
-    pricing.textContent = price.replace("from ", "");
+    if (stt) pricing.title = tr("Catalog price; the billing unit is not stated");
+    pricing.textContent = !priced ? ""
+      : model.kind === "decision" ? `${money(model.pricing?.prompt)} ${tr("in")}`
+      : stt ? (model.pricing?.prompt == null ? "n/a" : String(Number(model.pricing.prompt)))
+      : `${money(model.pricing?.prompt)} ${tr("in")} · ${money(model.pricing?.completion)} ${tr("out")}`;
     const details = document.createElement("small");
     details.className = "model-details";
     details.hidden = true;
+    const extra = [];
+    if (priced && stt) {
+      extra.push(`${tr("Catalog price")}: ${model.pricing?.prompt == null ? "n/a" : Number(model.pricing.prompt)} (${tr("the billing unit is not stated")})`);
+    } else if (priced && model.kind === "decision") {
+      extra.push(`USD / 1M tokens: ${tr("input")} ${money(model.pricing?.prompt)}`);
+    } else if (priced) {
+      extra.push(`USD / 1M tokens: ${tr("input")} ${money(model.pricing?.prompt)} | ${tr("output")} ${money(model.pricing?.completion)}`);
+      if (model.pricing?.cache_read != null || model.pricing?.cache_write != null) {
+        extra.push(`${tr("Cache")}: ${tr("read")} ${money(model.pricing?.cache_read)} | ${tr("write")} ${money(model.pricing?.cache_write)}`);
+      }
+    }
+    if (model.context_length) extra.push(`${tr("Context")}: ${new Intl.NumberFormat("en-US").format(model.context_length)} tokens`);
     details.textContent = [...notes, subscription ? tr("Counts against your Claude plan limits; no per-token price.")
-      : local ? tr("Local model; no per-token price.")
-      : `USD / 1M tokens: input ${tokenPrice(model.pricing?.prompt)}`
-        + (stt ? "" : ` | output ${tokenPrice(model.pricing?.completion)}`), model.description]
+      : local ? tr("Local model; no per-token price.") : "", ...extra, model.description]
       .filter(Boolean).join("\n");
     const badges = document.createElement("span");
     badges.className = "model-badges";
     if (model.input_modalities?.includes("image")) badges.append(Object.assign(document.createElement("small"), { className: "model-badge", textContent: "img", title: tr("Image input") }));
     if (matchesCapabilities(model, { tools: true, images: false, reasoning: false })) badges.append(Object.assign(document.createElement("small"), { className: "model-badge", textContent: "tools", title: tr("Tools") }));
     if (matchesCapabilities(model, { tools: false, images: false, reasoning: true })) badges.append(Object.assign(document.createElement("small"), { className: "model-badge", textContent: "reasoning", title: tr("Reasoning") }));
+    if (model.kind === "decision") badges.append(Object.assign(document.createElement("small"), { className: "model-badge", textContent: "decision", title: tr("Decision model: answers a typed question, no text") }));
     const line = document.createElement("span");
     line.className = "model-line";
     line.append(name);
@@ -5490,7 +5547,7 @@ function renderModelList() {
     const info = document.createElement("button");
     info.type = "button";
     info.className = "model-info-toggle";
-    info.textContent = "i";
+    info.innerHTML = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.5h.01"/></svg>';
     info.setAttribute("aria-label", tr("Information"));
     info.setAttribute("aria-expanded", "false");
     info.title = tr("Information");
@@ -5499,7 +5556,7 @@ function renderModelList() {
       info.setAttribute("aria-expanded", String(!details.hidden));
     });
     row.append(choose, info);
-    if (!stt) row.append(star);
+    if (kind === "llm") row.append(star);
     row.append(details);
     list.append(row);
   }
@@ -5509,18 +5566,20 @@ async function refreshModels(initial = false, recheck = initial) {
   if (state.modelBusy) return;
   const session = state.session;
   const request = ++state.modelRequest;
-  const stt = state.modelTarget.endsWith("-stt");
+  const kind = modelKind();
+  const stt = kind === "stt";
+  const capability = kind === "llm" ? "chat" : kind;
   state.modelLoading = true;
   $("model-error").textContent = "";
   renderModelList();
   try {
     const [status, favorites] = await Promise.all([
-      recheck ? api(`/api/providers/status?capability=${stt ? "stt" : "chat"}`, { cache: "no-store" }) : null,
+      recheck ? api(`/api/providers/status?capability=${capability}`, { cache: "no-store" }) : null,
       stt ? Promise.resolve([]) : api("/api/models/favorites"),
     ]);
     if (session !== state.session || request !== state.modelRequest) return;
     if (status) {
-      state.modelProviders = stt ? status.providers : withAnyProvider(status.providers);
+      state.modelProviders = kind === "llm" ? withAnyProvider(status.providers) : status.providers;
       state.modelProvider = initialProvider(state.modelProviders);
     } else if (state.modelProvider && !state.modelProviders?.some((row) => row.id === state.modelProvider && row.available)) {
       state.modelProvider = initialProvider(state.modelProviders ?? []);
@@ -5533,13 +5592,13 @@ async function refreshModels(initial = false, recheck = initial) {
     const zdr = modelZdr();
     renderProviderTabs();
     const catalog = await api(
-      `/api/models/catalog?capability=${stt ? "stt" : "chat"}${provider === ANY_PROVIDER ? "" : `&provider=${provider}`}${stt ? "" : `&zdr=${zdr}`}`,  // speech-to-text follows the server's policy
+      `/api/models/catalog?capability=${capability}${provider === ANY_PROVIDER ? "" : `&provider=${provider}`}${stt ? "" : `&zdr=${zdr}`}`,  // speech-to-text follows the server's policy
     );
     if (session !== state.session || request !== state.modelRequest) return;
     state.modelCatalog = stt ? catalog.models.map((model) => ({
       ...model, pricing: { prompt: model.pricing_prompt },
     })) : catalog.models;
-    state.modelCatalogKind = stt ? "stt" : "llm";
+    state.modelCatalogKind = kind;
     state.modelCatalogZdr = zdr;
     state.modelCatalogProvider = provider;
   } catch (err) {
@@ -5662,7 +5721,7 @@ function openModelPicker(target, profileField = null) {
   } else if (target === "agent-llm" || target === "agent-worker-llm") {
     if ($("agent-editor").hidden || state.agentForm.busy) return;
   } else if (!state.chatId || state.busy) return;
-  const previousStt = state.modelTarget.endsWith("-stt");
+  const previousKind = modelKind();
   state.modelTarget = target;
   profileUi.picker = profileField;
   state.modelProviders = null;
@@ -5673,14 +5732,16 @@ function openModelPicker(target, profileField = null) {
   $("model-error").textContent = "";
   $("model-zdr").checked = Boolean(state.user?.require_zdr);
   state.modelFavoritesOnly = false;  // the filter is off whenever the selector opens; favorites still sort first
-  $("model-favorites-only").hidden = stt;
-  $("model-capabilities").hidden = stt;
-  if (stt) $("model-sort").value = "prompt-asc";
-  else if (previousStt) $("model-sort").value = "favorites";
+  const kind = modelKind(target);
+  $("model-favorites-only").hidden = kind !== "llm";
+  $("model-capabilities").hidden = kind !== "llm";
+  if (kind === "stt") $("model-sort").value = "name";
+  else if (previousKind !== kind) $("model-sort").value = kind === "llm" ? "favorites" : "name";
   for (const option of $("model-sort").querySelectorAll("option")) {
-    option.disabled = stt && (option.value === "favorites" || option.value.startsWith("completion-"));
+    option.disabled = kind === "stt" ? option.value !== "name"
+      : kind === "router" ? (option.value === "favorites" || option.value.startsWith("completion-")) : false;
   }
-  $("model-title").textContent = tr(stt ? "Speech-to-text models" : "Models");
+  $("model-title").textContent = tr(kind === "stt" ? "Speech-to-text models" : kind === "router" ? "Router models" : "Models");
   let subtitle = "Choose a model for this chat.";
   if (target === "dream-llm") subtitle = "Choose the model for this agent's dreams. Use user default leaves the field empty.";
   else if (target === "dream-worker-llm") subtitle = "Choose the model of the dream's reading workers. Use the dream's model clears the field.";
@@ -5689,7 +5750,6 @@ function openModelPicker(target, profileField = null) {
   if (target === "platform-llm") subtitle = "Choose the platform model for this entry. It is saved at once and applies to every user.";
   $("model-subtitle").textContent = profileField ? profileText("picker") : tr(subtitle);
   $("model-filters").open = false;
-  $("model-info").open = false;
   $("model-dialog").showModal();
   $("model-search").focus();
   refreshModels(true);
@@ -5707,7 +5767,7 @@ $("model-favorites-only").addEventListener("click", () => {
   renderModelList();
 });
 $("model-sort").addEventListener("change", renderModelList);
-for (const id of ["model-tools", "model-images", "model-reasoning"]) {
+for (const id of CAPABILITY_FILTERS) {
   $(id).addEventListener("change", renderModelList);
 }
 $("model-zdr").addEventListener("change", () => refreshModels());
@@ -5828,6 +5888,7 @@ function resetStreams() {
   state.modelOverride = undefined;
   state.modelSource = undefined;
   state.agentDefaultModel = null;
+  state.userDefaultModel = null;
   state.reasoningEffort = null;
   state.approvalMode = null;
   state.modelTarget = "chat-llm";
@@ -5843,7 +5904,7 @@ function resetStreams() {
   state.modelProvider = null;
   state.modelCatalogProvider = null;
   $("model-sort").value = "favorites";
-  for (const id of ["model-tools", "model-images", "model-reasoning"]) $(id).checked = false;
+  for (const id of CAPABILITY_FILTERS) $(id).checked = false;
   state.modelFavorites = [];
   state.modelFavoritesOnly = false;
   state.modelBusy = false;
@@ -11264,7 +11325,7 @@ function renderProfileRow(profile, group, key, title) {
   if (group === "agents" || key !== "embeddings") {
     const browse = element("button", { type: "button", textContent: profileText("choose") });
     browse.setAttribute("aria-haspopup", "dialog");
-    browse.addEventListener("click", () => openModelPicker(group === "models" && key === "transcription" ? "profile-stt" : "profile-llm", { draft, input }));
+    browse.addEventListener("click", () => openModelPicker(group === "models" && key === "transcription" ? "profile-stt" : group === "models" && key === "telegram_router" ? "profile-router" : "profile-llm", { draft, input }));
     model.append(browse);
   }
   for (const button of modeButtons) {

@@ -65,7 +65,7 @@ from src.core.sources.conversations import DEFAULT_DISPOSABLE_RETENTION_DAYS, Ch
 from src.core.sources.registry import SourceRegistry
 from src.providers.cancellation import CancellationToken, GenerationCancelled
 from src.providers.catalog import CatalogUnavailable, list_openrouter_models
-from src.providers.catalog import list_openrouter_transcription_models
+from src.providers.catalog import is_openrouter_decision_model, list_openrouter_transcription_models
 from src.providers.mcp import McpManager
 from src.providers.ollama import OllamaUnavailable
 from src.providers.openrouter import OpenRouterProvider
@@ -1906,10 +1906,31 @@ class ChatService:
             logger.warning("orchestrator failed (%s); using the default agent", type(exc).__name__)
         return None
 
+    def _route_with_decision_model(
+        self, user: UserConfig, model: str, text: str, criteria: dict[str, str], names: dict[str, str],
+    ) -> Optional[RouteDecision]:
+        """A decision model chosen in the profile answers through the Decisions API; failures raise DecisionError."""
+        api_key = self._profile_provider(user, model, "telegram_router").api_key
+        decision = decide_choice(
+            api_key=api_key, model=model_name(model), state=text, criteria=criteria, instructions=_ROUTING_INSTRUCTIONS,
+            zdr=zdr_required(user.require_zdr, ORCHESTRATOR.zdr), timeout=ORCHESTRATOR.timeout_seconds,
+        )
+        ranking = sorted(decision.probabilities.items(), key=lambda item: item[1], reverse=True)
+        if decision.choice not in dict(ranking):
+            ranking.insert(0, (decision.choice, decision.confidence))
+        return RouteDecision(
+            agent_id=decision.choice, confidence=decision.confidence, ranking=ranking,
+            uncertain=decision.confidence < ORCHESTRATOR.min_confidence,
+            core_agent_id=self.orchestrator_core_agent(user.id), agent_names=names,
+            latency_ms=decision.latency_ms, cost=decision.cost,
+        )
+
     def _route_with_profile(
         self, user: UserConfig, model: str, text: str, criteria: dict[str, str], names: dict[str, str],
     ) -> Optional[RouteDecision]:
         """Route with the profile's own provider only; an invalid answer, a failure or a timeout returns None."""
+        if provider_of(model, user.provider.name) == OPENROUTER and is_openrouter_decision_model(model_name(model)):
+            return self._route_with_decision_model(user, model, text, criteria, names)
         agents = "\n".join(f"- {agent_id}: {line}" for agent_id, line in criteria.items())
         messages = [
             {"role": "system", "content": _ROUTER_PROMPT.format(agents=agents)},

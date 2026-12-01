@@ -1305,7 +1305,7 @@
       <button id="model-close" type="button" class="icon-btn" title="Close" aria-label="Close model selector"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     </div>
     <p id="model-subtitle" class="model-subtitle">Choose a model for this chat.</p>
-    <div id="model-providers" class="provider-tabs" role="tablist"></div>
+    <div id="model-providers" class="provider-picker"></div>
     <div class="model-toolbar">
       <input id="model-search" type="search" placeholder="Search by model name or ID" aria-label="Search models">
       <button id="model-favorites-only" class="model-favorites-toggle" type="button"
@@ -1333,6 +1333,11 @@
         <label class="model-filter"><input id="model-tools" type="checkbox"> <span id="model-tools-text">Tools</span></label>
         <label class="model-filter"><input id="model-images" type="checkbox"> <span id="model-images-text">Image input</span></label>
         <label class="model-filter"><input id="model-reasoning" type="checkbox"> <span id="model-reasoning-text">Reasoning</span></label>
+        <label class="model-filter"><input id="model-audio" type="checkbox"> <span id="model-audio-text">Audio input</span></label>
+        <label class="model-filter"><input id="model-video" type="checkbox"> <span id="model-video-text">Video input</span></label>
+        <label class="model-filter"><input id="model-files" type="checkbox"> <span id="model-files-text">Files</span></label>
+        <label class="model-filter"><input id="model-cache" type="checkbox"> <span id="model-cache-text">Cache</span></label>
+        <label class="model-filter"><input id="model-imagegen" type="checkbox"> <span id="model-imagegen-text">Image output</span></label>
       </div>
     </details>
     <p id="model-zdr-warning" class="model-note" role="status" hidden>
@@ -1340,25 +1345,8 @@
       Your OpenRouter account may still enforce ZDR.</p>
     <p id="model-status" role="status"></p>
     <p id="model-error" class="error" role="alert"></p>
-    <button id="model-inherit" type="button" class="model-inherit">Use user default</button>
     <ul id="model-list"></ul>
-    <details id="model-info" class="model-disclosure">
-      <summary id="model-info-summary">Information</summary>
-      <p id="model-scope-note" class="model-note">Choosing a model for a chat sets only that chat's override.
-        The default entry removes it (the agent's default model, else yours). Defaults in Settings are saved with Save settings.
-        Favorites are shared across your agents.</p>
-      <p id="model-note-prices" class="model-note">Prices are starting rates in USD per 1M tokens; provider,
-        context tiers, caching and extras may change charges.</p>
-      <p id="model-note-capabilities" class="model-note">Capability filters use catalog metadata, not a routing guarantee.
-        Image input describes the model; the composer also accepts image, video
-        and audio attachments when the selected model declares support.
-        PDFs are converted to text on the server and work with any model.
-        Filters do not enable tools or reasoning in the agent.</p>
-      <p class="model-note">OpenRouter's ZDR policy includes caching and legal exceptions;
-        embeddings and external tools have separate policies.
-        <a href="https://openrouter.ai/docs/guides/features/zdr" target="_blank" rel="noopener noreferrer">Policy details</a>
-      </p>
-    </details>
+    <button id="model-inherit" type="button" class="model-inherit">Use user default</button>
   </dialog>
 
   <script src="/static/vendor/marked.umd.js"></script>

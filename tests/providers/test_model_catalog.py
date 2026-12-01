@@ -72,16 +72,18 @@ class ModelCatalogTests(unittest.TestCase):
             {
                 "id": "vendor/alpha", "name": "Alpha", "description": "A model",
                 "zdr_providers": ["A provider", "Z provider"],
-                "pricing": {"prompt": "0.1", "completion": "0.5"},
+                "pricing": {"prompt": "0.1", "completion": "0.5", "cache_read": None, "cache_write": None},
                 "input_modalities": [],
                 "parameter_routes": [[], [], []],
+                "context_length": None, "output_modalities": ["text"],
             },
             {
                 "id": "vendor/beta", "name": "Beta", "description": "A model",
                 "zdr_providers": ["Private"],
-                "pricing": {"prompt": "0.1", "completion": "0.5"},
+                "pricing": {"prompt": "0.1", "completion": "0.5", "cache_read": None, "cache_write": None},
                 "input_modalities": [],
                 "parameter_routes": [[]],
+                "context_length": None, "output_modalities": ["text"],
             },
         ])
         self.assertEqual([request.url.path for request in self.requests], [
@@ -143,23 +145,23 @@ class ModelCatalogTests(unittest.TestCase):
         self.endpoints.append(inactive)
         self.models[1]["pricing"] = {"prompt": "0", "completion": "0"}
         pricing = list_openrouter_models("alpha", zdr=True)[0].pricing
-        self.assertEqual(pricing.model_dump(), {"prompt": "0.3", "completion": "0.2"})
+        self.assertEqual(pricing.model_dump(), {"prompt": "0.3", "completion": "0.2", "cache_read": None, "cache_write": None})
         self.assertEqual(list_openrouter_models("alpha")[0].pricing.model_dump(), {
-            "prompt": "0", "completion": "0",
+            "prompt": "0", "completion": "0", "cache_read": None, "cache_write": None,
         })
 
     def test_price_conversion_preserves_decimal_precision_and_free_prices(self) -> None:
         self.endpoints[0]["pricing"] = {"prompt": "0.000000123456789", "completion": "0"}
         pricing = list_openrouter_models("beta", zdr=True)[0].pricing
-        self.assertEqual(pricing.model_dump(), {"prompt": "0.123456789", "completion": "0"})
+        self.assertEqual(pricing.model_dump(), {"prompt": "0.123456789", "completion": "0", "cache_read": None, "cache_write": None})
 
     def test_missing_and_dynamic_prices_are_unavailable_not_free(self) -> None:
         self.endpoints[0]["pricing"] = {"prompt": "-1"}
         pricing = list_openrouter_models("beta", zdr=True)[0].pricing
-        self.assertEqual(pricing.model_dump(), {"prompt": None, "completion": None})
+        self.assertEqual(pricing.model_dump(), {"prompt": None, "completion": None, "cache_read": None, "cache_write": None})
         self.endpoints[0].pop("pricing")
         self.assertEqual(list_openrouter_models("beta", zdr=True)[0].pricing.model_dump(), {
-            "prompt": None, "completion": None,
+            "prompt": None, "completion": None, "cache_read": None, "cache_write": None,
         })
 
     def test_invalid_or_nonfinite_prices_fail_explicitly(self) -> None:
@@ -177,7 +179,7 @@ class ModelCatalogTests(unittest.TestCase):
         self.assertNotIn("vendor/image", ids)
         model = next(model for model in models if model.id == "vendor/no-zdr")
         self.assertEqual(model.zdr_providers, [])
-        self.assertEqual(model.pricing.model_dump(), {"prompt": "0.04", "completion": "0.12"})
+        self.assertEqual(model.pricing.model_dump(), {"prompt": "0.04", "completion": "0.12", "cache_read": None, "cache_write": None})
 
     def test_capabilities_preserve_separate_active_zdr_routes(self) -> None:
         self.models[1]["architecture"]["input_modalities"] = ["text", "image"]
@@ -225,9 +227,10 @@ class ModelCatalogWebTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), [{
             "id": "vendor/alpha", "name": "Alpha", "description": "Test", "zdr_providers": ["Private"],
-            "pricing": {"prompt": None, "completion": None},
+            "pricing": {"prompt": None, "completion": None, "cache_read": None, "cache_write": None},
             "input_modalities": [],
             "parameter_routes": [],
+            "context_length": None, "output_modalities": [],
             "provider": "openrouter", "provider_label": "OpenRouter", "main_provider": True, "zdr_applies": True,
         }])
         self.catalog.assert_called_once_with("alpha", zdr=False)
