@@ -805,18 +805,13 @@ const SORT_LABELS = {
   "prompt-desc": "Input price: high to low", "completion-asc": "Output price: low to high",
   "completion-desc": "Output price: high to low",
 };
-const INFO_NOTES = [
-  "Prices are starting rates in USD per 1M tokens; provider, context tiers, caching and extras may change charges.",
-  "Capability filters use catalog metadata, not a routing guarantee. Image input describes the model; the composer also accepts image, video and audio attachments when the selected model declares support. PDFs are converted to text on the server and work with any model. Filters do not enable tools or reasoning in the agent.",
-];
 
 // static texts of the model picker dialog that translateInterface's id/text pairs do not reach
 function translateModelDialog() {
   for (const option of $("model-sort").options) option.textContent = tr(SORT_LABELS[option.value]);
   for (const [id, text] of [
     ["model-sort-text", "Sort"], ["model-tools-text", "Tools"], ["model-images-text", "Image input"],
-    ["model-reasoning-text", "Reasoning"], ["model-info-summary", "Information"],
-    ["model-note-prices", INFO_NOTES[0]], ["model-note-capabilities", INFO_NOTES[1]],
+    ["model-reasoning-text", "Reasoning"],
   ]) $(id).textContent = tr(text);
   $("model-capabilities").setAttribute("aria-label", tr("Model capabilities"));
   $("model-search").placeholder = tr("Search by model name or ID");
@@ -889,7 +884,6 @@ function translateInterface() {
     ["model-zdr-text", "ZDR only (OpenRouter)"],
     ["agent-label", "Agent"], ["chat-model-label", "Chat model"], ["chat-effort-text", "Reasoning effort"],
     ["model-inherit", "Use user default"],
-    ["model-scope-note", "Choosing a model for a chat sets only that chat's override. The default entry removes it (the agent's default model, else yours). Defaults in Settings are saved with Save settings. Favorites are shared across your agents."],
     ["model-zdr-warning", "ZDR is not required for your next selection. Providers may retain your prompts and replies. Your OpenRouter account may still enforce ZDR."],
     ["tab-chats", "Chats"], ["tab-agents", "Agents"],
     ["agent-hidden-label", "Hidden"],
@@ -4193,43 +4187,62 @@ function modelZdr() {
 }
 
 function renderProviderTabs() {
-  const tabs = $("model-providers");
+  const box = $("model-providers");
   const rows = state.modelProviders;
-  tabs.hidden = !rows;
+  box.hidden = !rows;
   if (!rows) {
-    delete tabs.dataset.key;
-    tabs.replaceChildren();
+    delete box.dataset.key;
+    box.replaceChildren();
     return;
   }
   const key = JSON.stringify([rows.map((row) => [row.id, row.available, row.reason]), state.preferences?.language]);
-  if (tabs.dataset.key !== key) {
-    tabs.dataset.key = key;
-    tabs.setAttribute("aria-label", tr("Provider"));
-    tabs.replaceChildren(...rows.map((row) => {
-      const tab = document.createElement("button");
-      tab.type = "button";
-      tab.className = "provider-tab";
-      tab.dataset.provider = row.id;
-      tab.setAttribute("role", "tab");
-      tab.disabled = !row.available;
-      tab.title = row.detail ?? "";
+  if (box.dataset.key !== key) {
+    box.dataset.key = key;
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "provider-select";
+    toggle.setAttribute("aria-haspopup", "listbox");
+    toggle.setAttribute("aria-expanded", "false");
+    toggle.setAttribute("aria-label", tr("Provider"));
+    toggle.append(
+      Object.assign(document.createElement("span"), { className: "provider-select-label" }),
+      Object.assign(document.createElement("span"), { className: "provider-select-chevron", innerHTML: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"m6 9 6 6 6-6\"/></svg>" }),
+    );
+    const menu = document.createElement("div");
+    menu.className = "provider-menu";
+    menu.setAttribute("role", "listbox");
+    menu.hidden = true;
+    const close = () => { menu.hidden = true; toggle.setAttribute("aria-expanded", "false"); };
+    toggle.addEventListener("click", () => {
+      menu.hidden = !menu.hidden;
+      toggle.setAttribute("aria-expanded", String(!menu.hidden));
+    });
+    box.addEventListener("focusout", (event) => { if (!box.contains(event.relatedTarget)) close(); });
+    box.addEventListener("keydown", (event) => { if (event.key === "Escape" && !menu.hidden) { event.stopPropagation(); close(); toggle.focus(); } });
+    menu.append(...rows.map((row) => {
+      const option = document.createElement("button");
+      option.type = "button";
+      option.className = "provider-option";
+      option.dataset.provider = row.id;
+      option.setAttribute("role", "option");
+      option.disabled = !row.available;
       const any = row.id === ANY_PROVIDER;
-      if (any) tab.title = tr("Models of every available provider");
-      tab.append(Object.assign(document.createElement("strong"), { textContent: any ? tr("Any") : row.label }));
-      const experimental = tr("experimental");
-      const note = row.available ? (row.experimental ? experimental : "") : providerReason(row);
+      option.title = any ? tr("Models of every available provider") : (row.detail ?? "");
+      option.append(Object.assign(document.createElement("strong"), { textContent: any ? tr("Any") : row.label }));
+      const note = row.available ? (row.experimental ? tr("experimental") : "") : providerReason(row);
       if (note) {
-        // status as a small dot plus tooltip, so the chip stays on one line
-        tab.append(Object.assign(document.createElement("span"), { className: "provider-dot", ariaHidden: "true" }));
-        tab.title = row.available ? note : `${note}${row.detail ? ` (${row.detail})` : ""}`;
-        tab.setAttribute("aria-label", `${any ? tr("Any") : row.label}: ${note}`);
-        tab.dataset.status = row.available ? "info" : "warn";
+        option.append(Object.assign(document.createElement("small"), { className: "provider-note", textContent: note }));
+        option.title = row.available ? note : `${note}${row.detail ? ` (${row.detail})` : ""}`;
+        option.dataset.status = row.available ? "info" : "warn";
       }
-      tab.addEventListener("click", () => chooseProvider(row.id));
-      return tab;
+      option.addEventListener("click", () => { close(); chooseProvider(row.id); });
+      return option;
     }));
+    box.replaceChildren(toggle, menu);
   }
-  for (const tab of tabs.children) tab.setAttribute("aria-selected", String(tab.dataset.provider === state.modelProvider));
+  const current = rows.find((row) => row.id === state.modelProvider);
+  box.querySelector(".provider-select-label").textContent = current ? (current.id === ANY_PROVIDER ? tr("Any") : current.label) : tr("Provider");
+  for (const option of box.querySelectorAll(".provider-option")) option.setAttribute("aria-selected", String(option.dataset.provider === state.modelProvider));
 }
 
 function chooseProvider(id) {
@@ -5434,17 +5447,27 @@ function renderModelList() {
       : !zdrInPlay ? ""
       : model.zdr_providers?.length ? `ZDR routes: ${model.zdr_providers.join(", ")}`
       : "No active ZDR routes"];
-    const price = subscription || local ? "" : `${tokenPrice(model.pricing?.prompt)}`;
+    const money = (value) => (value == null ? "n/a" : tokenPriceFormat.format(value));
+    const priced = !(subscription || local);
     const pricing = document.createElement("small");
     pricing.className = "model-price";
-    pricing.textContent = price.replace("from ", "");
+    pricing.textContent = !priced ? ""
+      : stt ? `${money(model.pricing?.prompt)} ${tr("in")}`
+      : `${money(model.pricing?.prompt)} ${tr("in")} · ${money(model.pricing?.completion)} ${tr("out")}`;
     const details = document.createElement("small");
     details.className = "model-details";
     details.hidden = true;
+    const extra = [];
+    if (priced) {
+      extra.push(`USD / 1M tokens: ${tr("input")} ${money(model.pricing?.prompt)}`
+        + (stt ? "" : ` | ${tr("output")} ${money(model.pricing?.completion)}`));
+      if (model.pricing?.cache_read != null || model.pricing?.cache_write != null) {
+        extra.push(`${tr("Cache")}: ${tr("read")} ${money(model.pricing?.cache_read)} | ${tr("write")} ${money(model.pricing?.cache_write)}`);
+      }
+    }
+    if (model.context_length) extra.push(`${tr("Context")}: ${new Intl.NumberFormat("en-US").format(model.context_length)} tokens`);
     details.textContent = [...notes, subscription ? tr("Counts against your Claude plan limits; no per-token price.")
-      : local ? tr("Local model; no per-token price.")
-      : `USD / 1M tokens: input ${tokenPrice(model.pricing?.prompt)}`
-        + (stt ? "" : ` | output ${tokenPrice(model.pricing?.completion)}`), model.description]
+      : local ? tr("Local model; no per-token price.") : "", ...extra, model.description]
       .filter(Boolean).join("\n");
     const badges = document.createElement("span");
     badges.className = "model-badges";
@@ -5674,7 +5697,6 @@ function openModelPicker(target, profileField = null) {
   if (target === "platform-llm") subtitle = "Choose the platform model for this entry. It is saved at once and applies to every user.";
   $("model-subtitle").textContent = profileField ? profileText("picker") : tr(subtitle);
   $("model-filters").open = false;
-  $("model-info").open = false;
   $("model-dialog").showModal();
   $("model-search").focus();
   refreshModels(true);

@@ -17,6 +17,8 @@ class ModelPricing(BaseModel):
 
     prompt: str | None = None
     completion: str | None = None
+    cache_read: str | None = None
+    cache_write: str | None = None
 
 
 class OpenRouterModel(BaseModel):
@@ -29,6 +31,7 @@ class OpenRouterModel(BaseModel):
     pricing: ModelPricing = Field(default_factory=ModelPricing)
     input_modalities: list[str] = Field(default_factory=list)
     parameter_routes: list[list[str]] = Field(default_factory=list)
+    context_length: int | None = None
 
 
 class OpenRouterTranscriptionModel(BaseModel):
@@ -48,6 +51,8 @@ class _Architecture(BaseModel):
 class _TokenPricing(BaseModel):
     prompt: Decimal | None = Field(default=None, allow_inf_nan=False)
     completion: Decimal | None = Field(default=None, allow_inf_nan=False)
+    input_cache_read: Decimal | None = Field(default=None, allow_inf_nan=False)
+    input_cache_write: Decimal | None = Field(default=None, allow_inf_nan=False)
 
 
 class _Model(BaseModel):
@@ -57,6 +62,7 @@ class _Model(BaseModel):
     architecture: _Architecture
     pricing: _TokenPricing | None = None
     supported_parameters: list[str] = Field(default_factory=list)
+    context_length: int | None = None
 
 
 class _ModelsResponse(BaseModel):
@@ -125,12 +131,19 @@ def list_openrouter_models(query: str = "", *, zdr: bool = False) -> list[OpenRo
                 [endpoint.supported_parameters for endpoint in model_routes]
                 if zdr else [model.supported_parameters]
             ),
+            context_length=model.context_length,
             pricing=ModelPricing(
                 prompt=_price_per_million(
                     price.prompt if price is not None else None for price in prices
                 ),
                 completion=_price_per_million(
                     price.completion if price is not None else None for price in prices
+                ),
+                cache_read=_price_per_million(
+                    price.input_cache_read if price is not None else None for price in prices
+                ),
+                cache_write=_price_per_million(
+                    price.input_cache_write if price is not None else None for price in prices
                 ),
             ),
         ))

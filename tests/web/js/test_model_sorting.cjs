@@ -76,7 +76,6 @@ function pickerHarness() {
   );
   elements.get("model-zdr").checked = true;
   elements.get("model-sort").value = "favorites";
-  context.document.getElementById("model-info");
   context.document.getElementById("model-filters");
   for (const id of ["settings-thinking", "settings-language"]) {
     context.document.getElementById(id);
@@ -160,7 +159,7 @@ test("profile STT picker uses its own catalog, prices and no LLM favorites or ca
   assert.equal(choice.children[1].textContent, "stt/cheap");
   assert.equal(choice.attributes["aria-pressed"], "true");
   const details = rows[0].children[2];
-  assert.match(details.textContent, /USD \/ 1M tokens: input from \$2/);
+  assert.match(details.textContent, /USD \/ 1M tokens: input \$2/);
   assert.equal(details.textContent.includes("output"), false);
 });
 
@@ -623,14 +622,12 @@ test("opening closes disclosures, retains capabilities and restores safe default
   elements.get("model-zdr").checked = false;
   elements.get("model-tools").checked = true;
   elements.get("model-filters").open = true;
-  elements.get("model-info").open = true;
   elements.get("model-search").value = "old query";
   elements.get("model-sort").value = "prompt-desc";
   updateControls();
   elements.get("model-picker").listeners.click();
   assert.equal(elements.get("model-dialog").open, true);
   assert.equal(elements.get("model-filters").open, false);
-  assert.equal(elements.get("model-info").open, false);
   assert.equal(elements.get("model-tools").checked, true);
   assert.equal(elements.get("model-filters-label").textContent, "Filters (1)");
   assert.equal(elements.get("model-search").value, "");
@@ -648,7 +645,6 @@ test("non-ZDR warning remains visible independently of collapsed information", (
   state.user = { provider: "openrouter", require_zdr: true, agents: [] };
   elements.get("model-zdr").checked = false;
   updateControls();
-  assert.equal(elements.get("model-info").open, false);
   assert.equal(elements.get("model-zdr-warning").hidden, false);
 });
 
