@@ -333,6 +333,10 @@ class UnknownChat(ServiceError):
     code = "unknown_chat"
 
 
+class UnknownQueueItem(ServiceError):
+    code = "unknown_queue_item"
+
+
 class UnknownTask(ServiceError):
     code = "unknown_task"
 
@@ -423,6 +427,8 @@ class ChatEvent:
     generation_id: str = ""
 
 
+_QUEUE_MAX_ATTACHMENT_CHARS = 40 * 1024 * 1024
+
 _REPLAY_MAX_EVENTS = 5000  # replay history kept per run; older events fall off first
 _MERGED_KINDS = ("reasoning", "text")
 
@@ -502,6 +508,9 @@ class _MessageRun:
     compact_percent: Optional[int] = None  # a `/compact N` run: the share of the conversation to keep (None = 20)
     block_runs: Optional[list[list[str]]] = None  # the task runs each block of `blocks` reports (to drop a block already read)
     model_profiles: ModelProfiles | None = None
+    queue_ids: list[str] = field(default_factory=list)
+    queue_committed: bool = False
+    keep_queue: bool = False  # Stop and rewind must not consume a persisted batch
     generation_id: str = field(default_factory=lambda: uuid4().hex)
     cancellation: CancellationToken = field(default_factory=CancellationToken)
     events: _RunFeed = field(default_factory=_RunFeed)
@@ -576,7 +585,8 @@ class ChatService:
         self._mcp_refresh_stop = threading.Event()
         self._last_cleanup = 0.0
         self._approvals = ApprovalBroker(TERMINAL.approval_timeout_seconds)
-        self._tasks = TaskManager(self, DATA_DIR, origins)  # subagent tasks launched by the `delegate` tools
+        self._origins = frozenset(origins)
+        self._tasks = TaskManager(self, DATA_DIR, self._origins)  # subagent tasks launched by the `delegate` tools
         process_registry(DATA_DIR).subscribe_finish(self._wake_for_process)  # background terminal processes
         process_registry(DATA_DIR).subscribe_seen(self._drop_seen_process_wake)
         self._automations = AutomationService(DATA_DIR, AutomationDependencies(
@@ -624,7 +634,7 @@ class ChatService:
             "delegate_model": profiles.model_for("dream_worker") or config.dream.delegate_model,
         })})
 
-    def _all_agents(self) -> list[tuple[str, str]]:
+    def _all_agents(self, *, require_keys: bool = True) -> list[tuple[str, str]]:
         """Every (user, agent) pair configured under the config folder, for the dream scheduler."""
         pairs: list[tuple[str, str]] = []
         if not CONFIG_DIR.is_dir():
@@ -636,7 +646,7 @@ class ChatService:
                 user = load_user(user_dir.name)
                 keys = {user.provider.api_key, (user.embeddings_provider or user.provider).api_key}
                 missing = sorted(var for var in keys if var and not get_secret(var))
-                if missing:  # such a user cannot run a session (e.g. the repo's example user): skip it quietly
+                if require_keys and missing:  # such a user cannot run a session (e.g. the repo's example user): skip it quietly
                     logger.debug("dream scheduler skips %s: env var %s is not set", user_dir.name, ", ".join(missing))
                     continue
                 pairs.extend((user_dir.name, agent_id) for agent_id in user.agents)
@@ -979,6 +989,7 @@ class ChatService:
     def start_task_poller(self) -> None:
         """Recover tasks now, then poll: commands queued by the other process for tasks run here (1 s), results to
         deliver to chats of the origins this process serves and tasks whose executor died (2 s)."""
+        self.recover_message_queues()
         self._tasks.recover()  # failed owner_lost tasks, results still waiting for their wake
         self._tasks.start_poller()
 
@@ -2507,12 +2518,14 @@ class ChatService:
         self._tasks.cancel_for_parent(user_id, chat_id)  # tasks launched from this chat end; their results are orphaned
         if self._tasks.chat_in_use(user_id, chat_id):  # a running subagent task's hidden chat, or a task of another process
             raise AgentBusy("cannot delete a chat while it has an active or queued reply")
-        with slot.lock:
-            try:
-                conversations.delete_chat(chat_id)
-            except (FileNotFoundError, ValueError) as e:
-                raise UnknownChat("unknown chat: {chat_id}", chat_id=chat_id) from e
-            with slot.state:
+        with slot.state:
+            if self._chat_busy(slot, chat_id):
+                raise AgentBusy("cannot delete a chat while it has an active or queued reply")
+            with slot.lock:
+                try:
+                    conversations.delete_chat(chat_id)
+                except (FileNotFoundError, ValueError) as e:
+                    raise UnknownChat("unknown chat: {chat_id}", chat_id=chat_id) from e
                 slot.agents.pop(chat_id, None)
         self._approvals.forget_chat(user_id, agent_id, chat_id)
         self.changes.publish(user_id, agent_id, chat_id, "deleted")
@@ -2522,6 +2535,136 @@ class ChatService:
             logger.warning("could not drop the index chunks of deleted chat %s/%s/%s", user_id, agent_id, chat_id, exc_info=True)
 
     # ------------------------------------------------------------------ messaging
+
+    def _queue_source(self, user_id: str, agent_id: str, chat_id: str) -> ConversationsSource:
+        conversations = self._conversations(user_id, agent_id)
+        self._require_chat(conversations, chat_id)
+        self._refuse_task_chat(conversations, chat_id, "this is an internal task chat: steer the task instead")
+        return conversations
+
+    @staticmethod
+    def _queue_preview(item: dict) -> dict:
+        attachments = []
+        for attachment in item["attachments"]:
+            data = attachment["data_url"].partition(",")[2]
+            padding = 2 if data.endswith("==") else int(data.endswith("="))
+            attachments.append({
+                **{k: attachment[k] for k in ("name", "modality", "mime_type")},
+                "size": len(data) * 3 // 4 - padding,
+            })
+        return dict(item, attachments=attachments)
+
+    def queue_add(
+        self, user_id: str, agent_id: str, chat_id: str, text: str,
+        attachments: list[dict] | None = None, author: str | None = None,
+    ) -> dict:
+        """Store a web message behind a reply, or send it normally if there is no reply to wait for."""
+        conversations = self._queue_source(user_id, agent_id, chat_id)
+        files = [ChatAttachment.model_validate(item).model_dump() for item in (attachments or [])]
+        if not text.strip() and not files:
+            raise InputError("message is empty")
+        if not files and (_COMPACT_RE.match(text.strip()) or _USAGE_RE.match(text.strip()) or parse_dream_command(text)):
+            raise InputError("send chat commands directly instead of queuing them")
+        if sum(len(a["data_url"]) for a in files) > _QUEUE_MAX_ATTACHMENT_CHARS:
+            raise InputError("the message queue attachments are too large")
+        for attachment in files:
+            self._attachment_bytes(attachment)  # validate now, but don't save or convert before dispatch
+        slot = self._slot(user_id, agent_id)
+        with slot.state:
+            if self._chat_busy(slot, chat_id) or self._mention_run(user_id, agent_id, chat_id) is not None:
+                try:
+                    item, items = conversations.queue_add(
+                        chat_id, text, files, author, max_attachment_chars=_QUEUE_MAX_ATTACHMENT_CHARS,
+                    )
+                except FileNotFoundError as exc:
+                    raise UnknownChat("unknown chat: {chat_id}", chat_id=chat_id) from exc
+                self.changes.publish(user_id, agent_id, chat_id, "queue")
+                return {"status": "queued", "item": self._queue_preview(item),
+                        "queue": [self._queue_preview(item) for item in items]}
+        # Don't cancel a new reply if another request got in while this message's files were being prepared.
+        self._send(user_id, agent_id, chat_id, text, attachments=files, channel="web", author=author,
+                   steer=False, subscribe=False)
+        return {"status": "sent"}
+
+    def queue_list(self, user_id: str, agent_id: str, chat_id: str) -> dict:
+        """Return the persisted queue without any attachment data URLs."""
+        conversations = self._queue_source(user_id, agent_id, chat_id)
+        return {"items": [self._queue_preview(item) for item in conversations.queue_items(chat_id)]}
+
+    def queue_remove(self, user_id: str, agent_id: str, chat_id: str, item_id: str) -> dict:
+        """Remove an unsent item."""
+        conversations = self._queue_source(user_id, agent_id, chat_id)
+        slot = self._slot(user_id, agent_id)
+        with slot.state:
+            self._require_chat(conversations, chat_id)
+            try:
+                items = conversations.queue_remove(chat_id, item_id)
+            except KeyError as exc:
+                raise UnknownQueueItem("unknown queued message: {item_id}", item_id=item_id) from exc
+            self.changes.publish(user_id, agent_id, chat_id, "queue")
+        return {"items": [self._queue_preview(item) for item in items]}
+
+    def queue_send_now(self, user_id: str, agent_id: str, chat_id: str) -> Iterator[ChatEvent]:
+        """Interrupt the current reply and send the queue as one user turn."""
+        conversations = self._queue_source(user_id, agent_id, chat_id)
+        slot = self._slot(user_id, agent_id)
+        with slot.state:
+            self._require_chat(conversations, chat_id)
+            runs = [slot.active.get(chat_id), *slot.pending.get(chat_id, ())]
+            if any(run and run.queue_ids and not run.keep_queue and not run.queue_committed for run in runs):
+                raise AgentBusy("the message queue is already being sent")
+            items = conversations.queue_recover(chat_id)
+            if not items:
+                raise InputError("the message queue is empty")
+            mention = self._mention_run(user_id, agent_id, chat_id)
+            if mention is not None:
+                target = self._slot(user_id, mention[0])
+                with target.state:
+                    self._discard_replies(target, mention[1], "replaced")
+            run = self._enqueue_batch(user_id, agent_id, slot, chat_id, items, steer=True)
+            return self._events(run, run.events.subscribe())
+
+    def _enqueue_batch(
+        self, user_id: str, agent_id: str, slot: _AgentSlot, chat_id: str, items: list[dict], *, steer: bool,
+    ) -> _MessageRun:
+        # A merged turn uses the first sender's identity, without adding per-item name prefixes to its text.
+        run = _MessageRun(
+            chat_id, "\n\n".join(item["text"] for item in items if item["text"].strip()),
+            [attachment for item in items for attachment in item["attachments"]], True,
+            channel="web", author=items[0].get("author"), queue_ids=[item["id"] for item in items],
+        )
+        self._enqueue(user_id, agent_id, slot, chat_id, run, steer=steer)
+        return run
+
+    def _drain_queue(self, user_id: str, agent_id: str, slot: _AgentSlot, chat_id: str) -> None:
+        """Schedule an idle chat's queue. The caller holds the slot's state lock."""
+        if self._chat_busy(slot, chat_id) or self._mention_run(user_id, agent_id, chat_id) is not None:
+            return
+        conversations = self._conversations(user_id, agent_id)
+        if not conversations.has_queue(chat_id) or not conversations.exists_chat(chat_id) or conversations.is_task_chat(chat_id):
+            return
+        if items := conversations.queue_recover(chat_id):
+            self._enqueue_batch(user_id, agent_id, slot, chat_id, items, steer=False)
+
+    def _try_drain_queue(self, user_id: str, agent_id: str, slot: _AgentSlot, chat_id: str) -> None:
+        try:
+            self._drain_queue(user_id, agent_id, slot, chat_id)
+        except Exception:  # a failed dispatch must not kill the chat worker; the sidecar remains on disk
+            logger.exception("could not drain the queue of chat %s/%s/%s", user_id, agent_id, chat_id)
+
+    def recover_message_queues(self) -> None:
+        """Resume persisted web queues at startup; never interrupt an in-process reply."""
+        if self._origins and "web" not in self._origins:
+            return
+        for user_id, agent_id in self._all_agents(require_keys=False):
+            try:
+                conversations = self._conversations(user_id, agent_id)
+                for chat_id in conversations.queued_chats():
+                    slot = self._slot(user_id, agent_id)
+                    with slot.state:
+                        self._try_drain_queue(user_id, agent_id, slot, chat_id)
+            except Exception:
+                logger.exception("could not recover message queues for %s/%s", user_id, agent_id)
 
     def send(
         self, user_id: str, agent_id: str, chat_id: str, text: str,
@@ -2561,6 +2704,19 @@ class ChatService:
         A person's message with `@<agent_id>` (anywhere, first valid mention wins) of another agent of the same user is
         answered by that agent instead (see `_send_mention`). `mention_meta` is only set by that path and stored on the mentioned agent's turn.
         """
+        return self._send(
+            user_id, agent_id, chat_id, text, stream, attachments, rewind_to, internal_task, meta, channel,
+            mention_meta, recordings, transcripts_in_text, author,
+        )
+
+    def _send(
+        self, user_id: str, agent_id: str, chat_id: str, text: str,
+        stream: bool | None = None, attachments: list[dict] | None = None,
+        rewind_to: int | None = None, internal_task: bool = False, meta: dict | None = None,
+        channel: str | None = None, mention_meta: dict | None = None,
+        recordings: list[str | None] | None = None, transcripts_in_text: bool = False,
+        author: str | None = None, *, steer: bool = True, subscribe: bool = True,
+    ) -> Iterator[ChatEvent]:
         conversations = self._conversations(user_id, agent_id)
         if not internal_task and rewind_to is None and mention_meta is None:
             target = self._mention_target(user_id, agent_id, text, author)
@@ -2579,6 +2735,49 @@ class ChatService:
             if is_task_chat:
                 raise InputError("this is an internal task chat: steer the task instead")
         attachments = [ChatAttachment.model_validate(item).model_dump() for item in (attachments or [])]
+        run_meta = dict(meta) if (meta and internal_task) else {}
+        run_meta.update(mention_meta or {})
+        run = self._prepare_message(
+            user_id, agent_id, conversations, chat_id, text, attachments, stream, channel,
+            author, run_meta, rewind_to, recordings, transcripts_in_text,
+        )
+        slot = self._slot(user_id, agent_id)
+        deadline = monotonic() + _REWIND_WAIT_SECONDS
+        while True:
+            with slot.state:
+                try:
+                    if not conversations.exists_chat(chat_id):
+                        raise UnknownChat("unknown chat: {chat_id}", chat_id=chat_id)
+                except ValueError as e:
+                    raise UnknownChat("unknown chat: {chat_id}", chat_id=chat_id) from e
+                if rewind_to is not None and not self._discard_replies(slot, chat_id):
+                    pass  # the cancelled reply is still winding down; its worker needs the state lock to finish
+                else:
+                    if rewind_to is not None:
+                        with slot.lock:
+                            try:
+                                conversations.truncate_from(chat_id, rewind_to)
+                            except FileNotFoundError as e:
+                                raise UnknownChat("unknown chat: {chat_id}", chat_id=chat_id) from e
+                            slot.agents.pop(chat_id, None)  # its context still holds the removed turns
+                    self._enqueue(user_id, agent_id, slot, chat_id, run, steer=steer)
+                    events = self._events(run, run.events.subscribe()) if subscribe else iter(())
+                    self.changes.publish(user_id, agent_id, chat_id, "turn")
+                    break
+            if monotonic() > deadline:
+                raise AgentBusy("the chat is still replying; try again in a moment")
+            sleep(0.02)
+        self._tasks.release_held(user_id, agent_id, chat_id)  # results held back by max_auto_wakes now follow this reply
+        return events
+
+
+    def _prepare_message(
+        self, user_id: str, agent_id: str, conversations: ConversationsSource, chat_id: str, text: str,
+        attachments: list[dict], stream: bool | None, channel: str | None, author: str | None, run_meta: dict,
+        rewind_to: int | None = None, recordings: list[str | None] | None = None, transcripts_in_text: bool = False,
+        *, run: _MessageRun | None = None,
+    ) -> _MessageRun:
+        """Prepare user input, saving and converting attachments only when a turn is sent."""
         attachments_given = bool(attachments)
         saved_lines = self._save_uploads(user_id, conversations, chat_id, attachments)  # the originals, before any conversion
         kept_documents: list[dict] = []
@@ -2621,15 +2820,12 @@ class ChatService:
             text = "\n\n".join(part for part in [text.strip(), *saved_lines] if part)
         if not text.strip() and not attachments:
             raise InputError("message is empty")
-        slot = self._slot(user_id, agent_id)
-        # `meta` (structured task brief / follow-up) is stored on the user turn; only the TaskManager may set it
-        run_meta = dict(meta) if (meta and internal_task) else {}
-        if mention_meta:
-            run_meta.update(mention_meta)
         if media:
             run_meta["media"] = media
-        run = _MessageRun(chat_id, text, attachments, stream, meta=run_meta or None,
-                           channel=channel if channel in ("web", "telegram") else None, author=author)
+        run = run or _MessageRun(chat_id, text, attachments, stream)
+        run.text, run.attachments, run.meta = text, attachments, run_meta or None
+        run.channel = channel if channel in ("web", "telegram") else None
+        run.author = author
         # keep what the speech-to-text heard next to each recording, so the person can check it any time
         unheard = [item for item in media if item.get("modality") == "audio" and "transcript" not in item]
         if rewind_to is not None and transcripts_in_text and not attachments_given:
@@ -2640,33 +2836,7 @@ class ChatService:
             run.events.put(ChatEvent("notice", text=notice, generation_id=run.generation_id))
         if transcripts:
             run.events.put(ChatEvent("transcript", data={"transcripts": transcripts}, generation_id=run.generation_id))
-        deadline = monotonic() + _REWIND_WAIT_SECONDS
-        while True:
-            with slot.state:
-                try:
-                    if not conversations.exists_chat(chat_id):
-                        raise UnknownChat("unknown chat: {chat_id}", chat_id=chat_id)
-                except ValueError as e:
-                    raise UnknownChat("unknown chat: {chat_id}", chat_id=chat_id) from e
-                if rewind_to is not None and not self._discard_replies(slot, chat_id):
-                    pass  # the cancelled reply is still winding down; its worker needs the state lock to finish
-                else:
-                    if rewind_to is not None:
-                        with slot.lock:
-                            try:
-                                conversations.truncate_from(chat_id, rewind_to)
-                            except FileNotFoundError as e:
-                                raise UnknownChat("unknown chat: {chat_id}", chat_id=chat_id) from e
-                            slot.agents.pop(chat_id, None)  # its context still holds the removed turns
-                    self._enqueue(user_id, agent_id, slot, chat_id, run)
-                    events = self._events(run, run.events.subscribe())
-                    self.changes.publish(user_id, agent_id, chat_id, "turn")
-                    break
-            if monotonic() > deadline:
-                raise AgentBusy("the chat is still replying; try again in a moment")
-            sleep(0.02)
-        self._tasks.release_held(user_id, agent_id, chat_id)  # results held back by max_auto_wakes now follow this reply
-        return events
+        return run
 
 
     # ------------------------------------------------------------------ @mentions of another agent
@@ -2792,10 +2962,11 @@ class ChatService:
         follower: Optional[Iterator[ChatEvent]],
     ) -> None:
         """Wait for the mentioned agent's reply to end, then copy it into the origin chat (labeled with its author)."""
+        stopped = False
         try:
             if follower is not None:
-                for _ in follower:
-                    pass
+                for event in follower:
+                    stopped |= event.kind == "interrupted" and (event.data or {}).get("reason") == "stopped"
         except Exception as exc:  # the reply failed: nothing to copy but the failure
             logger.warning("mention reply %s/%s/%s failed: %s", user_id, target_id, target_chat, exc)
         try:
@@ -2811,13 +2982,17 @@ class ChatService:
                 mention_reply={"agent_id": target_id, "chat_id": target_chat}, **extra,
             )
             self._forget_cached_agent(user_id, origin_id, origin_chat)
-            self.changes.publish(user_id, origin_id, origin_chat, "reply_done")
         except Exception:
             logger.exception("could not copy the mention reply of %s into %s/%s", target_id, origin_id, origin_chat)
         finally:
-            with self._slots_guard:
-                if self._mention_runs.get((user_id, origin_id, origin_chat)) == (target_id, target_chat):
-                    del self._mention_runs[(user_id, origin_id, origin_chat)]
+            slot = self._slot(user_id, origin_id)
+            with slot.state:
+                with self._slots_guard:
+                    if self._mention_runs.get((user_id, origin_id, origin_chat)) == (target_id, target_chat):
+                        del self._mention_runs[(user_id, origin_id, origin_chat)]
+                self.changes.publish(user_id, origin_id, origin_chat, "reply_done")
+                if not stopped:
+                    self._try_drain_queue(user_id, origin_id, slot, origin_chat)
 
     def _forget_cached_agent(self, user_id: str, agent_id: str, chat_id: str) -> None:
         """Drop an idle cached agent of the chat so its next reply reloads the turns written beside it."""
@@ -2836,6 +3011,7 @@ class ChatService:
             dropped.events.put(None)
         active = slot.active.get(chat_id)
         if active is not None:
+            active.keep_queue = True
             active.cancellation.cancel(reason)
             return False
         return True
@@ -3472,16 +3648,19 @@ class ChatService:
             return []
         lines = []
         for attachment in attachments:
-            try:
-                data = base64.b64decode(attachment["data_url"].split(",", 1)[1], validate=True)
-            except (IndexError, binascii.Error) as exc:
-                raise InputError("invalid file data for '{name}'", name=attachment["name"]) from exc
-            path = self._uploads.save(user_id, chat_id, attachment["name"], data)
+            path = self._uploads.save(user_id, chat_id, attachment["name"], self._attachment_bytes(attachment))
             lines.append(
                 f"[FILE] Original of '{attachment['name']}' saved at {path.resolve()} "
                 f"(read-only source address: uploads:{chat_id}/{path.name})"
             )
         return lines
+
+    @staticmethod
+    def _attachment_bytes(attachment: dict) -> bytes:
+        try:
+            return base64.b64decode(attachment["data_url"].split(",", 1)[1], validate=True)
+        except (IndexError, binascii.Error) as exc:
+            raise InputError("invalid file data for '{name}'", name=attachment["name"]) from exc
 
     @staticmethod
     def _edit_recordings(media: list[dict], edits: list[Optional[str]]) -> tuple[list[dict], list[dict]]:
@@ -3730,53 +3909,58 @@ class ChatService:
                 run = pending.popleft()
                 slot.active[chat_id] = run
             self.changes.publish(user_id, agent_id, chat_id, "reply_started")
-            if run.compact is not None:
-                try:
+            try:
+                if run.compact is not None:
                     text = self._manual_compaction(user_id, agent_id, slot, run)
                     run.events.put(ChatEvent("text", text=text, generation_id=run.generation_id))
-                except Exception as e:
-                    run.events.put(e)
-                finally:
-                    run.events.put(None)
-                    with slot.state:
-                        slot.active.pop(chat_id, None)
-                continue
-            try:
-                run.model_profiles = self._profiles_for(self._user(user_id))
-            except Exception as exc:
+                else:
+                    self._work_reply(user_id, agent_id, slot, run)
+            except Exception as exc:  # failures are delivered to any followers of the run
+                logger.exception("reply failed for %s/%s/%s", user_id, agent_id, chat_id)
                 run.events.put(exc)
-                run.events.put(None)
-                with slot.state:
-                    slot.active.pop(chat_id, None)
-                self.changes.publish(user_id, agent_id, chat_id, "reply_done")
-                continue
-            context = RunContext(
-                user_id, agent_id, chat_id, self._approvals,
-                lambda kind, data, run=run: run.events.put(ChatEvent(kind, data=data, generation_id=run.generation_id)),
-                run.cancellation, tasks=self._tasks, interactive=True,
-                learn_rules=lambda target, rules, chat=chat_id: self.learn_approval_rules(user_id, target, rules, chat_id=chat),
-                explain=(lambda payload: self.explain_approval(user_id, payload, profiles=run.model_profiles)) if APPROVAL_EXPLAIN.enabled else None,
-                approval_mode=self.approval_mode(user_id, agent_id, chat_id),
-                approval_mode_now=lambda chat=chat_id: self.approval_mode(user_id, agent_id, chat),
-                review=lambda payload: self.review_approval(user_id, payload, profiles=run.model_profiles),
-                permissions=self._permissions, reviewer_prompt=_ReviewerPromptPort(self), agents=self._agent_admin, automations=self._automations,
-            )
-            if (mark := self._conversations(user_id, agent_id).task_mark(chat_id)) is not None:
-                self._tasks.bind_worker(context, mark)  # a worker's approvals are asked in its parent's chat
-            try:
-                with run_context(context):
-                    for event in self._run(user_id, agent_id, slot, run):
-                        run.events.put(event)
-            except Exception as e:  # worker failures are delivered to the requesting channel
-                logger.exception("reply failed for %s/%s/%s", user_id, agent_id, run.chat_id)
-                run.events.put(e)
             finally:
-                run.events.put(None)
+                if run.compact is None:
+                    self._mark_unread(user_id, agent_id, chat_id)
                 with slot.state:
                     slot.active.pop(chat_id, None)
-            self._mark_unread(user_id, agent_id, chat_id)
-            self.changes.publish(user_id, agent_id, chat_id, "reply_done")
-            self._compact_after_reply(slot, chat_id)
+                    self.changes.publish(user_id, agent_id, chat_id, "reply_done")
+                    # If a batch failed before writing its turn, leave it for a later explicit send or restart.
+                    if not run.keep_queue and (not run.queue_ids or run.queue_committed) and run.cancellation.reason != "stopped":
+                        self._try_drain_queue(user_id, agent_id, slot, chat_id)
+                run.events.put(None)
+            if run.compact is None:
+                self._compact_after_reply(slot, chat_id)
+
+    def _work_reply(self, user_id: str, agent_id: str, slot: _AgentSlot, run: _MessageRun) -> None:
+        chat_id = run.chat_id
+        run.model_profiles = self._profiles_for(self._user(user_id))
+        if run.queue_ids:
+            if run.keep_queue:
+                return
+            conversations = self._conversations(user_id, agent_id)
+            self._prepare_message(
+                user_id, agent_id, conversations, chat_id, run.text, run.attachments, run.stream,
+                run.channel, run.author, {"_queue_ids": run.queue_ids}, run=run,
+            )
+            if run.keep_queue:
+                return
+            self._tasks.release_held(user_id, agent_id, chat_id)
+        context = RunContext(
+            user_id, agent_id, chat_id, self._approvals,
+            lambda kind, data, run=run: run.events.put(ChatEvent(kind, data=data, generation_id=run.generation_id)),
+            run.cancellation, tasks=self._tasks, interactive=True,
+            learn_rules=lambda target, rules, chat=chat_id: self.learn_approval_rules(user_id, target, rules, chat_id=chat),
+            explain=(lambda payload: self.explain_approval(user_id, payload, profiles=run.model_profiles)) if APPROVAL_EXPLAIN.enabled else None,
+            approval_mode=self.approval_mode(user_id, agent_id, chat_id),
+            approval_mode_now=lambda chat=chat_id: self.approval_mode(user_id, agent_id, chat),
+            review=lambda payload: self.review_approval(user_id, payload, profiles=run.model_profiles),
+            permissions=self._permissions, reviewer_prompt=_ReviewerPromptPort(self), agents=self._agent_admin, automations=self._automations,
+        )
+        if (mark := self._conversations(user_id, agent_id).task_mark(chat_id)) is not None:
+            self._tasks.bind_worker(context, mark)  # a worker's approvals are asked in its parent's chat
+        with run_context(context):
+            for event in self._run(user_id, agent_id, slot, run):
+                run.events.put(event)
 
     def _mark_unread(self, user_id: str, agent_id: str, chat_id: str) -> None:
         """A reply just ended: remember it on the server until the chat is opened, so it shows on any device."""
@@ -3854,12 +4038,22 @@ class ChatService:
         task = self._conversations(user_id, agent_id).task_mark(run.chat_id)
         agent.usage_hook = self._tasks.usage_hook(user_id, task.task_id) if task is not None else None  # token watchdog
         try:
-            result = agent.invoke(
-                run.text, stream=run.stream, cancellation=run.cancellation,
-                continuation=run.continuation, attachments=run.attachments, meta=run.meta, channel=run.channel,
-                author=run.author,
-                speaker=run.speaker or run.author,
-            )
+            if run.queue_ids and run.keep_queue:
+                return
+            try:
+                result = agent.invoke(
+                    run.text, stream=run.stream, cancellation=run.cancellation,
+                    continuation=run.continuation, attachments=run.attachments, meta=run.meta, channel=run.channel,
+                    author=run.author,
+                    speaker=run.speaker or run.author,
+                )
+            finally:
+                if run.queue_ids:
+                    conversations = self._conversations(user_id, agent_id)
+                    queued = {item["id"] for item in conversations.queue_recover(run.chat_id)}
+                    run.queue_committed = not queued.intersection(run.queue_ids)
+                    self.changes.publish(user_id, agent_id, run.chat_id, "queue")
+                    self.changes.publish(user_id, agent_id, run.chat_id, "turn")
             if memory := agent.memory_event():  # a search that already finished (replies that are not streamed)
                 yield ChatEvent("memory", data=memory, generation_id=run.generation_id)
             if isinstance(result, str):

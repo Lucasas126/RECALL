@@ -19,9 +19,9 @@ class MobileComposerTests(unittest.TestCase):
         self.assertIn("#model-picker::before", text)
         self.assertIn("#chat-effort-label::after", text)
 
-    def test_the_steer_placeholder_fits_one_line(self) -> None:
+    def test_the_queue_placeholder_fits_one_line(self) -> None:
         js = (STATIC / "app.js").read_text(encoding="utf-8")
-        found = re.search(r'const prompt = state\.busy\s*\?\s*"([^"]+)"', js)
+        found = re.search(r'const prompt = state\.busy\s*\?\s*queueLabel\("([^"]+)"\)', js)
         self.assertIsNotNone(found)
         self.assertLessEqual(len(found.group(1)), 24)
 

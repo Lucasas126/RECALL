@@ -9,7 +9,7 @@ const ICONS = {
   alert: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7.5v5.5\"/><path d=\"M12 16.5h.01\"/></svg>",
   send: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M12 19V5\"/><path d=\"m5 12 7-7 7 7\"/></svg>",
   stop: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><rect x=\"6\" y=\"6\" width=\"12\" height=\"12\" rx=\"1.5\" fill=\"currentColor\"/></svg>",
-  steer: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><polygon points=\"3 11 22 2 13 21 11 13 3 11\"/></svg>",
+  queue: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M4 5h16M4 11h16M4 17h8m6-3v6m-3-3h6\"/></svg>",
   pencil: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M12 20h9\"/><path d=\"M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z\"/></svg>",
   trash: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M3 6h18\"/><path d=\"M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6\"/><path d=\"M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2\"/></svg>",
   star: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><polygon points=\"12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2\"/></svg>",
@@ -25,7 +25,7 @@ const state = {
   requests: new Set(), latest: null, sendQueue: Promise.resolve(),
   // message containers of chats with a reply in flight, so they keep updating while another chat is open
   view: null, views: new Map(), usages: new Map(),
-  attachments: [],
+  attachments: [], messageQueue: null, failedQueueDrafts: new Map(),
   model: null, modelCatalog: null, modelCatalogZdr: null, modelFavorites: [],
   agentSwitch: 0, modelBusy: false, modelLoading: false, modelRequest: 0,
   modelFavoritesOnly: false,
@@ -221,6 +221,22 @@ function serialRunner() {
   };
 }
 // ---- end confirm dialog
+
+// Queue UI strings: the server translation table has no entry for them, so the Spanish text lives here.
+const QUEUE_ES = {
+  "Queue": "Poner en cola",
+  "Queued": "En cola",
+  "Queue a message…": "Pon un mensaje en cola…",
+  "Send the queue now": "Enviar la cola ahora",
+  "Discard queued message": "Descartar mensaje en cola",
+  "Queue help": "Mientras se genera una respuesta, los mensajes nuevos esperan en la cola. Pulsa Corregir en un mensaje en cola para enviar toda la cola ahora.",
+};
+const QUEUE_EN_HELP = "While a reply runs, new messages wait in the queue. Use Steer on a queued message to send the entire queue now.";
+
+function queueLabel(key) {
+  if (state.preferences?.language === "es") return QUEUE_ES[key];
+  return key === "Queue help" ? QUEUE_EN_HELP : key;
+}
 
 function tr(template, values = {}) {
   const text = state.preferences?.language === "es" ? state.translations[template] : template;
@@ -826,6 +842,9 @@ function translateModelDialog() {
 
 function translateInterface() {
   renderVersion();
+  $("message-queue-help").textContent = queueLabel("Queue help");
+  renderMessageQueue();
+  updateSendButton();
   for (const [id, text] of [
     ["settings-title", "User settings"], ["settings-save", "Save settings"],
     ["tasks-title", "Automations"],
@@ -1457,7 +1476,7 @@ function renderAgentBanner() {
   $("agent-title").textContent = name || "—";
   renderAvatar($("agent-avatar"), state.user?.agents.find((a) => a.id === state.agentId)?.avatar, name);
   const prompt = state.busy
-    ? "Steer the response..."
+    ? queueLabel("Queue a message…")
     : name ? `Message ${name}...` : "Write a message...";
   $("input").setAttribute("aria-label", prompt);   // the visible prompt is the overlay #input-hint (a placeholder cannot be ellipsised)
   $("input-hint-text").textContent = prompt;
@@ -5092,6 +5111,7 @@ async function openChatNow(chatId, { keepPosition = false } = {}) {
   if (session !== state.session || agentId !== state.agentId || revision !== state.chatModelRevision || state.modelBusy) return;
   state.chatId = chatId;
   state.chatInfo = data.chat;
+  rememberLiveSummary(agentId, chatId, data.chat);
   renderChatHeader(data.chat);
   markChatRead(agentId, chatId);
   applyChatModels(data);
@@ -5105,6 +5125,7 @@ async function openChatNow(chatId, { keepPosition = false } = {}) {
     // a reply started elsewhere (another tab, an earlier page load) is still running: replay it and follow it live
     if (data.chat.active) followReply(agentId, chatId);
   }
+  restoreQueueDraft();
   updateBusy();
   syncApprovals(agentId, chatId);
   ensureTaskPolling();  // task cards and wake replies of this chat
@@ -5787,6 +5808,7 @@ function setComposer(enabled) {
 function updateBusy() {
   // busy refers to the open chat only; other chats may keep generating in the background
   state.busy = isGenerating(state.agentId, state.chatId);
+  $("message-queue-help").hidden = !state.busy;
   $("agent-select").disabled = state.modelBusy || state.settingsBusy;
   $("new-chat").disabled = state.modelBusy || state.settingsBusy;
   $("new-disposable-chat").disabled = state.modelBusy || state.settingsBusy;
@@ -5806,15 +5828,21 @@ function updateBusy() {
   renderAgentBanner();
 }
 
-// While a reply streams the button stops it; with text (or attachments) in the box it steers (sends) instead.
-function sendMode() {
-  if (!state.busy) return "send";
-  return $("input").value.trim() || state.attachments.length ? "steer" : "stop";
+// Slash commands the client answers itself: never queued.
+function isComposerCommand(content, hasAttachments) {
+  return !hasAttachments && (DREAM_COMMAND.test(content) || COMPACT_COMMAND.test(content) || USAGE_COMMAND.test(content));
+}
+
+// A busy composer stops on empty input, queues ordinary messages and still sends slash commands directly.
+function sendMode(busy, content, hasAttachments) {
+  content = content.trim();
+  if (!busy || isComposerCommand(content, hasAttachments)) return "send";
+  return content || hasAttachments ? "queue" : "stop";
 }
 
 function updateSendButton() {
-  const mode = sendMode();
-  const label = tr({ send: "Send", steer: "Steer", stop: "Stop" }[mode]);
+  const mode = sendMode(state.busy, $("input").value.trim(), state.attachments.length > 0);
+  const label = mode === "queue" ? queueLabel("Queue") : tr(mode === "stop" ? "Stop" : "Send");
   $("send").innerHTML = ICONS[mode];
   $("send").dataset.mode = mode;
   $("send").title = label;
@@ -5879,6 +5907,8 @@ function resetStreams() {
   state.view = null;
   state.latest = null;
   state.sendQueue = Promise.resolve();
+  state.messageQueue = null;
+  state.failedQueueDrafts.clear();
   state.preferences = null;
   renderUsageProfiles();
   renderProfileSettings();
@@ -5926,9 +5956,18 @@ function isCurrent(request) {
   return sameSession(request) && request.agentId === state.agentId && request.chatId === state.chatId;
 }
 
-function activateView(container) {
+// The queue box sits after the transcript: live replies append freely and queued items never count as stored turns.
+function mountChatView(container) {
   state.view = container;
-  $("messages").replaceChildren(container);
+  $("messages").replaceChildren(container, $("message-queue"));
+  const queue = messageQueueForOpenChat();
+  if (queue) queue.items = null;
+  renderMessageQueue();
+  if (queue) void refreshMessageQueue(queue);
+}
+
+function activateView(container) {
+  mountChatView(container);
   scrollDown(true);
 }
 
@@ -6252,8 +6291,7 @@ function renderMessages(messages, window = null, limit = CHAT_PAGE, keepPosition
   container.className = "chat-view";
   container.historyLimit = limit;
   container.history = { hidden: window?.hidden ?? 0, total: window?.total ?? messages.length, firstIndex: window?.first_index ?? null, loading: false };
-  state.view = container;
-  $("messages").replaceChildren(container);
+  mountChatView(container);
   if (!messages.length && !(window?.total > 0)) container.append(emptyChatHero());
   drawMessages(container, messages, { usage: true });
   updateHistoryBar(container);
@@ -8871,8 +8909,7 @@ function errorCard(source, onDismiss) {
 function renderNoAgents() {
   const container = document.createElement("div");
   container.className = "chat-view";
-  state.view = container;
-  $("messages").replaceChildren(container);
+  mountChatView(container);
   const panel = document.createElement("section");
   panel.className = "empty-state";
   const create = Object.assign(document.createElement("button"), {
@@ -9031,6 +9068,7 @@ function renderPendingAttachments() {
     remove.addEventListener("click", () => {
       state.attachments.splice(index, 1);
       renderPendingAttachments();
+      updateSendButton();
     });
     item.append(remove);
     return item;
@@ -9348,16 +9386,198 @@ $("input").addEventListener("paste", (event) => {
   window.addEventListener("dragend", clear);
 }
 
+// ---- persisted message queue
+
+// Normalizes the answers of POST/GET/DELETE /queue: the items to draw, or `follow` when the server already sent it.
+function queueSnapshot(response) {
+  if (response?.status === "sent") return { items: null, follow: true };
+  return { items: (response?.status === "queued" ? response.queue : response?.items) ?? [], follow: false };
+}
+
+// What the server sends on "send now": the texts joined by a blank line and all attachments, in queue order.
+function mergedQueueTurn(items) {
+  return {
+    text: items.map((item) => item.text).filter(Boolean).join("\n\n"),
+    attachments: items.flatMap((item) => item.attachments ?? []),
+  };
+}
+
+function isQueueChange(data) {
+  try { return JSON.parse(data)?.kind === "queue"; } catch { return false; }
+}
+
+function queueUrl(agentId, chatId) {
+  return `/api/agents/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(chatId)}/queue`;
+}
+
+function messageQueueForOpenChat() {
+  if (!state.user || !state.chatId) {
+    state.messageQueue = null;
+    return null;
+  }
+  if (!state.messageQueue || !isCurrent(state.messageQueue)) {
+    state.messageQueue = {
+      userId: state.user.id, session: state.session, agentId: state.agentId, chatId: state.chatId,
+      items: null, revision: 0, acting: false,
+    };
+  }
+  return state.messageQueue;
+}
+
+function queueIsOpen(queue) {
+  return state.messageQueue === queue && isCurrent(queue);
+}
+
+// Drawn from server state only; the signature skips redraws of an unchanged queue (keeps focus and the text selection).
+function renderMessageQueue() {
+  const box = $("message-queue");
+  if (!box) return;
+  const queue = state.messageQueue;
+  const items = queue && queueIsOpen(queue) ? queue.items ?? [] : [];
+  const signature = JSON.stringify([state.preferences?.language, queue?.acting, items]);
+  if (box.dataset.snapshot === signature) return;
+  box.dataset.snapshot = signature;
+  const focused = document.activeElement && box.contains(document.activeElement) ? document.activeElement.dataset : null;
+  const sendLabel = queueLabel("Send the queue now");
+  const discardLabel = queueLabel("Discard queued message");
+  const buttons = new Map();
+  box.replaceChildren(...items.map((item) => {
+    const body = element("button", { type: "button", className: "queue-body", title: sendLabel });
+    const summary = item.text || item.attachments?.map((attachment) => attachment.name).join(", ");
+    body.setAttribute("aria-label", summary ? `${sendLabel}: ${summary}` : sendLabel);
+    body.append(element("span", { className: "queue-label", textContent: queueLabel("Queued") }));
+    if (item.text) body.append(element("span", { className: "queue-text", textContent: item.text }));
+    if (item.attachments?.length) body.append(element("span", { className: "queue-attachments" },
+      ...item.attachments.map(({ name }) => element("span", { className: "attachment-name", textContent: name }))));
+    const steer = element("button", { type: "button", className: "queue-steer", title: sendLabel });
+    steer.innerHTML = ICONS.send;   // the same arrow as the send button
+    steer.setAttribute("aria-label", sendLabel);
+    const discard = element("button", { type: "button", textContent: "×", title: discardLabel });
+    discard.setAttribute("aria-label", discardLabel);
+    for (const [action, button] of Object.entries({ body, steer, discard })) {
+      button.disabled = queue.acting;
+      button.dataset.item = item.id;
+      button.dataset.action = action;
+      button.addEventListener("click", () => actOnMessageQueue(queue, action === "discard" ? item.id : null));
+    }
+    buttons.set(item.id, { body, steer, discard });
+    return element("div", { className: "msg user queued-message" }, body,
+      element("div", { className: "queue-actions" }, discard, steer));
+  }));
+  if (focused && !queue?.acting) {
+    const button = buttons.get(focused.item)?.[focused.action] ?? buttons.values().next().value?.body;
+    if (button) button.focus({ preventScroll: true });
+    else focusComposer();
+  }
+}
+
+async function refreshMessageQueue(queue = messageQueueForOpenChat()) {
+  if (!queue || !queueIsOpen(queue)) return;
+  const revision = ++queue.revision;
+  try {
+    const response = await api(queueUrl(queue.agentId, queue.chatId));
+    if (!queueIsOpen(queue) || revision !== queue.revision) return;
+    queue.items = queueSnapshot(response).items;
+    renderMessageQueue();
+  } catch { /* transient read failure: keep the previous snapshot and retry on the next sync */ }
+}
+
+// Like /messages, serialize acceptance (not generation), including across direct sends and queue mutations.
+function queueAcceptance(request, send) {
+  const response = state.sendQueue.then(() => {
+    if (!sameSession(request)) throw new DOMException("Session changed", "AbortError");
+    return send();
+  });
+  state.sendQueue = response.then(() => undefined, () => undefined);
+  return response;
+}
+
+// A failed send is put back in front of whatever was typed meanwhile.
+function mergeQueueDraft(first, second) {
+  return {
+    text: [first?.text, second.text].filter(Boolean).join("\n\n"),
+    attachments: [...(first?.attachments ?? []), ...second.attachments],
+  };
+}
+
+function restoreQueueDraft() {
+  const key = chatKey(state.agentId, state.chatId);
+  const failed = state.failedQueueDrafts.get(key);
+  if (!failed) return;
+  const input = $("input");
+  const draft = mergeQueueDraft(failed, { text: input.value, attachments: state.attachments });
+  state.failedQueueDrafts.delete(key);
+  input.value = draft.text;
+  state.attachments = draft.attachments;
+  renderPendingAttachments();
+  updateSendButton();
+}
+
+async function enqueueMessage(content, attachments, draft) {
+  const queue = messageQueueForOpenChat();
+  const { agentId, chatId } = queue;
+  const view = state.view;
+  let response;
+  try {
+    response = await queueAcceptance(queue, () => api(queueUrl(agentId, chatId), {
+      method: "POST",
+      body: JSON.stringify({ content, attachments: attachments.map(({ size, ...attachment }) => attachment) }),
+    }));
+  } catch (err) {
+    if (!sameSession(queue)) return;
+    const key = chatKey(agentId, chatId);
+    state.failedQueueDrafts.set(key, mergeQueueDraft(state.failedQueueDrafts.get(key), { text: draft, attachments }));
+    if (isCurrent(queue)) {
+      restoreQueueDraft();
+      addMessage("assistant", state.view).error(err);
+    } else addMessage("assistant", view).error(err);
+    return;
+  }
+  if (!isCurrent(queue)) return;
+  // {"status":"sent"}: the reply had just ended and the server sent the message itself, so follow that reply.
+  if (queueSnapshot(response).follow && !isGenerating(agentId, chatId)) void followReply(agentId, chatId);
+  // Re-read after acceptance: another tab or the reply worker may already have changed the queue.
+  await refreshMessageQueue();
+}
+
+async function actOnMessageQueue(queue, itemId) {
+  if (!queueIsOpen(queue) || queue.acting) return;
+  queue.acting = true;
+  renderMessageQueue();
+  try {
+    if (itemId === null) await followReply(queue.agentId, queue.chatId, 0, { sendNow: queue.items ?? [] });
+    else {
+      const revision = ++queue.revision;
+      const response = await queueAcceptance(queue, () => api(`${queueUrl(queue.agentId, queue.chatId)}/${encodeURIComponent(itemId)}`, { method: "DELETE" }));
+      if (queueIsOpen(queue) && revision === queue.revision) queue.items = queueSnapshot(response).items;
+    }
+  } catch (err) {
+    if (queueIsOpen(queue)) addMessage("assistant", state.view).error(err);
+  } finally {
+    queue.acting = false;
+    if (queueIsOpen(queue)) {
+      renderMessageQueue();
+      void refreshMessageQueue(queue);
+    }
+  }
+}
+
 $("composer").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const content = $("input").value.trim();
-  if (sendMode() === "stop" && state.user && state.chatId && !state.modelBusy) { await stopReply(); return; }
-  if ((!content && !state.attachments.length) || !state.user || !state.chatId || state.modelBusy) return;
+  if (!state.user || !state.chatId || state.modelBusy) return;
+  const draft = $("input").value;
+  const content = draft.trim();
+  const mode = sendMode(state.busy, content, state.attachments.length > 0);
+  if (mode === "stop") { await stopReply(); return; }
+  if (!content && !state.attachments.length) return;
   const attachments = state.attachments.splice(0);
   renderPendingAttachments();
   $("input").value = "";
-  await dispatchMessage(content, attachments);
+  updateSendButton();
+  if (mode === "queue") await enqueueMessage(content, attachments, draft);
+  else await dispatchMessage(content, attachments);
 });
+
 
 // Sends a message and streams the reply below it. `edit` ({index, el, shown}) rewinds the chat to that
 // stored user message first: its bubble and everything after it disappear and the new text takes its place.
@@ -9374,7 +9594,7 @@ async function dispatchMessage(content, attachments, edit = null) {
   userMessage.text(content);
   userMessage.attachments(edit ? edit.shown : attachments);
   // /dream and /compact are answered by RECALL itself (not stored, not the model): shown as a system reply
-  const command = !edit && !attachments.length && (DREAM_COMMAND.test(content) || COMPACT_COMMAND.test(content) || USAGE_COMMAND.test(content));
+  const command = !edit && isComposerCommand(content, attachments.length > 0);
   const mentioned = !edit && !command ? mentionedAgent(content, state.user?.agents, state.agentId) : null;
   const author = mentioned ? replyAuthor(mentioned, null, state.user?.agents, state.agentId) : null;
   const reply = addMessage(command ? "command" : "assistant", state.view, author);
@@ -9420,6 +9640,7 @@ async function dispatchMessage(content, attachments, edit = null) {
               syncApprovals(request.agentId, request.chatId);
             }
             else await syncEditIndexes(request);
+            void refreshMessageQueue();
           }
         } catch (err) {
           if (isCurrent(request)) reply.error(err);
@@ -9654,8 +9875,7 @@ $("input").addEventListener("keydown", (e) => {
 
 async function streamReply(content, attachments, request, editIndex = null, recordings = null, transcriptsInText = false) {
   // Serialize acceptance, not generation, so rapid sends reach the service in order.
-  const response = state.sendQueue.then(async () => {
-    if (!sameSession(request)) throw new DOMException("Session changed", "AbortError");
+  const res = await queueAcceptance(request, async () => {
     await refreshPreferences();
     if (!sameSession(request)) throw new DOMException("Session changed", "AbortError");
     return fetch(`/api/agents/${request.agentId}/chats/${request.chatId}/messages`, {
@@ -9670,8 +9890,6 @@ async function streamReply(content, attachments, request, editIndex = null, reco
       signal: request.controller.signal,
     });
   });
-  state.sendQueue = response.then(() => undefined, () => undefined);
-  const res = await response;
   if (res.status === 401) {
     const error = tr("not logged in");
     if (sameSession(request)) showLogin();
@@ -9729,8 +9947,18 @@ function afterFollow({ outcome, current, generating, active, attempt }) {
 
 // Attaches to a reply that runs without a request of this page (another tab, a page load, a reload): the server
 // replays what it produced so far and then streams the rest. Leaving the chat never stops the reply or this reader.
-async function followReply(agentId, chatId, attempt = 0) {
+// With `sendNow` the reply is the SSE answer of POST /queue/send instead of GET /stream: the server sends the whole
+// queue as one turn and interrupts the running reply. `sendNow` (the queued items) draws the merged turn above the new
+// reply at once, removed again if the request fails; when the stream ends the saved chat replaces it with the real turn.
+async function followReply(agentId, chatId, attempt = 0, { sendNow = null } = {}) {
   const key = chatKey(agentId, chatId);
+  let sent = null;
+  if (sendNow) {
+    const turn = mergedQueueTurn(sendNow);
+    sent = addMessage("user", state.view, userAuthor(state.user?.agents?.find((a) => a.id === agentId)?.shared, state.user));
+    sent.text(turn.text);
+    sent.attachments(turn.attachments);
+  }
   const reply = addMessage("assistant", state.view);
   const note = element("div", { className: "generating-note", textContent: tr("Generating…") });
   note.setAttribute("role", "status");
@@ -9745,20 +9973,24 @@ async function followReply(agentId, chatId, attempt = 0) {
   updateBusy();
   let outcome = "ended";
   try {
-    const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(chatId)}/stream`, {
-      headers: { "Accept-Language": state.preferences?.language ?? "en" }, signal: request.controller.signal,
-    });
+    const options = { headers: { "Accept-Language": state.preferences?.language ?? "en" }, signal: request.controller.signal };
+    const res = sendNow
+      ? await queueAcceptance(request, () => fetch(`${queueUrl(agentId, chatId)}/send`, { ...options, method: "POST" }))
+      : await fetch(`/api/agents/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(chatId)}/stream`, options);
     if (res.status === 401) {
       if (sameSession(request)) showLogin();
       throw new Error(tr("not logged in"));
     }
     if (!res.ok) throw httpError(await res.json().catch(() => ({})), res.status);
+    request.accepted = true;
+    if (sendNow && isCurrent(request)) void refreshMessageQueue();
     if (res.status !== 204) await readEvents(res, request);
   } catch (err) {
     request.controller.abort();
     if (err.name === "AbortError") outcome = "aborted";
     else {
       outcome = "failed";
+      if (sendNow && !request.accepted) sent?.el.remove();
       if (sameSession(request)) reply.error(err);
     }
   } finally {
@@ -9783,6 +10015,7 @@ async function followReply(agentId, chatId, attempt = 0) {
       outcome, current: isCurrent(request), generating: isGenerating(agentId, chatId), active: data.chat.active, attempt,
     });
     if (next === "stop") return;
+    rememberLiveSummary(agentId, chatId, data.chat);
     forgetApprovals(agentId, chatId);
     renderMessages(data.messages, data.window, state.view?.historyLimit, true);
     if (next === "follow") followReply(agentId, chatId, attempt + 1);
@@ -9811,6 +10044,8 @@ function adoptReplacedChat(request, chat) {
   if (!wasCurrent) return;
   state.chatId = chat.id;
   state.chatInfo = chat;
+  renderMessageQueue();
+  void refreshMessageQueue();
   rememberChat(request.agentId, chat.id, true);
 }
 
@@ -11732,12 +11967,26 @@ function liveSyncStream() {
   const source = new EventSource(chatsUrl(`/${chatId}/events`));
   liveSync.source = source;
   liveSync.sourceKey = key;
-  source.addEventListener("change", () => { if (liveSync.source === source) liveSyncCheck(true); });
+  source.onopen = () => { if (liveSync.source === source) void refreshMessageQueue(); };
+  source.addEventListener("change", (event) => {
+    if (liveSync.source !== source || agentId !== state.agentId || chatId !== state.chatId) return;
+    if (isQueueChange(event.data)) void refreshMessageQueue();
+    else void liveSyncCheck(true);
+  });
   source.onerror = () => {  // closed, unreachable or 404: fall back to the fast poll, which handles a lost chat
     if (liveSync.source !== source) return;
     liveSyncClose();
     liveSync.retryAt = Date.now() + LIVE_SYNC_RETRY_MS;
   };
+}
+
+function isQueueChange(data) {
+  try { return JSON.parse(data)?.kind === "queue"; } catch { return false; }
+}
+
+function rememberLiveSummary(agentId, chatId, chat) {
+  liveSync.key = chatKey(agentId, chatId);
+  liveSync.seen = { turns: chat.turns, active: Boolean(chat.active) };
 }
 
 async function liveSyncCheck(pushed = false) {
@@ -11749,14 +11998,16 @@ async function liveSyncCheck(pushed = false) {
   const session = state.session;
   liveSync.busy = true;
   liveSync.last = Date.now();
+  if (!pushed) void refreshMessageQueue();  // recover from missed events or an unavailable SSE connection
   try {
     const data = await api(chatsUrl(`/${chatId}?limit=1`));
     if (session !== state.session || key !== chatKey(state.agentId, state.chatId)) return;
     const current = { turns: data.chat.turns, active: Boolean(data.chat.active) };
     const previous = liveSync.key === key ? liveSync.seen : null;
-    liveSync.key = key;
-    liveSync.seen = current;
-    if (liveSyncAction(previous, current, isGenerating(agentId, chatId)) === "reload") await openChatNow(chatId, { keepPosition: true });
+    // A reply may finish and auto-drain while our reader still owns the view: do not lose that change.
+    if (isGenerating(agentId, chatId)) return;
+    if (liveSyncAction(previous, current, false) === "reload") await openChatNow(chatId, { keepPosition: true });
+    else rememberLiveSummary(agentId, chatId, data.chat);
   } catch (err) {
     if (err?.status === 404) { liveSyncClose(); chatGone(agentId, chatId, session); }  // else: the next tick tries again
   } finally { liveSync.busy = false; }

@@ -134,7 +134,7 @@ and leave the panel open.
 Telegram text, image, audio, voice, video, and supported media-document
 messages are sent through `ChatService` with real provider streaming. Sending
 another message to the active chat steers the generation through the service's
-normal cancellation and continuation behavior. `/selectagent` ("Choose the agent
+normal cancellation and continuation behavior; it does not wait in the web message queue. `/selectagent` ("Choose the agent
 for a new chat") is the same picker as `/newchat`: choosing an agent saves it as
 the active agent and immediately creates a fresh chat with it, so you never keep
 talking to the previous agent. The **Active agent** option inside `/settings`
