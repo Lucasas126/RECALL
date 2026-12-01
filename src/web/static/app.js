@@ -5228,7 +5228,7 @@ function updateApprovalModeControls() {
   $("approval-mode-icon").innerHTML = approvalModeIcon(mode?.effective);
   const { label, source } = approvalModeSummary(mode, tr);
   const toggle = $("approval-mode-toggle");
-  $("approval-mode-label").textContent = mode ? `${label}${mode.override == null ? ` · ${tr("default")}` : ""}` : label;
+  $("approval-mode-label").textContent = label;
   $("approval-mode").dataset.mode = mode?.effective ?? "";
   toggle.disabled = !mode || approvalModeBusy;
   toggle.title = mode ? `${tr("Approval mode")}: ${label} (${source})` : tr("Approval mode");
@@ -5903,6 +5903,10 @@ function visibleUserText(text, media) {
   }
   if (typeof text !== "string") return text;
   let shown = text.replace(/^\[FILE\] Original of '.*' saved at .* \(read-only source address: [^)\n]*\)[ \t]*$/gm, "");
+  // a PDF reaches the model as "Attached document: <name>" + its page text; the person only sees the attached file
+  if ((media || []).some((item) => item.modality === "document")) {
+    shown = shown.replace(/^Attached document: [^\n]*\n[\s\S]*$/m, "");
+  }
   for (const item of media || []) {
     if (item.modality === "audio" && item.transcript) shown = shown.split(`[AUDIO] Audio transcription:\n${item.transcript}`).join(item.transcript);
   }
@@ -11237,7 +11241,7 @@ function renderProfileRow(profile, group, key, title) {
 function renderUsageProfiles() {
   const config = profileUi.config;
   const name = config?.profiles.find(({ id }) => id === config.active)?.name;
-  const label = name ? profileText("current", { name }) : profileText("title");
+  const label = name || profileText("title");
   $("usage-profile-label").textContent = label;
   const title = `${profileText("usage")} · ${label}`;
   $("claude-usage-toggle").title = title;
