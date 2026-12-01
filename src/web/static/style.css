@@ -1219,6 +1219,33 @@ html.resizing-sidebar #app { transition: none; }
 .usage-bar > span[data-level="high"] { background: #e07a3f; }
 .usage-bar > span[data-level="crit"] { background: #d9534f; }
 
+/* Context ring: how full the model's window is, next to the usage button; its popover reuses the usage popover's look. */
+#context-usage { position: relative; flex: none; margin-left: auto; color: var(--muted); font: 12px/1.3 var(--mono); }
+#context-usage[hidden] { display: none; }
+#context-usage:not([hidden]) + #claude-usage { margin-left: 0; }
+#context-usage-toggle { display: flex; min-height: 21px; min-width: 0; align-items: center; padding: 3px 8px; box-sizing: border-box; margin: 0; border: 0; border-radius: 5px; background: transparent; color: inherit; cursor: pointer; }
+@media (pointer: coarse) { #context-usage-toggle { min-height: 0; padding: 3px 12px; margin: -6px 0; border-top: 6px solid transparent; border-bottom: 6px solid transparent; background-clip: padding-box; } }  /* touch: same measures as the approval and usage buttons */
+#context-usage-toggle:hover, #context-usage-toggle[aria-expanded="true"] { background-color: var(--raised); color: var(--text); }
+.context-ring { width: 15px; height: 15px; display: block; fill: none; stroke-width: 3.5; }
+.context-ring-track { stroke: var(--shade); }
+.context-ring-arc { stroke: var(--muted); stroke-linecap: round; transition: stroke-dasharray .3s ease, stroke .3s ease; }
+.context-ring[data-level="warn"] .context-ring-arc { stroke: #e0b341; }
+.context-ring[data-level="crit"] .context-ring-arc { stroke: #d9534f; }
+.context-ring-unknown[hidden] { display: none; }
+.context-ring-unknown { fill: var(--muted); stroke: none; font: 700 13px var(--mono); }
+@media (prefers-reduced-motion: reduce) { .context-ring-arc { transition: none; } }
+#context-usage-body { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 30; display: flex; flex-direction: column; gap: 8px; width: 260px; max-width: calc(100vw - 2 * var(--gutter)); padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--raised); box-shadow: 0 6px 24px rgba(0, 0, 0, .35); overflow: visible; color: var(--muted); }
+#context-usage-body[hidden] { display: none; }
+#context-usage-body p { margin: 0; }
+.context-section { display: grid; gap: 3px; }
+.context-section h4 { margin: 0; color: var(--text); font: inherit; font-weight: 600; }
+.context-row { display: flex; justify-content: space-between; gap: 8px; }
+.context-row > span:last-child { color: var(--text); text-align: right; }
+.context-bar { height: 4px; margin: 2px 0 0; border-radius: 3px; background: var(--shade); overflow: hidden; }
+.context-bar > span { display: block; height: 100%; min-width: 0; border-radius: 3px; background: var(--muted); }
+.context-bar[data-level="warn"] > span { background: #e0b341; }
+.context-bar[data-level="crit"] > span { background: #d9534f; }
+
 /* Agent editor: section list on the left (like the settings dialog), content scrolls on its own, actions are a footer of the
    layout instead of floating over the text. Nothing in the editor is sticky or overlaps. */
 #agents-view:has(#agent-editor:not([hidden])) { overflow: hidden; overflow: clip; display: flex; flex-direction: column; flex-wrap: nowrap; }
