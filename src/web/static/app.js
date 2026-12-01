@@ -960,7 +960,7 @@ function translateInterface() {
     ["agent-delegation-text-label", "Text size limit per field"],
     ["agent-delegation-text-hint", "Longest goal, context, instructions or steering text of a task. 0 = no limit."],
     ["agent-memory-limits-legend", "Memory limits"],
-    ["agent-memory-limits-hint", "Maximum characters of each file. Empty uses the application's default."],
+    ["agent-memory-limits-save", "Save limits"], ["agent-memory-limits-hint", "Maximum characters of each file. Empty uses the application's default."],
     ["agent-delegation-model-label", "Default worker model"],
     ["agent-delegation-model-hint", "Model of fresh workers when the agent names none. Empty uses the model of the chat."],
     ["agent-delegation-targets-hint", "Without any, it can only use fresh workers. An agent that can write its own memory keeps what it learns from the task."],
@@ -985,7 +985,7 @@ function translateInterface() {
     ["soul-history-note", "The last versions are saved before every change."], ["soul-version-close", "Close"],
     ["memory-title", "Agent notes (MEMORY.md)"], ["memory-save", "Save MEMORY.md"],
     ["user-memory-title", "About the user (USER.md)"], ["user-memory-save", "Save USER.md"],
-    ["memory-entries-note", "Separate memory entries with a line holding only §. Limits are set in the Dream tab."],
+    ["memory-entries-note", "Separate memory entries with a line holding only §."],
     ["dream-note", "In a dream the agent reviews its recent chats in the background and updates its own SOUL, memories, skills and notes. Nothing is sent to you during a dream."],
     ["dream-schedule-label", "Schedule"], ["dream-mode-manual-label", "Manual only"],
     ["dream-mode-every-label", "Every"], ["dream-hours-label", "hours"], ["dream-mode-daily-label", "Daily at"],
@@ -3029,12 +3029,14 @@ $("agent-tokens-enabled").addEventListener("change", () => {
 $("agent-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (state.agentForm.busy) return;
-  const invalid = firstInvalidNumber($("agent-form"));
+  const invalid = firstInvalidNumber($("agent-form")) || firstInvalidNumber($("agent-panel-soul"));
   if (invalid) { revealField(invalid); return; }
   const session = state.session;
   const previousId = state.agentForm.originalId;
   const body = JSON.stringify(agentFormBody());
   const soul = previousId ? "" : $("agent-prompt").value;
+  // saving the limits from the Soul & memory tab must not throw the user back to Basic
+  const stayOnSoul = $("agent-tab-soul").getAttribute("aria-pressed") === "true";
   setAgentBusy(true);
   $("agent-error").textContent = "";
   $("agent-save-error").textContent = "";
@@ -3050,6 +3052,7 @@ $("agent-form").addEventListener("submit", async (event) => {
     state.agentForm.originalId = saved.id;
     $("agent-delete").hidden = false;
     fillAgentForm(saved);
+    if (stayOnSoul) showAgentPanel("soul");
     await refreshAgents(previousId, saved.id);
     // the open chat may now inherit another default model
     if (saved.id === state.agentId) await refreshChatModels(session, state.preferencesRequest);
@@ -3058,6 +3061,8 @@ $("agent-form").addEventListener("submit", async (event) => {
       await api(`/api/agents/${saved.id}/soul`, { method: "PUT", body: JSON.stringify({ content: soul }) });
     }
     $("agent-status").textContent = tr("Agent saved.");
+    $("agent-memory-limits-status").textContent = tr("Agent saved.");
+    await refreshMemoryLimitCounters();
   } catch (err) {
     if (session === state.session) {
       if (isLevelErrorCode(err.code)) {
@@ -9986,6 +9991,28 @@ async function loadMemory(target) {
     renderCount(`${id}-count`, memory.chars, memory.limit);
   } catch (err) {
     if (dreamCurrent(session, token)) $(`${id}-error`).textContent = err.message;
+  }
+}
+
+// After the agent's limits change: update the counters and maxLength of the three files without touching their text.
+async function refreshMemoryLimitCounters() {
+  if (!state.dream.loaded?.has("soul") || !state.agentForm.originalId) return;
+  const session = state.session;
+  const token = state.dream.token;
+  try {
+    const soul = await api(dreamUrl("/soul"));
+    if (!dreamCurrent(session, token)) return;
+    $("soul-content").dataset.max = soul.max_chars;
+    $("soul-content").maxLength = soul.max_chars;
+    renderCount("soul-count", $("soul-content").value.length, soul.max_chars);
+    for (const target of ["memory", "user"]) {
+      const memory = await api(dreamUrl(`/memories/${target}`));
+      if (!dreamCurrent(session, token)) return;
+      state.dream.memoryLimits[target] = memory.limit;
+      renderCount(`${MEMORY_IDS[target]}-count`, $(`${MEMORY_IDS[target]}-content`).value.length, memory.limit);
+    }
+  } catch (err) {
+    // the counters stay as they were; the save itself succeeded
   }
 }
 

@@ -376,34 +376,6 @@
                   <p class="setting-default model-note"></p>
                 </div>
               </fieldset>
-              <fieldset class="agent-section">
-                <legend id="agent-memory-limits-legend">Memory limits</legend>
-                <p id="agent-memory-limits-hint" class="model-note">Maximum characters of each file. Empty uses the application's default.</p>
-                <div class="setting-row">
-                  <div class="setting-main">
-                    <label for="agent-memory-soul" id="agent-memory-soul-label">SOUL.md</label>
-                  </div>
-                  <div class="setting-control"><input id="agent-memory-soul" type="text" inputmode="numeric" autocomplete="off" data-number data-unit="chars" data-step="1000"><button type="button" class="icon-btn setting-reset">↺</button></div>
-                  <p class="setting-default model-note"></p>
-                  <p class="setting-error error" role="alert"></p>
-                </div>
-                <div class="setting-row">
-                  <div class="setting-main">
-                    <label for="agent-memory-memory" id="agent-memory-memory-label">MEMORY.md</label>
-                  </div>
-                  <div class="setting-control"><input id="agent-memory-memory" type="text" inputmode="numeric" autocomplete="off" data-number data-unit="chars" data-step="1000"><button type="button" class="icon-btn setting-reset">↺</button></div>
-                  <p class="setting-default model-note"></p>
-                  <p class="setting-error error" role="alert"></p>
-                </div>
-                <div class="setting-row">
-                  <div class="setting-main">
-                    <label for="agent-memory-user" id="agent-memory-user-label">USER.md</label>
-                  </div>
-                  <div class="setting-control"><input id="agent-memory-user" type="text" inputmode="numeric" autocomplete="off" data-number data-unit="chars" data-step="1000"><button type="button" class="icon-btn setting-reset">↺</button></div>
-                  <p class="setting-default model-note"></p>
-                  <p class="setting-error error" role="alert"></p>
-                </div>
-              </fieldset>
             </details>
           </div>
           <div id="agent-panel-tools" class="agent-panel" hidden>
@@ -621,7 +593,39 @@
                 <span id="user-memory-status" class="model-note" role="status"></span>
               </div>
             </section>
-            <p id="memory-entries-note" class="model-note">Separate memory entries with a line holding only §. Limits are set in the Dream tab.</p>
+            <fieldset class="agent-section">
+              <legend id="agent-memory-limits-legend">Memory limits</legend>
+              <p id="agent-memory-limits-hint" class="model-note">Maximum characters of each file. Empty uses the application's default.</p>
+              <div class="setting-row">
+                <div class="setting-main">
+                  <label for="agent-memory-soul" id="agent-memory-soul-label">SOUL.md</label>
+                </div>
+                <div class="setting-control"><input id="agent-memory-soul" type="text" inputmode="numeric" autocomplete="off" form="agent-form" data-number data-unit="chars" data-step="1000"><button type="button" class="icon-btn setting-reset">↺</button></div>
+                <p class="setting-default model-note"></p>
+                <p class="setting-error error" role="alert"></p>
+              </div>
+              <div class="setting-row">
+                <div class="setting-main">
+                  <label for="agent-memory-memory" id="agent-memory-memory-label">MEMORY.md</label>
+                </div>
+                <div class="setting-control"><input id="agent-memory-memory" type="text" inputmode="numeric" autocomplete="off" form="agent-form" data-number data-unit="chars" data-step="1000"><button type="button" class="icon-btn setting-reset">↺</button></div>
+                <p class="setting-default model-note"></p>
+                <p class="setting-error error" role="alert"></p>
+              </div>
+              <div class="setting-row">
+                <div class="setting-main">
+                  <label for="agent-memory-user" id="agent-memory-user-label">USER.md</label>
+                </div>
+                <div class="setting-control"><input id="agent-memory-user" type="text" inputmode="numeric" autocomplete="off" form="agent-form" data-number data-unit="chars" data-step="1000"><button type="button" class="icon-btn setting-reset">↺</button></div>
+                <p class="setting-default model-note"></p>
+                <p class="setting-error error" role="alert"></p>
+              </div>
+              <div class="agent-actions">
+                <button id="agent-memory-limits-save" type="submit" form="agent-form" class="primary">Save limits</button>
+                <span id="agent-memory-limits-status" class="model-note" role="status"></span>
+              </div>
+            </fieldset>
+            <p id="memory-entries-note" class="model-note">Separate memory entries with a line holding only §.</p>
           </div>
           <form id="dream-form" class="agent-panel" hidden>
             <p id="dream-note" class="model-note">In a dream the agent reviews its recent chats in the background and updates its own SOUL, memories, skills and notes. Nothing is sent to you during a dream.</p>
