@@ -1,0 +1,134 @@
+"""The closeout turns a worker gets after a timeout, the token cap or an empty result."""
+
+from __future__ import annotations
+
+import unittest
+from dataclasses import replace
+from time import monotonic
+from unittest.mock import patch
+
+from tests.tasks import test_subagents as base
+from tests.tasks.test_subagents import LIMITS
+
+from src.service.tasks import wake_block
+
+
+class CloseoutTests(base.SubagentFixture):
+    def test_a_timeout_ends_with_the_closeout_summary(self) -> None:
+        self.child_behavior = "slow"
+        result = self.run_task(limits=replace(LIMITS, timeout_seconds=1))
+        self.assertEqual((result["status"], result["reason"]), ("timed_out", "timeout"))
+        self.assertIn("CLOSEOUT summary 1", result["result"])
+        self.assertEqual(result["closeout"], {"attempts": 1, "ok": True})
+        self.assertIn("closeout summary", result["hint"])
+        self.assertEqual(len(self.closeouts), 1)
+        self.assertIn("time budget", self.closeouts[0])
+        self.assertIn("60 seconds", self.closeouts[0])
+        self.assertIn("commit", self.closeouts[0])
+        record = self.record(result["id"])
+        self.assertEqual(record["closeout"], {"attempts": 1, "ok": True})
+        self.assertIn("closeout summary included", wake_block(record))
+
+    def test_the_token_cap_gets_a_closeout_with_its_own_allowance(self) -> None:
+        self.child_behavior = "tokens"
+        result = self.run_task(limits=replace(LIMITS, max_tokens=100))
+        self.assertEqual((result["status"], result["reason"]), ("timed_out", "token_limit"))
+        self.assertIn("CLOSEOUT summary 1", result["result"])
+        self.assertIn("token budget", self.closeouts[0])
+        self.assertEqual(result["tokens"], 135)  # the closeout tokens are counted too
+
+    def test_a_second_attempt_runs_when_the_first_gives_no_answer(self) -> None:
+        self.child_behavior = "slow"
+        self.closeout_plan = ["silent", "answer"]
+        result = self.run_task(limits=replace(LIMITS, timeout_seconds=1))
+        self.assertEqual((result["status"], result["closeout"]), ("timed_out", {"attempts": 2, "ok": True}))
+        self.assertIn("CLOSEOUT summary 2", result["result"])
+        self.assertEqual(len(self.closeouts), 2)
+
+    def test_when_both_attempts_fail_the_partial_text_is_kept(self) -> None:
+        self.child_behavior = "slow"
+        self.closeout_plan = ["silent", "silent"]
+        result = self.run_task(limits=replace(LIMITS, timeout_seconds=1))
+        self.assertEqual((result["status"], result["reason"]), ("timed_out", "timeout"))
+        self.assertEqual(result["closeout"], {"attempts": 2, "ok": False})
+        self.assertIn("RESULT for: find X", result["result"])
+        self.assertNotIn("CLOSEOUT", result["result"])
+        self.assertIn("closeout got no summary", wake_block(self.record(result["id"])))
+
+    def test_an_empty_result_recovered_by_a_retry_is_done(self) -> None:
+        self.child_behavior = "empty"
+        self.closeout_plan = ["silent", "answer"]
+        result = self.run_task()
+        self.assertEqual(result["status"], "done")
+        self.assertEqual(result["closeout"], {"attempts": 2, "ok": True})
+        self.assertIn("CLOSEOUT summary 2", result["result"])
+        self.assertIn("without a final answer", self.closeouts[0])
+
+    def test_an_empty_result_stays_failed_when_both_attempts_fail(self) -> None:
+        self.child_behavior = "empty"
+        self.closeout_plan = ["silent", "silent"]
+        result = self.run_task()
+        self.assertEqual((result["status"], result["reason"]), ("failed", "empty_result"))
+        self.assertEqual(result["closeout"], {"attempts": 2, "ok": False})
+
+    def test_a_normal_task_has_no_closeout(self) -> None:
+        result = self.run_task()
+        self.assertEqual(result["status"], "done")
+        self.assertNotIn("closeout", result)
+        self.assertEqual(self.closeouts, [])
+
+    def test_the_closeout_can_be_switched_off(self) -> None:
+        self.manager.closeout_attempts = 0
+        self.child_behavior = "empty"
+        result = self.run_task()
+        self.assertEqual((result["status"], result["reason"]), ("failed", "empty_result"))
+        self.assertEqual(self.closeouts, [])
+
+    def test_stopping_the_task_does_not_start_a_closeout(self) -> None:
+        self.child_behavior = "slow"
+        live = self.launch(wake=False)
+        self.assertTrue(base_until(lambda: self.child_calls >= 1))
+        self.assertTrue(self.manager.stop("user-one", live.task_id))
+        self.assertTrue(live.done.wait(8))
+        self.assertEqual(self.record(live.task_id)["status"], "cancelled")
+        self.assertEqual(self.closeouts, [])
+
+    def test_a_cancelled_parent_does_not_start_a_closeout(self) -> None:
+        self.child_behavior = "slow"
+        live = self.launch(wake=False)
+        self.assertTrue(base_until(lambda: self.child_calls >= 1))
+        self.manager._request_stop(live, "parent_cancelled")
+        self.assertTrue(live.done.wait(8))
+        record = self.record(live.task_id)
+        self.assertEqual((record["status"], record["reason"]), ("cancelled", "parent_cancelled"))
+        self.assertEqual(self.closeouts, [])
+
+    def test_a_rate_limit_does_not_start_a_closeout(self) -> None:
+        self.child_behavior = "limit"
+        result = self.run_task()
+        self.assertEqual(result["reason"], "rate_limit")
+        self.assertEqual(self.closeouts, [])
+
+    def test_the_watchdog_ends_a_hung_closeout(self) -> None:
+        self.child_behavior = "slow"
+        self.closeout_plan = ["hang"]
+        self.manager.closeout_seconds = 1
+        started = monotonic()
+        with patch("src.service.tasks._WATCH_GRACE_SECONDS", 0.3):
+            result = self.run_task(limits=replace(LIMITS, timeout_seconds=1))
+        self.assertLess(monotonic() - started, 3.1)  # the hung call alone would last 3.5 s
+        self.assertEqual((result["status"], result["reason"]), ("timed_out", "timeout"))
+        self.assertIn("RESULT for: find X", result["result"])
+
+
+def base_until(condition, timeout: float = 8.0) -> bool:
+    deadline = monotonic() + timeout
+    while monotonic() < deadline:
+        if condition():
+            return True
+        base.sleep(0.02)
+    return bool(condition())
+
+
+if __name__ == "__main__":
+    unittest.main()
