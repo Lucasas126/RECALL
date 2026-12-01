@@ -967,7 +967,7 @@ function translateInterface() {
     ["agent-compaction-model-hint", "Empty uses the chat's own model."],
     ["agent-max-hops-hint", "How many tool round-trips the agent may do before it must answer. Empty uses the application value."],
     ["agent-save", "Save agent"], ["agent-delete", "Delete agent"],
-    ["agent-tab-basic", "Basic"], ["agent-advanced-summary", "Advanced"], ["agent-tab-tools", "Tools"],
+    ["agent-tab-basic", "Basic"], ["agent-tab-tools", "Tools"],
     ["agent-tab-mcp", "MCP"], ["agent-tab-soul", "Soul & memory"], ["agent-tab-dream", "Dream"],
     ["agent-tab-sessions", "Dream sessions"],
     ["soul-note", "These files are part of every chat's system prompt. Changes apply to new chats."],
@@ -1002,7 +1002,7 @@ function translateInterface() {
     ["agent-folder-add", "Add folder"], ["index-title", "Memory index"], ["index-reindex", "Reindex"],
     ["index-rebuild", "Rebuild from scratch"],
     ["index-hint", "Reindex scans every source now, folders included, and embeds only what changed. Rebuilding embeds everything again."],
-    ["dream-prompt-legend", "Dream prompt"],
+    ["dream-prompt-legend", "Dream prompt"], ["dream-after-legend", "Notifications and workers"],
     ["dream-prompt-hint", "Empty uses the built-in prompt, shown as the placeholder."],
     ["dream-prompt-copy", "Edit a copy of the default"], ["dream-prompt-reset", "Reset to default"],
     ["dream-notify-label", "Notify me on Telegram when a session ends"],
@@ -2001,7 +2001,6 @@ function fillAgentForm(agent) {
   const selected = new Set(config.tool_groups
     ?? state.toolGroupCatalog.filter((group) => group.default !== false).map((group) => group.id));
   $("agent-tool-groups").replaceChildren(
-    Object.assign(document.createElement("legend"), { id: "agent-tool-groups-label", textContent: tr("Tool groups") }),
     ...state.toolGroupCatalog.map((group) => {
       const label = document.createElement("label");
       label.className = "model-filter";
@@ -2293,9 +2292,9 @@ function terminalGroupChecked() {
 function updateTerminalBlock() {
   const enabled = terminalGroupChecked();
   $("agent-terminal").hidden = !enabled;
-  $("agent-terminal").disabled = !enabled;  // a disabled fieldset is not validated, so hidden fields never block saving
+  $("agent-terminal-fields").disabled = !enabled;  // a disabled fieldset is not validated, so hidden fields never block saving
   $("agent-approvals").hidden = !enabled;
-  $("agent-approvals").disabled = !enabled;
+  $("agent-approvals-fields").disabled = !enabled;
 }
 
 // One readable line for a rule of the agent's approval list: "allow terminal: git status [box] (exact)".
@@ -2389,7 +2388,7 @@ function delegationGroupChecked() {
 function updateDelegationBlock() {
   const enabled = delegationGroupChecked();
   $("agent-delegation").hidden = !enabled;
-  $("agent-delegation").disabled = !enabled;  // a disabled fieldset is not validated, so hidden fields never block saving
+  $("agent-delegation-fields").disabled = !enabled;  // a disabled fieldset is not validated, so hidden fields never block saving
 }
 
 function renderDelegationBlock(agent) {
@@ -3607,6 +3606,14 @@ function initSettingsGroups() {
   });
 }
 initSettingsGroups();
+function initAgentGroups() {
+  const state = readSettingsGroups();
+  document.querySelectorAll("#agent-editor details.agent-group[data-group]").forEach((group) => {
+    if (typeof state[group.dataset.group] === "boolean") group.open = state[group.dataset.group];
+    group.addEventListener("toggle", () => saveSettingsGroup(group.dataset.group, group.open));
+  });
+}
+initAgentGroups();
 
 $("settings-nav").addEventListener("click", (event) => {
   const tab = event.target.closest("button[data-section]");
