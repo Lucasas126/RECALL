@@ -5243,7 +5243,7 @@ function updateApprovalModeControls() {
   $("approval-mode-icon").innerHTML = approvalModeIcon(mode?.effective);
   const { label, source } = approvalModeSummary(mode, tr);
   const toggle = $("approval-mode-toggle");
-  $("approval-mode-label").textContent = mode ? `${label}${mode.override == null ? ` · ${tr("default")}` : ""}` : label;
+  $("approval-mode-label").textContent = label;
   $("approval-mode").dataset.mode = mode?.effective ?? "";
   toggle.disabled = !mode || approvalModeBusy;
   toggle.title = mode ? `${tr("Approval mode")}: ${label} (${source})` : tr("Approval mode");
@@ -5918,6 +5918,10 @@ function visibleUserText(text, media) {
   }
   if (typeof text !== "string") return text;
   let shown = text.replace(/^\[FILE\] Original of '.*' saved at .* \(read-only source address: [^)\n]*\)[ \t]*$/gm, "");
+  // a PDF reaches the model as "Attached document: <name>" + its page text; the person only sees the attached file
+  if ((media || []).some((item) => item.modality === "document")) {
+    shown = shown.replace(/^Attached document: [^\n]*\n[\s\S]*$/m, "");
+  }
   for (const item of media || []) {
     if (item.modality === "audio" && item.transcript) shown = shown.split(`[AUDIO] Audio transcription:\n${item.transcript}`).join(item.transcript);
   }
@@ -6575,19 +6579,25 @@ function toolStepFinish(step, payload) {
 }
 
 // Badge and tooltip for the approval source saved with a tool step (`action.approval`).
-// Reviewer approvals, explicit rules and user approvals get a badge; default policy and unrestricted mode do not.
+// Reviewer approvals and user approvals get a badge; rules, default policy and unrestricted mode do not (a rule's
+// source is only noted inside the opened step, see `ruleApprovalNote`).
 function autoApprovalBadge(approval, translate = (text) => text) {
   if (!approval || typeof approval !== "object") return null;
-  const rule = typeof approval.rule === "string" ? approval.rule : "";
   switch (approval.kind) {
     case "reviewer": return { text: translate("auto-approved"), title: typeof approval.explanation === "string" && approval.explanation ? `${translate("Auto-approved by the reviewer")}: ${approval.explanation}` : translate("Auto-approved by the reviewer") };
     case "user": {
       const scope = approval.scope === "session" ? translate("Approved by you for this session") : approval.scope === "agent" ? translate("Approved by you, always for this agent") : translate("Approved by you");
       return { text: translate("approved by you"), title: scope };
     }
-    case "rule": return { text: translate("approved by rules"), title: rule ? translate("Allowed by rule {rule}").replace("{rule}", rule) : translate("Allowed by the agent rules") };
     default: return null;
   }
+}
+
+// Text for the opened step when a rule allowed the command ("" otherwise): no badge on the line, just this note.
+function ruleApprovalNote(approval, translate = (text) => text) {
+  if (approval?.kind !== "rule") return "";
+  const rule = typeof approval.rule === "string" ? approval.rule : "";
+  return rule ? translate("Allowed by rule {rule}").replace("{rule}", rule) : translate("Allowed by the agent rules");
 }
 
 // The reviewer's failure reason (fixed English texts of the server with a variable tail) in the user's language.
@@ -7035,8 +7045,9 @@ function actionStep(action) {
   }
   item.append(summary);
   const argsText = actionArgsText(action);
+  const ruleNote = ruleApprovalNote(action.approval, tr);
   const why = ["reviewer", "user"].includes(action.approval?.kind) && typeof action.approval.explanation === "string" ? action.approval.explanation : "";
-  for (const [label, text] of [[tr("Arguments"), argsText], ...(why ? [[action.approval.kind === "reviewer" ? tr("Reviewer") : tr("Explanation"), why]] : []), [tr("Result"), String(action.result ?? "")]]) {
+  for (const [label, text] of [[tr("Arguments"), argsText], ...(why ? [[action.approval.kind === "reviewer" ? tr("Reviewer") : tr("Explanation"), why]] : []), ...(ruleNote ? [[tr("Approval"), ruleNote]] : []), [tr("Result"), String(action.result ?? "")]]) {
     if (!text) continue;
     const block = document.createElement("div");
     block.className = "action-block";
@@ -11276,7 +11287,7 @@ function renderProfileRow(profile, group, key, title) {
 function renderUsageProfiles() {
   const config = profileUi.config;
   const name = config?.profiles.find(({ id }) => id === config.active)?.name;
-  const label = name ? profileText("current", { name }) : profileText("title");
+  const label = name || profileText("title");
   $("usage-profile-label").textContent = label;
   const title = `${profileText("usage")} · ${label}`;
   $("claude-usage-toggle").title = title;

@@ -10,7 +10,7 @@ const live = source.slice(source.indexOf("function toolStepStart("), source.inde
 const tasks = source.slice(source.indexOf("// ---- task cards: pure helpers"), source.indexOf("// A wake turn: a subagent result"));
 const context = vm.createContext({});
 vm.runInContext(
-  `${live}\n${tasks}\nthis.apply = toolStepsApply; this.badge = autoApprovalBadge; this.reason = reviewFailureReason; this.stop = toolStepStop; this.elapsed = toolStepElapsed; this.cardState = taskCardState; this.bind = toolStepBindTask; this.match = taskUnboundMatch;`,
+  `${live}\n${tasks}\nthis.apply = toolStepsApply; this.badge = autoApprovalBadge; this.ruleNote = ruleApprovalNote; this.reason = reviewFailureReason; this.stop = toolStepStop; this.elapsed = toolStepElapsed; this.cardState = taskCardState; this.bind = toolStepBindTask; this.match = taskUnboundMatch;`,
   context,
 );
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -111,14 +111,21 @@ test("a running task_start step without an id matches the newest free running ta
   assert.equal(context.match(records, new Set(["new", "old"]), action), null);
 });
 
+test("a rule approval is only noted inside the opened step", () => {
+  assert.equal(context.ruleNote({ kind: "rule", rule: "agent:x" }), "Allowed by rule agent:x");
+  assert.equal(context.ruleNote({ kind: "rule" }), "Allowed by the agent rules");
+  for (const kind of ["reviewer", "user", "default", "unrestricted"]) assert.equal(context.ruleNote({ kind }), "");
+  assert.equal(context.ruleNote(undefined), "");
+});
+
 test("the approval of a step that ran without a card becomes a small badge", () => {
   const badge = (a) => plain(context.badge(a));
   assert.deepEqual(badge({ kind: "reviewer", explanation: "fits" }), { text: "auto-approved", title: "Auto-approved by the reviewer: fits" });
-  assert.deepEqual(badge({ kind: "rule", rule: "agent:x" }), { text: "approved by rules", title: "Allowed by rule agent:x" });
+  assert.equal(context.badge({ kind: "rule", rule: "agent:x" }), null);  // a rule shows nothing on the line
   assert.deepEqual(badge({ kind: "user", scope: "once" }), { text: "approved by you", title: "Approved by you" });
   assert.equal(badge({ kind: "user", scope: "session" }).title, "Approved by you for this session");
   assert.equal(badge({ kind: "user", scope: "agent" }).title, "Approved by you, always for this agent");
-  assert.equal(badge({ kind: "rule" }).title, "Allowed by the agent rules");
+  assert.equal(context.badge({ kind: "rule" }), null);
   for (const kind of ["unrestricted", "default", "dangerous", "off"]) assert.equal(context.badge({ kind }), null);
   assert.equal(context.badge(undefined), null);
   assert.equal(context.badge({ kind: "other" }), null);

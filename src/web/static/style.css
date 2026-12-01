@@ -749,8 +749,6 @@ details.thinking { border-left: 2px solid var(--line); padding-left: 10px; displ
 #composer-row { position: relative; display: flex; align-items: stretch; min-width: 0; margin: 0 var(--gutter) calc(14px + env(safe-area-inset-bottom)); gap: 6px; }
 #composer-row:has(+ #under-composer > :not([hidden])) { margin-bottom: 2px; }   /* the strip with the approval mode and the Claude dots sits right under the box */
 #composer { flex: 1; min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; grid-template-areas: "pend pend pend pend pend" "attach input controls mic send"; align-items: end; gap: 0 4px; margin: 0; padding: 4px 6px; border: 1px solid var(--line-strong); border-radius: 5px; background: var(--bg); box-shadow: 0 1px 3px #0000001f; }
-#composer:focus-within { border-color: var(--accent); }
-#composer:has(#input:focus-visible) { box-shadow: 0 0 0 1px var(--accent); }   /* one 2px ring in total with the border */
 #pending-attachments { grid-area: pend; flex-basis: auto; padding: 2px 4px 4px; }
 #pending-attachments:empty { display: none; }
 #input { grid-area: input; flex: none; width: 100%; min-height: 36px; max-height: 40vh; padding: 7px 6px; border: 0; border-radius: 0; background: transparent; outline: none; font-size: .9375rem; line-height: 1.5; }
@@ -1428,6 +1426,7 @@ select {
 }
 select:hover:not(:disabled), input:hover:not(:disabled):not([type="checkbox"]) { border-color: var(--line-strong); }
 select:focus-visible, input:focus-visible, textarea:focus-visible { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px var(--accent-soft); }
+#input:focus-visible { box-shadow: none; border-color: transparent; }   /* the composer card is the only frame; no accent ring while typing */
 select:disabled { opacity: .5; cursor: default; }
 select option { background: var(--panel); color: var(--text); }
 
