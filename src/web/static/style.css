@@ -277,6 +277,18 @@ main { position: relative; isolation: isolate; container: main / inline-size; di
 .msg { max-width: 100%; word-break: break-word; padding: 10px 14px; border-radius: 6px; background: var(--panel); border: 1px solid var(--line); }
 /* chat bubbles: the user's on the right, the assistant's as an open block in a ~68ch column */
 .msg.user { position: relative; align-self: flex-start; max-width: min(88%, var(--user-bubble-max)); padding: 7px 12px; font-size: .9375rem; line-height: 1.45; background: var(--raised); border: 1px solid var(--line); border-radius: 6px; white-space: pre-wrap; }
+#message-queue { display: contents; }
+.msg.user.queued-message { display: flex; align-items: center; gap: 4px; padding: 0 6px 0 0; border-style: dashed; filter: saturate(.35); }
+.queue-body { display: block; flex: 1; min-width: 0; padding: 7px 12px; border: 0; border-radius: inherit; background: transparent; color: inherit; font: inherit; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; opacity: .55; }
+.queue-body:hover:not(:disabled), .queue-body:focus-visible { opacity: 1; }
+.queue-label { display: block; color: var(--muted); font-size: .8em; font-weight: 650; }
+.queue-attachments, .queue-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.queue-attachments { margin-top: 4px; }
+.queue-actions { flex-wrap: nowrap; flex-shrink: 0; gap: 2px; padding: 0; }
+.queue-actions button { display: inline-grid; place-items: center; min-width: 28px; min-height: 28px; padding: 0; border: 0; border-radius: 50%; color: var(--muted); background: transparent; color: inherit; font: inherit; font-size: .85em; }
+.queue-actions button:hover:not(:disabled), .queue-actions button:focus-visible { color: var(--text, inherit); background: var(--line); }
+.queue-steer .icon { width: 16px; height: 16px; }
+#message-queue-help { flex: 1; min-width: 0; margin: 0 4px; }
 .msg.assistant { align-self: flex-start; width: 100%; max-width: 100%; padding: 2px 0 4px; border: 0; border-radius: 0; background: none; }
 .msg-edit { position: absolute; right: -34px; top: 50%; transform: translateY(-50%); width: 28px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer; opacity: 0; transition: opacity var(--ease), color var(--ease); }
 .msg.user:hover > .msg-edit, .msg.user:focus-within > .msg-edit, .msg-edit:focus-visible { opacity: 1; }

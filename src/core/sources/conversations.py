@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import json
+import shutil
 import re
 import secrets
 import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Collection, Literal, Optional
+from tempfile import NamedTemporaryFile
+from uuid import uuid4
+from typing import Collection, ContextManager, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -15,7 +18,7 @@ from src.config.levels import LevelField
 from src.config.model_refs import SUBSCRIPTION_PROVIDERS, prefix_of, provider_of
 from src.config.models import ApprovalMode, ReasoningEffort
 from src.core.sources.base import Source
-from src.utils.files import atomic_write_text
+from src.utils.files import atomic_write_text, exclusive_file_lock
 from src.utils.i18n import InputError, UserMessageError
 
 _CHAT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -24,6 +27,8 @@ DEFAULT_DISPOSABLE_RETENTION_DAYS = 30
 _DISPOSABLE_SUFFIX = ".disposable.json"
 _ORIGIN_SUFFIX = ".origin.json"
 _TASK_SUFFIX = ".task.json"
+_QUEUE_SUFFIX = ".queue.json"
+_QUEUE_LOCK_SUFFIX = ".queue.lock"
 _UNREAD_SUFFIX = ".unread.json"
 _HIDDEN_SUFFIX = ".hidden.json"  # a chat left out of the chat lists unless they ask for hidden ones
 _MENTION_SUFFIX = ".mention.json"  # a chat answering @mentions from another agent's chat
@@ -223,19 +228,36 @@ class ConversationsSource(Source):
 
     def walk(self, exts: set[str] | None = None) -> list[str]:
         private = self._private_names()
-        return [rel for rel in super().walk(exts) if not self._is_private_file(rel, private)]
+        return [rel for rel in super().walk(exts) if not self._is_queue_file(rel) and not self._is_private_file(rel, private)]
 
     def list(self, subpath: str = "") -> list[str]:
         private = self._private_names()
-        return [rel for rel in super().list(subpath) if not self._is_private_file(rel.rstrip("/"), private)]
+        return [rel for rel in super().list(subpath) if not self._is_queue_file(rel) and not self._is_private_file(rel.rstrip("/"), private)]
 
     def read(self, rel_path: str) -> str:
+        if self._is_queue_file(rel_path):
+            raise PermissionError("queued messages are not part of the readable conversation")
         if self._is_private_file(rel_path, self._private_names()):
             raise PermissionError(f"{rel_path} belongs to a disposable or task chat, which a dream never reads")
         return super().read(rel_path)
 
+    @staticmethod
+    def _is_queue_file(rel_path: str) -> bool:
+        name = Path(rel_path).name
+        return name.endswith((_QUEUE_SUFFIX, _QUEUE_LOCK_SUFFIX)) or (
+            name.startswith(".") and (".queue.json-" in name or ".jsonl-queue-" in name)
+        )
+
+    def read_bytes(self, rel_path: str) -> bytes:
+        if self._is_queue_file(rel_path):
+            raise PermissionError("queued messages are not part of the readable conversation")
+        return super().read_bytes(rel_path)
+
+    def index_scan(self, exts: set[str] | None = None) -> dict[str, tuple[int, int]]:
+        return {rel: stat for rel, stat in super().index_scan(exts).items() if not self._is_queue_file(rel)}
+
     def _path(self, chat_id: str) -> Path:
-        if not _CHAT_ID_RE.match(chat_id):
+        if not _CHAT_ID_RE.fullmatch(chat_id):
             raise InputError("invalid {kind} id: {value!r}", kind="chat", value=chat_id)
         return self.resolve(f"{chat_id}.jsonl")
 
@@ -436,6 +458,116 @@ class ConversationsSource(Source):
         except OSError as exc:
             raise ChatMetadataError("Could not save the unread mark of chat {chat_id}.", chat_id=chat_id) from exc
 
+    def _queue_path(self, chat_id: str) -> Path:
+        self._path(chat_id)  # validates the id
+        return self.resolve(f"{chat_id}{_QUEUE_SUFFIX}")
+
+    def _queue_lock(self, chat_id: str) -> ContextManager[None]:
+        self._path(chat_id)  # validates the id
+        return exclusive_file_lock(self.resolve(f"{chat_id}{_QUEUE_LOCK_SUFFIX}"))
+
+    def has_queue(self, chat_id: str) -> bool:
+        return self._queue_path(chat_id).is_file()
+
+    def queued_chats(self) -> list[str]:
+        """List chats with a queue sidecar, including hidden chats."""
+        return sorted(p.name.removesuffix(_QUEUE_SUFFIX) for p in self.root.glob(f"*{_QUEUE_SUFFIX}"))
+
+    def queue_items(self, chat_id: str) -> list[dict]:
+        """Read a snapshot of the queue, including the original attachments."""
+        path = self._queue_path(chat_id)
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))["items"]
+        except FileNotFoundError:
+            return []
+        except (OSError, ValueError, KeyError) as exc:
+            raise ChatMetadataError("Could not read the message queue of chat {chat_id}.", chat_id=chat_id) from exc
+
+    def _write_queue(self, chat_id: str, items: list[dict]) -> None:
+        path = self._queue_path(chat_id)
+        try:
+            if items:
+                atomic_write_text(path, json.dumps({"items": items}, ensure_ascii=False) + "\n")
+            else:
+                path.unlink(missing_ok=True)
+        except OSError as exc:
+            raise ChatMetadataError("Could not save the message queue of chat {chat_id}.", chat_id=chat_id) from exc
+
+    def queue_add(
+        self, chat_id: str, text: str, attachments: list[dict], author: str | None = None, *,
+        max_attachment_chars: int = 40 * 1024 * 1024, max_items: int = 20,
+    ) -> tuple[dict, list[dict]]:
+        """Append one item and return it and the resulting queue, enforcing limits under the write lock."""
+        with self._queue_lock(chat_id):
+            if not self.exists_chat(chat_id):
+                raise FileNotFoundError(f"chat not found: {chat_id}")
+            items = self.queue_items(chat_id)
+            if len(items) >= max_items:
+                raise InputError("the message queue is full")
+            size = sum(len(a["data_url"]) for item in items for a in item["attachments"])
+            if size + sum(len(a["data_url"]) for a in attachments) > max_attachment_chars:
+                raise InputError("the message queue attachments are too large")
+            item = {"id": uuid4().hex, "text": text, "attachments": attachments,
+                    "ts": datetime.now().astimezone().isoformat(), **({"author": author} if author else {})}
+            items.append(item)
+            self._write_queue(chat_id, items)
+            return item, items
+
+    def queue_remove(self, chat_id: str, item_id: str) -> list[dict]:
+        """Remove an item, raising KeyError if it does not exist."""
+        with self._queue_lock(chat_id):
+            items = self.queue_items(chat_id)
+            remaining = [item for item in items if item["id"] != item_id]
+            if len(remaining) == len(items):
+                raise KeyError(item_id)
+            self._write_queue(chat_id, remaining)
+            return remaining
+
+    def queue_clear(self, chat_id: str) -> None:
+        """Remove the chat's persisted queue."""
+        with self._queue_lock(chat_id):
+            self._write_queue(chat_id, [])
+
+    def queue_recover(self, chat_id: str) -> list[dict]:
+        """Discard items whose user turn was committed before a crash could clear the sidecar."""
+        with self._queue_lock(chat_id):
+            items = self.queue_items(chat_id)
+            if not items:
+                return []
+            committed = set()
+            with self._path(chat_id).open("rb") as transcript:
+                for line in transcript:
+                    if b'"_queue_ids":' in line:
+                        committed.update(json.loads(line).get("_queue_ids", ()))
+            remaining = [item for item in items if item["id"] not in committed]
+            if remaining != items:
+                self._write_queue(chat_id, remaining)
+            return remaining
+
+    def _append_queued(self, path: Path, turn: dict) -> None:
+        chat_id = path.stem
+        items = self.queue_items(chat_id)
+        ids = set(turn["_queue_ids"])
+        if not ids <= {item["id"] for item in items}:
+            raise InputError("the message queue changed before it could be sent")
+        # Commit the whole user turn before removing its items. The IDs make the second step replay-safe.
+        temporary_path = None
+        try:
+            with NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}-queue-", delete=False) as temporary:
+                temporary_path = Path(temporary.name)
+                with path.open("rb") as transcript:
+                    shutil.copyfileobj(transcript, temporary)
+                temporary.write((json.dumps(turn, ensure_ascii=False) + "\n").encode("utf-8"))
+            temporary_path.replace(path)
+        finally:
+            if temporary_path is not None:
+                temporary_path.unlink(missing_ok=True)
+        try:
+            self._write_queue(chat_id, [item for item in items if item["id"] not in ids])
+        except ChatMetadataError:
+            # Keep the committed turn; recovery can retry removing its IDs from the sidecar.
+            pass
+
     def _origin_path(self, chat_id: str) -> Path:
         return self.resolve(f"{chat_id}{_ORIGIN_SUFFIX}")
 
@@ -564,7 +696,10 @@ class ConversationsSource(Source):
         unread = self._unread_path(chat_id)
         hidden = self._hidden_path(chat_id)
         removed = self._removed_path(chat_id)
-        path.unlink()
+        with self._queue_lock(chat_id):
+            path.unlink()
+            self.queue_clear(chat_id)
+        self.resolve(f"{chat_id}{_QUEUE_LOCK_SUFFIX}").unlink(missing_ok=True)
         removed.unlink(missing_ok=True)
         metadata.unlink(missing_ok=True)
         effort.unlink(missing_ok=True)
@@ -588,6 +723,7 @@ class ConversationsSource(Source):
         `<chat_id>.removed.json` sidecar so nothing is irrecoverably lost; a generated title is dropped
         when the first message goes. Returns the dropped turns. The caller must ensure no reply is running.
         """
+        self.queue_recover(chat_id)  # reconcile committed IDs before a rewind can remove their turn
         turns = self.load(chat_id)
         if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(turns):
             raise InputError("that message does not exist in this chat", code="invalid_edit_target")
@@ -625,18 +761,22 @@ class ConversationsSource(Source):
         turn replaces the partial one written while the reply was still running.
         """
         path = self._path(chat_id)
-        if not path.is_file():
-            raise FileNotFoundError(f"chat not found: {chat_id}")
-        if drop_checkpoint:
-            self._drop_checkpoint(path)
         turn = {
             "role": role,
             "content": content,
             "ts": datetime.now().astimezone().isoformat(timespec="seconds"),
             **extra,
         }
-        with open(path, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(turn, ensure_ascii=False) + "\n")
+        with self._queue_lock(chat_id):
+            if not path.is_file():
+                raise FileNotFoundError(f"chat not found: {chat_id}")
+            if drop_checkpoint:
+                self._drop_checkpoint(path)
+            if "_queue_ids" in turn:
+                self._append_queued(path, turn)
+            else:
+                with path.open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(turn, ensure_ascii=False) + "\n")
         return turn
 
     def checkpoint(self, chat_id: str, content: str, *, replace: bool, **extra) -> dict:
@@ -698,8 +838,10 @@ class ConversationsSource(Source):
             except FileNotFoundError:
                 continue  # deleted meanwhile
             if empty:
-                self.delete_chat(path.stem)
-                removed.append(path.stem)
+                with self._queue_lock(path.stem):
+                    if path.is_file() and not self._queue_path(path.stem).is_file() and _is_blank(path):
+                        self.delete_chat(path.stem)
+                        removed.append(path.stem)
         return removed
 
     def latest(self) -> str | None:
