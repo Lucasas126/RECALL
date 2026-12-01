@@ -253,9 +253,11 @@ class SubagentFixture(steering.SteeringFixture):
         self.child_context_sizes: list[int] = []
         self.parent_contexts: list[list[str]] = []
         super().setUp()
+        # Cleanups run last-in first-out: release the gates and the slow children first, then wait for
+        # the tasks to end (waiting first would let every "slow" child run out its own deadline).
+        self.addCleanup(self._wait_tasks)
         self.addCleanup(lambda: [g.set() for g in (self.parent_gate, self.wake_gate) if g is not None])
         self.addCleanup(self.release_child.set)
-        self.addCleanup(self._wait_tasks)
         stored = patch("src.service.chat.load_agent_config", side_effect=lambda user, agent: AgentConfig(
             id=agent, name=agent, chat_config=ChatConfig(tools=True, tool_groups=list(self.groups)),
             delegation=self.delegation or AgentDelegationConfig(),
