@@ -11377,7 +11377,9 @@ function writeHeaderHeight(storage, px) {
 
 // ---- model profiles
 const PROFILE_ROLES = {
-  chat: ["Chat (default LLM model)", "Chat (modelo LLM por defecto)"], worker: ["Worker", "Trabajador"], title: ["Chat title", "Título del chat"],
+  chat: ["Chat (default LLM model)", "Chat (modelo LLM por defecto)"], worker_low: ["Worker: low complexity", "Trabajador: complejidad baja"],
+  worker_medium: ["Worker: medium complexity", "Trabajador: complejidad media"],
+  worker_high: ["Worker: high complexity", "Trabajador: complejidad alta"], title: ["Chat title", "Título del chat"],
   approval_review: ["Approval review", "Revisión de aprobaciones"], approval_explain: ["Approval explanation", "Explicación de aprobaciones"],
   associative_query: ["Associative memory query", "Consulta de memoria asociativa"], compaction: ["Compaction", "Compactación"],
   dream: ["Dream", "Sueño"], dream_worker: ["Dream worker", "Trabajador de sueños"], telegram_router: ["Telegram router", "Enrutador de Telegram"],
@@ -11386,7 +11388,7 @@ const PROFILE_ROLES = {
 
 // The editor shows the roles under these headings, in this order.
 const PROFILE_GROUPS = [
-  ["groupChat", ["chat", "worker"]], ["groupTitles", ["title", "approval_review", "approval_explain"]],
+  ["groupChat", ["chat", "worker_low", "worker_medium", "worker_high"]], ["groupTitles", ["title", "approval_review", "approval_explain"]],
   ["groupMemory", ["associative_query", "compaction", "embeddings"]], ["groupDreams", ["dream", "dream_worker"]],
   ["groupVoice", ["transcription", "telegram_router"]],
 ];

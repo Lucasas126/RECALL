@@ -441,3 +441,35 @@ class RenameAndDeleteTests(AgentTargetFixture):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ComplexityArgumentTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.config = ResolvedAgent(
+            user_id="user-one", id="agent-one", name="One", models=ModelsConfig(), provider_name="ollama", api_key="",
+            embeddings_provider_name="ollama", embeddings_api_key="", tool_groups=["delegate"],
+            delegation=AgentDelegationConfig(default_model="ollama:fallback"),
+        )
+        self.tasks = Mock()
+        self.tasks.start.return_value = {"id": "x", "status": "running"}
+        self.run = RunContext("user-one", "agent-one", "chat", None, lambda *a: None, CancellationToken(), tasks=self.tasks)
+
+    def call(self, **kwargs) -> str:
+        with patch("src.agent.toolsets.delegate.current_run", return_value=self.run):
+            return build_delegate_tools(self.config)[0](goal="g", **kwargs)
+
+    def test_schema_lists_the_levels_and_model_is_exceptional(self) -> None:
+        props = build_delegate_tools(self.config)[0].tool_spec["function"]["parameters"]["properties"]
+        self.assertEqual(props["complexity"]["enum"], ["", "low", "medium", "high"])
+        self.assertIn("ONLY when the user explicitly asked", props["model"]["description"])
+        self.assertIn("ignored with agent", props["complexity"]["description"])
+
+    def test_both_arguments_are_refused(self) -> None:
+        self.assertEqual(self.call(complexity="low", model="ollama:x"), "error: use either complexity or model, not both")
+        self.tasks.start.assert_not_called()
+
+    def test_complexity_and_default_model_reach_the_task_unmixed(self) -> None:
+        self.call(complexity="high")
+        values = self.tasks.start.call_args.kwargs
+        self.assertEqual((values["complexity"], values["model"], values["default_model"]), ("high", "", "ollama:fallback"))
+        self.assertTrue(self.call(complexity="extreme").startswith("error:"))

@@ -556,6 +556,7 @@ class TaskManager:
         backends: list[str] | None = None, grantable_backends: list[str] | None = None,
         agent: str = "", targets: list[dict] | None = None, parent_name: str = "", launcher_level: Level | None = None,
         inherit: bool = False, inherit_groups: list[str] | None = None,
+        complexity: str = "", default_model: str = "",
     ) -> dict:
         """Launch a task and block until it ends (phase 1's `task_start(wait=true)`); returns the result summary.
 
@@ -566,6 +567,7 @@ class TaskManager:
             groups=groups, model=model, timeout_s=timeout_s, wake=False,
             backends=backends, grantable_backends=grantable_backends, agent=agent, targets=targets, parent_name=parent_name,
             launcher_level=launcher_level, inherit=inherit, inherit_groups=inherit_groups,
+            complexity=complexity, default_model=default_model,
         )
         try:
             while not live.done.wait(0.2):
@@ -586,6 +588,7 @@ class TaskManager:
         backends: list[str] | None = None, grantable_backends: list[str] | None = None,
         agent: str = "", targets: list[dict] | None = None, parent_name: str = "", launcher_level: Level | None = None,
         inherit: bool = False, inherit_groups: list[str] | None = None,
+        complexity: str = "", default_model: str = "",
     ) -> _LiveTask:
         """Check every limit and the grant, create the record and the hidden chat, and start the worker.
 
@@ -712,7 +715,7 @@ class TaskManager:
         try:
             chat_id = self._create_child_chat(
                 parent, task_id, groups, instructions, model, backends, record["title"], target=target, parent_name=parent_name,
-                level=cap, inherit=inherit,
+                level=cap, inherit=inherit, complexity=complexity, default_model=default_model,
             )
         except Exception as exc:
             self._finish(live, "failed", reason="launch_error", error=str(exc)[:300])
@@ -841,7 +844,7 @@ class TaskManager:
                 if target is None and model.strip():
                     service.set_chat_model(user_id, agent_id, chat_id, model.strip())
                 else:
-                    service._snapshot_task_profile(user_id, agent_id, conversations, chat_id, worker=target is None)
+                    service._snapshot_task_profile(user_id, agent_id, conversations, chat_id, worker="medium" if target is None else None)
             except BaseException:
                 service._remove_task_chat(user_id, agent_id, chat_id)
                 raise
@@ -980,6 +983,7 @@ class TaskManager:
         self, parent: RunContext, task_id: str, groups: list[str], instructions: str, model: str,
         backends: list[str] | None = None, title: str = "", *, target: dict | None = None, parent_name: str = "",
         level: Level | None = None, inherit: bool = False,
+        complexity: str = "", default_model: str = "",
     ) -> str:
         service = self._service
         # the worker chat lives under the agent that runs it: the parent's for an ephemeral worker, else the target's
@@ -994,13 +998,16 @@ class TaskManager:
         chat_id = conversations.create(origin=_CHILD_ORIGIN, task=mark)
         try:
             if target is not None:  # an existing agent uses its own chat model, not the fresh-worker role
-                service._snapshot_task_profile(parent.user_id, owner_agent, conversations, chat_id, worker=False)
+                service._snapshot_task_profile(parent.user_id, owner_agent, conversations, chat_id, worker=None)
                 return chat_id
-            if model.strip():  # an explicit worker model (including the agent's configured worker default)
+            tier = complexity or "medium"
+            if model.strip():  # an explicit model of the launcher
                 service.set_chat_model(parent.user_id, parent.agent_id, chat_id, model.strip())
+            elif default_model.strip() and service.worker_profile_model(parent.user_id, tier) is None:
+                service.set_chat_model(parent.user_id, parent.agent_id, chat_id, default_model.strip())
             else:
                 service._snapshot_task_profile(
-                    parent.user_id, owner_agent, conversations, chat_id, worker=True,
+                    parent.user_id, owner_agent, conversations, chat_id, worker=tier,
                     inherited=conversations.model_selection(parent.chat_id),
                 )
             effort = conversations.reasoning_effort_selection(parent.chat_id)
