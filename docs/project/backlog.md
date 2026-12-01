@@ -7,6 +7,17 @@ One list of ideas and planned work. Implemented behaviour is documented in the
 
 - **Secrets for admin agents** are done: the opt-in `secrets` group (admin only) lists names and copies, renames or deletes variables without ever seeing a value, one approval card each. Setting a new value stays with the user (`set-secret` or Settings, Providers).
 
+### legacy removal (high priority, the release after 0.8.6)
+
+0.8.6 migrates by hand (users upgrade once, their files are converted when read). The release after it drops the compatibility code, so nobody can skip 0.8.6 when upgrading.
+
+- **`_rename_worker`** in `src/config/model_profiles.py` (role `worker` to `worker_medium`) and its call in `ModelProfilesStore._migrate`, with its tests.
+- **The rest of `_migrate`** (a profiles file saved with no active profile gets one): same file, same release; the store then reads only the current format.
+- **`_LEGACY_LOCK`** (`migrate.lock`) in `src/core/index.py`: the cleanup of old lock files in the index folder.
+- **Per-backend approval shorthand** (`approvals: manual|dangerous|off` in an agent's terminal config): described as legacy in `src/terminal/rules.py`, `src/terminal/session.py` and the docstring in `src/service/chat.py`. Before removing it, check which agents still set it and move them to approval rules; this one changes the config format, so it needs a migration in 0.8.6 style or a clear error.
+- **Keyword sweep still to do**: the list comes from a search for `legacy`, `deprecated` and `migrat` in `src`. Look also for fallbacks that accept two shapes of one setting (`or`/`get` with an old key name), and old keys in `settings.yaml` that the loader still reads.
+- **Docs and changelog**: remove the 0.8.6 migration note once the code is gone, and state in the release notes that upgrading needs 0.8.6 first.
+
 ### resilience
 
 - **Level and tool groups in a running chat**: approval rules are re-read before every decision and apply at once, but a changed level, tool group or tool availability still applies only to new chats (the chat keeps the tools it was built with). Open: whether to rebuild the tools between turns of a running chat.
