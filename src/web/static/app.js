@@ -6564,19 +6564,25 @@ function toolStepFinish(step, payload) {
 }
 
 // Badge and tooltip for the approval source saved with a tool step (`action.approval`).
-// Reviewer approvals, explicit rules and user approvals get a badge; default policy and unrestricted mode do not.
+// Reviewer approvals and user approvals get a badge; rules, default policy and unrestricted mode do not (a rule's
+// source is only noted inside the opened step, see `ruleApprovalNote`).
 function autoApprovalBadge(approval, translate = (text) => text) {
   if (!approval || typeof approval !== "object") return null;
-  const rule = typeof approval.rule === "string" ? approval.rule : "";
   switch (approval.kind) {
     case "reviewer": return { text: translate("auto-approved"), title: typeof approval.explanation === "string" && approval.explanation ? `${translate("Auto-approved by the reviewer")}: ${approval.explanation}` : translate("Auto-approved by the reviewer") };
     case "user": {
       const scope = approval.scope === "session" ? translate("Approved by you for this session") : approval.scope === "agent" ? translate("Approved by you, always for this agent") : translate("Approved by you");
       return { text: translate("approved by you"), title: scope };
     }
-    case "rule": return { text: translate("approved by rules"), title: rule ? translate("Allowed by rule {rule}").replace("{rule}", rule) : translate("Allowed by the agent rules") };
     default: return null;
   }
+}
+
+// Text for the opened step when a rule allowed the command ("" otherwise): no badge on the line, just this note.
+function ruleApprovalNote(approval, translate = (text) => text) {
+  if (approval?.kind !== "rule") return "";
+  const rule = typeof approval.rule === "string" ? approval.rule : "";
+  return rule ? translate("Allowed by rule {rule}").replace("{rule}", rule) : translate("Allowed by the agent rules");
 }
 
 // The reviewer's failure reason (fixed English texts of the server with a variable tail) in the user's language.
@@ -7024,8 +7030,9 @@ function actionStep(action) {
   }
   item.append(summary);
   const argsText = actionArgsText(action);
+  const ruleNote = ruleApprovalNote(action.approval, tr);
   const why = ["reviewer", "user"].includes(action.approval?.kind) && typeof action.approval.explanation === "string" ? action.approval.explanation : "";
-  for (const [label, text] of [[tr("Arguments"), argsText], ...(why ? [[action.approval.kind === "reviewer" ? tr("Reviewer") : tr("Explanation"), why]] : []), [tr("Result"), String(action.result ?? "")]]) {
+  for (const [label, text] of [[tr("Arguments"), argsText], ...(why ? [[action.approval.kind === "reviewer" ? tr("Reviewer") : tr("Explanation"), why]] : []), ...(ruleNote ? [[tr("Approval"), ruleNote]] : []), [tr("Result"), String(action.result ?? "")]]) {
     if (!text) continue;
     const block = document.createElement("div");
     block.className = "action-block";
