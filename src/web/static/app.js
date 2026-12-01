@@ -884,7 +884,7 @@ function translateInterface() {
     ["openrouter-key-save", "Save key"], ["openrouter-key-remove", "Remove key"],
     ["model-zdr-text", "ZDR only (OpenRouter)"],
     ["agent-label", "Agent"], ["chat-model-label", "Chat model"], ["chat-effort-text", "Reasoning effort"],
-    ["model-inherit", "Use user default"],
+    
     ["model-zdr-warning", "ZDR is not required for your next selection. Providers may retain your prompts and replies. Your OpenRouter account may still enforce ZDR."],
     ["tab-chats", "Chats"], ["tab-agents", "Agents"],
     ["agent-hidden-label", "Hidden"],
@@ -3336,6 +3336,7 @@ function applyChatModels(models) {
   state.modelOverride = models.model_override;
   state.modelSource = models.model_source;
   state.agentDefaultModel = models.agent_default_model ?? null;
+  state.userDefaultModel = models.user_default_model ?? null;
   state.reasoningEffort = models.reasoning_effort;
   state.approvalMode = models.approval_mode ?? null;
   updateModelControls();
@@ -5169,9 +5170,17 @@ function updateModelControls() {
   $("model-inherit").hidden = /^(default|profile|platform)-/.test(state.modelTarget);
   $("model-inherit").disabled = fieldTarget ? state.modelBusy : (!state.chatId || state.busy || state.modelBusy);
   // in a chat the entry falls back to the agent's default when it has one; elsewhere it empties the field
-  $("model-inherit").textContent = tr(state.modelTarget === "chat-llm" && state.agentDefaultModel
+  const inheritModel = state.modelTarget === "chat-llm" ? (state.agentDefaultModel || state.userDefaultModel) : null;
+  const inheritLabel = state.modelTarget === "chat-llm" && state.agentDefaultModel
     ? "Use agent default" : state.modelTarget === "agent-worker-llm" ? "Use chat model"
-      : state.modelTarget === "dream-worker-llm" ? "Use the dream's model" : "Use user default");
+      : state.modelTarget === "dream-worker-llm" ? "Use the dream's model" : "Use user default";
+  const inherit = $("model-inherit");
+  inherit.replaceChildren(Object.assign(document.createElement("strong"), { textContent: tr(inheritLabel) }));
+  if (inheritModel) {
+    inherit.append(Object.assign(document.createElement("small"), {
+      textContent: `${providerName(providerOfReference(inheritModel))} · ${inheritModel.replace(/^[a-z_]+:/, "")}`,
+    }));
+  }
   renderSettingsModels();
   $("model-zdr-warning").hidden = $("model-zdr").checked || !zdrApplies || !state.user?.require_zdr;
   renderProviderTabs();
@@ -5513,7 +5522,7 @@ function renderModelList() {
     const info = document.createElement("button");
     info.type = "button";
     info.className = "model-info-toggle";
-    info.textContent = "i";
+    info.innerHTML = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.5h.01"/></svg>';
     info.setAttribute("aria-label", tr("Information"));
     info.setAttribute("aria-expanded", "false");
     info.title = tr("Information");
@@ -5850,6 +5859,7 @@ function resetStreams() {
   state.modelOverride = undefined;
   state.modelSource = undefined;
   state.agentDefaultModel = null;
+  state.userDefaultModel = null;
   state.reasoningEffort = null;
   state.approvalMode = null;
   state.modelTarget = "chat-llm";
