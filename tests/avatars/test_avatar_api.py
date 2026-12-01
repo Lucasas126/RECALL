@@ -42,7 +42,11 @@ class AvatarFixture(AdminFixture):
         self.stranger = self.client_for("user-b")
 
     def client_for(self, user: str | None) -> TestClient:
-        client = TestClient(create_app(self.service))
+        # One app per test: building it registers ~140 routes (0.1-0.4 s). Sessions live in each client's cookies,
+        # so the clients of a test can share it.
+        if getattr(self, "_app", None) is None:
+            self._app = create_app(self.service)
+        client = TestClient(self._app)
         client.__enter__()
         self.addCleanup(client.__exit__, None, None, None)
         if user:
