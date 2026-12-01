@@ -18,7 +18,7 @@ from time import monotonic, sleep
 from typing import Callable, Iterable, Iterator, Literal, Optional
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.agent import compaction
 from src.service.live import ChatChanges
@@ -108,7 +108,8 @@ from src.utils.logger import get_logger
 from src.utils.media import VideoDecomposition, decompose_video
 from src.utils.pdf import extract_pdf_text, run_tesseract
 from src.utils.avatars import USER_KEY, Avatar, AvatarStore, normalise_avatar
-from src.utils.uploads import UploadStore
+from src.utils.data_files import data_extension, summarise
+from src.utils.uploads import UploadStore, UploadWriter
 from src.utils.i18n import InputError, UserMessageError, error_message, message
 from src.web.auth import verify_password
 
@@ -394,11 +395,22 @@ class ChatAttachment(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    modality: Literal["image", "video", "audio", "document"]
+    modality: Literal["image", "video", "audio", "document", "data"]
     name: str = Field(min_length=1, max_length=255)
     mime_type: str = Field(min_length=1, max_length=128)
     format: str = Field(min_length=1, max_length=16)
-    data_url: str = Field(min_length=32, max_length=30_000_000)
+    data_url: str = Field(default="", max_length=30_000_000)
+    upload: str = Field(default="", max_length=200)  # data files only: `<chat_id>/<file>` of an upload already stored
+
+    @model_validator(mode="after")
+    def _body_or_reference(self) -> "ChatAttachment":
+        """A data file is a reference to a stored upload; every other kind carries its bytes as a data URL."""
+        if self.modality == "data":
+            if self.data_url or not self.upload or data_extension(self.name) is None:
+                raise ValueError("a data file needs an upload reference and a data file name")
+        elif self.upload or len(self.data_url) < 32:
+            raise ValueError("this attachment needs a data URL")
+        return self
 
 
 @dataclass(frozen=True)
@@ -2557,6 +2569,9 @@ class ChatService:
     def _queue_preview(item: dict) -> dict:
         attachments = []
         for attachment in item["attachments"]:
+            if attachment["modality"] == "data":
+                attachments.append({**{k: attachment[k] for k in ("name", "modality", "mime_type")}, "size": 0})
+                continue
             data = attachment["data_url"].partition(",")[2]
             padding = 2 if data.endswith("==") else int(data.endswith("="))
             attachments.append({
@@ -2579,7 +2594,10 @@ class ChatService:
         if sum(len(a["data_url"]) for a in files) > _QUEUE_MAX_ATTACHMENT_CHARS:
             raise InputError("the message queue attachments are too large")
         for attachment in files:
-            self._attachment_bytes(attachment)  # validate now, but don't save or convert before dispatch
+            if attachment["modality"] == "data":
+                self._uploads.resolve_reference(user_id, attachment["upload"])  # a stored file of this user's
+            else:
+                self._attachment_bytes(attachment)  # validate now, but don't save or convert before dispatch
         slot = self._slot(user_id, agent_id)
         with slot.state:
             if self._chat_busy(slot, chat_id) or self._mention_run(user_id, agent_id, chat_id) is not None:
@@ -2809,6 +2827,8 @@ class ChatService:
         media = [
             {k: a[k] for k in ("name", "modality", "mime_type", "data_url")}
             for a in attachments if a["modality"] in ("audio", "video", "document")
+        ] + [  # a data file is only a name on the turn: it lives in the uploads folder
+            {k: a[k] for k in ("name", "modality", "mime_type")} for a in attachments if a["modality"] == "data"
         ] + kept_documents
         if rewind_to is not None and not attachments:  # an edit without new files keeps all the originals
             media = list(original.get("media") or [])
@@ -2817,6 +2837,7 @@ class ChatService:
                 if transcripts_in_text:
                     media = [{k: v for k, v in m.items() if k != "transcript"} if m in kept_recordings else m for m in media]
                     kept_recordings = []
+        attachments = [a for a in attachments if a["modality"] != "data"]  # stored only: the model never receives them
         text, attachments, notice = self._decompose_videos(user_id, agent_id, chat_id, text, attachments)
         transcripts: list[str] = []
         text, attachments = self._transcribe_audio(
@@ -3659,12 +3680,27 @@ class ChatService:
             return []
         lines = []
         for attachment in attachments:
-            path = self._uploads.save(user_id, chat_id, attachment["name"], self._attachment_bytes(attachment))
+            if attachment["modality"] == "data":
+                path = self._uploads.resolve_reference(user_id, attachment["upload"])  # already stored by the upload route
+                address = attachment["upload"]
+            else:
+                path = self._uploads.save(user_id, chat_id, attachment["name"], self._attachment_bytes(attachment))
+                address = f"{chat_id}/{path.name}"
             lines.append(
                 f"[FILE] Original of '{attachment['name']}' saved at {path.resolve()} "
-                f"(read-only source address: uploads:{chat_id}/{path.name})"
+                f"(read-only source address: uploads:{address})"
             )
+            if attachment["modality"] == "data":
+                lines.append(summarise(path, attachment["name"]))
         return lines
+
+    def open_data_upload(self, user_id: str, agent_id: str, chat_id: str, name: str) -> UploadWriter:
+        """A writer for a data file the person is uploading to a chat (the web route fills it chunk by chunk)."""
+        self._owned_agent(user_id, agent_id)
+        self._require_chat(self._conversations(user_id, agent_id), chat_id)
+        if data_extension(name) is None:
+            raise InputError("This file type is not supported as a data file.", code="upload_type")
+        return self._uploads.writer(user_id, chat_id, name, max_bytes=UPLOADS.max_data_file_mib * 1024 * 1024)
 
     @staticmethod
     def _attachment_bytes(attachment: dict) -> bytes:

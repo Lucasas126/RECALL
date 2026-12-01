@@ -342,6 +342,7 @@ class UploadsConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     retention_days: int = Field(default=30, ge=1, le=3650, strict=True)  # a copy older than this is removed, any file type
+    max_data_file_mib: int = Field(default=100, ge=1, le=2048, strict=True)  # largest data file (CSV, XLSX, ZIP...) a web upload accepts
 
 
 class ProviderConfig(BaseModel):

@@ -49,7 +49,8 @@ from src.utils.avatars import (
 )
 from src.utils.logger import get_logger
 from src.terminal.approvals import ApprovalForbidden, ApprovalNotFound
-from src.utils.i18n import error_code, error_message, message, messages
+from src.utils.uploads import UploadTooLarge
+from src.utils.i18n import InputError, error_code, error_message, message, messages
 from src.utils.version import app_build, app_version, version_info
 from src.config.settings import WEB_SESSION_SECRET_ENV
 from src.service.files import FileGrants
@@ -415,6 +416,10 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
     @app.exception_handler(NotAdministrator)
     def _approval_forbidden(request: Request, exc: ApprovalForbidden | NotAdministrator):
         return localized_error(request, 403, exc)
+
+    @app.exception_handler(UploadTooLarge)
+    def _upload_too_large(request: Request, exc: UploadTooLarge):
+        return localized_error(request, 413, exc)
 
     @app.exception_handler(ImageTooLarge)
     def _image_too_large(request: Request, exc: ImageTooLarge):
@@ -877,6 +882,27 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
             stream, media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
+
+    @app.post("/api/agents/{agent_id}/chats/{chat_id}/uploads", status_code=201)
+    async def upload_data_file(
+        agent_id: str, chat_id: str, request: Request, name: str = Query(min_length=1, max_length=255),
+        owner: str = Depends(agent_owner),
+    ):
+        """Store a data file streamed in the body; the reply is the reference a message then carries."""
+        if (request.headers.get("content-type") or "").split(";", 1)[0].strip().lower() != "application/octet-stream":
+            raise InputError("Send the file as application/octet-stream.", code="upload_content_type")
+        writer = await run_in_threadpool(service.open_data_upload, owner, agent_id, chat_id, name)
+        try:
+            limit = writer.limit
+            declared = request.headers.get("content-length", "")
+            if declared.isdigit() and limit is not None and int(declared) > limit:
+                raise UploadTooLarge("The file is larger than {limit} MiB.", limit=limit // (1024 * 1024))
+            async for chunk in request.stream():
+                await run_in_threadpool(writer.write, chunk)
+            path = await run_in_threadpool(writer.commit)
+        finally:
+            writer.close()
+        return {"upload": f"{chat_id}/{path.name}", "name": name, "size": writer.size}
 
     @app.post("/api/agents/{agent_id}/chats/{chat_id}/stop", status_code=202)
     def stop_chat(agent_id: str, chat_id: str, owner: str = Depends(agent_owner)):

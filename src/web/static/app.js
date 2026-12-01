@@ -6015,6 +6015,28 @@ function attachmentView(attachment) {
   item._attachment = attachment;
   if (!kind) {
     item.textContent = label;
+    if (attachment.modality === "data") {  // styled like the cards of files an agent hands over (.file-card)
+      item.classList.add("data-file", "file-card");
+      item.title = tr("Data file: saved on the server and passed to the agent as a path, not processed directly");
+      const glyph = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      glyph.setAttribute("class", "icon"); glyph.setAttribute("viewBox", "0 0 24 24"); glyph.setAttribute("aria-hidden", "true");
+      glyph.innerHTML = '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>';
+      const text = document.createElement("span");
+      text.className = "file-card-text";
+      const name = document.createElement("span");
+      name.className = "file-card-name"; name.textContent = label;
+      const note = document.createElement("span");
+      note.className = "file-card-path"; note.textContent = tr("Data file, not processed directly");
+      text.append(name, note);
+      const extension = /\.([^.]+)$/.exec(label)?.[1];
+      item.replaceChildren(glyph, text);
+      if (extension) {
+        const tag = document.createElement("span");
+        tag.className = "file-card-kind"; tag.textContent = extension.toUpperCase();
+        item.append(tag);
+      }
+      return item;
+    }
     if (download) { item.href = attachment.data_url; item.download = label; item.title = tr("Download"); }
     return item;
   }
@@ -6037,7 +6059,7 @@ function attachmentView(attachment) {
 function uploadsFromText(content) {
   const text = Array.isArray(content) ? content.filter((p) => p?.type === "text").map((p) => p.text).join("\n") : content;
   if (typeof text !== "string") return [];
-  const kinds = { image: /\.(png|jpe?g|gif|webp|bmp|heic)$/i, audio: /\.(webm|ogg|oga|mp3|m4a|wav|opus)$/i, video: /\.(mp4|mov|mkv|avi)$/i };
+  const kinds = { data: new RegExp(`\\.(${DATA_EXTENSIONS.join("|")})$`, "i"), image: /\.(png|jpe?g|gif|webp|bmp|heic)$/i, audio: /\.(webm|ogg|oga|mp3|m4a|wav|opus)$/i, video: /\.(mp4|mov|mkv|avi)$/i };
   return [...text.matchAll(/^\[FILE\] Original of '(.*)' saved at .* \(read-only source address: uploads:[^/\n]+\/([^)\n]*)\)[ \t]*$/gm)].map((m) => ({
     name: m[1], file: m[2], modality: Object.keys(kinds).find((k) => kinds[k].test(m[1])) || "document",
   }));
@@ -6050,7 +6072,8 @@ function visibleUserText(text, media) {
     return cleaned.some((part, i) => part !== text[i] && part.text !== text[i].text) ? cleaned : text;
   }
   if (typeof text !== "string") return text;
-  let shown = text.replace(/^\[FILE\] Original of '.*' saved at .* \(read-only source address: [^)\n]*\)[ \t]*$/gm, "");
+  let shown = text.replace(/^\[FILE\] Original of '.*' saved at .* \(read-only source address: [^)\n]*\)[ \t]*$/gm, "")
+    .replace(/^\[DATA\] '.*' is a data file the model does not read: .*$/gm, "");
   // a PDF reaches the model as "Attached document: <name>" + its page text; the person only sees the attached file
   if ((media || []).some((item) => item.modality === "document")) {
     shown = shown.replace(/^Attached document: [^\n]*\n[\s\S]*$/m, "");
@@ -9027,11 +9050,21 @@ if (window.visualViewport) {
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_TOTAL_FILE_BYTES = 25 * 1024 * 1024;
 
+// ---- data files: stored on the server and handed to the agent as a path; the model never reads them
+const MAX_DATA_FILE_BYTES = 100 * 1024 * 1024;  // the server's `uploads.max_data_file_mib` has the last word
+const DATA_EXTENSIONS = ["csv", "tsv", "json", "jsonl", "ndjson", "xlsx", "parquet", "txt", "zip", "yaml", "yml", "xml", "log"];
+function isDataFile(file) {
+  const extension = /\.([^.]+)$/.exec(file.name || "")?.[1]?.toLowerCase();
+  return DATA_EXTENSIONS.includes(extension);
+}
+// ---- end data files
+
 function isPdf(file) {
   return file.type === "application/pdf" || /\.pdf$/i.test(file.name);
 }
 
 function attachmentModality(file) {
+  if (isDataFile(file)) return "data";  // by extension: the MIME type of a CSV is unreliable
   if (file.type.startsWith("image/")) return "image";
   if (file.type.startsWith("video/")) return "video";
   if (file.type.startsWith("audio/")) return "audio";
@@ -9068,6 +9101,10 @@ function isVoiceHold(milliseconds) {
 // ---- end audio formats
 
 function readAttachment(file) {
+  if (attachmentModality(file) === "data") return Promise.resolve({
+    modality: "data", name: file.name, mime_type: file.type || "application/octet-stream",
+    format: file.name.split(".").pop().toLowerCase().slice(0, 16), file, size: file.size,
+  });
   const pdf = isPdf(file);
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -9095,6 +9132,14 @@ function renderPendingAttachments() {
     const item = document.createElement("span");
     item.className = "pending-attachment";
     item.textContent = attachment.name;
+    if (attachment.modality === "data") {
+      item.classList.add("data-file");
+      const badge = document.createElement("span");
+      badge.className = "data-badge";
+      badge.textContent = tr("Data");
+      item.title = tr("Data file: saved on the server and passed to the agent as a path, not processed directly");
+      item.prepend(badge);
+    }
     if (attachment.modality === "audio") {
       // listen before sending: recordings pile up here and all look alike
       item.classList.add("with-player");
@@ -9274,7 +9319,7 @@ async function voiceStart() {
     try {
       const file = new File(chunks, voiceFileName(recordingExtension(type), duration), { type });
       if (file.size > MAX_FILE_BYTES) throw new Error(tr("{name}: maximum size is 10 MB", { name: file.name }));
-      const total = state.attachments.reduce((sum, item) => sum + item.size, 0) + file.size;
+      const total = state.attachments.filter((item) => item.modality !== "data").reduce((sum, item) => sum + item.size, 0) + file.size;
       if (total > MAX_TOTAL_FILE_BYTES) throw new Error(tr("Attachments exceed the 25 MB total limit"));
       state.attachments.push(await readAttachment(file));
       renderPendingAttachments();
@@ -9350,12 +9395,17 @@ $("mic").addEventListener("click", (event) => {
 async function addFiles(files) {
   try {
     const valid = files.map((file) => {
-      if (!attachmentModality(file)) throw new Error(tr("{name}: only image, video, audio and PDF files are supported", { name: file.name }));
-      if (file.size > MAX_FILE_BYTES) throw new Error(tr("{name}: maximum size is 10 MB", { name: file.name }));
+      const kind = attachmentModality(file);
+      if (!kind) throw new Error(tr("{name}: only image, video, audio, PDF and data files are supported", { name: file.name }));
+      if (kind === "data" ? file.size > MAX_DATA_FILE_BYTES : file.size > MAX_FILE_BYTES) {
+        throw new Error(kind === "data" ? tr("{name}: maximum size of a data file is 100 MB", { name: file.name })
+          : tr("{name}: maximum size is 10 MB", { name: file.name }));
+      }
       return file;
     });
-    const total = state.attachments.reduce((sum, item) => sum + item.size, 0)
-      + valid.reduce((sum, file) => sum + file.size, 0);
+    // data files travel apart from the message, so they do not count towards the message's total
+    const total = state.attachments.filter((item) => item.modality !== "data").reduce((sum, item) => sum + item.size, 0)
+      + valid.filter((file) => attachmentModality(file) !== "data").reduce((sum, file) => sum + file.size, 0);
     if (total > MAX_TOTAL_FILE_BYTES) throw new Error(tr("Attachments exceed the 25 MB total limit"));
     state.attachments.push(...await Promise.all(valid.map(readAttachment)));
     renderPendingAttachments();
@@ -9562,9 +9612,10 @@ async function enqueueMessage(content, attachments, draft) {
   const view = state.view;
   let response;
   try {
+    const files = await uploadDataFiles(attachments, agentId, chatId);
     response = await queueAcceptance(queue, () => api(queueUrl(agentId, chatId), {
       method: "POST",
-      body: JSON.stringify({ content, attachments: attachments.map(({ size, ...attachment }) => attachment) }),
+      body: JSON.stringify({ content, attachments: files.map(({ size, file, ...attachment }) => attachment) }),
     }));
   } catch (err) {
     if (!sameSession(queue)) return;
@@ -9920,7 +9971,38 @@ $("input").addEventListener("keydown", (e) => {
   }
 });
 
+// Streams each pending data file to the server (raw body, no base64) and returns the attachments as the message carries
+// them: a data file becomes a reference to its stored copy. `progress(text)` reports "name 42%".
+async function uploadDataFiles(attachments, agentId, chatId, progress = () => {}) {
+  const sent = [];
+  for (const attachment of attachments) {
+    if (attachment.modality !== "data" || !attachment.file) { sent.push(attachment); continue; }
+    const url = `/api/agents/${agentId}/chats/${chatId}/uploads?name=${encodeURIComponent(attachment.name)}`;
+    const reply = await new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", url);
+      xhr.setRequestHeader("Content-Type", "application/octet-stream");
+      xhr.setRequestHeader("Accept-Language", state.preferences?.language ?? "en");
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable) progress(`${attachment.name} ${Math.round(100 * event.loaded / event.total)}%`);
+      };
+      xhr.onerror = () => reject(new Error(tr("Could not upload {name}", { name: attachment.name })));
+      xhr.onload = () => {
+        let body = {};
+        try { body = JSON.parse(xhr.responseText); } catch (err) { /* not JSON: reported by status */ }
+        if (xhr.status === 401) { showLogin(); reject(new Error(tr("not logged in"))); }
+        else if (xhr.status >= 200 && xhr.status < 300) resolve(body);
+        else reject(httpError(body, xhr.status));
+      };
+      xhr.send(attachment.file);
+    });
+    sent.push({ modality: "data", name: attachment.name, mime_type: attachment.mime_type, format: attachment.format, upload: reply.upload });
+  }
+  return sent;
+}
+
 async function streamReply(content, attachments, request, editIndex = null, recordings = null, transcriptsInText = false) {
+  attachments = await uploadDataFiles(attachments, request.agentId, request.chatId, (text) => request.reply?.working?.(text));
   // Serialize acceptance, not generation, so rapid sends reach the service in order.
   const res = await queueAcceptance(request, async () => {
     await refreshPreferences();
@@ -9930,7 +10012,7 @@ async function streamReply(content, attachments, request, editIndex = null, reco
       headers: { "Content-Type": "application/json", "Accept-Language": state.preferences?.language ?? "en" },
       body: JSON.stringify({
         content,
-        attachments: attachments.map(({ size, ...attachment }) => attachment),
+        attachments: attachments.map(({ size, file, ...attachment }) => attachment),
         ...(editIndex == null ? {} : { edit_index: editIndex }),
         ...(editIndex == null || !recordings ? {} : { recordings, transcripts_in_text: transcriptsInText }),
       }),
