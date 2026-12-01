@@ -9905,6 +9905,8 @@ function enterSends(event, touch = touchKeyboard.matches) {
 $("input").addEventListener("keydown", (e) => {
   if (enterSends(e)) {
     e.preventDefault();
+    // Enter never stops a running reply (too easy to hit by accident): only the Stop button does.
+    if ($("send").dataset.mode === "stop") return;
     $("composer").requestSubmit();
   }
 });
