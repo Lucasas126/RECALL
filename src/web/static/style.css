@@ -756,7 +756,7 @@ details.thinking { border-left: 2px solid var(--line); padding-left: 10px; displ
 #input { grid-area: input; flex: none; width: 100%; min-height: 36px; max-height: 40vh; padding: 7px 6px; border: 0; border-radius: 0; background: transparent; outline: none; font-size: .9375rem; line-height: 1.5; }
 #attach { grid-area: attach; width: 36px; height: 36px; border-radius: 4px; }
 #mic { grid-area: mic; align-self: end; width: 36px; height: 36px; border-radius: 4px; }
-#mic.recording { width: auto; min-width: 36px; padding: 0 10px; border-radius: 18px; }
+#mic.recording { width: auto; min-width: 120px; padding: 0 10px; border-radius: 18px; }
 #send { grid-area: send; align-self: end; width: 36px; height: 36px; border-radius: 4px; }
 #chat-controls { grid-area: controls; flex-basis: auto; flex-wrap: nowrap; overflow: hidden; gap: 2px; min-width: 0; max-width: 100%; margin: 0 4px 0 0; padding: 0 0 3px; align-self: end; }
 #chat-controls > * { flex-shrink: 0; }
@@ -1505,3 +1505,19 @@ select option { background: var(--panel); color: var(--text); }
 .profile-section .settings-group-body { gap: 2px; }
 .profile-section { margin-bottom: 12px; padding-bottom: 10px; }
 .profile-editor-actions { display: none; }
+
+/* voice recording: the button answers at once while the microphone opens, and holding it on a touch screen must not open the OS menu */
+#mic { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+#mic .mic-wait { display: none; width: 16px; height: 16px; border: 2px solid var(--line-strong); border-top-color: var(--accent); border-radius: 50%; animation: mic-spin .8s linear infinite; }
+/* while the microphone opens the button already widens to the left, like recording does, so a finger holding it does not hide the spinner */
+#mic.starting { display: inline-flex; align-items: center; justify-content: space-between; gap: 6px; width: auto; min-width: 120px; padding: 0 10px; border-radius: 18px; color: var(--text, inherit); background: color-mix(in srgb, var(--accent) 20%, transparent); border: 1px solid #c0392b; }
+#composer:has(#mic.starting), #composer:has(#mic.starting):focus-within { border-color: #c0392b; box-shadow: 0 0 0 1px #c0392b; }
+#mic.starting .mic-wait { display: inline-block; order: -1; }
+@keyframes mic-spin { to { transform: rotate(360deg); } }
+.pending-attachment.with-player { flex: 0 1 auto; max-width: 100%; padding: 3px 6px 3px 4px; white-space: nowrap; }
+.pending-attachment audio { flex: 0 1 120px; width: 120px; min-width: 0; height: 30px; }
+/* while waiting, a flat line between the spinner and the microphone: the level meter with no sound yet */
+#mic.starting::after { content: ""; order: 0; flex: 1 1 auto; height: 2px; border-radius: 1px; background: currentColor; opacity: .7; }
+#mic .mic-cancel { display: none; }
+#mic.starting .mic-icon { display: none; }
+#mic.starting .mic-cancel { display: block; order: 1; }  /* a second press cancels: the cross says so in place of the microphone */
