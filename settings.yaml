@@ -22,9 +22,9 @@ agent:
   max_tool_hops: 50         # max tool round-trips before forcing a final answer (5 cut coding work short)
 
 memory_limits:
-  soul_chars: 15000         # maximum characters of an agent's SOUL.md (1000-100000)
-  memory_chars: 2500        # maximum characters of an agent's MEMORY.md, injected in every prompt (100-50000)
-  user_chars: 2500          # maximum characters of an agent's USER.md, injected in every prompt (100-50000)
+  soul_chars: 20000         # maximum characters of an agent's SOUL.md (1000-200000)
+  memory_chars: 10000        # maximum characters of an agent's MEMORY.md, injected in every prompt (100-100000)
+  user_chars: 10000          # maximum characters of an agent's USER.md, injected in every prompt (100-100000)
 
 web:
   host: 127.0.0.1           # interface the web ui binds to
@@ -187,7 +187,7 @@ subagents:
   max_launches_per_turn: 5       # task_start calls in one parent turn
   timeout_seconds: 600           # default wall clock per task (at least 10 s; agent may override)
   max_tokens: 5000000            # 1000-5000000 = input + output tokens of one task, summed over every model call (cached reads included). 0 = no cap, NOT recommended
-  result_max_chars: 8000         # longest result text handed back to the parent
+  result_max_chars: 30000         # longest result text handed back to the parent
   rate_limit_cooldown_seconds: 300  # after a provider rate limit (429) no task starts for this long (60-86400)
   max_followups: 5               # task_send follow-ups per task
   max_auto_wakes: 3              # parent turns started by a task result in a row, without a user message in between

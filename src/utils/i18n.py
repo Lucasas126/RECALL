@@ -784,7 +784,7 @@ _SPANISH = {
     "unknown SOUL version: {version}": "Versión de SOUL desconocida: {version}",
     "invalid SOUL version: {version}": "Versión de SOUL no válida: {version}",
     "SOUL.md cannot exceed {limit} characters": "SOUL.md no puede superar {limit} caracteres",
-    "the {target} memory cannot exceed {limit} characters; shorten it; the limit is set in settings.yaml (memory_limits)": "la memoria {target} no puede superar {limit} caracteres; acórtala; el límite se define en settings.yaml (memory_limits)",
+    "the {target} memory cannot exceed {limit} characters; shorten it": "la memoria {target} no puede superar {limit} caracteres; acórtala",
     "folder '{name}' is not allowed: {problem}; choose another path": "La carpeta '{name}' no está permitida: {problem}; elige otra ruta",
     "folder '{name}' not found: {path}; fix `folders` in the agent configuration": "No se ha encontrado la carpeta '{name}': {path}; corrige `folders` en la configuración del agente",
     "Folders read-only": "Carpetas solo lectura",

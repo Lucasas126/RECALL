@@ -8,7 +8,7 @@ import yaml
 
 from src.config.models import (
     ApprovalExplainConfig, ApprovalReviewConfig, AssociativeMemoryConfig, ChatNamingConfig, ClaudeLoginSettings, FilePanelSettings, IndexConfig, McpSettings, MemoryLimits, OrchestratorConfig, PdfConfig, PromptCacheConfig, SpeechToTextConfig, TavilyConfig, TerminalSettings, UploadsConfig,
-    SubagentSettings, VideoDecompositionConfig,
+    AgentMemoryLimits, SubagentSettings, VideoDecompositionConfig,
 )
 
 """Framework-level settings, loaded from `settings.yaml` at the repo root.
@@ -55,9 +55,9 @@ AGENT_MAX_TOOL_HOPS = _agent["max_tool_hops"]    # max tool round-trips per turn
 MEMORY_LIMITS = MemoryLimits.model_validate(_raw.get("memory_limits") or {})
 
 
-def memory_limits() -> MemoryLimits:
-    """The configured character limits of SOUL.md, MEMORY.md and USER.md (read from settings.yaml at start-up)."""
-    return MEMORY_LIMITS
+def memory_limits(overrides: AgentMemoryLimits | None = None) -> MemoryLimits:
+    """Resolve each agent override against the application limits."""
+    return MEMORY_LIMITS if overrides is None else MEMORY_LIMITS.model_copy(update=overrides.model_dump(exclude_none=True))
 
 
 # ------------------------------------------------------------------ web

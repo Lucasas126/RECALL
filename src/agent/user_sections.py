@@ -18,7 +18,7 @@ _HEADING = re.compile(r"^## ([A-Za-z0-9_-]{1,64})[ \t]*$", re.MULTILINE)
 
 def user_limit(config: ResolvedAgent) -> int:
     """USER.md char limit: the normal one, times the members of a space (capped at 5x)."""
-    base = memory_limits().user_chars
+    base = memory_limits(getattr(config, "memory_limits", None)).user_chars
     members = getattr(config, "space_members", None)
     return scaled_user_chars(base, len(members)) if members else base
 

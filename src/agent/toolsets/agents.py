@@ -153,7 +153,7 @@ def build_agent_tools(config: ResolvedAgent) -> list[Callable[..., str]]:
                             "keys: " + ", ".join(PLAIN_SETTINGS) + "; or {\"chat_config\": {...}} merged into chat_config"] = None,  # type: ignore[assignment]
     ) -> str:
         """Change an agent's name, description, default model, SOUL or any other configuration key (level, tool groups,
-        approval rules, terminal, delegation, MCP, folders...), yourself included. Every change shows the user an approval
+        approval rules, terminal, delegation, memory_limits, MCP, folders...), yourself included. Every change shows the user an approval
         card with before and after. Fixed limits, refused without a card: nobody gets a level above yours or the user's
         maximum, you never raise your own level, an agent above your level is read-only for you, the id changes only
         with agent_rename, and terminal backends, users and keys are the administrator's. Propose first, never retry a denial."""

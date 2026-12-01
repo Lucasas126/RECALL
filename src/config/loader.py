@@ -140,6 +140,7 @@ def load_agent(user_id: str, agent_id: Optional[str] = None) -> ResolvedAgent:
         folders=agent.folders,
         terminal=agent.terminal,
         delegation=agent.delegation,
+        memory_limits=agent.memory_limits,
         terminal_backends=terminal_backends,
         claude_subscription=user.claude_subscription,
         chatgpt_subscription=user.chatgpt_subscription,

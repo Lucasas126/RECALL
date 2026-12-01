@@ -81,7 +81,7 @@ def build_self_tools(agent: Agent) -> list[Callable[..., str]]:
     def limit(target: str) -> int:
         from src.agent.user_sections import user_limit
 
-        return memory_limits().memory_chars if target == "memory" else user_limit(agent.config)
+        return memory_limits(getattr(agent.config, "memory_limits", None)).memory_chars if target == "memory" else user_limit(agent.config)
 
     sections = bool(getattr(getattr(agent, "config", None), "space_members", None))  # USER.md of a space agent has one section per member
 
@@ -272,7 +272,7 @@ def build_self_tools(agent: Agent) -> list[Callable[..., str]]:
                 updated = current.replace(old_string, new_string, 1)
             before = file_digest(path)
             try:
-                changed = files.write_soul(updated)
+                changed = files.write_soul(updated, overrides=getattr(agent.config, "memory_limits", None))
             except InputError as exc:
                 return f"error: {exc}"
             if action == "replace":
