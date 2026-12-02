@@ -391,7 +391,9 @@ position among the stored turns of the chat file (tool turns count, so indexes c
 stored `user` turn. The service cancels and discards the chat's active and queued replies,
 removes that turn and everything after it (kept in `<chat_id>.removed.json`), drops the
 cached agent context and answers `content` as a normal message, streaming the usual SSE
-events. When `attachments` is empty the original turn's attachments are kept. An index that
+events. The original turn's attachments are kept and any `attachments` sent are added to them; an optional
+`"drop_attachments": [{"modality": "image|video|document|data", "index": <int>}]` removes some, each the
+`index`-th (from 0, in the order the message shows them) attachment of that kind. Recordings are handled with `recordings`. An index that
 is out of range or not a user turn returns `400` with `code: "invalid_edit_target"`; a
 negative or non-integer value is a `422`; an unknown chat is `404`; a cancelled reply that
 does not stop within 30 s gives `409` (`agent_busy`). Long-term memory is not rewound.

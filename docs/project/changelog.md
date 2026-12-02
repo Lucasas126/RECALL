@@ -3,7 +3,7 @@
 The notes of each release are on the GitHub Releases page. This file groups what changed by topic, starting with 0.4.0, which
 sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases between 5 and 15 November.
 
-## Unreleased
+## 0.9.1 (2 December 2026)
 
 - Web: a queued message can be edited in place (click its text; Enter saves, Esc cancels). While it is edited the queue is
   held back even if the reply has ended, and goes out when the edit is done. Clicking a queued message no longer sends it;
@@ -16,6 +16,9 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
   transcript of a queued recording sent with "send now" shows at once.
 - Web: the chat header actions (make visible, make disposable, linked chat) fold to icons when the chat panel is narrow
   and never overlap; the file panel can no longer shrink the chat column below 400 px.
+- Web: when you edit an earlier message you can now remove any of its attachments (images, videos, PDFs, data files, recordings)
+  and add new ones; the files you keep stay, and the new ones join them. Lists beside an agent's picture no longer run under it,
+  the usage panel has spacing under the account line, and the chat rows and section tabs lose a leftover gap.
 
 ## 0.9.0 (2 December 2026)
 
