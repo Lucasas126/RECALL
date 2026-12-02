@@ -9513,6 +9513,23 @@ function messageQueueForOpenChat() {
   return state.messageQueue;
 }
 
+// Items sent with "send now" stay on the server until the turn is committed: hide them here at once so they do not
+// linger next to the message that now shows as a normal turn.
+function hideSentQueueItems(items) {
+  const queue = state.messageQueue;
+  if (!queue) return;
+  queue.sentIds = new Set(items.map((item) => item.id));
+  queue.items = (queue.items ?? []).filter((item) => !queue.sentIds.has(item.id));
+  renderMessageQueue();
+}
+
+function unhideSentQueueItems() {
+  const queue = state.messageQueue;
+  if (!queue) return;
+  queue.sentIds = null;
+  void refreshMessageQueue(queue);
+}
+
 function queueIsOpen(queue) {
   return state.messageQueue === queue && isCurrent(queue);
 }
@@ -9566,7 +9583,7 @@ async function refreshMessageQueue(queue = messageQueueForOpenChat()) {
   try {
     const response = await api(queueUrl(queue.agentId, queue.chatId));
     if (!queueIsOpen(queue) || revision !== queue.revision) return;
-    queue.items = queueSnapshot(response).items;
+    queue.items = queueSnapshot(response).items.filter((item) => !queue.sentIds?.has(item.id));
     renderMessageQueue();
   } catch { /* transient read failure: keep the previous snapshot and retry on the next sync */ }
 }
@@ -10083,6 +10100,7 @@ async function followReply(agentId, chatId, attempt = 0, { sendNow = null } = {}
     sent = addMessage("user", state.view, userAuthor(state.user?.agents?.find((a) => a.id === agentId)?.shared, state.user));
     sent.text(turn.text);
     sent.attachments(turn.attachments);
+    hideSentQueueItems(sendNow);
   }
   const reply = addMessage("assistant", state.view);
   const note = element("div", { className: "generating-note", textContent: tr("Generating…") });
@@ -10090,7 +10108,7 @@ async function followReply(agentId, chatId, attempt = 0, { sendNow = null } = {}
   reply.el.append(note);
   const request = {
     userId: state.user.id, agentId, chatId, session: state.session, controller: new AbortController(), reply,
-    generationId: null, done: false, follower: true,
+    generationId: null, done: false, follower: true, userMessage: sent,
   };
   state.requests.add(request);
   state.views.set(key, state.view);
@@ -10115,7 +10133,7 @@ async function followReply(agentId, chatId, attempt = 0, { sendNow = null } = {}
     if (err.name === "AbortError") outcome = "aborted";
     else {
       outcome = "failed";
-      if (sendNow && !request.accepted) sent?.el.remove();
+      if (sendNow && !request.accepted) { sent?.el.remove(); unhideSentQueueItems(); }
       if (sameSession(request)) reply.error(err);
     }
   } finally {
@@ -11985,6 +12003,8 @@ $("settings-profiles-delete").addEventListener("click", async () => {
 
 const USAGE_LABELS = { session: "Session (5 h)", week: "Week", week_opus: "Week (Opus)", week_sonnet: "Week (Sonnet)" };
 const USAGE_REFRESH_MS = 120000;
+const USAGE_RETRIES = 3;
+const USAGE_RETRY_MS = 4000;
 
 // green below 50 %, then yellow, orange and red from 80 % and 95 %
 function usageLevel(percent) {
@@ -12071,7 +12091,7 @@ function renderUsage() {
 
 let usageTimer = null;
 // An older refresh or a response from a previous login must not replace the current account's usage.
-async function refreshSubscriptionUsage() {
+async function refreshSubscriptionUsage(attempt = 0) {
   if (!state.user) return;
   const request = ++usageRequest;
   const session = state.session;
@@ -12083,6 +12103,10 @@ async function refreshSubscriptionUsage() {
     if (request !== usageRequest || session !== state.session) return;
     usageReports[provider] = report;
     renderUsage();
+    // a failed first answer (slow start, network blip) is retried soon instead of waiting for the 2-minute refresh
+    if (!report?.available && report?.reason !== "no_own_login" && report?.reason !== "no_credentials" && attempt < USAGE_RETRIES) {
+      setTimeout(() => { if (request === usageRequest) refreshSubscriptionUsage(attempt + 1); }, USAGE_RETRY_MS);
+    }
   }));
 }
 // the dots open a floating panel above them; a click outside, Escape or the dots again close it

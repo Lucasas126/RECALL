@@ -2133,8 +2133,9 @@ class ChatService:
         result = fetch_usage(folder)
         if result.get("available"):
             result |= self._claude_account(user)
-        with self._usage_lock:
-            self._usage_cache[user_id] = (monotonic(), result)
+        if result.get("available"):  # a failure is not cached, so the next request can succeed
+            with self._usage_lock:
+                self._usage_cache[user_id] = (monotonic(), result)
         return result
 
     def chatgpt_usage(self, user_id: str) -> dict:
