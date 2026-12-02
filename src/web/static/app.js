@@ -360,7 +360,7 @@ function renderVersion() {
 // ---- settings helpers (pure: no DOM, no state; tested without a browser)
 // The sections of the user settings dialog and the preferences each one holds (`connections` has none).
 const SETTINGS_SECTIONS = {
-  general: ["show_thinking", "show_agent_avatar", "language", "default_agent_id"],
+  general: ["show_thinking", "show_agent_avatar", "auto_fold_steps", "language", "default_agent_id"],
   models: ["stt_language"],
   chats: ["associative_max_matches", "associative_palace_slots", "disposable_retention_days", "approval_mode", "approval_timeout_minutes", "approval_review_prompt"],
   telegram: ["orchestrator", "core_agent_id"],
@@ -423,6 +423,25 @@ function readShowHidden(storage, key, fallback) {
 }
 function writeShowHidden(storage, key, on) {
   try { storage.setItem(key, on ? "1" : "0"); } catch { /* private mode: keep it for this page only */ }
+}
+
+// Auto-fold of a finished reply (pure). `items` describes the children of the reply in order: {step: part of the
+// timeline (thinking, action, approval card), count: 1 when it counts as a step}. Returns the contiguous runs of steps
+// worth folding as {from, to (exclusive), count}; a run without a counted step is left alone.
+function stepGroupRuns(items) {
+  const runs = [];
+  let run = null;
+  items.forEach((item, i) => {
+    if (!item.step) { run = null; return; }
+    if (!run) { run = { from: i, to: i + 1, count: 0 }; runs.push(run); }
+    run.to = i + 1;
+    run.count += item.count || 0;
+  });
+  return runs.filter((r) => r.count > 0);
+}
+
+function stepGroupLabel(count, tr) {
+  return tr(count === 1 ? "Reasoning and tools · {count} step" : "Reasoning and tools · {count} steps", { count });
 }
 
 // True when the scroll position is within `slack` pixels of the bottom (the user is following the latest content).
@@ -861,6 +880,8 @@ function translateInterface() {
     ["settings-thinking-label", "Show model thinking"],
     ["settings-thinking-hint", "Shows the model's reasoning above its replies in the chat."],
     ["settings-agent-avatar-label", "Show the agent's picture in replies"],
+    ["settings-auto-fold-label", "Auto-fold reasoning and tool steps"],
+    ["settings-auto-fold-hint", "When a reply finishes and you are at the bottom of the chat, the reasoning and tool steps fold into one line, leaving only the reply text."],
     ["settings-agent-avatar-hint", "Shows the agent's profile picture at the start of its replies in the chat. Agents without a picture are not affected."],
     ["settings-assoc-max-label", "Maximum associative memory matches"],
     ["settings-assoc-max-hint", "Most memory fragments suggested to the agent per message. The minimum similarity is set by the application, not by you."],
@@ -3442,7 +3463,7 @@ const SETTINGS_KEYS = Object.values(SETTINGS_SECTIONS).flat();
 function settingsOriginalValues() {
   const saved = state.settingsOriginal;
   return {
-    show_thinking: saved.show_thinking, show_agent_avatar: saved.show_agent_avatar, language: saved.language,
+    show_thinking: saved.show_thinking, show_agent_avatar: saved.show_agent_avatar, auto_fold_steps: saved.auto_fold_steps === true, language: saved.language,
     stt_language: saved.stt_language ?? null,
     associative_max_matches: saved.associative_max_matches ?? prefDefault("associative_max_matches"),
     associative_palace_slots: saved.associative_palace_slots ?? prefDefault("associative_palace_slots"),
@@ -3462,7 +3483,7 @@ function settingsCurrentValues() {
     return value === null ? prefDefault(key) : value; // an empty field means the default
   };
   return {
-    show_thinking: $("settings-thinking").checked, show_agent_avatar: $("settings-agent-avatar").checked, language: $("settings-language").value,
+    show_thinking: $("settings-thinking").checked, show_agent_avatar: $("settings-agent-avatar").checked, auto_fold_steps: $("settings-auto-fold").checked, language: $("settings-language").value,
     stt_language: $("settings-stt-language").value || null,
     associative_max_matches: number("settings-assoc-max", "associative_max_matches"),
     associative_palace_slots: number("settings-assoc-palace", "associative_palace_slots"),
@@ -3532,6 +3553,7 @@ function fillSettings() {
   state.settingsOriginal = { ...state.preferences };
   $("settings-thinking").checked = state.preferences.show_thinking;
   $("settings-agent-avatar").checked = state.preferences.show_agent_avatar;
+  $("settings-auto-fold").checked = state.preferences.auto_fold_steps === true;
   $("settings-language").value = state.preferences.language;
   const original = settingsOriginalValues();
   setNumberValue($("settings-assoc-max"), original.associative_max_matches);
@@ -9020,6 +9042,25 @@ function addMessage(role, parent = state.view ?? $("messages"), author = null) {
         return toolStepStop(step);
       });
     },
+    // The turn is done: each run of steps becomes one closed "Reasoning and tools" group, the text stays visible.
+    // Not while a step still runs or an approval waits; the nodes keep their state and stay openable inside.
+    foldSteps() {
+      if (el.classList.contains("interrupted") || el.querySelector(":scope > .error-card, :scope > .error-only")) return;
+      const children = [...el.children];
+      const isStep = (node) => node.matches("details.thinking, details.action, .approval-card");
+      if (children.some((node) => runningSteps.has(node) || (node.matches(".approval-card") && !node.classList.contains("resolved")))) return;
+      const showThinking = state.preferences?.show_thinking !== false;
+      const items = children.map((node) => ({
+        step: isStep(node),
+        count: node.matches("details.action") || (showThinking && node.matches("details.thinking")) ? 1 : 0,
+      }));
+      for (const { from, to, count } of stepGroupRuns(items).reverse()) {
+        const group = element("details", { className: "steps-group" });
+        group.append(element("summary", { textContent: stepGroupLabel(count, tr) }));
+        children[from].before(group);
+        group.append(...children.slice(from, to));
+      }
+    },
     // `task_started`: a task launched by a `task_start` that is still running (wait=true): bind its card to the id now.
     taskStarted(p) {
       const { steps, index } = toolStepBindTask(liveSteps, p);
@@ -10480,6 +10521,7 @@ function handleEvent(raw, request) {
   else if (event === "done") {
     reply.settleMemory();
     request.done = true;
+    if (state.preferences?.auto_fold_steps === true && !request.errored && isCurrent(request) && stuckToBottom) reply.foldSteps?.();
   }
   else if (event === "usage_data" && request === state.latest) {
     state.contexts.set(chatKey(request.agentId, request.chatId), payload);
@@ -11455,6 +11497,7 @@ setupNumberFields();
 // user settings (defaults come from GET /api/preferences > defaults)
 checkboxRow("settings-thinking", () => prefDefault("show_thinking"));
 checkboxRow("settings-agent-avatar", () => prefDefault("show_agent_avatar"));
+checkboxRow("settings-auto-fold", () => prefDefault("auto_fold_steps"));
 registerRow("settings-theme", {
   getDefault: () => prefDefault("theme"), describe: (value) => optionText("settings-theme", value),
   read: () => $("settings-theme").value, write: (value) => { $("settings-theme").value = value; applyTheme(value); },

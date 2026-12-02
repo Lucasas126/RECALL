@@ -3,6 +3,12 @@
 The notes of each release are on the GitHub Releases page. This file groups what changed by topic, starting with 0.4.0, which
 sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases between 5 and 15 November.
 
+## Unreleased
+
+- Web: new preference **Auto-fold reasoning and tool steps** (Settings > General > Appearance, off by default). When a live
+  reply finishes and you are at the bottom of the chat, its reasoning and tool steps fold into one line ("Reasoning and
+  tools · N steps") that opens on click, leaving the reply text. Chats reloaded from the server are not folded.
+
 ## 0.9.1 (2 December 2026)
 
 - Web: a queued message can be edited in place (click its text; Enter saves, Esc cancels). While it is edited the queue is

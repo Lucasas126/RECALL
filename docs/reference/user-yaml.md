@@ -221,6 +221,9 @@ notices/errors are implemented in both channels.
 - `show_agent_avatar`: a display preference, defaulting to `true`. When `false`
   the web chat does not draw the agent's large picture at the start of its
   replies; the small picture in the chat header is not affected.
+- `auto_fold_steps`: a display preference, defaulting to `false`. When `true`
+  the web chat folds a finished live reply's reasoning and tool steps into one
+  line; the reply text stays visible.
 - `language`: `en` or `es` for RECALL-generated alerts/errors, not model replies
   or third-party error text. Without an override, Spanish user YAML language
   codes resolve to `es`; other codes resolve to `en`.

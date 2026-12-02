@@ -1592,6 +1592,7 @@ class ChatService:
             "defaults": {
                 "show_thinking": True,
                 "show_agent_avatar": True,
+                "auto_fold_steps": False,
                 "language": "es" if user.language.split("-", 1)[0] == "es" else "en",
                 "theme": "system",
                 "default_llm_model": user.models.chat,
