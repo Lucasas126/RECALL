@@ -1039,6 +1039,16 @@
               <h3 id="platform-title">Platform models</h3>
               <p id="platform-note" class="model-note">Models set in settings.yaml for every user. They are not part of the personal model profiles in Settings &gt; Models, except where an entry says a profile can replace one. This list is read only and shows variable names, never keys.</p>
               <ul id="platform-list" class="platform-list"></ul>
+              <details id="platform-help" class="platform-help">
+                <summary id="platform-help-summary">What is each one?</summary>
+                <ul>
+                  <li id="platform-help-naming">Chat naming: gives a chat a short title once it has enough messages.</li>
+                  <li id="platform-help-review">Approval review: in smart approval mode it reads the action and the recent conversation and either approves it (no card) or escalates it to you (the card is shown). It can never deny. If it fails or times out, the card is shown. It makes the safety call, so give it a stronger model than the explanation.</li>
+                  <li id="platform-help-explain">Approval explanation: writes one or two sentences of free text on an approval card saying what the action does and why. It is informational only, never decides anything, and a cheap, fast model is enough.</li>
+                  <li id="platform-help-query">Associative memory query: proposes the search query used to find memory fragments for the current turn.</li>
+                  <li id="platform-help-orchestrator">Telegram orchestrator: when a Telegram message starts a new chat, it picks the best agent from the agents' descriptions; you can override it with buttons.</li>
+                </ul>
+              </details>
               <p id="platform-stt" class="model-note"></p>
               <p id="platform-status" class="model-note" role="status"></p>
               <p id="platform-error" class="error" role="alert"></p>

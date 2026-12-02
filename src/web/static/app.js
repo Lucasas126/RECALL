@@ -962,6 +962,7 @@ function translateInterface() {
     ["wizard-skip-agent", "Skip"], ["wizard-review-title", "Review"], ["wizard-close", "Close"],
     ["models-switch-profiles", "Profiles"], ["models-switch-platform", "Platform models"], ["platform-title", "Platform models"],
     ["platform-note", "Models shared by every user. A change applies at once, to web and Telegram. Hover a row for who pays and which setting it is."],
+    ["platform-help-summary", "What is each one?"], ["platform-help-naming", "Chat naming: gives a chat a short title once it has enough messages."], ["platform-help-review", "Approval review: in smart approval mode it reads the action and the recent conversation and either approves it (no card) or escalates it to you (the card is shown). It can never deny. If it fails or times out, the card is shown. It makes the safety call, so give it a stronger model than the explanation."], ["platform-help-explain", "Approval explanation: writes one or two sentences of free text on an approval card saying what the action does and why. It is informational only, never decides anything, and a cheap, fast model is enough."], ["platform-help-query", "Associative memory query: proposes the search query used to find memory fragments for the current turn."], ["platform-help-orchestrator", "Telegram orchestrator: when a Telegram message starts a new chat, it picks the best agent from the agents' descriptions; you can override it with buttons."],
     ["users-note", "The maximum level is the highest permission level a user may give their agents. Only administrators change it, never their own. A level cannot go below the level of one of the user's agents."],
     ["agent-approval-rules-label", "Learned approvals"], ["agent-approval-rules-hint", "Saved when you choose Always for this agent on an approval card. Remove one to be asked again, or reset them all."],
     ["agent-approval-rules-empty", "No learned approvals."], ["agent-approval-rules-reset", "Reset to defaults"],
@@ -3732,6 +3733,13 @@ function platformModelRow(entry, translate) {
     defaultModel: entry.default_model,
   };
 }
+const PLATFORM_MODEL_HINTS = {
+  chat_naming: "Names chats once they are long enough.",
+  approval_review: "Smart mode: reads the action and the recent conversation and approves it or escalates to you. Never denies.",
+  approval_explain: "Writes the one or two sentences on an approval card. Informational only; it never decides.",
+  associative_query: "Proposes the search query for associative memory.",
+  orchestrator: "Telegram router: picks the agent for a message that starts a new chat.",
+};
 const PLATFORM_MODEL_TITLES = {
   speech_to_text: "Speech to text", chat_naming: "Chat naming", approval_review: "Approval review",
   approval_explain: "Approval explanation", associative_query: "Associative memory query",
@@ -3805,7 +3813,9 @@ function renderPlatformModels(inventory) {
       `${tr("Personal profiles can change it")}: ${row.profiles}`, `${tr("Setting")}: ${row.setting}`,
       ...(row.editable ? [`${tr("settings.yaml default")}: ${row.defaultModel ?? tr("the chat's own model")}`] : []),
     ].join("\n");
-    item.append(element("span", { className: "profile-row-title", textContent: row.title }));
+    const heading = element("span", { className: "profile-row-title", textContent: row.title });
+    if (PLATFORM_MODEL_HINTS[entry.id]) heading.append(element("small", { className: "platform-hint", textContent: tr(PLATFORM_MODEL_HINTS[entry.id]) }));
+    item.append(heading);
     const model = element("div", { className: "profile-row-model" });
     const input = element("input", { type: "text", value: row.model, readOnly: true, spellcheck: false, autocomplete: "off" });
     input.setAttribute("aria-label", `${row.title} · ${tr("Model")}`);
