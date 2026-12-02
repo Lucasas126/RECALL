@@ -523,6 +523,19 @@ class ConversationsSource(Source):
             self._write_queue(chat_id, remaining)
             return remaining
 
+    def queue_update(self, chat_id: str, item_id: str, text: str) -> list[dict]:
+        """Replace the text of an unsent item (its attachments stay), raising KeyError if it does not exist."""
+        with self._queue_lock(chat_id):
+            items = self.queue_items(chat_id)
+            target = next((item for item in items if item["id"] == item_id), None)
+            if target is None:
+                raise KeyError(item_id)
+            if not text.strip() and not target["attachments"]:
+                raise InputError("message is empty")
+            target["text"] = text
+            self._write_queue(chat_id, items)
+            return items
+
     def queue_clear(self, chat_id: str) -> None:
         """Remove the chat's persisted queue."""
         with self._queue_lock(chat_id):

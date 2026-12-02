@@ -335,6 +335,9 @@ class UnknownChat(ServiceError):
     code = "unknown_chat"
 
 
+_QUEUE_HOLD_SECONDS = 90.0
+
+
 class UnknownQueueItem(ServiceError):
     code = "unknown_queue_item"
 
@@ -593,6 +596,8 @@ class _AgentSlot:
         self.pending: dict[str, deque[_MessageRun]] = {}
         self.active: dict[str, _MessageRun] = {}
         self.workers: dict[str, threading.Thread] = {}
+        # chat id -> timer of an open edit of a queued message: the queue waits for it (see `queue_hold`)
+        self.queue_holds: dict[str, threading.Timer] = {}
 
     @property
     def worker(self) -> threading.Thread | None:
@@ -2689,7 +2694,8 @@ class ChatService:
                 self._attachment_bytes(attachment)  # validate now, but don't save or convert before dispatch
         slot = self._slot(user_id, agent_id)
         with slot.state:
-            if self._chat_busy(slot, chat_id) or self._mention_run(user_id, agent_id, chat_id) is not None:
+            if (self._chat_busy(slot, chat_id) or chat_id in slot.queue_holds
+                    or self._mention_run(user_id, agent_id, chat_id) is not None):
                 try:
                     item, items = conversations.queue_add(
                         chat_id, text, files, author, max_attachment_chars=_QUEUE_MAX_ATTACHMENT_CHARS,
@@ -2723,6 +2729,47 @@ class ChatService:
             self.changes.publish(user_id, agent_id, chat_id, "queue")
         return {"items": [self._queue_preview(item) for item in items]}
 
+    def queue_update(self, user_id: str, agent_id: str, chat_id: str, item_id: str, text: str) -> dict:
+        """Replace the text of an unsent item."""
+        conversations = self._queue_source(user_id, agent_id, chat_id)
+        slot = self._slot(user_id, agent_id)
+        with slot.state:
+            self._require_chat(conversations, chat_id)
+            try:
+                items = conversations.queue_update(chat_id, item_id, text)
+            except KeyError as exc:
+                raise UnknownQueueItem("unknown queued message: {item_id}", item_id=item_id) from exc
+            self.changes.publish(user_id, agent_id, chat_id, "queue")
+        return {"items": [self._queue_preview(item) for item in items]}
+
+    def queue_hold(self, user_id: str, agent_id: str, chat_id: str, hold: bool) -> dict:
+        """Keep the queue from being sent while a queued message is edited, or let it go.
+
+        A hold lapses after `_QUEUE_HOLD_SECONDS` unless the page renews it, so a closed tab cannot block the queue.
+        Releasing it sends the queue at once if the chat is idle."""
+        conversations = self._queue_source(user_id, agent_id, chat_id)
+        slot = self._slot(user_id, agent_id)
+
+        def release() -> None:
+            with slot.state:
+                slot.queue_holds.pop(chat_id, None)
+                if conversations.exists_chat(chat_id):
+                    self._try_drain_queue(user_id, agent_id, slot, chat_id)
+
+        with slot.state:
+            self._require_chat(conversations, chat_id)
+            previous = slot.queue_holds.pop(chat_id, None)
+            if previous:
+                previous.cancel()
+            if hold:
+                timer = threading.Timer(_QUEUE_HOLD_SECONDS, release)
+                timer.daemon = True
+                slot.queue_holds[chat_id] = timer
+                timer.start()
+                return {"held": True}
+            self._try_drain_queue(user_id, agent_id, slot, chat_id)
+        return {"held": False}
+
     def queue_send_now(self, user_id: str, agent_id: str, chat_id: str) -> Iterator[ChatEvent]:
         """Interrupt the current reply and send the queue as one user turn."""
         conversations = self._queue_source(user_id, agent_id, chat_id)
@@ -2732,6 +2779,8 @@ class ChatService:
             runs = [slot.active.get(chat_id), *slot.pending.get(chat_id, ())]
             if any(run and run.queue_ids and not run.keep_queue and not run.queue_committed for run in runs):
                 raise AgentBusy("the message queue is already being sent")
+            if hold := slot.queue_holds.pop(chat_id, None):
+                hold.cancel()  # sending now ends any edit in progress
             items = conversations.queue_recover(chat_id)
             if not items:
                 raise InputError("the message queue is empty")
@@ -2757,6 +2806,8 @@ class ChatService:
 
     def _drain_queue(self, user_id: str, agent_id: str, slot: _AgentSlot, chat_id: str) -> None:
         """Schedule an idle chat's queue. The caller holds the slot's state lock."""
+        if chat_id in slot.queue_holds:
+            return  # a queued message is being edited: the release drains the queue
         if self._chat_busy(slot, chat_id) or self._mention_run(user_id, agent_id, chat_id) is not None:
             return
         conversations = self._conversations(user_id, agent_id)

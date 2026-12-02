@@ -310,6 +310,9 @@ main { position: relative; isolation: isolate; container: main / inline-size; di
 #message-queue { display: contents; }
 .msg.user.queued-message { display: flex; align-items: center; gap: 4px; padding: 0 6px 0 0; border-style: dashed; filter: saturate(.35); }
 .queue-body { display: block; cursor: default; flex: 1; min-width: 0; padding: 7px 12px; border: 0; border-radius: inherit; background: transparent; color: inherit; font: inherit; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; opacity: .55; }
+.queue-body .queue-text { cursor: text; }
+.queue-edit { display: block; width: 100%; box-sizing: border-box; margin-top: 2px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg, transparent); color: inherit; font: inherit; resize: vertical; }
+.queue-body:has(.queue-edit) { opacity: 1; }
 .queue-label { display: block; color: var(--muted); font-size: .8em; font-weight: 650; }
 .queue-attachments, .queue-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .queue-attachments { margin-top: 4px; }

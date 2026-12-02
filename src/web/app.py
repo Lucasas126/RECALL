@@ -95,6 +95,14 @@ class QueueIn(BaseModel):
     attachments: list[ChatAttachment] = Field(default_factory=list)
 
 
+class QueueEditIn(BaseModel):
+    content: str
+
+
+class QueueHoldIn(BaseModel):
+    hold: bool
+
+
 class AutomationTriggerIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -934,6 +942,14 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
     @app.delete("/api/agents/{agent_id}/chats/{chat_id}/queue/{item_id}")
     def queue_remove(agent_id: str, chat_id: str, item_id: str, owner: str = Depends(agent_owner)):
         return service.queue_remove(owner, agent_id, chat_id, item_id)
+
+    @app.put("/api/agents/{agent_id}/chats/{chat_id}/queue/{item_id}")
+    def queue_update(agent_id: str, chat_id: str, item_id: str, body: QueueEditIn, owner: str = Depends(agent_owner)):
+        return service.queue_update(owner, agent_id, chat_id, item_id, body.content)
+
+    @app.post("/api/agents/{agent_id}/chats/{chat_id}/queue/hold")
+    def queue_hold(agent_id: str, chat_id: str, body: QueueHoldIn, owner: str = Depends(agent_owner)):
+        return service.queue_hold(owner, agent_id, chat_id, body.hold)
 
     @app.post("/api/agents/{agent_id}/chats/{chat_id}/queue/send")
     def queue_send_now(
