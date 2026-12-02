@@ -15,6 +15,8 @@ from src.utils.i18n import UserMessageError
 ASSOCIATIVE_MAX_MATCHES_BOUNDS = (1, 20)
 ASSOCIATIVE_PALACE_SLOTS_BOUNDS = (0, 20)
 DISPOSABLE_RETENTION_DAYS_BOUNDS = (1, 365)
+# minutes an approval card waits before it is denied; 0 means it never expires (7 days at most otherwise)
+APPROVAL_TIMEOUT_MINUTES_BOUNDS = (0, 7 * 24 * 60)
 
 
 class PreferencesError(UserMessageError, RuntimeError):
@@ -51,6 +53,9 @@ class UserPreferences(BaseModel):
     avatar_style: Literal["circle", "free"] = "circle"
     # approval mode of new chats; None follows user.yaml `approval_mode` (factory: normal)
     approval_mode: ApprovalMode | None = None
+    # minutes an approval card waits for an answer before it is denied; 0 = never expires; None follows settings.yaml
+    # `terminal.approval_timeout_seconds`
+    approval_timeout_minutes: Annotated[int, Field(strict=True, ge=APPROVAL_TIMEOUT_MINUTES_BOUNDS[0], le=APPROVAL_TIMEOUT_MINUTES_BOUNDS[1])] | None = None
     # the user's own instructions for the smart-mode reviewer; None (or blank) follows user.yaml, then the built-in guidance
     approval_review_prompt: Annotated[str, Field(strict=True, max_length=APPROVAL_REVIEW_PROMPT_MAX)] | None = None
     # appearance, synced across the user's devices (each browser keeps a local copy to paint before the first load);

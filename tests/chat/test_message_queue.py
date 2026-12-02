@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import base64
 from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import patch
+import threading
+from unittest.mock import Mock, patch
 
 from src.core.sources.conversations import ChatMetadataError, ChatTask, ConversationsSource
-from src.service.chat import ChatService, UnknownAgent, UnknownChat, UnknownQueueItem
+from src.service.chat import ChatService, UnknownAgent, UnknownChat, UnknownQueueItem, _EarlyTranscripts
 from src.utils.i18n import InputError
 from tests.tasks.test_service_steering import SteeringFixture
 
@@ -82,6 +83,64 @@ class MessageQueueTests(SteeringFixture):
         self.assertTrue(merged[0]["text"].startswith("Second\n\nThird\n\nFourth\n\n"))
         self.assertEqual([p["image_url"]["url"] for p in merged[1:]], [one["data_url"], two["data_url"]])
         self.assertEqual(len(list((self.service._uploads.folder(self.key[0]) / self.chat).iterdir())), 2)
+
+    def _recording(self, name: str = "note.webm") -> dict:
+        data = base64.b64encode(name.encode()).decode()
+        return {"name": name, "modality": "audio", "mime_type": "audio/webm", "format": "webm",
+                "data_url": f"data:audio/webm;base64,{data}"}
+
+    def _speech(self, transcriber: Mock):
+        resolved = Mock(provider_name="openrouter", api_key="test", require_zdr=False)
+        return patch("src.service.chat.load_agent", return_value=resolved), \
+            patch("src.service.chat.OpenRouterProvider", return_value=transcriber)
+
+    def test_a_queued_recording_is_transcribed_while_it_waits_and_heard_once(self) -> None:
+        events, release = self._blocked_reply()
+        heard = threading.Event()
+        transcriber = Mock()
+
+        def transcribe(*args, **kwargs):
+            heard.set()
+            return "What I said"
+        transcriber.transcribe.side_effect = transcribe
+        load, provider = self._speech(transcriber)
+        with load, provider:
+            self.service.queue_add(*self.key, "", [self._recording()])
+            self.assertTrue(heard.wait(3), "speech-to-text starts as soon as the message is queued")
+            self.assertEqual(transcriber.transcribe.call_count, 1)
+            release.set()
+            self._finish_workers()
+        self.assertEqual(transcriber.transcribe.call_count, 1, "the turn reuses what was heard while it waited")
+        self.assertIn("What I said", self._texts()[-1])
+
+    def test_a_failed_early_transcription_is_done_again_when_the_turn_is_sent(self) -> None:
+        events, release = self._blocked_reply()
+        transcriber = Mock()
+        transcriber.transcribe.side_effect = [RuntimeError("provider down"), "Second try"]
+        load, provider = self._speech(transcriber)
+        with load, provider:
+            self.service.queue_add(*self.key, "", [self._recording()])
+            release.set()
+            self._finish_workers()
+        self.assertEqual(transcriber.transcribe.call_count, 2)
+        self.assertIn("Second try", self._texts()[-1])
+
+    def test_a_discarded_queued_recording_leaves_nothing_behind_for_long(self) -> None:
+        early = _EarlyTranscripts()
+        self.addCleanup(early.close)
+        early.start("k", lambda: "text")
+        self.assertEqual(early.take("k"), "text")
+        self.assertIsNone(early.take("k"), "a result is used once")
+        clock = [0.0]
+        with patch("src.service.chat.monotonic", side_effect=lambda: clock[0]):
+            early.start("old", lambda: "x")
+            clock[0] = _EarlyTranscripts.TTL + 1
+            early.start("new", lambda: "y")  # the old entry has expired and is dropped
+            self.assertNotIn("old", early._entries)
+            self.assertIsNone(early.take("old"))
+        for index in range(_EarlyTranscripts.MAX + 5):
+            early.start(f"many-{index}", lambda: "z")
+        self.assertLessEqual(len(early._entries), _EarlyTranscripts.MAX)
 
     def test_stop_keeps_queue_and_delete_removes_it(self) -> None:
         events, release = self._blocked_reply()

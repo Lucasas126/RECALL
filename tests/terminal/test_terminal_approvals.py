@@ -74,6 +74,66 @@ class BrokerTests(unittest.TestCase):
         with self.assertRaises(ApprovalNotFound):  # an expired approval cannot be revived
             self.broker.resolve(asker.id, "u", "approve")
 
+    def ask_as(self, broker: ApprovalBroker, user: str) -> tuple[threading.Thread, list, Responder]:
+        """Request an approval with no explicit timeout (so the user's own one applies) and wait until it is pending."""
+        run, out = Responder(broker, answer=None), []
+        thread = threading.Thread(target=lambda: out.append(broker.request(
+            user, "a", "chat1", run, "terminal", "ls", "~/w", "why", "manual", backend="pc")), daemon=True)
+        thread.start()
+        deadline = time.monotonic() + 3
+        while not broker.pending(user, "a", "chat1") and thread.is_alive():
+            assert time.monotonic() < deadline, "approval never became pending"
+            time.sleep(0.01)
+        return thread, out, run
+
+    def test_each_user_has_their_own_card_timeout_and_zero_never_expires(self) -> None:
+        chosen = {"slow": 0.0, "quick": 0.05}  # seconds; 0 = never expires; any other user follows the default
+        broker = ApprovalBroker(30.0, chosen.get)
+        self.addCleanup(broker.close)
+        thread, out, _ = self.ask_as(broker, "quick")
+        thread.join(3)
+        self.assertEqual(out[0].reason, "timed out")
+        thread, out, _ = self.ask_as(broker, "slow")
+        card = broker.pending("slow", "a", "chat1")[0]
+        self.assertIsNone(card["expires_at"])
+        self.assertEqual(card["timeout_seconds"], 0)
+        time.sleep(0.2)
+        self.assertTrue(thread.is_alive(), "a card with no expiry keeps waiting")
+        broker.resolve(card["id"], "slow", "approve")
+        thread.join(3)
+        self.assertTrue(out[0].approved)
+        thread, out, run = self.ask_as(broker, "other")
+        card = broker.pending("other", "a", "chat1")[0]
+        self.assertEqual(card["timeout_seconds"], 30)
+        self.assertIsNotNone(card["expires_at"])
+        run.cancellation.cancel()
+        thread.join(3)
+        self.assertEqual(out[0].reason, "cancelled")
+
+    def test_a_card_with_no_expiry_is_still_denied_when_the_run_is_cancelled(self) -> None:
+        broker = ApprovalBroker(30.0, lambda user: 0)
+        self.addCleanup(broker.close)
+        thread, out, run = self.ask_as(broker, "u")
+        run.cancellation.cancel()
+        thread.join(3)
+        self.assertEqual(out[0].reason, "cancelled")
+
+    def test_a_card_with_no_expiry_is_denied_when_the_service_stops(self) -> None:
+        broker = ApprovalBroker(30.0, lambda user: 0)
+        thread, out, _ = self.ask_as(broker, "u")
+        broker.close()
+        thread.join(3)
+        self.assertFalse(out[0].approved)
+
+    def test_an_unreadable_preference_falls_back_to_the_default(self) -> None:
+        def broken(user: str) -> float:
+            raise OSError("disk gone")
+        broker = ApprovalBroker(0.05, broken)
+        self.addCleanup(broker.close)
+        thread, out, _ = self.ask_as(broker, "u")
+        thread.join(3)
+        self.assertEqual(out[0].reason, "timed out")
+
     def test_cancelling_the_run_denies(self) -> None:
         asker = Asker(self.broker)
         asker.run.cancellation.cancel()

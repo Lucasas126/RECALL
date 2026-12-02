@@ -1114,6 +1114,18 @@
                             </div>
                             <p class="setting-default model-note"></p>
                           </div>
+                          <div class="setting-row">
+                            <div class="setting-main">
+                              <label for="settings-approval-timeout" id="settings-approval-timeout-label">Approval card expiry</label>
+                              <p id="settings-approval-timeout-hint" class="model-note">Minutes a card waits for your answer before it is denied. 0 means it never expires: the agent waits until you answer or stop it.</p>
+                            </div>
+                            <div class="setting-control">
+                              <input id="settings-approval-timeout" type="text" inputmode="numeric" autocomplete="off" data-number data-unit="minutes">
+                              <button type="button" class="icon-btn setting-reset">↺</button>
+                            </div>
+                            <p class="setting-default model-note"></p>
+                            <p class="setting-error error" role="alert"></p>
+                          </div>
               </div>
             </details>
             <details class="settings-group" data-group="chats-reviewer">

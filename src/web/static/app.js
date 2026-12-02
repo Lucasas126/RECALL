@@ -359,14 +359,14 @@ function renderVersion() {
 const SETTINGS_SECTIONS = {
   general: ["show_thinking", "show_agent_avatar", "language", "default_agent_id"],
   models: ["stt_language"],
-  chats: ["associative_max_matches", "associative_palace_slots", "disposable_retention_days", "approval_mode", "approval_review_prompt"],
+  chats: ["associative_max_matches", "associative_palace_slots", "disposable_retention_days", "approval_mode", "approval_timeout_minutes", "approval_review_prompt"],
   telegram: ["orchestrator", "core_agent_id"],
   connections: [],
 };
 // Saving null for these means "follow the default"; the others always hold a value.
 const NULLABLE_PREFERENCES = new Set([
   "stt_language", "associative_max_matches", "associative_palace_slots",
-  "disposable_retention_days", "orchestrator", "core_agent_id", "default_agent_id", "approval_mode", "approval_review_prompt",
+  "disposable_retention_days", "orchestrator", "core_agent_id", "default_agent_id", "approval_mode", "approval_timeout_minutes", "approval_review_prompt",
 ]);
 
 // The agent new chats open with when none is picked: the saved default if the user still has it, else the first
@@ -875,6 +875,8 @@ function translateInterface() {
     ["settings-reviewer-prompt-hint", "In Smart mode a small reviewer model decides which actions it may approve for you. Your text replaces its default guidance; its fixed safety rules always stay, and it can only approve or ask you. Empty uses the default guidance, shown here in grey."],
     ["settings-disposable-days-label", "Days to keep disposable chats"],
     ["settings-disposable-days-hint", "Disposable chats are deleted after this many days without activity."],
+    ["settings-approval-timeout-label", "Approval card expiry"],
+    ["settings-approval-timeout-hint", "Minutes a card waits for your answer before it is denied. 0 means it never expires: the agent waits until you answer or stop it."],
     ["settings-language-label", "Language"], ["settings-theme-label", "Theme"],
     ["settings-approval-mode-manual", "Manual"], ["settings-approval-mode-normal", "Normal"], ["settings-approval-mode-smart", "Smart"], ["settings-approval-mode-unrestricted", "Unrestricted"],
     ["settings-language-hint", "Language of the application, here and in Telegram."],
@@ -3442,6 +3444,7 @@ function settingsOriginalValues() {
     associative_max_matches: saved.associative_max_matches ?? prefDefault("associative_max_matches"),
     associative_palace_slots: saved.associative_palace_slots ?? prefDefault("associative_palace_slots"),
     disposable_retention_days: saved.disposable_retention_days ?? prefDefault("disposable_retention_days"),
+    approval_timeout_minutes: saved.approval_timeout_minutes ?? prefDefault("approval_timeout_minutes"),
     approval_mode: saved.approval_mode ?? prefDefault("approval_mode"),
     approval_review_prompt: saved.approval_review_prompt ?? prefDefault("approval_review_prompt") ?? "",
     orchestrator: saved.orchestrator ?? saved.orchestrator_default ?? false,
@@ -3461,6 +3464,7 @@ function settingsCurrentValues() {
     associative_max_matches: number("settings-assoc-max", "associative_max_matches"),
     associative_palace_slots: number("settings-assoc-palace", "associative_palace_slots"),
     disposable_retention_days: number("settings-disposable-days", "disposable_retention_days"),
+    approval_timeout_minutes: number("settings-approval-timeout", "approval_timeout_minutes"),
     approval_mode: $("settings-approval-mode").value,
     approval_review_prompt: $("settings-reviewer-prompt").value.trim(),
     orchestrator: $("settings-orchestrator").checked, core_agent_id: $("settings-core-agent").value || null,
@@ -3530,6 +3534,7 @@ function fillSettings() {
   setNumberValue($("settings-assoc-max"), original.associative_max_matches);
   setNumberValue($("settings-assoc-palace"), original.associative_palace_slots);
   setNumberValue($("settings-disposable-days"), original.disposable_retention_days);
+  setNumberValue($("settings-approval-timeout"), original.approval_timeout_minutes);
   $("settings-approval-mode").value = original.approval_mode;
   $("settings-approval-mode").dataset.last = original.approval_mode;
   $("settings-reviewer-prompt").value = original.approval_review_prompt;
@@ -6670,6 +6675,16 @@ function formatCountdown(seconds) {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
 
+// The countdown text of a card: "No expiry" when the user chose cards that never expire (`expires_at` null).
+function approvalCountdownText(expiresAt, nowMs, translate = tr) {
+  return approvalExpires(expiresAt) ? formatCountdown(approvalRemaining(expiresAt, nowMs)) : translate("No expiry");
+}
+
+// Whether a card has an expiry at all (the server sends `expires_at: null` for a card that never expires).
+function approvalExpires(expiresAt) {
+  return expiresAt !== null && expiresAt !== undefined;
+}
+
 // Whole seconds until `expiresAt` (epoch seconds) at `nowMs` (epoch milliseconds); 0 once it has passed.
 function approvalRemaining(expiresAt, nowMs) {
   const left = Math.ceil(Number(expiresAt) - nowMs / 1000);
@@ -8203,7 +8218,7 @@ function renderApproval(entry) {
   actions.hidden = !active;
   for (const button of [...approveButtons, deny]) button.disabled = phase === "submitting";
   countdown.hidden = !active;
-  countdown.textContent = formatCountdown(approvalRemaining(entry.data.expires_at, Date.now()));
+  countdown.textContent = approvalCountdownText(entry.data.expires_at, Date.now());
   if (phase === "submitting") {
     status.textContent = tr(decision === "deny" ? "Denying…" : "Approving…");
   } else if (kind) {
@@ -8278,7 +8293,7 @@ function approvalTimerTick() {
   const chats = new Map();
   for (const entry of approvalEntries.values()) {
     if (!approvalActive(entry.state)) continue;
-    entry.nodes.countdown.textContent = formatCountdown(approvalRemaining(entry.data.expires_at, Date.now()));
+    entry.nodes.countdown.textContent = approvalCountdownText(entry.data.expires_at, Date.now());
     chats.set(`${entry.data.agent_id}/${entry.data.chat_id}`, [entry.data.agent_id, entry.data.chat_id]);
   }
   if (!chats.size) {
@@ -8370,7 +8385,7 @@ async function syncApprovals(agentId, chatId) {
     const data = entry.data;
     if (data.agent_id !== agentId || data.chat_id !== chatId || !approvalActive(entry.state)) continue;
     if (listed.has(entry.id) || entry.createdAt >= startedAt) continue;
-    applyApproval(entry, { type: "gone", expired: approvalRemaining(data.expires_at, Date.now()) === 0 });
+    applyApproval(entry, { type: "gone", expired: approvalExpires(data.expires_at) && approvalRemaining(data.expires_at, Date.now()) === 0 });
   }
 }
 
@@ -8824,12 +8839,16 @@ function addMessage(role, parent = state.view ?? $("messages"), author = null) {
     },
     attachments: (items, uploads) => renderAttachmentNames(items, false, uploads),
     // what speech-to-text heard, one text per recording of the message in order (the reply's first event)
+    // A turn drawn from the queue ("send now") has no players (the queue never carries the audio data back), so its
+    // recordings are the audio chips: the heard text is added to the message either way.
     transcripts(texts) {
-      const players = attachmentBox ? [...attachmentBox.querySelectorAll(":scope > .attachment-audio")] : [];
-      players.forEach((item, position) => {
-        if (!texts[position]) return;
-        item._attachment.transcript = texts[position];
-        raw = raw.trim() ? `${raw.trimEnd()}\n\n${texts[position]}` : texts[position];
+      const recordings = attachmentBox
+        ? [...attachmentBox.querySelectorAll(":scope > .attachment-name")].filter((item) => item._attachment?.modality === "audio")
+        : [];
+      texts.forEach((heard, position) => {
+        if (!heard) return;
+        if (recordings[position]) recordings[position]._attachment.transcript = heard;
+        raw = raw.trim() ? `${raw.trimEnd()}\n\n${heard}` : heard;
       });
       renderBody();
     },
@@ -11321,6 +11340,7 @@ registerRow("settings-reviewer-prompt", {
   read: () => $("settings-reviewer-prompt").value.trim(), write: (value) => { $("settings-reviewer-prompt").value = value ?? ""; updateReviewerPromptCount(); },
 });
 numberRow("settings-disposable-days", () => state.preferences?.defaults?.disposable_retention_days, () => "");
+numberRow("settings-approval-timeout", () => state.preferences?.defaults?.approval_timeout_minutes, () => "", { zeroText: () => tr("never expires") });
 checkboxRow("settings-orchestrator", () => prefDefault("orchestrator"));
 registerRow("settings-core-agent", {
   getDefault: () => prefDefault("core_agent_id"), describe: () => tr("Same as default agent"),

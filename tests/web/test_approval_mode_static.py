@@ -30,7 +30,7 @@ class ApprovalModeStaticTests(unittest.TestCase):
     def test_default_setting_is_a_preference_with_four_options(self) -> None:
         select = re.search(r'<select id="settings-approval-mode">(.*?)</select>', HTML, re.S).group(1)
         self.assertEqual(re.findall(r'<option value="(\w+)"', select), ["manual", "normal", "smart", "unrestricted"])
-        self.assertIn('"disposable_retention_days", "approval_mode", "approval_review_prompt"]', JS)
+        self.assertIn('"disposable_retention_days", "approval_mode", "approval_timeout_minutes", "approval_review_prompt"]', JS)
 
     def test_each_mode_has_an_icon_on_the_button_and_in_the_menu(self) -> None:
         for name in ("lock", "shield", "brain", "warning"):

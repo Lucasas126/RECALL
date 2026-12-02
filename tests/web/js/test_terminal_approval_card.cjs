@@ -8,7 +8,7 @@ const vm = require("node:vm");
 const source = readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", "app.js"), "utf8");
 const take = (name) => source.match(new RegExp(`function ${name}\\([\\s\\S]*?\\r?\\n\\}\\r?\\n`))[0];
 const names = [
-  "approvalTitle", "formatCountdown", "approvalRemaining", "approvalOutcome", "approvalOutcomeLabel",
+  "approvalTitle", "formatCountdown", "approvalRemaining", "approvalExpires", "approvalCountdownText", "approvalOutcome", "approvalOutcomeLabel",
   "approvalInitialState", "approvalActive", "approvalTransition", "approvalSummary", "approvalStepIndex", "approvalPendingLabel", "textSegments",
   "terminalBackendOptions", "terminalBackendRows", "terminalDefaultBackend", "buildTerminalConfig", "isTerminalError",
 ];
@@ -30,6 +30,16 @@ test("the countdown shows m:ss and never goes negative", () => {
   assert.equal(f.formatCountdown(0), "0:00");
   assert.equal(f.formatCountdown(-5), "0:00");
   assert.equal(f.formatCountdown(undefined), "0:00");
+});
+
+test("a card with no expiry shows no countdown and is never treated as expired", () => {
+  const echo = (text) => text;
+  assert.equal(f.approvalExpires(null), false);
+  assert.equal(f.approvalExpires(undefined), false);
+  assert.equal(f.approvalExpires(0), true);
+  assert.equal(f.approvalCountdownText(null, 5_000, echo), "No expiry");
+  assert.equal(f.approvalCountdownText(65, 5_000, echo), "1:00");
+  assert.equal(f.approvalCountdownText(1, 5_000, echo), "0:00");
 });
 
 test("remaining seconds come from expires_at and bottom out at zero", () => {

@@ -18,7 +18,11 @@ from tests.support.terminal_helpers import FakeBackend, FakeSandbox
 
 from src.config.levels import ApprovalRuleNotAllowed
 from src.config.loader import load_agent, load_agent_config
-from src.config.settings import APPROVAL_RULES
+from src.terminal.rules import ApprovalRuleList
+
+# these tests are about remembering approvals, so nothing may be allowed before a card: an empty installation layer
+# instead of the shipped one (which frees sandboxes)
+APPROVAL_RULES = ApprovalRuleList(default="ask")
 from src.config.models import TerminalSettings
 from src.providers.cancellation import CancellationToken
 from src.service.chat import ChatService
@@ -76,6 +80,10 @@ class MemoryFixture(AdminFixture):
         self.write_user(USER_YAML.format(hash=TEST_PASSWORD_HASH).replace("max_level: admin", "max_level: operator") + BACKENDS)
         self.write_agent("bot", AGENT)
         self.audit = audit_path(self.data_dir, "user-a", "bot")
+        # the rule set the running agent re-reads (rules provider) must not carry the shipped sandbox rule either
+        installation = patch("src.agent.toolsets.terminal.APPROVAL_RULES", APPROVAL_RULES)
+        installation.start()
+        self.addCleanup(installation.stop)
 
     def session(self, backend=None, *, rules: RuleSet | None = None) -> TerminalSession:
         resolved = load_agent("user-a", "bot")

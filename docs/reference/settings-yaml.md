@@ -226,7 +226,7 @@ start-up:
 
 ```yaml
 terminal:
-  approval_timeout_seconds: 300  # 5-86400; a pending approval is denied after this long
+  approval_timeout_seconds: 300  # 5-86400; a pending approval is denied after this long, unless the user set their own expiry (Settings, 0 = never)
   allow_local: false             # accept `type: local` backends (commands run on THIS host); trusted single-user installs only
   default_timeout_seconds: 60    # 1-3600, must not exceed max_timeout_seconds
   max_timeout_seconds: 600       # 1-3600; ceiling for any command timeout
@@ -249,8 +249,10 @@ The installation layer of the [approval rules](../user-guide/terminal.md#approva
 
 ```yaml
 approval_rules:
-  default: ask   # allow | ask | deny; the shipped value reproduces the manual mode
-  rules: []      # [{verdict, tool, id, command, path, backend, backend_kind, dangerous, reason}]
+  default: ask   # allow | ask | deny for what no rule covers
+  rules:         # [{verdict, tool, id, command, path, backend, backend_kind, dangerous, reason}]
+    # shipped: free on disposable sandboxes, dangerous actions still ask; trusts each backend's `kind`
+    - {verdict: allow, tool: any, id: sandbox-free, backend_kind: sandbox, dangerous: false}
 ```
 
 Shipped: `default: ask` and no rules (every action asks, as with `manual`), plus a commented example that allows `ls`, `cat`, `git status`
