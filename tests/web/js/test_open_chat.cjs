@@ -38,7 +38,7 @@ function harness({ preferencesDelay = 0, chatDelay = 0, listed = true } = {}) {
     refreshChatModels: async () => log.push("refreshChatModels"),
     markChatRead: () => {}, applyChatModels: () => log.push("applyChatModels"), rememberChat: () => {},
     chatKey: (a, c) => `${a}/${c}`, isGenerating: () => false, forgetApprovals: () => {}, renderMessages: () => log.push("render"),
-    followReply: () => {}, rememberLiveSummary: () => {}, restoreQueueDraft: () => {}, updateBusy: () => {}, syncApprovals: () => {}, ensureTaskPolling: () => {}, startProcessPolling: () => {},
+    followReply: () => {}, rememberLiveSummary: () => {}, restoreQueueDraft: () => {}, renderContextRing: () => {}, updateBusy: () => {}, syncApprovals: () => {}, ensureTaskPolling: () => {}, startProcessPolling: () => {},
     highlightChat: (agentId, chatId) => { log.push(`highlight ${agentId}/${chatId}`); return listed; },
     focusComposer: () => log.push("focus"),
     renderChatHeader: () => {}, refreshChats: async () => log.push("refreshChats"), activateView: () => {}, showUsage: () => {},
