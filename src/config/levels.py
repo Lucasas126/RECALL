@@ -102,7 +102,7 @@ class LevelRequiredAboveMax(InputError):
 
 
 class ApprovalRuleNotAllowed(InputError):
-    """An approval rule, default or shorthand that allows everything on a real machine, for an agent below admin."""
+    """An approval rule or default that allows everything on a real machine, for an agent below admin."""
 
     code = "approval_rule_not_allowed"
 
@@ -215,7 +215,7 @@ def effective_agent_level(agent: Any, user: Any) -> Level:
 def check_approval_rules(agent: Any, user: Any, installation: Any = None) -> None:
     """The blanket-allow guardrail: below admin, nothing may allow everything on a `machine` or `local` backend.
 
-    Looks at the three rule layers and the per-backend `approvals` shorthand of the backends the agent uses. On a
+    Looks at the three rule layers for the backends the agent uses. On a
     `sandbox` backend a blanket allow is fine from operator. `installation` defaults to settings.yaml `approval_rules`.
     Raises ApprovalRuleNotAllowed naming the offending rule.
     """
@@ -232,8 +232,7 @@ def check_approval_rules(agent: Any, user: Any, installation: Any = None) -> Non
         installation = APPROVAL_RULES
     defined = user.terminal_backends
     kinds = {name: defined[name].backend_kind for name in agent.terminal.backends if name in defined}
-    shorthands = {name: agent.terminal.shorthand(name) for name in kinds}
-    problems = blanket_allows(RuleSet.build(installation, user.approval_rules, agent.approval_rules), kinds, shorthands)
+    problems = blanket_allows(RuleSet.build(installation, user.approval_rules, agent.approval_rules), kinds)
     if problems:
         raise ApprovalRuleNotAllowed(
             APPROVAL_RULE_NOT_ALLOWED, agent_id=agent.id, level=level.label, problem="; ".join(problems),

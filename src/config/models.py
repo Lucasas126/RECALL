@@ -13,7 +13,7 @@ from src.config.model_refs import (
     CAPABILITIES, MAIN_PROVIDERS, OPENROUTER, SUBSCRIPTION_PROVIDERS, prefix_of, validate_reference,
 )
 ReasoningEffort = Literal["minimal", "low", "medium", "high", "xhigh", "max"]
-# a chat's approval mode (docs/architecture/permissions.md): not the per-backend `approvals` shorthand
+# a chat's approval mode (docs/architecture/permissions.md)
 ApprovalMode = Literal["manual", "normal", "smart", "unrestricted"]
 APPROVAL_REVIEW_PROMPT_MAX = 4000  # characters of a user's own reviewer instructions
 
@@ -469,7 +469,6 @@ class ModelsConfig(BaseModel):
 _BACKEND_NAME = r"^[a-z][a-z0-9_-]{0,31}$"
 SPACE_ID_PATTERN = r"^space-[0-9a-f]{8}$"
 _USER_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-TerminalApprovals = Literal["manual", "dangerous", "off"]
 
 
 class SshBackendConfig(BaseModel):
@@ -511,14 +510,22 @@ TerminalBackendConfig = Annotated[Union[SshBackendConfig, LocalBackendConfig], F
 
 
 class AgentTerminalBackend(BaseModel):
-    """How one agent uses one of the user's backends: its working directory and approval mode."""
+    """How one agent uses one of the user's backends: its working directory and timeout."""
 
     model_config = ConfigDict(extra="forbid")
 
     workdir: str = Field(default="~", min_length=1, max_length=1024)  # a path inside the backend
-    # shorthand scoped to this backend: the most specific default of the approval rules (see `shorthand`)
-    approvals: TerminalApprovals = "manual"
     timeout_seconds: Optional[int] = Field(default=None, ge=1, le=600, strict=True)  # overrides the agent-wide one
+
+    @model_validator(mode="before")
+    @classmethod
+    def _removed_approvals(cls, data: object) -> object:
+        if isinstance(data, dict) and "approvals" in data:
+            raise ValueError(
+                "terminal.backends.<name>.approvals was removed: the chat's approval mode and the approval rules decide; "
+                "delete the key and add allow rules to `approval_rules` where needed"
+            )
+        return data
 
 
 class AgentTerminalConfig(BaseModel):
@@ -550,15 +557,6 @@ class AgentTerminalConfig(BaseModel):
         elif self.default_backend not in self.backends:
             raise ValueError(f"terminal.default_backend '{self.default_backend}' is not one of terminal.backends")
         return self
-
-    def shorthand(self, name: str) -> Optional[TerminalApprovals]:
-        """The `approvals` mode of a backend when the config sets it (a hand-made entry or a YAML key), else None.
-
-        Absent means the approval rules' defaults decide; `manual` without the key and with it are the same thing
-        when no rule list changes a default.
-        """
-        entry = self.backends[name]
-        return entry.approvals if "approvals" in entry.model_fields_set else None
 
     def timeout_for_backend(self, name: str) -> int:
         return self.backends[name].timeout_seconds or self.timeout_seconds

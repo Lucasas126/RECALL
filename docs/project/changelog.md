@@ -3,6 +3,16 @@
 The notes of each release are on the GitHub Releases page. This file groups what changed by topic, starting with 0.4.0, which
 sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases between 5 and 15 November.
 
+## Unreleased
+
+- **Breaking: the per-backend `approvals` key is gone.** `terminal.backends.<name>.approvals` (`manual | dangerous | off`) no longer
+  exists: what asks is decided only by the approval rules (installation, user, agent) and the chat approval mode. An agent file that
+  still has the key fails to load with a message saying so; delete the line, and where you want "everything that is not dangerous" on a
+  backend, add a rule `{verdict: allow, backend: <name>, dangerous: false}`. Workers follow the same rules as their agent and the launching
+  chat's mode; automations use the user's default approval mode, so with `normal` they do only what a rule allows.
+- **Upgrade from 0.8.6 only.** The read-time migrations of 0.8.6 are removed: a model profile with the old `worker` role and the index
+  layout from before 0.8.6 are no longer converted. Upgrade to 0.8.6 first, open each agent once, then upgrade.
+
 ## 0.8.6 (1 December 2026)
 
 - Models: the model picker shows providers, prices, context and capability chips; a router class lists decision models and chat models with tools.

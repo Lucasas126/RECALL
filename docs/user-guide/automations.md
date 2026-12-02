@@ -36,8 +36,8 @@ entry point as `python -m src.admin task run`). That means:
 
 - The agent runs with **its own SOUL**, its web group and its terminal (memory stays read-only), in a hidden chat that is removed
   with the task. The result stays in the task record and stays there (open it from the chat that started it, if any).
-- **Nobody can approve**: what would ask for approval is denied (manual-shorthand actions and dangerous commands), normal commands run on a backend whose `approvals` shorthand is `dangerous`, protected paths are refused.
-- **Approval mode**: an automation has no chat, so it runs in the user's default [approval mode](terminal.md#approval-modes) read when it fires (`smart` lets the reviewer approve what fits and denies the rest; `unrestricted` only if that default is `unrestricted`, otherwise never).
+- **Nobody can approve**: what would ask for approval is denied; only what an [approval rule](terminal.md#approval-rules) allows runs, and protected paths are refused.
+- **Approval mode**: an automation has no chat, so it runs in the user's default [approval mode](terminal.md#approval-modes) read when it fires (`smart` lets the reviewer approve what fits and denies the rest; `unrestricted` only if that default is `unrestricted`, otherwise never). With `normal` (the factory default) an automation does only what your approval rules allow: if one needs a command, add a narrow allow rule for it; this is your responsibility, nothing widens it on its own.
 - The task limits, token budget and the provider's rate-limit cooldown apply.
 - **An automation's task may also message you.** Besides the groups above it keeps `notify` (`notify_telegram`) and `files_send`
   (`send_file`), but only if the agent itself holds those groups and its level allows them. No other task gets them: a worker started from a

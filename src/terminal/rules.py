@@ -8,8 +8,7 @@ Layers, least to most specific: `installation` (settings.yaml), `user` (user.yam
 an `ApprovalRuleList`: an optional `default` verdict and an ordered list of rules. Resolution:
 
 1. every rule of every layer that matches is collected; the worst verdict wins (deny > ask > allow);
-2. no rule matches: the legacy per-backend shorthand (`approvals: manual|dangerous|off`) when the agent sets one, else the
-   `default` of the most specific layer that defines one, else `ask`;
+2. no rule matches: the `default` of the most specific layer that defines one, else `ask`;
 3. a terminal command is judged segment by segment (`command_units`) and takes the worst verdict of its segments;
 4. nobody attached (dreams, tasks): every `ask` becomes `deny`.
 
@@ -30,7 +29,6 @@ from src.terminal.policy import command_units
 Verdict = Literal["allow", "ask", "deny"]
 ToolKind = Literal["terminal", "file_read", "file_write", "any"]
 BackendKind = Literal["sandbox", "machine", "local"]
-Shorthand = Literal["manual", "dangerous", "off"]
 
 LAYERS: tuple[str, ...] = ("installation", "user", "agent")  # least to most specific
 _RANK: dict[str, int] = {"allow": 0, "ask": 1, "deny": 2}
@@ -174,8 +172,8 @@ class Action:
 class Decision:
     verdict: Verdict
     layer: str | None = None  # installation | user | agent | builtin (the fallback when no layer defines a default)
-    rule: str | None = None  # 'agent:2' / 'user:my-id', 'approvals:dangerous' for the shorthand, None for a layer default
-    source: Literal["rule", "shorthand", "default", "unattended"] = "default"
+    rule: str | None = None  # 'agent:2' / 'user:my-id', None for a layer default
+    source: Literal["rule", "default", "unattended"] = "default"
     reason: str = ""  # one short line for the approval card and the model
     asked: Verdict | None = None  # the verdict before the unattended override (`ask` when it became `deny`)
     segment: str = ""  # the command segment that set the verdict (multi-segment commands)
@@ -235,7 +233,7 @@ def _rule_reason(rule: ApprovalRule, label: str) -> str:
     return f"rule {label}" + (f": {rule.reason}" if rule.reason else "")
 
 
-def _judge(rules: RuleSet, action: Action, unit: str | None, shorthand: Shorthand | None, attended: bool) -> Decision:
+def _judge(rules: RuleSet, action: Action, unit: str | None) -> Decision:
     """The decision for one unit of the action (a command segment, or the whole non-terminal action)."""
     best: Decision | None = None
     for layer in reversed(rules.layers):  # on a tie the most specific layer, then the first rule, is the one named
@@ -248,19 +246,6 @@ def _judge(rules: RuleSet, action: Action, unit: str | None, shorthand: Shorthan
                 best = found
     if best is not None:
         return best
-    if shorthand is not None:  # the agent's per-backend mode: the most specific default for that backend
-        label = f"approvals:{shorthand}"
-        if shorthand == "manual":
-            return Decision("ask", "agent", label, "shorthand", "approvals are set to manual", segment=unit or "")
-        if shorthand == "dangerous":
-            if action.dangerous:
-                return Decision("ask", "agent", label, "shorthand", action.danger_reason or "dangerous", segment=unit or "")
-            return Decision("allow", "agent", label, "shorthand", "", segment=unit or "")
-        # `off` must not widen what runs when nobody can answer: dangerous actions and file writes still ask (-> deny)
-        if not attended and (action.dangerous or action.tool == "file_write"):
-            what = f"dangerous ({action.danger_reason})" if action.dangerous else "a file write"
-            return Decision("ask", "agent", label, "shorthand", f"this action is {what}", segment=unit or "")
-        return Decision("allow", "agent", label, "shorthand", "", segment=unit or "")
     layer = rules.default_layer()
     if layer is None:
         return Decision("ask", "builtin", None, "default", "no approval rule allows this action", segment=unit or "")
@@ -268,14 +253,12 @@ def _judge(rules: RuleSet, action: Action, unit: str | None, shorthand: Shorthan
     return Decision(verdict, layer.name, None, "default", f"the {layer.name} default is {verdict}", segment=unit or "")
 
 
-def evaluate(
-    rules: RuleSet, action: Action, *, shorthand: Shorthand | None = None, attended: bool = True,
-) -> Decision:
+def evaluate(rules: RuleSet, action: Action, *, attended: bool = True) -> Decision:
     """The verdict for `action`: (verdict, layer, rule, reason) as a `Decision`. Pure; see the module docstring."""
     units: list[str | None] = list(action.units()) or [None]
     result: Decision | None = None
     for unit in units:
-        decision = _judge(rules, action, unit, shorthand, attended)
+        decision = _judge(rules, action, unit)
         result = decision if result is None else _worse(result, decision)
     assert result is not None
     if len(units) > 1 and result.segment:
@@ -353,7 +336,7 @@ def action_signature(action: Action) -> str:
     return f"{action.tool}\x1f{action.backend}\x1f{target}"
 
 
-def offered_scopes(rules: RuleSet, action: Action, *, shorthand: Shorthand | None, decision: Decision) -> tuple[str, ...]:
+def offered_scopes(rules: RuleSet, action: Action, *, decision: Decision) -> tuple[str, ...]:
     """The approve scopes the card may offer for an `ask` decision (always starts with `once`).
 
     `session` and `agent` are not offered for a dangerous action, nor when the decision is not a plain `ask`, nor when
@@ -373,34 +356,26 @@ def offered_scopes(rules: RuleSet, action: Action, *, shorthand: Shorthand | Non
     extended = rules
     for rule in learned:
         extended = extended.with_rule("agent", rule)
-    if evaluate(extended, action, shorthand=shorthand, attended=True).verdict == "allow":
+    if evaluate(extended, action, attended=True).verdict == "allow":
         scopes.append("agent")
     return tuple(scopes)
 
 
 # ---------------------------------------------------------------------- guardrail
-def blanket_allows(
-    rules: RuleSet, backends: Mapping[str, str], shorthands: Mapping[str, Shorthand | None] | None = None,
-) -> list[str]:
+def blanket_allows(rules: RuleSet, backends: Mapping[str, str]) -> list[str]:
     """What allows EVERYTHING on a machine or local backend of the agent: one readable line each (empty = fine).
 
-    `backends` maps the agent's backend names to their kind (`sandbox` | `machine` | `local`); `shorthands` maps them
-    to the explicit `approvals` mode, if any. A blanket allow is a rule that allows without a `command`, `path` or
-    `dangerous` condition, a `default: allow` that applies to the backend, or the shorthand `off`. On a sandbox these
+    `backends` maps the agent's backend names to their kind (`sandbox` | `machine` | `local`). A blanket allow is a rule
+    that allows without a `command`, `path` or `dangerous` condition, or a `default: allow`. On a sandbox these
     are fine; on a real machine they are admin-only (the caller compares the level).
     """
-    shorthands = shorthands or {}
     problems: list[str] = []
     for name, kind in backends.items():
         if kind not in _REAL_KINDS:
             continue
-        mode = shorthands.get(name)
-        if mode == "off":
-            problems.append(f"backend '{name}' ({kind}) has approvals: off")
-        elif mode is None:
-            layer = rules.default_layer()
-            if layer is not None and layer.default == "allow":
-                problems.append(f"the {layer.name} approval default 'allow' applies to backend '{name}' ({kind})")
+        layer = rules.default_layer()
+        if layer is not None and layer.default == "allow":
+            problems.append(f"the {layer.name} approval default 'allow' applies to backend '{name}' ({kind})")
         for layer in rules.layers:
             for index, rule in enumerate(layer.rules):
                 if rule.verdict != "allow" or not rule.blanket or rule.tool not in _BLANKET_TOOLS:

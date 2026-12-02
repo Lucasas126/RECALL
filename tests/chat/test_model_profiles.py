@@ -56,16 +56,8 @@ class TranscriptionRoleTests(unittest.TestCase):
         self.assertIn("transcription", SUPPORTED_ROLES)
 
 
-class WorkerRoleMigrationTests(unittest.TestCase):
-    def test_the_old_worker_role_is_read_as_worker_medium(self) -> None:
-        old = {"active": "example", "profiles": [{"id": "example", "name": "Example", "models": {"worker": OTHER_MODEL}}],
-               "follow": ["worker"], "fixed": {"worker": CHAT_MODEL}}
-        with TemporaryDirectory() as root:
-            (Path(root) / "user-a").mkdir()
-            (Path(root) / "user-a" / "model-profiles.json").write_text(json.dumps(old), encoding="utf-8")
-            config = ModelProfilesStore(Path(root)).get("user-a")
-        self.assertEqual(config.follow, ["worker_medium"])
-        self.assertEqual(config.model_for("worker_medium"), OTHER_MODEL)
+class WorkerRoleTests(unittest.TestCase):
+    def test_the_worker_roles_are_the_three_complexity_levels(self) -> None:
         self.assertNotIn("worker", SUPPORTED_ROLES)
         for role in ("worker_low", "worker_medium", "worker_high"):
             self.assertIn(role, SUPPORTED_ROLES)
@@ -91,24 +83,6 @@ class ModelProfileStoreTests(unittest.TestCase):
             (root / "user-a" / "model-profiles.json").write_text("invalid", encoding="utf-8")
             with self.assertRaises(ModelProfilesError):
                 store.get("user-a")
-
-    def test_file_saved_without_an_active_profile_is_migrated_on_read(self) -> None:
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "user-a").mkdir()
-            path = root / "user-a" / "model-profiles.json"
-            store = ModelProfilesStore(root)
-            legacy = {"active": None, "profiles": [{"id": "one", "name": "One", "models": {"chat": CHAT_MODEL}}],
-                      "follow": ["chat"], "follow_agents": ["agent-one"]}
-            path.write_text(json.dumps(legacy), encoding="utf-8")
-            migrated = store.get("user-a")
-            self.assertEqual((migrated.active, migrated.follow, migrated.follow_agents), ("one", [], []))
-            self.assertEqual(migrated.profiles[0].models, {"chat": CHAT_MODEL})
-            self.assertIsNone(migrated.model_for("chat"))
-            path.write_text(json.dumps({"active": None, "profiles": []}), encoding="utf-8")
-            self.assertEqual(store.get("user-a").active, "default")
-            path.write_text(json.dumps(legacy | {"active": "one"}), encoding="utf-8")
-            self.assertEqual(store.get("user-a").follow, ["chat"])
 
     def test_invalid_reference_and_duplicates_are_rejected(self) -> None:
         for model in ("bare", "unknown:model", "openrouter:", "ollama:with space"):

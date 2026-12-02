@@ -201,7 +201,7 @@ class UnattendedTerminalTests(AgentTargetFixture):
     def setUp(self) -> None:
         self.backend = FakeBackend()
         super().setUp()
-        self.target_terminal = AgentTerminalConfig(backends={"box": AgentTerminalBackend(approvals=self.box_mode)})
+        self.target_terminal = AgentTerminalConfig(backends={"box": AgentTerminalBackend()})
         for patcher in (
             patch("src.agent.toolsets.terminal.make_backend", side_effect=lambda name, cfg: self.backend),
             patch("src.agent.toolsets.terminal.DATA_DIR", self.data),
@@ -215,6 +215,7 @@ class UnattendedTerminalTests(AgentTargetFixture):
             template = resolved_multi(box=(self.box_mode, "~/workspace"))
             instance.config.terminal = template.terminal
             instance.config.terminal_backends = template.terminal_backends
+            instance.config.approval_rules = template.approval_rules
             instance.config.tool_groups = list(self.target_groups)
             instance.config.tools = True
             if instance._task is not None:
@@ -243,7 +244,7 @@ class UnattendedTerminalTests(AgentTargetFixture):
 
     def run_unattended(self, mode: str, command: str = "ls") -> tuple[dict, FakeBackend]:
         self.box_mode, self.term_command = mode, command
-        self.target_terminal = AgentTerminalConfig(backends={"box": AgentTerminalBackend(approvals=mode)})
+        self.target_terminal = AgentTerminalConfig(backends={"box": AgentTerminalBackend()})
         live = self.manager.launch_unattended("user-one", "agent-two", "list the files")
         self.assertTrue(live.done.wait(8))
         self.assertEqual(self.service._approvals.pending_for_task("user-one", live.task_id), 0, "nobody is asked")
@@ -256,11 +257,6 @@ class UnattendedTerminalTests(AgentTargetFixture):
         self.assertEqual(backend.calls, [])
         self.assertEqual(record["grant"], {"groups": ["web", "terminal"], "backends": ["box"]})
 
-    def test_off_is_never_inherited_so_it_is_denied_too(self) -> None:
-        record, backend = self.run_unattended("off")
-        self.assertIn("Denied", record["result"]["text"])
-        self.assertEqual(backend.calls, [])
-
     def test_dangerous_stays_automatic_for_a_normal_command(self) -> None:
         record, backend = self.run_unattended("dangerous")
         self.assertNotIn("Denied", record["result"]["text"])
@@ -271,18 +267,16 @@ class UnattendedTerminalTests(AgentTargetFixture):
         self.assertIn("Denied", record["result"]["text"])
         self.assertEqual(backend.calls, [])
 
-    def test_a_normal_task_to_the_same_agent_is_always_manual(self) -> None:
+    def test_a_task_to_the_same_agent_follows_the_agents_rules(self) -> None:
         self.box_mode = "dangerous"
-        self.target_terminal = AgentTerminalConfig(backends={"box": AgentTerminalBackend(approvals="dangerous")})
         source = self.sources.get(("user-one", "agent-two")) or self.service._conversations("user-one", "agent-two")
         from tests.tasks.test_subagents import mark
 
-        chat = source.create(origin="task", task=mark("cccccccccccc", ["terminal"]).model_copy(update={"backends": ["box"], "kind": "agent"}))
-        worker = self._factory("user-one", "agent-two", chat)
-        self.assertEqual({n: e.approvals for n, e in worker.config.terminal.backends.items()}, {"box": "manual"})
-        chat = source.create(origin="task", task=mark("dddddddddddd", ["terminal"]).model_copy(update={"backends": ["box"], "kind": "agent", "unattended": True}))
-        worker = self._factory("user-one", "agent-two", chat)
-        self.assertEqual({n: e.approvals for n, e in worker.config.terminal.backends.items()}, {"box": "dangerous"})
+        expected = resolved_multi(box=("dangerous", "~/workspace")).approval_rules
+        for key, unattended in (("cccccccccccc", False), ("dddddddddddd", True)):
+            chat = source.create(origin="task", task=mark(key, ["terminal"]).model_copy(update={"backends": ["box"], "kind": "agent", "unattended": unattended}))
+            worker = self._factory("user-one", "agent-two", chat)
+            self.assertEqual(worker.config.approval_rules, expected)
 
 
 class AdminCliTests(AgentTargetFixture):

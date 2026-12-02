@@ -8,7 +8,7 @@ from tests.support.admin_helpers import AdminFixture
 
 OPS = (
     "id: ops\nname: Ops\nlevel: operator\nchat_config:\n  tool_groups: [terminal]\nterminal:\n  default_backend: pc\n"
-    "  backends: {pc: {approvals: dangerous}}\napproval_rules:\n  default: ask\n  rules:\n"
+    "  backends: {pc: {}}\napproval_rules:\n  default: ask\n  rules:\n"
     "    - {verdict: allow, tool: terminal, command: git status, backend: pc, exact: true}\n"
 )
 BACKENDS = "terminal_backends:\n  pc: {type: ssh, host: b.example, user: user-a, key_file: /k, known_hosts_file: /h}\n"
@@ -31,14 +31,13 @@ class UiCliParityTests(AdminFixture):
         code, out, _ = self.run_cli(["agent", "list", "--user", "user-a"])
         self.assertIn("ops  name='Ops'  level=operator", out)
 
-    def test_rules_effective_prints_the_three_layers_and_the_shorthand(self) -> None:
+    def test_rules_effective_prints_the_three_layers(self) -> None:
         code, out, err = self.run_cli(["agent", "rules", "--user", "user-a", "--agent", "ops", "--effective"])
         self.assertEqual((code, err), (0, ""), out)
         self.assertIn("installation layer", out)
         self.assertIn("user layer: no rules", out)
         self.assertIn("agent layer, default ask:", out)
         self.assertIn("allow terminal: git status on pc", out)
-        self.assertIn("pc=dangerous", out)
         self.assertIn("effective default when no rule matches: ask", out)
 
     def test_user_list_shows_max_level_and_agent_levels(self) -> None:

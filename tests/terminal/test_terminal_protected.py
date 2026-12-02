@@ -20,7 +20,7 @@ from src.terminal.backends import Result
 from src.terminal.policy import assess
 from src.terminal.protected import build_protected
 from src.terminal.session import TerminalSession
-from tests.support.terminal_helpers import FakeBackend, Responder, StubBroker, ssh_config  # noqa: F401
+from tests.support.terminal_helpers import FakeBackend, Responder, StubBroker, mode_ruleset, ssh_config  # noqa: F401
 
 from src.terminal.context import RunContext, run_context  # noqa: E402
 
@@ -74,8 +74,8 @@ class ProtectedCase(unittest.TestCase):
         backend = FakeBackend(handler)
         return TerminalSession(
             backend,
-            AgentTerminalConfig(backends={"box": AgentTerminalBackend(approvals=approvals, workdir=str(self.work))}),
-            TerminalSettings(protected_paths=protected_paths or []), user_id="u", agent_id="a", name="box",
+            AgentTerminalConfig(backends={"box": AgentTerminalBackend(workdir=str(self.work))}),
+            TerminalSettings(protected_paths=protected_paths or []), rules=mode_ruleset(approvals), user_id="u", agent_id="a", name="box",
             audit_file=self.audit, unattended=unattended, local=local,
         )
 

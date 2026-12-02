@@ -10,7 +10,7 @@ const take = (name) => source.match(new RegExp(`function ${name}\\([\\s\\S]*?\\r
 const names = [
   "approvalTitle", "formatCountdown", "approvalRemaining", "approvalOutcome", "approvalOutcomeLabel",
   "approvalInitialState", "approvalActive", "approvalTransition", "approvalSummary", "approvalStepIndex", "approvalPendingLabel", "textSegments",
-  "terminalApprovalHint", "terminalBackendOptions", "terminalBackendRows", "terminalDefaultBackend", "buildTerminalConfig", "isTerminalError",
+  "terminalBackendOptions", "terminalBackendRows", "terminalDefaultBackend", "buildTerminalConfig", "isTerminalError",
 ];
 const context = vm.createContext({ tr: (text, values = {}) => text.replace(/\{(\w+)\}/g, (_, key) => values[key]) });
 vm.runInContext(`${names.map(take).join("\n")}\n${names.map((n) => `this.${n} = ${n};`).join(" ")}`, context);
@@ -113,12 +113,12 @@ test("backend options show name, type and description only; none defined gives a
   assert.equal(f.terminalBackendOptions([], ["old"])[0].label, "old (not defined)");
 });
 
-test("one row per backend: allowed ones carry the saved settings, the rest default to manual and ~", () => {
+test("one row per backend: allowed ones carry the saved settings, the rest default to ~", () => {
   const backends = [{ name: "pc", type: "ssh", description: "my PC" }, { name: "sandbox", type: "ssh", description: "" }];
-  const saved = { backends: { sandbox: { workdir: "~/workspace", approvals: "dangerous" }, gone: { workdir: "~", approvals: "off" } } };
+  const saved = { backends: { sandbox: { workdir: "~/workspace" }, gone: { workdir: "~" } } };
   const rows = plain(f.terminalBackendRows(backends, saved));
-  assert.deepEqual(rows.map((r) => [r.name, r.allowed, r.workdir, r.approvals]), [
-    ["pc", false, "~", "manual"], ["sandbox", true, "~/workspace", "dangerous"], ["gone", true, "~", "off"],
+  assert.deepEqual(rows.map((r) => [r.name, r.allowed, r.workdir]), [
+    ["pc", false, "~"], ["sandbox", true, "~/workspace"], ["gone", true, "~"],
   ]);
   assert.equal(rows[0].description, "my PC");
   assert.equal(f.terminalBackendRows([], null).length, 0);
@@ -130,29 +130,23 @@ test("the default backend must be an allowed one", () => {
   assert.equal(f.terminalDefaultBackend([], "c"), "");
 });
 
-test("the approvals hint follows the mode", () => {
-  assert.match(f.terminalApprovalHint("dangerous"), /dangerous/);
-  assert.match(f.terminalApprovalHint("off"), /hardline/);
-  assert.match(f.terminalApprovalHint("manual"), /Every command/);
-});
-
-test("buildTerminalConfig round-trips the form and leaves a disabled group alone", () => {
+test("buildTerminalConfig round-trips the form, drops the removed per-backend approvals and leaves a disabled group alone", () => {
   const saved = {
     backends: { sandbox: { workdir: "~/w", approvals: "manual", timeout_seconds: 30 } },
     default_backend: "sandbox", timeout_seconds: 60, extra: 1,
   };
   const fields = {
     backends: [
-      { name: "sandbox", allowed: true, workdir: "  ~/other ", approvals: "dangerous" },
-      { name: "pc", allowed: true, workdir: " ", approvals: "manual" },
-      { name: "nas", allowed: false, workdir: "~", approvals: "off" },
+      { name: "sandbox", allowed: true, workdir: "  ~/other " },
+      { name: "pc", allowed: true, workdir: " " },
+      { name: "nas", allowed: false, workdir: "~" },
     ],
     defaultBackend: "pc", timeout: "90",
   };
   assert.deepEqual(plain(f.buildTerminalConfig(saved, true, fields)), {
     backends: {
-      sandbox: { workdir: "~/other", approvals: "dangerous", timeout_seconds: 30 },
-      pc: { workdir: "~", approvals: "manual" },
+      sandbox: { workdir: "~/other", timeout_seconds: 30 },
+      pc: { workdir: "~" },
     },
     default_backend: "pc", timeout_seconds: 90, extra: 1,
   });

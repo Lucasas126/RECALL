@@ -113,17 +113,6 @@ class ModelProfiles(BaseModel):
         return self.model_for("chat") if not agent_default else None
 
 
-def _rename_worker(data: object) -> object:
-    """The role `worker` of older files is `worker_medium` (in `follow`, `fixed` and each profile's `models`)."""
-    if not isinstance(data, dict):
-        return data
-    roles = lambda value: [("worker_medium" if r == "worker" else r) for r in value] if isinstance(value, list) else value
-    keys = lambda value: {("worker_medium" if k == "worker" else k): v for k, v in value.items()} if isinstance(value, dict) else value
-    profiles = [p | {"models": keys(p.get("models"))} if isinstance(p, dict) else p for p in data.get("profiles") or []]
-    data = data | {"follow": roles(data.get("follow", [])), "fixed": keys(data.get("fixed", {}))}
-    return data | {"profiles": profiles} if "profiles" in data and data["profiles"] is not None else data
-
-
 class ModelProfilesError(UserMessageError, RuntimeError):
     """Model profiles could not be read or saved."""
 
@@ -145,20 +134,11 @@ class ModelProfilesStore:
         """Read the saved configuration, or None if no configuration was saved yet."""
         try:
             data = json.loads(self._path(user_id).read_text(encoding="utf-8"))
-            return ModelProfiles.model_validate(self._migrate(data))
+            return ModelProfiles.model_validate(data)
         except FileNotFoundError:
             return None
         except (OSError, UnicodeError, ValueError, ValidationError) as exc:
             raise ModelProfilesError("Could not read model profiles; check the user's model-profiles.json.") from exc
-
-    @staticmethod
-    def _migrate(data: object) -> object:
-        """A file saved while no profile was active gets one, binding nothing so the models in use stay the same."""
-        if isinstance(data, dict) and data.get("active") is None:
-            profiles = data.get("profiles") or [default_profile().model_dump()]
-            data = data | {"profiles": profiles, "active": profiles[0].get("id") if isinstance(profiles[0], dict) else None,
-                           "follow": [], "follow_agents": []}
-        return _rename_worker(data)
 
     def save(self, user_id: str, config: ModelProfiles) -> ModelProfiles:
         return self._update(user_id, config=config)

@@ -448,7 +448,7 @@ class CreateChecks(AgentsFixture):
         from src.agent.templates import AgentTemplate
 
         local = AgentTemplate("localbox", "x", {"level": "operator", "chat_config": {"tool_groups": ["terminal"]},
-                                                  "terminal": {"backends": {"local": {"approvals": "manual"}}}}, "soul")
+                                                  "terminal": {"backends": {"local": {}}}}, "soul")
         for template, expected in ((local, "terminal backend 'local'"),):
             with patch("src.agent.templates.templates", return_value={**templates.templates(), template.name: template}):
                 run = self.run_of()

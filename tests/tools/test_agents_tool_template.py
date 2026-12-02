@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[2]
 GUIDE_GROUPS = ["memory_read", "memory_edit", "web", "self", "identity", "agents", "permissions"]
 OLD_GUIDE = (
     "id: guide\nname: Guide\nchat_config:\n  tool_groups: [memory_read, memory_edit, web, self, terminal]\n"
-    "terminal:\n  backends:\n    local:\n      workdir: /app\n      approvals: manual\n"
+    "terminal:\n  backends:\n    local:\n      workdir: /app\n"
 )
 
 
@@ -71,7 +71,7 @@ class GuideTemplate(AdminFixture):
         self.run_cli(["user", "set", "--user", "user-a", "--set", "terminal_backends.local={type: local, workdir: /app}"])
         code, out, err = self.run_cli(["agent", "set", "--user", "user-a", "--agent", "guide", "--level", "admin",
                                        "--set", "chat_config.tool_groups=[memory_read,self,agents,permissions,terminal]",
-                                       "--set", "terminal.backends.local.approvals=manual"])
+                                       "--set", "terminal.backends.local.workdir=/app"])
         self.assertEqual((code, err), (0, ""), out)
         self.assertIn("terminal", load_agent_config("user-a", "guide").chat_config.tool_groups)
 

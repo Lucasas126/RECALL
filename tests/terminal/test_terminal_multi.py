@@ -156,7 +156,7 @@ class AuditAndLogTests(MultiBackendFixture):
         self.tools["terminal"]("ls", backend="pc")  # unattended manual: denied, still audited
         lines = [json.loads(l) for l in audit_path(self.data_dir, "u", "a").read_text(encoding="utf-8").splitlines()]
         self.assertEqual([(l["backend"], l["decision"]) for l in lines],
-                         [("sandbox", "auto:off"), ("pc", "denied:unattended")])
+                         [("sandbox", "auto:rule"), ("pc", "denied:unattended")])
 
     def test_log_line_names_the_backend(self) -> None:
         self.build(sandbox=("off", "~"), pc=("off", "~"))
@@ -176,8 +176,7 @@ class NoticeTests(unittest.TestCase):
         self.assertNotIn("`pc` (default)", notice)
         self.assertIn("User A's Windows PC, real files, Git Bash", notice)
         self.assertIn("Working directory ~/workspace", notice)
-        self.assertIn("only dangerous actions ask first", notice)
-        self.assertIn("every command and file operation asks first", notice)
+        self.assertIn("approval rules decide", notice)
         self.assertIn("real machines", notice)
 
 

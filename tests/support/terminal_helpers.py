@@ -13,7 +13,23 @@ from src.providers.cancellation import CancellationToken
 from src.terminal.approvals import ApprovalBroker, Outcome
 from src.terminal.backends import Result
 from src.terminal.context import RunContext
+from src.terminal.rules import ApprovalRule, ApprovalRuleList, RuleSet
 from src.terminal.session import TerminalSession
+
+
+def mode_rules(mode: str | None, backend: str | None = None) -> list[ApprovalRule]:
+    """Agent-layer rules a test wants for a backend: `manual` none (everything asks), `dangerous` allows what is not
+    dangerous, `off` allows everything."""
+    if mode == "dangerous":
+        return [ApprovalRule(verdict="allow", dangerous=False, backend=backend)]
+    if mode == "off":
+        return [ApprovalRule(verdict="allow", backend=backend)]
+    return []
+
+
+def mode_ruleset(mode: str | None) -> RuleSet:
+    rules = mode_rules(mode)
+    return RuleSet.build(None, None, ApprovalRuleList(rules=rules) if rules else None)
 
 
 def ssh_config(**changes) -> SshBackendConfig:
@@ -30,13 +46,15 @@ def resolved_agent(approvals: str = "manual", **terminal) -> ResolvedAgent:
 def resolved_multi(default: str | None = None, descriptions: dict[str, str] | None = None, options: dict | None = None,
                    **policies) -> ResolvedAgent:
     """An agent with several backends: `name=(approvals, workdir)` each; the first one is the default."""
-    entries = {name: AgentTerminalBackend(approvals=a, workdir=w) for name, (a, w) in policies.items()}
+    entries = {name: AgentTerminalBackend(workdir=w) for name, (a, w) in policies.items()}
+    rules = [rule for name, (a, _) in policies.items() for rule in mode_rules(a, name)]
     terminal = options or {}
     return ResolvedAgent(
         user_id="u", id="a", name="A", models=ModelsConfig(), provider_name="ollama", api_key="",
         embeddings_provider_name="ollama", embeddings_api_key="", tools=True, tool_groups=["terminal"],
         terminal=AgentTerminalConfig(backends=entries, default_backend=default or next(iter(entries)), **terminal),
         terminal_backends={name: ssh_config(description=(descriptions or {}).get(name, "")) for name in entries},
+        approval_rules=ApprovalRuleList(rules=rules) if rules else None,
     )
 
 
@@ -145,6 +163,7 @@ def make_session(backend=None, approvals: str = "manual", *, unattended: bool = 
                  **terminal) -> TerminalSession:
     return TerminalSession(
         backend or FakeBackend(),
-        AgentTerminalConfig(backends={"box": AgentTerminalBackend(approvals=approvals, workdir="~/workspace")}, **terminal),
+        AgentTerminalConfig(backends={"box": AgentTerminalBackend(workdir="~/workspace")}, **terminal),
         TerminalSettings(), user_id="u", agent_id="a", name="box", audit_file=audit_file, unattended=unattended,
+        rules=mode_ruleset(approvals),
     )

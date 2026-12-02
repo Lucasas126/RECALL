@@ -15,8 +15,8 @@ Besides fresh workers you can hand a task to another agent of the same user with
 
 - It is that agent: its own SOUL, model, provider and settings. `instructions` and `model` are ignored; write what it needs in
   `goal` and `context`. Its message starts with `Task from <your name> (<user>)` and it sees nothing else of your chat.
-- Tools: only the groups you grant in `tools` that the target has itself. Terminal: only backends both of you have, always with
-  manual approvals; its approval cards show in your chat, attributed to the task. No MCP.
+- Tools: only the groups you grant in `tools` that the target has itself. Terminal: only backends both of you have, under
+  its own approval rules; its approval cards show in your chat, attributed to the task. No MCP.
 - Its worker chat is hidden and stored under the target agent. Cards and Telegram lines show its name.
 
 ## Memory (`remember`)

@@ -128,7 +128,7 @@ In a [disposable chat](../user-guide/memory.md#disposable-chats) the write tools
 removed, whatever the groups, and the whole `terminal` group, the `delegate`, `permissions` and `agents` tools are not built; the read tools stay. MCP tools are refused as a class
 (none are built and any call is rejected), not by name. The exception is the hidden chat of a
 subagent task that was granted terminal backends: it is excluded from learning (no Dream, no indexing) like any disposable chat but keeps the terminal group it was granted, restricted to those
-backends and to `manual` approvals; its memory, self and folder-edit tools stay removed.
+backends, under the agent's approval rules; its memory, self and folder-edit tools stay removed.
 
 Without `tool_groups`, agents get `memory_read`, `memory_edit`, `web` and
 `self`. `skill_view` is added whenever the agent has skills, even without

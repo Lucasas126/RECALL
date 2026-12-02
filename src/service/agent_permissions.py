@@ -244,7 +244,7 @@ class AgentPermissions:
         for name in (terminal.backends if terminal is not None else {}):
             defined = user.terminal_backends.get(name)
             backends.append({
-                "name": name, "approvals": terminal.shorthand(name) if terminal is not None else None,
+                "name": name,
                 **({"type": defined.type, "kind": defined.backend_kind} if defined is not None else {"defined": False}),
             })
         return {

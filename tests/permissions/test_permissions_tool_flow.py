@@ -34,7 +34,7 @@ class Reads(PermissionsFixture):
 
     def test_get_permissions_shows_backends_with_kind_and_the_rules_per_layer(self) -> None:
         self.write_agent("box", "id: box\nname: Box\nlevel: operator\nchat_config:\n  tool_groups: [terminal]\nterminal:\n  default_backend: sandbox\n"
-                         "  backends: {sandbox: {}, pc: {approvals: manual}}\napproval_rules:\n  default: ask\n  rules:\n    - {verdict: deny, command: 'rm *'}\n")
+                         "  backends: {sandbox: {}, pc: {}}\napproval_rules:\n  default: ask\n  rules:\n    - {verdict: deny, command: 'rm *'}\n")
         data = json.loads(self.call("agent_get_permissions", Run(self.service), agent_id="box"))
         self.assertEqual(data["level"], "operator")
         self.assertEqual(data["max_level"], "operator")

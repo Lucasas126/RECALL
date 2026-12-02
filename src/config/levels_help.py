@@ -145,7 +145,7 @@ def levels_help(capability: str = "") -> str:
         "Rules that do not depend on the level:",
         "- Approvals are separate: layered rules (installation, user, agent) decide what asks, what is allowed and what is "
         "denied. Hardline commands and protected paths are always refused.",
-        "- Allowing everything on a real machine (a blanket allow rule, default allow or approvals off) needs the level admin.",
+        "- Allowing everything on a real machine (a blanket allow rule or default allow) needs the level admin.",
         "- The `local` backend and root ssh users are admin only; an unprivileged ssh backend of kind sandbox starts at assistant, one of kind machine at operator.",
         "- Unattended runs (dreams, scheduled tasks) deny whatever would ask; they never change permissions or agents.",
         "- An agent with the `permissions` group changes tool groups and approval rules of agents of its own user (itself "

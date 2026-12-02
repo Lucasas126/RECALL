@@ -46,7 +46,7 @@ class ModeCase(unittest.TestCase):
         self.backend = FakeBackend()
 
     def session(self, shorthand: str | None = None, rules: RuleSet | None = RULES) -> TerminalSession:
-        entry = AgentTerminalBackend(workdir="~/workspace", **({"approvals": shorthand} if shorthand else {}))
+        entry = AgentTerminalBackend(workdir="~/workspace")
         return TerminalSession(
             self.backend, AgentTerminalConfig(backends={"box": entry}), TerminalSettings(),
             user_id="u", agent_id="a", name="box", audit_file=self.audit, rules=rules,
@@ -74,10 +74,6 @@ class ManualTests(ModeCase):
         self.assertIsNotNone(result)
         self.assertEqual(len(self.cards(responder)), 1)
         self.assertEqual(decision, "approved")
-
-    def test_the_shorthand_off_becomes_a_card(self) -> None:
-        _, _, responder, _ = self.go("ls", "manual", shorthand="off")
-        self.assertEqual(len(self.cards(responder)), 1)
 
     def test_a_denied_card_does_not_run(self) -> None:
         result, denial, _, decision = self.go("echo allowed", "manual", answer="deny")
@@ -207,10 +203,6 @@ class SmartTests(ModeCase):
         result, denial, responder, decision = self.go("echo asked", "smart", attended=False, review=reviewer("escalate"))
         self.assertEqual((result, decision, self.cards(responder)), (None, "denied:unattended", []))
         self.assertIn("nobody is attached", denial)
-
-    def test_unattended_shorthand_manual_is_reviewed(self) -> None:
-        result, _, _, decision = self.go("ls", "smart", attended=False, shorthand="manual", review=reviewer("approve"))
-        self.assertEqual((result is not None, decision), (True, "approved:reviewer"))
 
 
 class UnrestrictedTests(ModeCase):
