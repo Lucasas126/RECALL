@@ -5210,6 +5210,7 @@ async function openChatNow(chatId, { keepPosition = false } = {}) {
     // a reply started elsewhere (another tab, an earlier page load) is still running: replay it and follow it live
     if (data.chat.active) followReply(agentId, chatId);
   }
+  renderContextRing();  // the ring always follows the chat on screen, also when its live view was reused above
   restoreQueueDraft();
   updateBusy();
   syncApprovals(agentId, chatId);
@@ -9651,9 +9652,7 @@ function renderMessageQueue() {
   const discardLabel = queueLabel("Discard queued message");
   const buttons = new Map();
   box.replaceChildren(...items.map((item) => {
-    const body = element("button", { type: "button", className: "queue-body", title: sendLabel });
-    const summary = item.text || item.attachments?.map((attachment) => attachment.name).join(", ");
-    body.setAttribute("aria-label", summary ? `${sendLabel}: ${summary}` : sendLabel);
+    const body = element("div", { className: "queue-body" });
     body.append(element("span", { className: "queue-label", textContent: queueLabel("Queued") }));
     if (item.text) body.append(element("span", { className: "queue-text", textContent: item.text }));
     if (item.attachments?.length) body.append(element("span", { className: "queue-attachments" },
@@ -9663,18 +9662,18 @@ function renderMessageQueue() {
     steer.setAttribute("aria-label", sendLabel);
     const discard = element("button", { type: "button", textContent: "×", title: discardLabel });
     discard.setAttribute("aria-label", discardLabel);
-    for (const [action, button] of Object.entries({ body, steer, discard })) {
+    for (const [action, button] of Object.entries({ steer, discard })) {
       button.disabled = queue.acting;
       button.dataset.item = item.id;
       button.dataset.action = action;
       button.addEventListener("click", () => actOnMessageQueue(queue, action === "discard" ? item.id : null));
     }
-    buttons.set(item.id, { body, steer, discard });
+    buttons.set(item.id, { steer, discard });
     return element("div", { className: "msg user queued-message" }, body,
       element("div", { className: "queue-actions" }, discard, steer));
   }));
   if (focused && !queue?.acting) {
-    const button = buttons.get(focused.item)?.[focused.action] ?? buttons.values().next().value?.body;
+    const button = buttons.get(focused.item)?.[focused.action] ?? buttons.values().next().value?.steer;
     if (button) button.focus({ preventScroll: true });
     else focusComposer();
   }

@@ -309,8 +309,7 @@ main { position: relative; isolation: isolate; container: main / inline-size; di
 .msg.user { position: relative; align-self: flex-start; max-width: min(88%, var(--user-bubble-max)); padding: 7px 12px; font-size: .9375rem; line-height: 1.45; background: var(--raised); border: 1px solid var(--line); border-radius: 6px; white-space: pre-wrap; }
 #message-queue { display: contents; }
 .msg.user.queued-message { display: flex; align-items: center; gap: 4px; padding: 0 6px 0 0; border-style: dashed; filter: saturate(.35); }
-.queue-body { display: block; flex: 1; min-width: 0; padding: 7px 12px; border: 0; border-radius: inherit; background: transparent; color: inherit; font: inherit; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; opacity: .55; }
-.queue-body:hover:not(:disabled), .queue-body:focus-visible { opacity: 1; }
+.queue-body { display: block; cursor: default; flex: 1; min-width: 0; padding: 7px 12px; border: 0; border-radius: inherit; background: transparent; color: inherit; font: inherit; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; opacity: .55; }
 .queue-label { display: block; color: var(--muted); font-size: .8em; font-weight: 650; }
 .queue-attachments, .queue-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .queue-attachments { margin-top: 4px; }
