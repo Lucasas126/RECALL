@@ -211,3 +211,67 @@ class SavedOriginalsTests(models_tests.ModelFixture):
             list(self.service.send("user-one", "agent-one", self.chat, "otra vez", rewind_to=0))
         folder = self.root / "uploads-data" / "user-one" / ".uploads" / self.chat
         self.assertEqual(len(list(folder.iterdir())), 1)
+
+
+class EditAttachmentsServiceTests(models_tests.ModelFixture):
+    _PDF = SentPdfServiceTests._PDF
+    _PNG = {"modality": "image", "name": "a.png", "mime_type": "image/png", "format": "png",
+            "data_url": "data:image/png;base64," + "QUJD" * 12}
+    _PNG2 = {**_PNG, "name": "b.png", "data_url": "data:image/png;base64," + "REVG" * 12}
+
+    def _send(self, text, attachments, **kw):
+        resolved = Mock(provider_name="openrouter", api_key="test")
+        provider = self.providers[("user-one", "agent-one")]
+        provider.supported_modalities.return_value = {"image"}  # the shared fake reply cannot read list content
+
+        def respond(*args, **kwargs):
+            yield "content", "ok"
+            yield {"usage": {"prompt_tokens": 1, "completion_tokens": 1}}
+        provider.invoke.side_effect = respond
+        with patch("src.service.chat.load_agent", return_value=resolved), \
+                patch("src.service.chat.extract_pdf_text") as extract:
+            extract.return_value.render.return_value = "page text"
+            list(self.service.send("user-one", "agent-one", self.chat, text, attachments=attachments, **kw))
+        return self.service.get_chat("user-one", "agent-one", self.chat)["messages"][0]
+
+    @staticmethod
+    def _images(turn):
+        return [p for p in turn["content"] if isinstance(p, dict) and p.get("type") == "image_url"]
+
+    def test_a_dropped_image_is_removed_and_the_other_stays(self) -> None:
+        self._send("two", [dict(self._PNG), dict(self._PNG2)])
+        turn = self._send("two", [], rewind_to=0, drop_attachments=[{"modality": "image", "index": 0}])
+        [image] = self._images(turn)
+        self.assertEqual(image["image_url"]["url"], self._PNG2["data_url"])
+
+    def test_a_new_file_is_added_to_the_ones_already_there(self) -> None:
+        self._send("one", [dict(self._PNG)])
+        turn = self._send("one", [dict(self._PNG2)], rewind_to=0)
+        self.assertEqual([i["image_url"]["url"] for i in self._images(turn)],
+                         [self._PNG["data_url"], self._PNG2["data_url"]])
+
+    def test_a_dropped_pdf_is_gone_from_the_message_and_the_model_text(self) -> None:
+        self._send("mira", [dict(self._PDF)])
+        turn = self._send("mira", [], rewind_to=0, drop_attachments=[{"modality": "document", "index": 0}])
+        self.assertEqual(turn.get("media") or [], [])
+        self.assertNotIn("page text", str(turn["content"]))
+
+    def test_a_kept_pdf_is_read_again_after_adding_an_image(self) -> None:
+        self._send("mira", [dict(self._PDF)])
+        turn = self._send("mira", [dict(self._PNG)], rewind_to=0)
+        self.assertEqual([m["name"] for m in turn["media"]], ["informe.pdf"])
+        self.assertIn("page text", str(turn["content"]))
+        self.assertEqual(len(self._images(turn)), 1)
+
+    def test_dropping_everything_with_no_text_is_refused(self) -> None:
+        self._send("", [dict(self._PNG)])
+        with self.assertRaises(Exception):
+            self._send("", [], rewind_to=0, drop_attachments=[{"modality": "image", "index": 0}])
+
+
+class EditAttachmentsStaticTests(unittest.TestCase):
+    def test_edit_form_removes_and_adds_files(self) -> None:
+        script = (_STATIC / "app.js").read_text(encoding="utf-8")
+        self.assertIn("drop_attachments", script)
+        self.assertIn("readValidFiles", script)
+        self.assertIn('tr("Add file")', script)

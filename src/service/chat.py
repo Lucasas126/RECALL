@@ -2842,7 +2842,7 @@ class ChatService:
         rewind_to: Optional[int] = None, internal_task: bool = False, meta: Optional[dict] = None,
         channel: Optional[str] = None, mention_meta: Optional[dict] = None,
         recordings: Optional[list[Optional[str]]] = None, transcripts_in_text: bool = False,
-        author: Optional[str] = None,
+        author: Optional[str] = None, drop_attachments: Optional[list[dict]] = None,
     ) -> Iterator[ChatEvent]:
         """Send a user message to a chat and yield the reply as events.
 
@@ -2856,8 +2856,10 @@ class ChatService:
         `rewind_to` edits an earlier message: it is the stored index of one of the user's turns. The active
         and queued replies of the chat are cancelled and discarded, that turn and everything after it are
         removed (kept in the chat's `.removed.json` sidecar) and `text` is sent in its place, as one atomic
-        step with respect to the chat's worker. When `attachments` is empty the original turn's
-        attachments are kept; long-term memory (Dream) is not rewound.
+        step with respect to the chat's worker. The original turn's attachments are kept and any `attachments` are added
+        to them; `drop_attachments` removes some, each `{modality, index}`: the `index`-th (from 0, in the order the
+        message shows them) attachment of that kind, recordings excluded (those go through `recordings`). Long-term
+        memory (Dream) is not rewound.
 
         `recordings` (edits only, when no new files are attached) decides what happens to the recordings the edited
         turn already has, one entry per recording in order: a text replaces what speech-to-text heard, None (or an
@@ -2876,7 +2878,7 @@ class ChatService:
         """
         return self._send(
             user_id, agent_id, chat_id, text, stream, attachments, rewind_to, internal_task, meta, channel,
-            mention_meta, recordings, transcripts_in_text, author,
+            mention_meta, recordings, transcripts_in_text, author, drop_attachments,
         )
 
     def _send(
@@ -2885,7 +2887,7 @@ class ChatService:
         rewind_to: int | None = None, internal_task: bool = False, meta: dict | None = None,
         channel: str | None = None, mention_meta: dict | None = None,
         recordings: list[str | None] | None = None, transcripts_in_text: bool = False,
-        author: str | None = None, *, steer: bool = True, subscribe: bool = True,
+        author: str | None = None, drop_attachments: list[dict] | None = None, *, steer: bool = True, subscribe: bool = True,
     ) -> Iterator[ChatEvent]:
         conversations = self._conversations(user_id, agent_id)
         if not internal_task and rewind_to is None and mention_meta is None:
@@ -2909,7 +2911,7 @@ class ChatService:
         run_meta.update(mention_meta or {})
         run = self._prepare_message(
             user_id, agent_id, conversations, chat_id, text, attachments, stream, channel,
-            author, run_meta, rewind_to, recordings, transcripts_in_text,
+            author, run_meta, rewind_to, recordings, transcripts_in_text, drop_attachments=drop_attachments,
         )
         slot = self._slot(user_id, agent_id)
         deadline = monotonic() + _REWIND_WAIT_SECONDS
@@ -2945,39 +2947,38 @@ class ChatService:
         self, user_id: str, agent_id: str, conversations: ConversationsSource, chat_id: str, text: str,
         attachments: list[dict], stream: bool | None, channel: str | None, author: str | None, run_meta: dict,
         rewind_to: int | None = None, recordings: list[str | None] | None = None, transcripts_in_text: bool = False,
-        *, run: _MessageRun | None = None,
+        *, run: _MessageRun | None = None, drop_attachments: list[dict] | None = None,
     ) -> _MessageRun:
         """Prepare user input, saving and converting attachments only when a turn is sent."""
-        attachments_given = bool(attachments)
         saved_lines = self._save_uploads(user_id, conversations, chat_id, attachments)  # the originals, before any conversion
-        kept_documents: list[dict] = []
-        kept_recordings: list[dict] = []
-        if rewind_to is not None:
-            original = self._edit_target(conversations, chat_id, rewind_to)
-            author = author or original.get("author") or None
-            if not attachments:
-                attachments = self._stored_attachments(original.get("content"))
-                # a PDF only lives on the turn as `media` (the model gets its text): an edit keeps it
-                kept_documents = [m for m in original.get("media") or [] if m.get("modality") == "document"]
-                # a recording only lives on the turn as `media` too, with what was heard: the edit keeps both
-                kept_recordings = [
-                    m for m in original.get("media") or [] if m.get("modality") == "audio" and m.get("transcript")
-                ]
-        # audio, video and PDFs are turned into text and frames for the model: keep the originals on the turn so the
-        # person can play or open them back (images already stay in the turn's content)
-        media = [
-            {k: a[k] for k in ("name", "modality", "mime_type", "data_url")}
+        new_media = [  # audio, video and PDFs are turned into text and frames for the model: keep the originals on the turn
+            {k: a[k] for k in ("name", "modality", "mime_type", "data_url")}  # so the person can play or open them back
             for a in attachments if a["modality"] in ("audio", "video", "document")
         ] + [  # a data file is only a name on the turn: it lives in the uploads folder
             {k: a[k] for k in ("name", "modality", "mime_type")} for a in attachments if a["modality"] == "data"
-        ] + kept_documents
-        if rewind_to is not None and not attachments:  # an edit without new files keeps all the originals
-            media = list(original.get("media") or [])
+        ]
+        media = list(new_media)
+        kept_recordings: list[dict] = []
+        if rewind_to is not None:
+            # an edit keeps what the message already had, minus what the person removed, and adds the new files
+            original = self._edit_target(conversations, chat_id, rewind_to)
+            author = author or original.get("author") or None
+            stored, old_media = self._drop_attachments(
+                self._stored_attachments(original.get("content")), list(original.get("media") or []), drop_attachments or [],
+            )
             if recordings is not None:
-                media, kept_recordings = self._edit_recordings(media, recordings)
+                old_media, kept_recordings = self._edit_recordings(old_media, recordings)
                 if transcripts_in_text:
-                    media = [{k: v for k, v in m.items() if k != "transcript"} if m in kept_recordings else m for m in media]
+                    old_media = [{k: v for k, v in m.items() if k != "transcript"} if m in kept_recordings else m for m in old_media]
                     kept_recordings = []
+            else:  # a recording lives on the turn as `media` with what was heard: the edit keeps both
+                kept_recordings = [m for m in old_media if m.get("modality") == "audio" and m.get("transcript")]
+            # a PDF reaches the model as its page text, which the edited text no longer carries: extract it again
+            documents = [
+                {**m, "format": "pdf"} for m in old_media if m.get("modality") == "document" and m.get("data_url")
+            ]
+            attachments = stored + documents + attachments
+            media = old_media + new_media
         attachments = [a for a in attachments if a["modality"] != "data"]  # stored only: the model never receives them
         text, attachments, notice = self._decompose_videos(user_id, agent_id, chat_id, text, attachments)
         transcripts: list[str] = []
@@ -3000,9 +3001,7 @@ class ChatService:
         run.channel = channel if channel in ("web", "telegram") else None
         run.author = author
         # keep what the speech-to-text heard next to each recording, so the person can check it any time
-        unheard = [item for item in media if item.get("modality") == "audio" and "transcript" not in item]
-        if rewind_to is not None and transcripts_in_text and not attachments_given:
-            unheard = []  # an edit that moved the heard text into the message: the players stay without a transcript
+        unheard = [item for item in new_media if item.get("modality") == "audio" and "transcript" not in item]
         for item, heard in zip(unheard, transcripts):
             item["transcript"] = heard
         if notice:
@@ -3848,6 +3847,27 @@ class ChatService:
             return base64.b64decode(attachment["data_url"].split(",", 1)[1], validate=True)
         except (IndexError, binascii.Error) as exc:
             raise InputError("invalid file data for '{name}'", name=attachment["name"]) from exc
+
+    @staticmethod
+    def _drop_attachments(
+        stored: list[dict], media: list[dict], drops: list[dict],
+    ) -> tuple[list[dict], list[dict]]:
+        """Remove the attachments an edit drops: `(stored attachments, media)` without them.
+
+        Each drop is `{modality, index}`: the `index`-th attachment of that kind in the order the message shows them
+        (the files in the content first, then the turn's `media`). Recordings are never dropped here.
+        """
+        gone = {(d["modality"], d["index"]) for d in drops if d.get("modality") != "audio"}
+        seen: dict[str, int] = {}
+
+        def kept(item: dict) -> bool:
+            modality = item.get("modality")
+            if modality == "audio":
+                return True
+            position = seen[modality] = seen.get(modality, -1) + 1
+            return (modality, position) not in gone
+
+        return [a for a in stored if kept(a)], [m for m in media if kept(m)]
 
     @staticmethod
     def _edit_recordings(media: list[dict], edits: list[Optional[str]]) -> tuple[list[dict], list[dict]]:

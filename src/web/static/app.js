@@ -6538,6 +6538,22 @@ function messagesAfter(el) {
   return count;
 }
 
+// A chip of the edit form: a name and a cross that takes it out (the same look as a file waiting to be sent).
+function editChip(label, onRemove) {
+  const row = document.createElement("span");
+  row.className = "pending-attachment msg-edit-recording";
+  const name = document.createElement("span");
+  name.textContent = label;
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.textContent = "×";
+  remove.title = tr("Remove {name}", { name: label });
+  remove.setAttribute("aria-label", remove.title);
+  remove.addEventListener("click", () => { onRemove(); row.remove(); });
+  row.append(name, remove);
+  return row;
+}
+
 function startEdit(el) {
   if (state.busy || state.modelBusy || el.classList.contains("editing")) return;
   const body = el.querySelector(":scope > .body");
@@ -6591,7 +6607,50 @@ function startEdit(el) {
     recordingEdits.push(entry);
     attachmentRow.append(row);
   }
-  if (recordingEdits.length) form.insertBefore(attachmentRow, field);
+  // every other attachment gets the same chip; removing it sends a drop for it, and files added here join the rest
+  const fileEdits = [];
+  const seenKinds = {};
+  for (const item of el.querySelectorAll(".message-attachments .attachment-name")) {
+    const modality = item._attachment?.modality;
+    if (!["image", "video", "document", "data"].includes(modality)) continue;
+    const position = seenKinds[modality] = (seenKinds[modality] ?? -1) + 1;
+    const entry = { item, modality, index: position, removed: false };
+    entry.row = editChip(item._attachment.name || modality, () => { entry.removed = true; });
+    fileEdits.push(entry);
+    attachmentRow.append(entry.row);
+  }
+  const added = [];
+  const renderAdded = () => {
+    for (const row of attachmentRow.querySelectorAll(".msg-edit-new")) row.remove();
+    for (const attachment of added) {
+      const row = editChip(attachment.name, () => { added.splice(added.indexOf(attachment), 1); });
+      row.classList.add("msg-edit-new");
+      attachmentRow.append(row);
+    }
+  };
+  const picker = document.createElement("input");
+  picker.type = "file";
+  picker.multiple = true;
+  picker.hidden = true;
+  picker.accept = $("file-input").accept;
+  const attach = document.createElement("button");
+  attach.type = "button";
+  attach.className = "secondary";
+  attach.textContent = tr("Add file");
+  attach.addEventListener("click", () => picker.click());
+  picker.addEventListener("change", async () => {
+    const files = [...picker.files];
+    picker.value = "";
+    try {
+      const incoming = await readValidFiles(files, [...added, ...state.attachments]);
+      added.push(...incoming);
+      renderAdded();
+    } catch (err) {
+      notice.textContent = err.message;
+    }
+  });
+  actions.prepend(attach, picker);
+  form.insertBefore(attachmentRow, field);
   field.rows = Math.min(12, Math.max(2, field.value.split("\n").length));
   const close = () => {
     form.remove();
@@ -6611,9 +6670,13 @@ function startEdit(el) {
         const { transcript, ...player } = attachment;  // the heard text now lives in the message text
         return player;
       });
-    if (!text && !attachments.length) return;
+    if (!text && !attachments.length && !added.length) return;
     if (state.busy || state.modelBusy) return;
-    dispatchMessage(text, [], { index, el, shown: attachments, recordings: recordingEdits.length ? recordings : null, transcriptsInText: recordingEdits.length > 0 });
+    const drops = fileEdits.filter((entry) => entry.removed).map(({ modality, index }) => ({ modality, index }));
+    const shown = [...attachments.filter((n) => !fileEdits.some((entry) => entry.removed && entry.item === n)), ...added];
+    dispatchMessage(text, added, {
+      index, el, shown, drops, recordings: recordingEdits.length ? recordings : null, transcriptsInText: recordingEdits.length > 0,
+    });
   };
   save.addEventListener("click", submit);
   cancel.addEventListener("click", close);
@@ -9497,25 +9560,30 @@ $("mic").addEventListener("click", (event) => {
 // Adds files to the message being written (the clip button, pasting and dropping share this): same type and size checks.
 async function addFiles(files) {
   try {
-    const valid = files.map((file) => {
-      const kind = attachmentModality(file);
-      if (!kind) throw new Error(tr("{name}: only image, video, audio, PDF and data files are supported", { name: file.name }));
-      if (kind === "data" ? file.size > MAX_DATA_FILE_BYTES : file.size > MAX_FILE_BYTES) {
-        throw new Error(kind === "data" ? tr("{name}: maximum size of a data file is 100 MB", { name: file.name })
-          : tr("{name}: maximum size is 10 MB", { name: file.name }));
-      }
-      return file;
-    });
-    // data files travel apart from the message, so they do not count towards the message's total
-    const total = state.attachments.filter((item) => item.modality !== "data").reduce((sum, item) => sum + item.size, 0)
-      + valid.filter((file) => attachmentModality(file) !== "data").reduce((sum, file) => sum + file.size, 0);
-    if (total > MAX_TOTAL_FILE_BYTES) throw new Error(tr("Attachments exceed the 25 MB total limit"));
-    state.attachments.push(...await Promise.all(valid.map(readAttachment)));
+    state.attachments.push(...await readValidFiles(files, state.attachments));
     renderPendingAttachments();
     updateSendButton();
   } catch (err) {
     addMessage("assistant").error(err);
   }
+}
+
+// Checks type and size of the files against the ones already waiting, and reads them. Throws with a readable message.
+async function readValidFiles(files, waiting) {
+  const valid = files.map((file) => {
+    const kind = attachmentModality(file);
+    if (!kind) throw new Error(tr("{name}: only image, video, audio, PDF and data files are supported", { name: file.name }));
+    if (kind === "data" ? file.size > MAX_DATA_FILE_BYTES : file.size > MAX_FILE_BYTES) {
+      throw new Error(kind === "data" ? tr("{name}: maximum size of a data file is 100 MB", { name: file.name })
+        : tr("{name}: maximum size is 10 MB", { name: file.name }));
+    }
+    return file;
+  });
+  // data files travel apart from the message, so they do not count towards the message's total
+  const total = waiting.filter((item) => item.modality !== "data").reduce((sum, item) => sum + item.size, 0)
+    + valid.filter((file) => attachmentModality(file) !== "data").reduce((sum, file) => sum + file.size, 0);
+  if (total > MAX_TOTAL_FILE_BYTES) throw new Error(tr("Attachments exceed the 25 MB total limit"));
+  return Promise.all(valid.map(readAttachment));
 }
 
 $("file-input").addEventListener("change", async (event) => {
@@ -9890,7 +9958,7 @@ async function dispatchMessage(content, attachments, edit = null) {
   updateBusy();
   scrollDown(true);
   try {
-    await streamReply(content, attachments, request, edit?.index ?? null, edit?.recordings ?? null, edit?.transcriptsInText ?? false);
+    await streamReply(content, attachments, request, edit?.index ?? null, edit?.recordings ?? null, edit?.transcriptsInText ?? false, edit?.drops ?? []);
   } catch (err) {
     request.controller.abort();
     if (sameSession(request) && err.name !== "AbortError") {
@@ -10186,7 +10254,7 @@ async function uploadDataFiles(attachments, agentId, chatId, progress = () => {}
   return sent;
 }
 
-async function streamReply(content, attachments, request, editIndex = null, recordings = null, transcriptsInText = false) {
+async function streamReply(content, attachments, request, editIndex = null, recordings = null, transcriptsInText = false, drops = []) {
   attachments = await uploadDataFiles(attachments, request.agentId, request.chatId, (text) => request.reply?.working?.(text));
   // Serialize acceptance, not generation, so rapid sends reach the service in order.
   const res = await queueAcceptance(request, async () => {
@@ -10200,6 +10268,7 @@ async function streamReply(content, attachments, request, editIndex = null, reco
         attachments: attachments.map(({ size, file, ...attachment }) => attachment),
         ...(editIndex == null ? {} : { edit_index: editIndex }),
         ...(editIndex == null || !recordings ? {} : { recordings, transcripts_in_text: transcriptsInText }),
+        ...(editIndex == null || !drops.length ? {} : { drop_attachments: drops }),
       }),
       signal: request.controller.signal,
     });

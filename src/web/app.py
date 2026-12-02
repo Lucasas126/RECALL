@@ -79,6 +79,12 @@ class LoginIn(BaseModel):
     password: str = Field(min_length=1, max_length=1024)
 
 
+class DroppedAttachmentIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    modality: Literal["image", "video", "document", "data"]
+    index: int = Field(ge=0)
+
+
 class MessageIn(BaseModel):
     content: str = ""
     attachments: list[ChatAttachment] = Field(default_factory=list)
@@ -88,6 +94,8 @@ class MessageIn(BaseModel):
     recordings: list[str | None] | None = Field(default=None, max_length=20)
     # edits only: the heard text was edited inside `content`, so recordings stay as players without a transcript
     transcripts_in_text: bool = False
+    # edits only: attachments of the edited message to remove (the new `attachments` are added to the rest)
+    drop_attachments: list[DroppedAttachmentIn] = Field(default_factory=list, max_length=50)
 
 
 class QueueIn(BaseModel):
@@ -879,6 +887,7 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
                 attachments=attachments, rewind_to=body.edit_index, channel="web",
                 recordings=body.recordings if body.edit_index is not None else None,
                 transcripts_in_text=body.transcripts_in_text and body.edit_index is not None,
+                drop_attachments=[d.model_dump() for d in body.drop_attachments] if body.edit_index is not None else None,
                 **author,
             )
         except UnknownChat:
