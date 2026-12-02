@@ -33,7 +33,8 @@ SERVICE_TEXT = {
     "folders_edit": "edit the user's folders (tool group folders_edit; asks)",
     "delegate": "launch web-only workers (tool group delegate; asks only where the rules say)",
     "mcp": "use MCP servers the user allows (asks)",
-    "terminal_ssh": "use a terminal on an ssh backend without root (tool group terminal; always asks)",
+    "terminal_sandbox": "use a terminal on an ssh backend of kind sandbox without root (tool group terminal; asks by default)",
+    "terminal_ssh": "use a terminal on an ssh backend of kind machine without root (tool group terminal; asks by default)",
     "delegation_targets": "hand tasks to the user's other agents (delegation.targets)",
     "permissions": "view and adjust the levels, tool groups and approval rules of the SAME user's agents, itself included within its own level (tool group permissions; every change needs the user's approval; its own level only lower)",
     "reviewer": "read and change the user's own instructions for the smart-mode approval reviewer (tool group reviewer; every change needs the user's approval)",
@@ -65,7 +66,8 @@ def levels_catalog() -> dict:
     classes = {
         "local": SimpleNamespace(type="local"),
         "ssh_root": SimpleNamespace(type="ssh", user="root"),
-        "ssh": SimpleNamespace(type="ssh", user=""),
+        "ssh": SimpleNamespace(type="ssh", user="", backend_kind="machine"),
+        "ssh_sandbox": SimpleNamespace(type="ssh", user="", backend_kind="sandbox"),
     }
     return {
         "levels": [
@@ -89,7 +91,7 @@ def _name(level: Level) -> str:
 
 
 def needed_level(capability: str) -> Level | None:
-    """The lowest level for a service key or a tool group id (`terminal` is the ssh class); None when unknown."""
+    """The lowest level for a service key or a tool group id (`terminal` is the ssh sandbox class); None when unknown."""
     key = capability.strip().lower()
     if key in SERVICE_MIN_LEVEL:
         return SERVICE_MIN_LEVEL[key]
@@ -144,7 +146,7 @@ def levels_help(capability: str = "") -> str:
         "- Approvals are separate: layered rules (installation, user, agent) decide what asks, what is allowed and what is "
         "denied. Hardline commands and protected paths are always refused.",
         "- Allowing everything on a real machine (a blanket allow rule, default allow or approvals off) needs the level admin.",
-        "- The `local` backend and root ssh users are admin only; unprivileged ssh backends start at operator.",
+        "- The `local` backend and root ssh users are admin only; an unprivileged ssh backend of kind sandbox starts at assistant, one of kind machine at operator.",
         "- Unattended runs (dreams, scheduled tasks) deny whatever would ask; they never change permissions or agents.",
         "- An agent with the `permissions` group changes tool groups and approval rules of agents of its own user (itself "
         "included, never beyond its own level) and every change shows the user a card to approve once or deny. "

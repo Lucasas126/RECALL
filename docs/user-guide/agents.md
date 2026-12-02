@@ -25,7 +25,7 @@ has the dream tabs (**Soul & memory**, **Dream**, **Dream sessions**, see [dream
 The select lists the six levels (Minimal to Admin) with the description of the selected one, built from the same table the server
 enforces; the options above your maximum level (the `max_level` an administrator gave you) are disabled. Next to it the form shows
 **the level the current choices require**, computed live from the Tools tab (tool groups), the MCP tab, the terminal backends that are
-allowed (a `local` or root ssh backend needs `admin`, any other ssh backend `operator`) and the delegation targets, and says what
+allowed (a `local` or root ssh backend needs `admin`, an ssh backend of kind `machine` `operator`, one of kind `sandbox` `assistant`) and the delegation targets, and says what
 is wrong when the selected level does not fit: *raise the level to X or remove Y* when your maximum allows it, *remove Y or ask an
 administrator to raise your maximum* when it does not. In the Tools tab a group that needs more than the selected level is marked
 with a badge showing the level it needs (the tooltip explains; a red badge means above your maximum); groups are never hidden. A

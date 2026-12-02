@@ -40,6 +40,9 @@ ALL_GROUPS = ["memory_read", "memory_edit", "web", "self", "folders_read", "fold
 BOX, ROOT, LOCAL = ssh_config(), ssh_config(user="root"), LocalBackendConfig(type="local", workdir="/app")
 
 
+DOCK = ssh_config(kind="sandbox")
+
+
 def resolved(level: L | None, groups=None, **changes) -> ResolvedAgent:
     fields = dict(
         user_id="u", id="a", name="A", models=ModelsConfig(), provider_name="ollama", api_key="",
@@ -49,7 +52,7 @@ def resolved(level: L | None, groups=None, **changes) -> ResolvedAgent:
 
 
 def with_terminal(level: L | None, names: tuple[str, ...], groups=("memory_read", "terminal")) -> ResolvedAgent:
-    available = {"box": BOX, "root": ROOT, "local": LOCAL}
+    available = {"box": BOX, "root": ROOT, "local": LOCAL, "dock": DOCK}
     return resolved(
         level, list(groups),
         terminal=AgentTerminalConfig(
@@ -94,6 +97,10 @@ class ToolBuildingTests(unittest.TestCase):
 
     def test_terminal_needs_operator_and_backends_follow_their_class(self) -> None:
         cases = {
+            (L.READER, ("dock",)): False,
+            (L.ASSISTANT, ("dock",)): True,     # a sandbox without root is the lowest class
+            (L.ASSISTANT, ("box",)): False,     # a real machine needs operator
+            (L.COLLABORATOR, ("dock", "box", "root", "local")): True,  # only the sandbox survives
             (L.COLLABORATOR, ("box",)): False,
             (L.OPERATOR, ("box",)): True,
             (L.OPERATOR, ("root",)): False,     # root ssh is admin-only
@@ -116,6 +123,8 @@ class ToolBuildingTests(unittest.TestCase):
         self.assertIs(operator.level, L.OPERATOR)
         self.assertEqual(len(config.terminal_backends), 3)  # the original is untouched
         self.assertIsNone(restrict_config(config, L.COLLABORATOR).terminal)
+        low = restrict_config(with_terminal(L.ADMIN, ("local", "box", "dock")), L.ASSISTANT)
+        self.assertEqual((set(low.terminal_backends), low.terminal.default_backend), ({"dock"}, "dock"))
         self.assertIs(restrict_config(config, L.ADMIN), config)
         self.assertIs(restrict_config(config, L.ADMIN).level, L.ADMIN)
 
@@ -163,7 +172,7 @@ class DispatchTests(unittest.TestCase):
     def test_a_tool_above_the_level_is_refused_even_if_a_handler_exists(self) -> None:
         cases = {
             "write": L.ASSISTANT, "folder_write": L.COLLABORATOR, "task_start": L.COLLABORATOR,
-            "terminal": L.OPERATOR, "sandbox_patch": L.OPERATOR, "web_search": L.ASSISTANT, "search": L.READER,
+            "terminal": L.ASSISTANT, "sandbox_patch": L.ASSISTANT, "web_search": L.ASSISTANT, "search": L.READER,
         }
         for name, first in cases.items():
             for level in L:
@@ -247,7 +256,7 @@ class WorkerAgentTests(unittest.TestCase):
 
     def test_a_worker_of_a_lower_level_refuses_the_tools_of_the_parent(self) -> None:
         config = with_terminal(L.ADMIN, ("box",), groups=("web", "terminal"))
-        agent = self.worker(config, groups=["web", "terminal"], backends=["box"], level=L.COLLABORATOR)
+        agent = self.worker(config, groups=["web", "terminal"], backends=["box"], level=L.READER)
         handler = Mock(return_value="ran")
         agent._tool_handlers = {"terminal": handler}
         action = agent._run_tools([{"id": "c1", "name": "terminal", "arguments": {}}])[0]
@@ -305,7 +314,7 @@ class LauncherLevelTests(AgentTargetFixture):
 
     def test_groups_the_launcher_level_does_not_cover_cannot_be_granted(self) -> None:
         with self.assertRaises(TaskError) as caught:
-            self.launch(launcher_level=L.COLLABORATOR, groups=["terminal"], grantable=["web", "terminal"])
+            self.launch(launcher_level=L.COLLABORATOR, groups=["permissions"], grantable=["web", "permissions"])
         self.assertIn("level", str(caught.exception))
 
 

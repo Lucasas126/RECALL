@@ -17,6 +17,8 @@ from src.terminal.session import TerminalSession
 
 MAX_PATH = 4096
 MAX_FILE_BYTES = 2_000_000
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+INBOX_DIR = "inbox"
 MAX_READ_LINES = 2000
 MAX_LINE_CHARS = 2000
 MAX_SEARCH_RESULTS = 200
@@ -224,6 +226,29 @@ def sandbox_write(session: TerminalSession, path: str, content: str) -> str:
         detail="content:\n" + preview(content),
     )
     return problem or f"wrote {size} bytes to {path}"
+
+
+def upload_bytes(session: TerminalSession, name: str, data: bytes) -> str:
+    """Copy `data` to `<workdir>/inbox/<name>` on the backend (same approval and audit as `sandbox_write`).
+
+    `name` must already be a plain file name. Returns the destination path, or an error text for the model.
+    """
+    if len(data) > MAX_UPLOAD_BYTES:
+        return f"error: the file is {len(data) // 1024 // 1024} MiB; the limit is {_readable_size(MAX_UPLOAD_BYTES)}"
+    path = posixpath.join(session.workdir, INBOX_DIR, name)
+    result, denial = session.run(
+        "sandbox_write", f"upload {name} to {path} ({len(data)} bytes)", _write_script(path), stdin=data,
+        assessment=protected_verdict(session, path, write=True) or assess_write(posixpath.normpath(_where(session, path))),
+        timeout=session.settings.max_timeout_seconds, detail=f"file content: {len(data)} bytes (not shown)",
+        path=target_path(session, path),
+    )
+    if denial:
+        return denial
+    if result.timed_out:
+        return "error: the upload timed out"
+    if result.exit_code != 0:
+        return _problem(result.exit_code, path, result.stderr)
+    return f"uploaded {len(data)} bytes to {path}"
 
 
 # ---------------------------------------------------------------------- patch

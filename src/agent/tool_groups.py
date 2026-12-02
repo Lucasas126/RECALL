@@ -136,7 +136,7 @@ TOOL_GROUP_TOOLS: Final[dict[str, tuple[str, ...]]] = {
         "automation_create", "automation_list", "automation_edit", "automation_pause", "automation_resume", "automation_delete",
     ),
     "terminal": (
-        "terminal", "sandbox_read", "sandbox_write", "sandbox_patch", "sandbox_search",
+        "terminal", "sandbox_read", "sandbox_write", "sandbox_patch", "sandbox_search", "upload_to_backend",
         "process_start", "process_list", "process_read", "process_wait", "process_stop",
     ),
     "delegate": ("task_start", "task_list", "task_result", "task_steer", "task_send", "task_stop", "task_wait"),

@@ -8384,12 +8384,11 @@ function requiredLevelFor(catalog, choices) {
   for (const group of groups) raise(catalog.groups[group] ?? catalog.levels[0].name, { kind: "group", name: group });
   if (choices.mcp) raise(catalog.mcp, { kind: "mcp" });
   if (groups.includes("terminal")) {
-    for (const backend of choices.backends ?? []) {
-      // only the classes above the plain ssh one (local, root) add to the level of the terminal group itself
-      if (levelNumber(catalog, backend.min_level) >= levelNumber(catalog, catalog.services.terminal_root)) {
-        raise(backend.min_level, { kind: "backend", name: backend.name });
-      }
-    }
+    const backends = (choices.backends ?? []).filter((backend) => backend.min_level);
+    // no backend to judge the class by: the conservative ssh machine level
+    if (!backends.length) raise(catalog.services.terminal_ssh, { kind: "group", name: "terminal" });
+    // every backend class has its own level (sandbox, machine, local or root)
+    for (const backend of backends) raise(backend.min_level, { kind: "backend", name: backend.name });
   }
   if (groups.includes("delegate") && choices.delegationTargets) raise(catalog.delegation_targets, { kind: "delegation" });
   return best;

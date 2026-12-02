@@ -126,7 +126,7 @@ class OtherUsers(PermissionsFixture, Unchanged):
 
 class GroupEscalation(PermissionsFixture, Unchanged):
     def test_a_group_the_targets_level_forbids_is_refused(self) -> None:
-        for groups in (["memory_read", "terminal"], ["memory_read", "folders_edit"], ["delegate"], ["permissions"]):
+        for groups in (["memory_read", "reviewer"], ["memory_read", "folders_edit"], ["delegate"], ["permissions"]):
             run = Run(self.service)
             with self.subTest(groups=groups):
                 result = self.call("agent_set_tool_groups", run, agent_id="bot", groups=groups)

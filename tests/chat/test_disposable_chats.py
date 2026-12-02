@@ -23,7 +23,7 @@ from src.utils.i18n import InputError
 from src.web.app import create_app
 
 TERMINAL_TOOLS = {
-    "terminal", "sandbox_read", "sandbox_write", "sandbox_patch", "sandbox_search",
+    "terminal", "sandbox_read", "sandbox_write", "sandbox_patch", "sandbox_search", "upload_to_backend",
     "process_start", "process_list", "process_read", "process_wait", "process_stop",
 }
 WRITE_TOOLS = {"write", "append", "edit", "move", "delete", "make_pdf", "memory", "skill_manage", "soul_edit"}

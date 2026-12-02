@@ -180,7 +180,7 @@ class Audit(PermissionsFixture):
 
     def test_a_refused_attempt_is_audited_in_the_callers_file_only(self) -> None:
         run = Run(self.service)
-        self.call("agent_set_tool_groups", run, agent_id="bot", groups=["memory_read", "terminal"])
+        self.call("agent_set_tool_groups", run, agent_id="bot", groups=["memory_read", "reviewer"])
         self.assertEqual(self.audit_events("bot"), [])
         (line,) = self.audit_events("boss")
         self.assertEqual((line["decision"], line["target"], line["field"]), ("refused", "bot", "tool_groups"))
@@ -277,7 +277,8 @@ class LevelHelp(PermissionsFixture):
         for level in Level:
             self.assertIn(f"{level.label} ({int(level)})", text)
         answer = self.call("permission_levels_help", Run(self.service), capability="terminal")
-        self.assertIn("operator", answer)
+        self.assertIn("assistant", answer)
+        self.assertIn("operator", self.call("permission_levels_help", Run(self.service), capability="terminal_ssh"))
         self.assertIn("error: unknown capability", self.call("permission_levels_help", Run(self.service), capability="fly"))
 
 

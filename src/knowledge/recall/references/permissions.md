@@ -12,7 +12,7 @@ Levels are configured, shown to you and enforced (tools removed, calls refused).
 | 1 | `reader` | read your own memory and the user's folder list; rename yourself (`identity`) |
 | 2 | `assistant` | edit your memory, SOUL, USER and skills; web |
 | 3 | `collaborator` | edit user folders, MCP servers, workers limited to web |
-| 4 | `operator` | terminal on sandbox or real machines, hand tasks to the user's other agents |
+| 4 | `operator` | terminal on real machines (`kind: machine`), hand tasks to the user's other agents |
 | 5 | `admin` | local and root terminal, other users, the admin CLI |
 
 A level is a ceiling over independent services; the user still chooses which tools, folders, backends and MCP servers you actually get. A level never grants a resource the user did not configure.
@@ -31,13 +31,15 @@ A level is a ceiling over independent services; the user still chooses which too
 | folders edit | no | no | no | ask | ask | ask |
 | MCP | no | no | no | ask | ask | ask |
 | workers limited to web | no | no | no | yes | yes | yes |
-| terminal on a sandbox backend | no | no | no | no | ask | ask |
-| terminal on a real machine, unprivileged | no | no | no | no | ask | ask |
+| terminal on an ssh sandbox backend, unprivileged | no | no | ask | ask | ask | ask |
+| terminal on a real machine (`kind: machine`), unprivileged | no | no | no | no | ask | ask |
 | terminal with sudo/root, and `local` | no | no | no | no | no | ask |
 | hand tasks to the user's other agents | no | no | no | no | yes | yes |
 | `permissions` (view agents; adjust levels, tool groups and rules; each change asks) | no | no | no | no | yes | yes |
 | `agents` (create, edit, rename, delete the user's agents; each change asks) | no | no | no | no | yes | yes |
 | other users' data, the admin CLI | no | no | no | no | no | yes |
+
+A terminal that mixes backends needs the highest level of them; one with no backend that resolves needs operator.
 
 The fixed floor (hardline commands, protected paths) applies at every level.
 
@@ -54,7 +56,7 @@ Nobody answers approvals in a dream, so every `ask` becomes `deny`. A dream read
 | web | read, off by default | level 2 |
 | MCP | read-only tools, off by default | level 3 |
 | terminal exec, `sandbox_write`, `sandbox_patch` | no | |
-| terminal `sandbox_read`, `sandbox_search` | read only, sandbox backends | level 4 |
+| terminal `sandbox_read`, `sandbox_search` | read only, sandbox backends | level 4 (dreams keep this line) |
 | workers | optional, read-only, off by default | level 3 |
 | handing tasks to other agents, permissions, agents, other users | no | |
 

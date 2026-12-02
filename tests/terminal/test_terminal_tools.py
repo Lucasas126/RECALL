@@ -51,7 +51,7 @@ class TerminalToolTests(ToolFixture):
     def test_five_tools_with_specs(self) -> None:
         tools = self.build(FakeBackend())
         self.assertEqual(set(tools), {
-            "terminal", "sandbox_read", "sandbox_write", "sandbox_patch", "sandbox_search",
+            "terminal", "sandbox_read", "sandbox_write", "sandbox_patch", "sandbox_search", "upload_to_backend",
             "process_start", "process_list", "process_read", "process_wait", "process_stop",
         })
         self.assertEqual(tools["terminal"].tool_spec["function"]["parameters"]["required"], ["command"])
@@ -102,6 +102,78 @@ class TerminalToolTests(ToolFixture):
         text = self.build(backend, "off")["terminal"]("rm -rf " + "/")
         self.assertIn("hardline", text)
         self.assertEqual(backend.calls, [])
+
+
+class UploadToBackendTests(ToolFixture):
+    CHAT = "chat-1"
+
+    def setUp(self) -> None:
+        self.box = FakeSandbox()
+        self.tools = self.build(self.box, "off")
+        self.enterContext(run_context(RunContext("u", "a", "c", None, lambda *a: None, interactive=True)))
+
+    def save(self, name="20260101-120000-report.pdf", data=b"%PDF\x00\xff body", user="u") -> Path:
+        folder = self.data_dir / user / ".uploads" / self.CHAT
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_bytes(data)
+        return folder / name
+
+    def test_copies_the_attachment_into_the_inbox_of_the_workdir(self) -> None:
+        self.save()
+        for reference in (f"uploads:{self.CHAT}/20260101-120000-report.pdf", f"{self.CHAT}/20260101-120000-report.pdf"):
+            text = self.tools["upload_to_backend"](reference)
+            dest = "~/workspace/inbox/20260101-120000-report.pdf"
+            self.assertEqual(text, f"uploaded 11 bytes to {dest}")
+            self.assertEqual(self.box.raw[dest], b"%PDF\x00\xff body")
+        call = self.box.calls[0]
+        self.assertEqual(call.stdin, b"%PDF\x00\xff body")
+        self.assertIn('mkdir -p', call.command)
+        self.assertNotIn("PDF", call.command)
+
+    def test_a_given_name_is_made_safe_and_stays_in_the_inbox(self) -> None:
+        self.save()
+        text = self.tools["upload_to_backend"](f"{self.CHAT}/20260101-120000-report.pdf", name="../../etc/x y.txt")
+        self.assertEqual(text, "uploaded 11 bytes to ~/workspace/inbox/x y.txt")
+        self.assertEqual(list(self.box.raw), ["~/workspace/inbox/x y.txt"])
+
+    def test_references_that_leave_the_users_uploads_are_refused(self) -> None:
+        self.save()
+        self.save(user="other")  # another user's file with the same chat and name
+        (self.data_dir / "u" / "secret.txt").write_text("x")
+        for reference in ("../secret.txt", f"{self.CHAT}/../../secret.txt", f"uploads:../u/{self.CHAT}/x", "", "nochat",
+                          f"{self.CHAT}/missing.pdf", f"{self.CHAT}/.hidden"):
+            with self.subTest(reference=reference):
+                self.assertTrue(self.tools["upload_to_backend"](reference).startswith("error:"))
+        self.assertEqual(self.box.calls, [])
+
+    def test_a_symlinked_attachment_is_refused(self) -> None:
+        target = self.data_dir / "u" / "secret.txt"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("top secret")
+        folder = self.data_dir / "u" / ".uploads" / self.CHAT
+        folder.mkdir(parents=True)
+        (folder / "link.txt").symlink_to(target)
+        self.assertTrue(self.tools["upload_to_backend"](f"{self.CHAT}/link.txt").startswith("error:"))
+        self.assertEqual(self.box.calls, [])
+
+    def test_the_size_cap_is_explained(self) -> None:
+        self.save()
+        with patch("src.terminal.files.MAX_UPLOAD_BYTES", 5), patch("src.agent.toolsets.terminal.files.MAX_UPLOAD_BYTES", 5):
+            text = self.tools["upload_to_backend"](f"{self.CHAT}/20260101-120000-report.pdf")
+        self.assertIn("the limit is", text)
+        self.assertEqual(self.box.calls, [])
+
+    def test_it_asks_like_sandbox_write_and_a_denial_stops_it(self) -> None:
+        manual = self.build(self.box, "manual")["upload_to_backend"]  # a new data folder
+        self.save()
+        with run_context(Responder(ApprovalBroker(), "deny").context()):
+            self.assertTrue(manual(f"{self.CHAT}/20260101-120000-report.pdf").startswith("Denied:"))
+        self.assertEqual(self.box.calls, [])
+        with run_context(Responder(ApprovalBroker(), "approve").context()):
+            self.assertIn("uploaded 11 bytes", manual(f"{self.CHAT}/20260101-120000-report.pdf"))
+        lines = [json.loads(line) for line in audit_path(self.data_dir, "u", "a").read_text().splitlines()]
+        self.assertEqual({line["tool"] for line in lines}, {"sandbox_write"})
+        self.assertIn("inbox/20260101-120000-report.pdf", lines[-1]["command"])
 
 
 class FileToolTests(ToolFixture):
