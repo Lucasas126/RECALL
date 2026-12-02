@@ -1555,6 +1555,10 @@ select option { background: var(--panel); color: var(--text); }
 .platform-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .platform-badge { display: inline-block; padding: 1px 8px; border: 1px solid var(--accent); border-radius: 999px; color: var(--accent); font-size: var(--s-1); font-weight: 500; }
 .platform-entry { min-width: 0; overflow-wrap: anywhere; }
+.platform-hint { display: block; font-weight: 400; color: var(--muted); font-size: .85em; }
+.platform-help { margin: 12px 0; color: var(--muted); font-size: .9em; }
+.platform-help summary { cursor: pointer; color: var(--accent); }
+.platform-help li { margin: 6px 0; }
 #platform-status:empty { display: none; }
 @media (max-width: 480px) { .platform-actions button { flex: 1 1 120px; min-height: 44px; } }
 
