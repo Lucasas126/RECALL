@@ -47,6 +47,7 @@ const state = {
   tab: "chats",
   agentConfigs: [], agentForm: { originalId: null, busy: false },
   dream: null,
+  foldLast: null,  // {key, at}: the chat whose reply was just auto-folded live, so the redraw right after folds it again
 };
 // thinking blocks start open (streamed live); closing one keeps them closed from then on
 const prefs = { thinkingOpen: localStorage.getItem("thinkingOpen") !== "false" };
@@ -442,6 +443,26 @@ function stepGroupRuns(items) {
 
 function stepGroupLabel(count, tr) {
   return tr(count === 1 ? "Reasoning and tools · {count} step" : "Reasoning and tools · {count} steps", { count });
+}
+
+// The turn is done: each run of steps of the reply `el` becomes one closed "Reasoning and tools" group, the text stays
+// visible. Nothing folds while a step still runs or an approval waits; the nodes keep their state and stay openable inside.
+function foldReplySteps(el) {
+  if (!el || el.classList.contains("interrupted") || el.classList.contains("error-only") || el.querySelector(":scope > .error-card")) return;
+  const children = [...el.children];
+  const isStep = (node) => node.matches("details.thinking, details.action, .approval-card");
+  if (children.some((node) => runningSteps.has(node) || node.matches("details.action.running") || (node.matches(".approval-card") && !node.classList.contains("resolved")))) return;
+  const showThinking = state.preferences?.show_thinking !== false;
+  const items = children.map((node) => ({
+    step: isStep(node),
+    count: node.matches("details.action") || (showThinking && node.matches("details.thinking")) ? 1 : 0,
+  }));
+  for (const { from, to, count } of stepGroupRuns(items).reverse()) {
+    const group = element("details", { className: "steps-group" });
+    group.append(element("summary", { textContent: stepGroupLabel(count, tr) }));
+    children[from].before(group);
+    group.append(...children.slice(from, to));
+  }
 }
 
 // True when the scroll position is within `slack` pixels of the bottom (the user is following the latest content).
@@ -6433,6 +6454,10 @@ function renderMessages(messages, window = null, limit = CHAT_PAGE, keepPosition
   mountChatView(container);
   if (!messages.length && !(window?.total > 0)) container.append(emptyChatHero());
   drawMessages(container, messages, { usage: true });
+  // the reply just auto-folded is redrawn from the saved history after it ends: fold it again
+  if (state.foldLast && state.foldLast.key === chatKey(state.agentId, state.chatId) && Date.now() - state.foldLast.at < 20000 && state.preferences?.auto_fold_steps === true) {
+    foldReplySteps([...container.querySelectorAll(":scope > .msg.assistant")].pop());
+  }
   renderContextRing();
   updateHistoryBar(container);
   if (keep === null) scrollDown(true);
@@ -9042,25 +9067,8 @@ function addMessage(role, parent = state.view ?? $("messages"), author = null) {
         return toolStepStop(step);
       });
     },
-    // The turn is done: each run of steps becomes one closed "Reasoning and tools" group, the text stays visible.
-    // Not while a step still runs or an approval waits; the nodes keep their state and stay openable inside.
-    foldSteps() {
-      if (el.classList.contains("interrupted") || el.querySelector(":scope > .error-card, :scope > .error-only")) return;
-      const children = [...el.children];
-      const isStep = (node) => node.matches("details.thinking, details.action, .approval-card");
-      if (children.some((node) => runningSteps.has(node) || (node.matches(".approval-card") && !node.classList.contains("resolved")))) return;
-      const showThinking = state.preferences?.show_thinking !== false;
-      const items = children.map((node) => ({
-        step: isStep(node),
-        count: node.matches("details.action") || (showThinking && node.matches("details.thinking")) ? 1 : 0,
-      }));
-      for (const { from, to, count } of stepGroupRuns(items).reverse()) {
-        const group = element("details", { className: "steps-group" });
-        group.append(element("summary", { textContent: stepGroupLabel(count, tr) }));
-        children[from].before(group);
-        group.append(...children.slice(from, to));
-      }
-    },
+    // The turn is done: see foldReplySteps.
+    foldSteps() { foldReplySteps(el); },
     // `task_started`: a task launched by a `task_start` that is still running (wait=true): bind its card to the id now.
     taskStarted(p) {
       const { steps, index } = toolStepBindTask(liveSteps, p);
@@ -10521,7 +10529,10 @@ function handleEvent(raw, request) {
   else if (event === "done") {
     reply.settleMemory();
     request.done = true;
-    if (state.preferences?.auto_fold_steps === true && !request.errored && isCurrent(request) && stuckToBottom) reply.foldSteps?.();
+    if (state.preferences?.auto_fold_steps === true && !request.errored && isCurrent(request) && stuckToBottom) {
+      state.foldLast = { key: chatKey(request.agentId, request.chatId), at: Date.now() };  // the redraw from saved history just after folds its last reply too
+      reply.foldSteps?.();
+    } else state.foldLast = null;
   }
   else if (event === "usage_data" && request === state.latest) {
     state.contexts.set(chatKey(request.agentId, request.chatId), payload);
