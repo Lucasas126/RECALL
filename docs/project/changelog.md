@@ -3,6 +3,17 @@
 The notes of each release are on the GitHub Releases page. This file groups what changed by topic, starting with 0.4.0, which
 sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases between 5 and 15 November.
 
+## 0.9.2 (2 December 2026)
+
+- Web: the file panel can sort a folder by name or by modification date (newest first to start; click the active one again to
+  reverse). Folders stay on top and the choice is remembered.
+- Web: chat rows size to their text again (a long title takes at most two lines plus the agent name) instead of being
+  stretched by the rename and delete buttons.
+- Web: the Chats and Agents tabs keep the same spacing whether or not an attention dot is shown.
+- Web: the associative memory badge no longer covers the first lines of a reply, and a step allowed by a rule shows the rule's
+  name instead of "undefined".
+- Settings: the platform models list shows the approval explanation before the approval review.
+
 ## 0.9.1 (2 December 2026)
 
 - Web: a queued message can be edited in place (click its text; Enter saves, Esc cancels). While it is edited the queue is
