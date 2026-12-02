@@ -17,7 +17,7 @@ from the repository root. Agents with a `local` terminal backend run it the same
 | `agent set --user U --agent A [--level L] --set path=value [--set ...]` | change an agent's settings; other settings keep a stored `level` |
 | `agent rename --user U --agent A --new-id B [--name N]` | change the id and move the data folder, like the web UI |
 | `agent delete --user U --agent A --yes` | delete the configuration (the data folder stays) |
-| `agent rules --user U --agent A [--clear\|--effective]` | list the agent's own [approval rules](terminal.md#approval-rules) (marking the ones learned from approval cards), with `--clear` remove all of them (the audit file records it with `actor: admin`), or with `--effective` print the installation, user and agent layers, the per-backend `approvals` shorthand and the default that applies (what the web form shows read only) |
+| `agent rules --user U --agent A [--clear\|--effective]` | list the agent's own [approval rules](terminal.md#approval-rules) (marking the ones learned from approval cards), with `--clear` remove all of them (the audit file records it with `actor: admin`), or with `--effective` print the installation, user and agent layers and the default that applies (what the web form shows read only) |
 | `agent check [--user U]` | load everything with the real loader; prints each agent's effective level, then `OK` or the precise errors (exit code 1 on error), including agents whose level breaks the [level rule](../reference/agent-yaml.md#level) |
 | `user list` | every user with `max_level`, the number of agents and the level of each (the data of the web **Users** section) |
 | `user show --user U` | `user.yaml` with key variable names; never the password hash |

@@ -21,12 +21,12 @@ class DottedPathTests(unittest.TestCase):
     def test_values_are_parsed_as_yaml(self) -> None:
         data = agent_cli.apply_assignments({"id": "a"}, [
             "chat_config.tool_groups=[memory_read, web]", "chat_config.stream=false", "chat_config.model=openrouter:v/m",
-            "terminal.backends.local.approvals=manual", "description=null", "dream.x={a: 1}",
+            "terminal.backends.local.workdir=/app", "description=null", "dream.x={a: 1}",
         ])
         self.assertEqual(data["chat_config"]["tool_groups"], ["memory_read", "web"])
         self.assertIs(data["chat_config"]["stream"], False)
         self.assertEqual(data["chat_config"]["model"], "openrouter:v/m")
-        self.assertEqual(data["terminal"]["backends"]["local"]["approvals"], "manual")
+        self.assertEqual(data["terminal"]["backends"]["local"]["workdir"], "/app")
         self.assertIsNone(data["description"])
         self.assertEqual(data["dream"]["x"], {"a": 1})
 

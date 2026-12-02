@@ -24,7 +24,7 @@ Examples:
 ```
 python -m src.admin agent set --user user-a --agent notes --set chat_config.model=openrouter:vendor/model
 python -m src.admin agent set --user user-a --agent notes --set chat_config.tool_groups=[memory_read,web]
-python -m src.admin agent set --user user-a --agent notes --set terminal.backends.local.approvals=manual
+python -m src.admin agent set --user user-a --agent notes --set terminal.backends.local.workdir=/app
 python -m src.admin agent create --user user-a --id travel --name Travel --set description="Trip planning"
 ```
 

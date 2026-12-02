@@ -165,8 +165,7 @@ file_panel:
 # Users add a layer in user.yaml and agents one in their agent file (`approval_rules:`, same shape); the verdicts of
 # every matching rule are combined (deny beats ask beats allow) and `default` of the most specific layer covers the rest.
 # Hardline commands and protected paths are refused before any rule is read; no rule can allow them.
-# Shipped behaviour: every action asks. A per-backend `approvals: manual|dangerous|off` in an agent still works as a
-# shorthand scoped to that backend. A rule that allows everything on a `machine` or `local` backend (no command,
+# Shipped behaviour: every action asks. A rule that allows everything on a `machine` or `local` backend (no command,
 # path or dangerous condition) is only valid for admin agents.
 approval_rules:
   default: ask

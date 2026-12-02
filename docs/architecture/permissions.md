@@ -81,7 +81,7 @@ They replace the fixed per-backend modes `manual | dangerous | off`.
 - **"Always" rules are as narrow as possible** (the exact command, or the exact path of a file operation), never a prefix or a
   wildcard. A blanket allow on a real machine can only be set by an admin.
 - **Unattended runs** (dreams, scheduled tasks) deny whatever would ask.
-- **Equivalence with today:** `manual` = ask always; `dangerous` = ask only the dangerous list (backend shorthand values; the chat approval modes are separate, below); `off` = allow all except the floor.
+- **No rule, no allow:** with no matching rule everything asks; the chat approval modes (below) decide how an `ask` is answered.
 
 The command parser stays best effort. The boundaries are the level, the backend kind and the approval, not the parser.
 
@@ -103,21 +103,20 @@ Code: `src/terminal/rules.py` (pure: `RuleSet`, `evaluate`, `blanket_allows`), `
   allow rule for `cat` does not cover `cat a > b`. A segment that starts with a wrapper (`sudo`, `env`, `timeout`) does not match
   `ls`. `command` without glob characters is a word prefix; with `*`, `?` or `[` it is a full `fnmatch`. `path` is an `fnmatch` on the
   resolved target (relative paths hang from the workdir, `~` is kept as typed). `dangerous` follows `policy.assess` for the whole action.
-- **Legacy shorthand.** A backend's `approvals` is the most specific default for that backend, only when the agent file sets it
-  (absent: the layer defaults decide): `manual` = ask, `dangerous` = allow and ask for dangerous, `off` = allow. Matching rules apply
-  on top (deny and ask from any layer beat its allow; an allow rule lifts `manual`). The web form always writes the key.
-- **Unattended** (dreams, tasks, no client): `allow` runs, every `ask` becomes `deny`. `off` additionally asks (so denies) dangerous actions
-  and file writes, as before.
+- **No per-backend mode.** The per-backend `approvals` shorthand (`manual | dangerous | off`) was removed in 0.9.0; an agent file that
+  still has it fails to load with a message. "Everything not dangerous on this backend" is a rule: `{verdict: allow, backend: X, dangerous: false}`.
+- **Unattended** (dreams, tasks, automations, no client): `allow` runs, every `ask` becomes `deny`. Automations use the user's default
+  chat approval mode.
 - **Backend kind.** ssh backends have `kind: sandbox | machine` (default `machine`); `local` backends are `local`.
 - **Guardrail.** A rule that allows without a `command`, `path` or `dangerous` condition, a `default: allow` that is the effective default,
-  or the shorthand `off`, on a `machine` or `local` backend the agent uses, is a validation error unless the agent's effective level is
+  on a `machine` or `local` backend the agent uses, is a validation error unless the agent's effective level is
   `admin` (`ApprovalRuleNotAllowed`, raised by `check_agent_level`, so on load, create, update and `agent check`). On a `sandbox`
   backend it is allowed from operator.
 - **Audit** (`terminal_audit.jsonl`): `verdict` stays the policy assessment (`normal`, `dangerous`, `hardline`, `protected`); new keys
-  `layer` (`installation`, `user`, `agent`, `builtin`, `floor`), `rule` (`agent:2`, `user:<id>`, `approvals:dangerous`; absent for a layer
+  `layer` (`installation`, `user`, `agent`, `builtin`, `floor`), `rule` (`agent:2`, `user:<id>`; absent for a layer
   default), `rule_verdict` (`allow`, `ask`, `deny`) and `approval_id` (the card that was answered). The card's `reason` names the rule.
 - **Approval modes** (chat setting, `ApprovalMode` in `src/config/models.py`, stored in `<chat>.approval.json`, resolved by `ChatService.approval_mode`, applied in `TerminalSession.decide` after the floor and `evaluate`): `manual` turns an allow into a card, `smart` calls `RunContext.review` before the card, `unrestricted` turns an ask into a run and a rule `deny` into a flagged card. Audit decisions `approved:reviewer`, `auto:unrestricted`, `approved:unrestricted-deny-card`. Tasks follow the launching chat; automations the user's default. See the [terminal guide](../user-guide/terminal.md#approval-modes). The reviewer's context is built from the saved chat (the last user messages and the steps taken in this turn, which the agent saves as a checkpoint after each tool round) plus `RunContext.round_steps`: a bounded, thread-safe in-memory list of the calls of the round in progress (name, arguments, result when finished), filled by the agent as each call ends and cleared after each checkpoint, so a call is judged together with its siblings of the same round. A subagent task's run reads its parent chat's turns, so only its current round is visible, not its earlier rounds.
-- **Workers** keep the backend shorthand `approvals` pinned to `manual` (or `dangerous` when unattended), and the rules of the agent still apply to them.
+- **Workers** get the same rule layers as the agent whose backends they use, and the launching chat's approval mode.
 
 Not routed through the engine yet (backlog): destructive folder operations (`folder_delete`, `folder_move`, memory delete/move on
 user folders) and non-read-only MCP tools. Today they never ask; routing them needs per-call plumbing and cards for actions with
@@ -275,7 +274,7 @@ Routes: [permission levels in the web UI](../reference/api.md#permission-levels-
   selected level get a badge in the Tools tab; nothing is hidden. Levels show as badges in the agent list and the form title.
 - **Rule editor.** The agent layer `approval_rules` is edited in the Terminal block (default verdict plus one editable row per hand-written rule) and
   saved through `PUT /api/agents/<id>`, so the model validation and the blanket-allow guardrail answer inline. Learned rules are kept apart (their own
-  list with *Remove* and *Reset*) and preserved when the list is saved. The installation and user layers and the shorthand are read only
+  list with *Remove* and *Reset*) and preserved when the list is saved. The installation and user layers are read only
   (`GET /api/agents/<id>/approval-rules/effective`, owner only). Backends are defined in `user.yaml` only; the form shows their `kind` and level read only.
 - **Admin screen.** A **Users** section (settings dialog) for users whose `max_level` is `admin`: `GET /api/admin/users` and
   `PUT /api/admin/users/<id>/max-level`, the only route that sets a `max_level`. Admin only (`403 admin_required`), never one's own

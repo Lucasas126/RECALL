@@ -44,7 +44,7 @@ Set `memory_limits` with `agent_update` (`settings={"memory_limits": {"memory_ch
 ## Enable the terminal group with a backend
 
 1. The user must have a backend: `python -m src.admin user show --user U` (look under `terminal_backends`). For a remote machine ask the user for host, port, user and key paths; for the container itself use `python -m src.admin user set --user U --set terminal_backends.local={type: local, workdir: /app}`. `local` also needs the server switch `RECALL_TERMINAL_ALLOW_LOCAL=true` (administrator, restart); read `references/security-for-admins.md` first.
-2. `python -m src.admin agent set --user U --agent A --set chat_config.tool_groups=[memory_read,web,self,terminal] --set terminal.backends.local.approvals=manual` (the backend key is the backend's name).
+2. `python -m src.admin agent set --user U --agent A --set chat_config.tool_groups=[memory_read,web,self,terminal] --set terminal.backends.local.workdir=/app` (the backend key is the backend's name).
 3. `python -m src.admin agent check`. For an `ssh` backend the user can also run `python -m src.admin terminal-test --user U --backend NAME`; for `local` it cannot, because the CLI does not see the server's switch. Keep approvals `manual`.
 
 ## Add a user's secret

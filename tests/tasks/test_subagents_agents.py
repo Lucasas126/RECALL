@@ -242,12 +242,12 @@ class RunAsTheTargetTests(AgentTargetFixture):
             self.to_agent(backends=["box"], grantable_backends=["box"])
         self.assertIn("no terminal", str(caught.exception))
         self.target_groups = ["web", "terminal"]
-        self.target_terminal = AgentTerminalConfig(backends={"box": AgentTerminalBackend(approvals="dangerous")})
+        self.target_terminal = AgentTerminalConfig(backends={"box": AgentTerminalBackend()})
         with self.assertRaises(TaskError) as caught:
             self.to_agent(backends=["lab"], grantable_backends=["box", "lab"])
         self.assertIn("has no backend lab", str(caught.exception))
-        self.parent_terminal = AgentTerminalConfig(backends={"box": AgentTerminalBackend(approvals="dangerous")})
-        # both have box: allowed, and the worker is on manual approvals whatever the target's own mode
+        self.parent_terminal = AgentTerminalConfig(backends={"box": AgentTerminalBackend()})
+        # both have box: allowed; the worker follows the target's own approval rules
         live = self.to_agent(backends=["box"], grantable_backends=["box"])
         self.assertIn("terminal", self.record(live.task_id)["grant"]["groups"])
         self.finish(live)
@@ -256,14 +256,11 @@ class RunAsTheTargetTests(AgentTargetFixture):
 
     def test_a_backend_configured_differently_for_the_target_is_not_granted(self) -> None:
         self.target_groups = ["web", "terminal"]
-        self.parent_terminal = AgentTerminalConfig(backends={"box": AgentTerminalBackend(workdir="/srv/a", approvals="manual")})
-        self.target_terminal = AgentTerminalConfig(backends={"box": AgentTerminalBackend(workdir="/srv/b", approvals="manual")})
+        self.parent_terminal = AgentTerminalConfig(backends={"box": AgentTerminalBackend(workdir="/srv/a")})
+        self.target_terminal = AgentTerminalConfig(backends={"box": AgentTerminalBackend(workdir="/srv/b")})
         with self.assertRaises(TaskError) as caught:
             self.to_agent(backends=["box"], grantable_backends=["box"])
         self.assertIn("backend box", str(caught.exception))
-        self.target_terminal = AgentTerminalConfig(backends={"box": AgentTerminalBackend(workdir="/srv/a", approvals="off")})
-        with self.assertRaises(TaskError):  # a laxer approval mode is a different grant too
-            self.to_agent(backends=["box"], grantable_backends=["box"])
 
     def test_the_wake_goes_to_the_parent_chat_not_the_targets(self) -> None:
         events: list[dict] = []

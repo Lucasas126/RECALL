@@ -399,15 +399,21 @@ class LoadTests(AdminFixture):
             load_agent("user-a", "bot")
         self.assertIn("verdict", str(raised.exception))
 
-    def test_off_on_a_machine_needs_admin_but_a_sandbox_does_not(self) -> None:
-        self.setup_files(backends="sandbox: {approvals: 'off'}")
-        self.assertEqual(load_agent("user-a", "bot").terminal.backends["sandbox"].approvals, "off")
-        self.setup_files(backends="pc: {approvals: 'off'}", extra="level: operator\n")
+    def test_the_old_approvals_key_is_refused(self) -> None:
+        self.setup_files(backends="sandbox: {approvals: dangerous}")
+        with self.assertRaises(Exception) as raised:
+            load_agent("user-a", "bot")
+        self.assertIn("approvals", str(raised.exception))
+
+    def test_an_allow_everything_rule_on_a_machine_needs_admin_but_a_sandbox_does_not(self) -> None:
+        self.setup_files(backends="sandbox: {}", extra="level: operator\napproval_rules:\n  rules: [{verdict: allow}]\n")
+        load_agent("user-a", "bot")
+        self.setup_files(backends="pc: {}", extra="level: operator\napproval_rules:\n  rules: [{verdict: allow}]\n")
         with self.assertRaises(ApprovalRuleNotAllowed) as raised:
             load_agent("user-a", "bot")
         self.assertEqual(raised.exception.code, "approval_rule_not_allowed")
         self.assertIn("backend 'pc' (machine)", str(raised.exception))
-        self.setup_files(backends="pc: {approvals: 'off'}", extra="level: admin\n", level="admin")
+        self.setup_files(backends="pc: {}", extra="level: admin\napproval_rules:\n  rules: [{verdict: allow}]\n", level="admin")
         load_agent("user-a", "bot")
 
     def test_a_blanket_user_rule_breaks_only_agents_below_admin_that_use_a_machine(self) -> None:
@@ -421,7 +427,7 @@ class LoadTests(AdminFixture):
         from src.config.levels import check_agent_level
         from src.config.agents import AgentStore
 
-        self.setup_files(backends="pc: {approvals: 'off'}", extra="level: operator\n")
+        self.setup_files(backends="pc: {}", extra="level: operator\napproval_rules:\n  rules: [{verdict: allow}]\n")
         store = AgentStore(self.config_dir, self.data_dir)
         with self.assertRaises(ApprovalRuleNotAllowed):
             check_agent_level(store.load("user-a", "bot"), store.user("user-a"), Level.ADMIN)

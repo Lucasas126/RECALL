@@ -101,7 +101,6 @@ Enabling a server for an agent is one of three steps (catalog, user connection, 
 | --- | --- |
 | `terminal.backends` | map of backend name (a key of the user's `terminal_backends`) to its policy |
 | `workdir` | per backend, directory inside it (`~`) |
-| `approvals` | per backend shorthand: `manual` (default), `dangerous`, `off` (quote it: bare `off` is a YAML boolean); `off` on a real machine needs level `admin` |
 | `timeout_seconds` | agent-wide command timeout 1-600 (60); a backend may override it |
 | `terminal.default_backend` | required with more than one backend |
 | `terminal.max_output_chars` | 500-200000 (20000) |

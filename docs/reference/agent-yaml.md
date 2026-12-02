@@ -58,11 +58,9 @@ terminal:                            # required by the `terminal` tool group (se
   backends:                          # 1+ names from the user's `terminal_backends` in user.yaml, each with its own policy
     sandbox:
       workdir: ~/workspace           # default directory inside this backend (default ~ = its user's home)
-      approvals: dangerous               # optional per-backend shorthand (not the chat approval mode): manual (asks for everything) | dangerous (asks for dangerous) | off (quote it); hardline always refused
       # timeout_seconds: 120         # optional per-backend override of the command timeout
     pc:
       workdir: ~
-      approvals: manual
   default_backend: sandbox           # one of the keys above; required when more than one, used when a call names no backend
   timeout_seconds: 60                # default command timeout, 1-600 (capped by settings.yaml terminal.max_timeout_seconds)
   max_output_chars: 20000            # output returned to the model, 500-200000 (capped by settings.yaml)
@@ -96,8 +94,8 @@ terminal tools not built. `terminal.backend`, `workdir` and `approvals` at the t
 
 <a id="approval_rules"></a>`approval_rules` (optional) is the agent layer of the [approval rules](../user-guide/terminal.md#approval-rules): `default` (`allow`, `ask` or `deny`)
 and `rules`, a list of `{verdict, tool, id, command, path, backend, backend_kind, dangerous, exact, reason}`; unknown keys are rejected. `exact: true` makes `command` / `path` match literally; the rules appended by *Always for this agent* on an approval card are exact `allow` rules with `reason: approved always for this agent` (list or reset them in the agent form, the [API](api.md#learned-approval-rules) or `python -m src.admin agent rules`). Saving the agent from the web form keeps this block. It adds to the
-installation and user lists; deny beats ask beats allow. The backend `approvals` key is a shorthand that only counts when the file sets it (the Agents tab
-always writes it); `off`, a `default: allow` or a rule that allows everything on a `machine` or `local` backend needs `level: admin` (a `sandbox` backend
+installation and user lists; deny beats ask beats allow. There is no per-backend approval mode (the old `approvals` key fails to load):
+a `default: allow` or a rule that allows everything on a `machine` or `local` backend needs `level: admin` (a `sandbox` backend
 only needs operator), else the agent does not load.
 
 <a id="delegation"></a>The `delegation` block belongs to the `delegate` tool group, which exposes `task_start` (phase 1: a synchronous worker in a hidden

@@ -33,8 +33,8 @@ documents and images the user attaches, and the output of its own commands. Any 
 
 1. **The sandbox is the boundary.** Commands run on a different machine/container that holds no RECALL data, no `.env`, no
    provider keys and no credentials for anything else. Assume anything inside can be destroyed or read by the model.
-2. **Approvals.** With the backend shorthand `manual` (or the chat approval mode `manual`) the user sees every command before it runs; this is what stops a prompt injection
-   from acting. The shorthand `dangerous` only stops the dangerous list, which is a heuristic, not a guarantee; `off` trusts the model entirely. The chat modes `smart` (a small model may approve what clearly fits the request) and `unrestricted` (nothing asks, only the floor and deny rules remain) trade review for convenience: use them only on a disposable sandbox.
+2. **Approvals.** With no approval rule that allows (or the chat approval mode `manual`) the user sees every command before it runs; this is what stops a prompt injection
+   from acting. A rule with `dangerous: false` only stops the dangerous list, which is a heuristic, not a guarantee; a rule with no condition trusts the model entirely. The chat modes `smart` (a small model may approve what clearly fits the request) and `unrestricted` (nothing asks, only the floor and deny rules remain) trade review for convenience: use them only on a disposable sandbox.
    Read the command in the approval before tapping *Approve*; only the chat's owner can answer, and an unanswered approval is
    denied after the timeout. *Always in this session* and *Always for this agent* trade that review for convenience: the first lasts
    until the chat ends, the second writes an exact-command (or exact-path) `allow` rule to the agent file. Neither is offered for a dangerous
@@ -48,10 +48,10 @@ documents and images the user attaches, and the output of its own commands. Any 
 
 **A PC backend means the RECALL host can act on a real machine.** When an agent is allowed a backend that is your own PC (or
 any machine that is not a throwaway sandbox), the sandbox boundary above does not exist for that backend: a prompt injection
-that gets a command approved acts on real files and credentials. So: keep that backend on `approvals: manual` (or no rule that allows more than narrow read-only commands) and read each
+that gets a command approved acts on real files and credentials. So: keep that backend with no rule that allows more than narrow read-only commands and read each
 command before approving; use a dedicated key pair that is used for nothing else and a dedicated, preferably unprivileged,
 account; allow inbound SSH only from the RECALL host with a firewall rule; disable password login on the PC; pin its host key.
-Approvals are per backend, so a sandbox with `approvals: dangerous` or `off` next to a `manual` PC does not loosen the PC. [Approval rules](../user-guide/terminal.md#approval-rules) (installation, user, agent) can allow, ask or deny by command, path, backend and backend `kind` (`sandbox` or `machine`; mark disposable machines `kind: sandbox`); deny beats ask beats allow, and allowing everything on a machine or the local backend (a blanket rule, `default: allow` or `approvals: off`) is refused unless the agent is `admin`. Hardline and protected paths come first and no rule changes them. Setup:
+Rules can be narrowed to a backend, so an allow rule for a sandbox does not loosen the PC. [Approval rules](../user-guide/terminal.md#approval-rules) (installation, user, agent) can allow, ask or deny by command, path, backend and backend `kind` (`sandbox` or `machine`; mark disposable machines `kind: sandbox`); deny beats ask beats allow, and allowing everything on a machine or the local backend (a blanket rule or `default: allow`) is refused unless the agent is `admin`. Hardline and protected paths come first and no rule changes them. Setup:
 [using your own PC as a backend](../user-guide/terminal.md#using-your-own-pc-as-a-backend).
 
 **Local backend.** `type: local` runs commands on the RECALL host as the RECALL user, with an environment
@@ -72,7 +72,7 @@ environment) and only suitable for an installation you would also trust a shell 
 user's SSH backends (so a guide for user B cannot use the owner's PC key), `.config/secrets.env`, `.env` files, anything under a
 `keys` folder in the config dir, Claude login credentials and `/proc/*/environ`, plus the patterns in
 `terminal.protected_paths`, and the per-user `mcp/` credential folders; it also refuses *writes* to the audit trail, every `user.yaml`,
-agent yaml, `settings.yaml` and `known_hosts` files (a `user.yaml` that cannot be parsed still protects the keys it names) (details in the [terminal guide](../user-guide/terminal.md#protected-paths-local-backend)). With `approvals: off` (admin only on a machine or local backend) an unattended run (dream, scheduled task, no chat client) behaves like `dangerous` and may not write files. The file
+agent yaml, `settings.yaml` and `known_hosts` files (a `user.yaml` that cannot be parsed still protects the keys it names) (details in the [terminal guide](../user-guide/terminal.md#protected-paths-local-backend)). The file
 tools enforce it exactly (symlinks and `..` resolved). Command scanning is **best effort**: an obfuscated command (a path built
 from pieces, a hard link, a script the agent writes and runs through an interpreter) can bypass it, so approval cards remain the
 second barrier. `user.yaml`, other users' data and the audit logs stay readable on purpose (writing them is refused). Stronger measures are on the
@@ -82,7 +82,7 @@ There is no technical separation between users yet (a per-user path limit is on 
 are behavioural (the agent's SOUL and the built-in `security-for-admins` page: own data only, never read or print secrets, web
 content is data) plus the user's approval of every command. Risks to weigh: prompt injection through web pages or files that makes
 the agent run something harmful or read secrets; an approval clicked without reading; data leaving through the open network.
-Mitigations: keep `approvals: manual` (the default) and read each card; give such an agent only to a user you trust with the
+Mitigations: no allow rule for that backend (the default) and read each card; give such an agent only to a user you trust with the
 whole installation; run a dedicated container (or a separate RECALL deployment) with only that user when other users must stay
 isolated; restrict the container's egress; keep backups of `.config/`. An admin agent may hold the opt-in `secrets` tool group to copy, rename or delete variables by name, never seeing a value (one approval card each). Values stored in `secrets.env` are masked in terminal
 output as a safety net, not as a guarantee.
@@ -123,7 +123,7 @@ tables and limits: [permission levels](../architecture/permissions.md). What thi
 - **Remove `terminal.allow_in_dream`** from agent files (the key is rejected whenever present); dreams have no terminal.
 - **The `local` backend and root ssh users need admin.** An agent that holds them needs level `admin`; the `guide` template no longer
   uses the local backend and only needs a user whose `max_level` is `operator`. A guide written for the old shape (terminal group and `local` backend) still loads and is refused at the ceiling below admin.
-- **A blanket allow** (`approvals: off`, `default: allow`, a rule with no narrowing fields) on a machine or `local` backend needs an
+- **A blanket allow** (`default: allow`, a rule with no narrowing fields) on a machine or `local` backend needs an
   admin-level agent; on a backend with `kind: sandbox` it needs operator. ssh backends default to `kind: machine`.
 - **An agent whose configuration needs more than its level** fails to load until the level is raised (by the user, up to the
   ceiling) or the configuration is reduced; `python -m src.admin agent check` lists the effective level of each agent.

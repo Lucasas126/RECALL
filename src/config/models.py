@@ -517,6 +517,16 @@ class AgentTerminalBackend(BaseModel):
     workdir: str = Field(default="~", min_length=1, max_length=1024)  # a path inside the backend
     timeout_seconds: Optional[int] = Field(default=None, ge=1, le=600, strict=True)  # overrides the agent-wide one
 
+    @model_validator(mode="before")
+    @classmethod
+    def _removed_approvals(cls, data: object) -> object:
+        if isinstance(data, dict) and "approvals" in data:
+            raise ValueError(
+                "terminal.backends.<name>.approvals was removed: the chat's approval mode and the approval rules decide; "
+                "delete the key and add allow rules to `approval_rules` where needed"
+            )
+        return data
+
 
 class AgentTerminalConfig(BaseModel):
     """An agent's terminal tool group: which of the user's backends it may use, each with its own policy."""

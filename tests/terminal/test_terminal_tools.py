@@ -333,7 +333,7 @@ class ResolveAndConfigTests(unittest.TestCase):
         two = {"sandbox": {"timeout_seconds": 5}, "pc": {}}
         self.assertEqual(AgentTerminalConfig(backends=two, default_backend="pc").timeout_for_backend("sandbox"), 5)
         self.assertEqual(AgentTerminalConfig(backends=two, default_backend="pc").timeout_for_backend("pc"), 60)
-        for bad in ({"backends": {}}, {"backends": {"Bad Name": {}}}, {"backends": {"box": {"approvals": "always"}}},
+        for bad in ({"backends": {}}, {"backends": {"Bad Name": {}}}, {"backends": {"box": {"approvals": "manual"}}},
                     {"backends": {"box": {"timeout_seconds": 0}}}, {"backends": {"box": {"extra": 1}}},
                     {"backends": two},  # several backends need a default
                     {"backends": two, "default_backend": "nas"},  # default must be allowed

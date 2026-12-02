@@ -135,7 +135,7 @@ class EffectiveRulesTests(UiApiFixture):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def test_the_owner_sees_the_three_layers_and_the_shorthand(self) -> None:
+    def test_the_owner_sees_the_three_layers(self) -> None:
         body = self.operator.get("/api/agents/ops/approval-rules/effective").json()
         layers = {layer["name"]: layer for layer in body["layers"]}
         self.assertEqual([layer["name"] for layer in body["layers"]], ["installation", "user", "agent"])
@@ -144,12 +144,8 @@ class EffectiveRulesTests(UiApiFixture):
         self.assertEqual(layers["user"]["rules"][0]["rule"], {"verdict": "deny", "tool": "any", "command": "rm *"})
         agent_rules = layers["agent"]["rules"]
         self.assertEqual([(rule["index"], rule["learned"]) for rule in agent_rules], [(0, False), (1, True)])
-        self.assertEqual(body["shorthand"], {"pc": None})
+        self.assertNotIn("shorthand", body)
         self.assertEqual(body["default"], "ask")
-
-    def test_the_shorthand_shows_what_the_agent_file_sets(self) -> None:
-        (self.config_dir / "user-b" / "agents" / "ops.yaml").write_text(OPS.replace("{pc: {}}", "{pc: {approvals: dangerous}}"), encoding="utf-8")
-        self.assertEqual(self.operator.get("/api/agents/ops/approval-rules/effective").json()["shorthand"], {"pc": "dangerous"})
 
     def test_only_the_owner_reads_it(self) -> None:
         self.assertEqual(self.anonymous.get("/api/agents/ops/approval-rules/effective").status_code, 401)
@@ -207,10 +203,9 @@ class RuleEditThroughPutTests(UiApiFixture):
     def test_the_blanket_allow_guardrail_message_reaches_the_form(self) -> None:
         before = self.read("user-b/agents/ops.yaml")
         self.operator.patch("/api/preferences", json={"language": "en"})
-        no_shorthand = {"backends": {"pc": {"workdir": "~"}}, "default_backend": "pc"}  # the backend's `approvals` key is absent
         cases = (
             ({"rules": [{"verdict": "allow", "tool": "terminal", "backend": "pc"}]}, {}),
-            ({"default": "allow", "rules": []}, {"terminal": no_shorthand}),
+            ({"default": "allow", "rules": []}, {}),
         )
         for rules, extra in cases:
             with self.subTest(rules=rules):
@@ -221,10 +216,6 @@ class RuleEditThroughPutTests(UiApiFixture):
         spanish = self.operator.put("/api/agents/ops", json=self.form(approval_rules=cases[0][0]))
         self.assertIn("necesita el nivel 'admin'", spanish.json()["detail"])
         self.assertEqual(self.read("user-b/agents/ops.yaml"), before)
-
-    def test_a_default_allow_is_not_blanket_while_the_backend_shorthand_decides(self) -> None:
-        response = self.operator.put("/api/agents/ops", json=self.form(approval_rules={"default": "allow"}))
-        self.assertEqual(response.status_code, 200, response.text)  # the form always writes approvals: manual
 
     def test_a_narrow_allow_on_a_machine_and_a_blanket_allow_on_a_sandbox_are_accepted(self) -> None:
         narrow = {"rules": [{"verdict": "allow", "tool": "terminal", "command": "ls", "backend": "pc"}]}
