@@ -109,7 +109,7 @@ button.link { background: none; border: none; color: var(--muted); padding: 0; }
 aside { background: var(--side); border-right: 1px solid var(--line); padding: 22px 16px 12px; min-width: 0; display: flex; flex-direction: column; gap: 16px; overflow: hidden; min-height: 0; }
 aside .bar { display: flex; align-items: center; padding: 0 6px; }
 #chat-list { list-style: none; margin: 0 -4px; padding: 0 4px; overflow-y: auto; flex: 1; min-height: 0; }
-#chat-list li { position: relative; display: flex; align-items: center; gap: 4px; padding: 8px 6px 8px 16px; border: 1px solid transparent; border-radius: var(--radius-sm); cursor: pointer; }
+#chat-list li { position: relative; display: flex; align-items: center; gap: 4px; padding: 8px 2px 8px 16px; border: 1px solid transparent; border-radius: var(--radius-sm); cursor: pointer; }
 #chat-list li[data-dot] { padding-left: 32px; }   /* room for the activity dot only when there is one */
 #chat-list li:hover { background: var(--raised); }
 #chat-list .chat-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
@@ -120,7 +120,7 @@ aside .bar { display: flex; align-items: center; padding: 0 6px; }
 #chat-list li.active { background: var(--raised); }
 #chat-list li.active .title { color: var(--text); font-weight: 560; }
 #chat-list li.active::before { content: ""; position: absolute; left: -1px; top: -1px; bottom: -1px; width: 4px; background: var(--accent); border-radius: var(--radius-sm) 0 0 var(--radius-sm); }   /* spans the whole row, flush with its left edge */
-#chat-list .del, #chat-list .chat-action { background: none; border: none; color: var(--muted); padding: 0 4px; }
+#chat-list .del, #chat-list .chat-action { background: none; border: none; color: var(--muted); padding: 0 2px; }
 #chat-list .rename { visibility: hidden; }
 #chat-list li:hover .rename, #chat-list .rename:focus-visible { visibility: visible; }
 #chat-list .rename-input { width: 100%; padding: 2px 6px; }
@@ -559,7 +559,7 @@ details.msg.task-wake { align-self: flex-start; padding: 6px 12px; border-style:
 .process-meta, .process-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .process-stop { padding: 2px 8px; font-size: .85em; }
 #chat-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.tabs { display: flex; gap: 22px; padding: 0 6px; border-bottom: 1px solid var(--line); }
+.tabs { display: flex; gap: 14px; padding: 0 6px; border-bottom: 1px solid var(--line); }
 .tabs button { padding: 8px 0 9px; margin-bottom: -1px; border: 0; border-bottom: 1.5px solid transparent; border-radius: 0; background: none; color: var(--muted); font-size: var(--s-1); font-weight: 500; }
 .tabs button:hover:not(:disabled) { color: var(--text); background: none; }
 .tabs button[aria-pressed="true"] { color: var(--text); border-bottom-color: var(--accent); }
