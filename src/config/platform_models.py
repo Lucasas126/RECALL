@@ -69,10 +69,10 @@ def build_inventory(
             "note": "stt_default",
         },
         _platform_entry("chat_naming", "title", chat_naming, effective("chat_naming", chat_naming.model), settings_path="chat_naming.model"),
-        _platform_entry("approval_review", "approval_review", approval_review, effective("approval_review", approval_review.model),
-                        settings_path="approval_review.model"),
         _platform_entry("approval_explain", "approval_explain", approval_explain, effective("approval_explain", approval_explain.model),
                         settings_path="approval_explain.model"),
+        _platform_entry("approval_review", "approval_review", approval_review, effective("approval_review", approval_review.model),
+                        settings_path="approval_review.model"),
         _platform_entry("associative_query", "associative_query", associative, effective("associative_query", associative.query_model),
                         settings_path="associative_memory.query_model"),
         {
