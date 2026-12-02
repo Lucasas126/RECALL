@@ -371,7 +371,7 @@ _SPANISH = {
     "Show the agent's picture in replies": "Mostrar la imagen del agente en las respuestas",
     "Shows the agent's profile picture at the start of its replies in the chat. Agents without a picture are not affected.": "Muestra la imagen de perfil del agente al principio de sus respuestas en el chat. Los agentes sin imagen no se ven afectados.",
     "Auto-fold reasoning and tool steps": "Plegar automáticamente el razonamiento y los pasos de herramientas",
-    "Reasoning and tool steps are grouped in one collapsible block. When a reply finishes and you are at the bottom of the chat, it folds; chats you reopen show it folded. While you read higher up it stays open.": "Los pasos de razonamiento y herramientas se agrupan en un bloque desplegable. Cuando termina una respuesta y estás al final del chat, se pliega; los chats que reabres lo muestran plegado. Mientras lees más arriba, se queda abierto.",
+    "Reasoning and tool steps are grouped in one collapsible block. When a reply finishes, the block folds unless you are reading it; chats you reopen show it folded.": "Los pasos de razonamiento y herramientas se agrupan en un bloque desplegable. Cuando termina una respuesta, el bloque se pliega salvo que lo estés leyendo; los chats que reabres lo muestran plegado.",
     "Reasoning and tools · {count} step": "Razonamiento y herramientas · {count} paso",
     "Reasoning and tools · {count} steps": "Razonamiento y herramientas · {count} pasos",
     "matches": "coincidencias",

@@ -33,9 +33,10 @@ class AutoFoldStaticTests(unittest.TestCase):
         self.assertIn(":scope > details.steps-group > details.action", APP_JS)  # placeApproval sees grouped steps
         self.assertIn(":scope > details.steps-group > details.thinking", APP_JS)
 
-    def test_done_closes_only_when_on_and_at_the_bottom(self) -> None:
-        self.assertRegex(APP_JS, r'const fold = !request\.errored && isCurrent\(request\) && stuckToBottom;[\s\S]{0,300}if \(fold\) reply\.foldSteps')
-        self.assertIn("!state.foldLast.fold", APP_JS)  # the redraw reopens a reply left open
+    def test_done_closes_the_groups_not_being_read(self) -> None:
+        self.assertRegex(APP_JS, r'reply\.foldSteps\?\.\(\{ box: \$\("messages"\), atBottom: stuckToBottom \}\)')
+        self.assertIn("!state.foldLast.fold", APP_JS)  # the redraw reopens the groups left open
+        self.assertIn("state.foldLast.open", APP_JS)
 
     def test_history_is_folded_when_on(self) -> None:
         self.assertIn('state.preferences?.auto_fold_steps === true) foldReplySteps(view.el, { history: true })', APP_JS)
@@ -44,7 +45,7 @@ class AutoFoldStaticTests(unittest.TestCase):
         table = messages("es")
         for text in (
             "Auto-fold reasoning and tool steps",
-            "Reasoning and tool steps are grouped in one collapsible block. When a reply finishes and you are at the bottom of the chat, it folds; chats you reopen show it folded. While you read higher up it stays open.",
+            "Reasoning and tool steps are grouped in one collapsible block. When a reply finishes, the block folds unless you are reading it; chats you reopen show it folded.",
             "Reasoning and tools · {count} step", "Reasoning and tools · {count} steps",
         ):
             self.assertTrue(table.get(text), text)

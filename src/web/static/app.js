@@ -47,7 +47,7 @@ const state = {
   tab: "chats",
   agentConfigs: [], agentForm: { originalId: null, busy: false },
   dream: null,
-  foldLast: null,  // {key, at, fold}: the chat whose reply just ended, and whether its steps were folded (else the redraw right after reopens them)
+  foldLast: null,  // {key, at, fold, open}: the chat whose reply just ended, whether its steps were all folded, and which groups (by order) stayed open; the redraw right after reopens those
 };
 // thinking blocks start open (streamed live); closing one keeps them closed from then on
 const prefs = { thinkingOpen: localStorage.getItem("thinkingOpen") !== "false" };
@@ -481,11 +481,29 @@ function newStepGroup() {
   return group;
 }
 
+// Which step groups close when a reply ends. `rects` are the groups' {top, bottom} on screen, the viewport is
+// [viewportTop, viewportBottom]. At the bottom everything closes; otherwise a group that touches the viewport at all stays
+// open (the user may be reading it). `above` lists the closed groups lying wholly above the viewport: closing them
+// shrinks the content over the reader, so the caller moves the scroll by the height they lose.
+function stepGroupsToClose(rects, viewportTop, viewportBottom, atBottom) {
+  const close = [];
+  const above = [];
+  rects.forEach((rect, index) => {
+    const empty = rect.bottom <= rect.top;  // hidden or collapsed: nothing to read
+    if (!atBottom && !empty && rect.top < viewportBottom && rect.bottom > viewportTop) return;
+    close.push(index);
+    if (rect.bottom <= viewportTop) above.push(index);
+  });
+  return { close, above };
+}
+
 // The turn is done (or the reply comes from the saved history): the groups of the reply `el` close, and a run of steps
 // not yet in a group is wrapped in a closed one. The text stays visible. Nothing folds while a step still runs or an
 // approval waits; `history` also folds an interrupted reply. The nodes keep their state and stay openable inside.
-function foldReplySteps(el, { history = false } = {}) {
-  if (!el) return;
+// With `box` (the chat scroll box) and a reader not at the bottom, groups in view stay open, and the scroll moves by what
+// the closed groups above the view lose so the text being read does not jump. Returns the indexes of the groups left open.
+function foldReplySteps(el, { history = false, box = null, atBottom = true } = {}) {
+  if (!el) return [];
   if (!history && (el.classList.contains("interrupted") || el.classList.contains("error-only") || el.querySelector(":scope > .error-card"))) return;
   if ([...el.querySelectorAll(STEP_SELECTOR)].some((node) => runningSteps.has(node) || node.matches("details.action.running") || (node.matches(".approval-card") && !node.classList.contains("resolved")))) return;
   const children = [...el.children];
@@ -496,7 +514,18 @@ function foldReplySteps(el, { history = false } = {}) {
     group.append(...children.slice(from, to));
     updateStepGroup(group);
   }
-  for (const group of el.querySelectorAll(":scope > details.steps-group")) group.open = false;
+  const groups = [...el.querySelectorAll(":scope > details.steps-group")];
+  if (!box || atBottom) {
+    for (const group of groups) group.open = false;
+    return [];
+  }
+  const view = box.getBoundingClientRect();
+  const { close, above } = stepGroupsToClose(groups.map((group) => group.getBoundingClientRect()), view.top, view.bottom, false);
+  const before = above.map((i) => groups[i].getBoundingClientRect().height);  // all reads first, then the writes
+  for (const i of close) groups[i].open = false;
+  const removed = above.reduce((sum, i, n) => sum + before[n] - groups[i].getBoundingClientRect().height, 0);
+  if (removed > 0) box.scrollTop -= removed;
+  return groups.map((_, i) => i).filter((i) => !close.includes(i));
 }
 
 // True when the scroll position is within `slack` pixels of the bottom (the user is following the latest content).
@@ -936,7 +965,7 @@ function translateInterface() {
     ["settings-thinking-hint", "Shows the model's reasoning above its replies in the chat."],
     ["settings-agent-avatar-label", "Show the agent's picture in replies"],
     ["settings-auto-fold-label", "Auto-fold reasoning and tool steps"],
-    ["settings-auto-fold-hint", "Reasoning and tool steps are grouped in one collapsible block. When a reply finishes and you are at the bottom of the chat, it folds; chats you reopen show it folded. While you read higher up it stays open."],
+    ["settings-auto-fold-hint", "Reasoning and tool steps are grouped in one collapsible block. When a reply finishes, the block folds unless you are reading it; chats you reopen show it folded."],
     ["settings-agent-avatar-hint", "Shows the agent's profile picture at the start of its replies in the chat. Agents without a picture are not affected."],
     ["settings-assoc-max-label", "Maximum associative memory matches"],
     ["settings-assoc-max-hint", "Most memory fragments suggested to the agent per message. The minimum similarity is set by the application, not by you."],
@@ -6488,9 +6517,10 @@ function renderMessages(messages, window = null, limit = CHAT_PAGE, keepPosition
   mountChatView(container);
   if (!messages.length && !(window?.total > 0)) container.append(emptyChatHero());
   drawMessages(container, messages, { usage: true });
-  // the reply that just ended is redrawn from the saved history (always folded): one left open (the user was reading) opens again
+  // the reply that just ended is redrawn from the saved history (always folded): the groups left open (the user was reading them) open again
   if (state.foldLast && !state.foldLast.fold && state.foldLast.key === chatKey(state.agentId, state.chatId) && Date.now() - state.foldLast.at < 20000 && state.preferences?.auto_fold_steps === true) {
-    [...container.querySelectorAll(":scope > .msg.assistant")].pop()?.querySelectorAll(":scope > details.steps-group").forEach((group) => { group.open = true; });
+    const groups = [...[...container.querySelectorAll(":scope > .msg.assistant")].pop()?.querySelectorAll(":scope > details.steps-group") ?? []];
+    for (const i of state.foldLast.open ?? groups.map((_, n) => n)) if (groups[i]) groups[i].open = true;
   }
   renderContextRing();
   updateHistoryBar(container);
@@ -9113,7 +9143,7 @@ function addMessage(role, parent = state.view ?? $("messages"), author = null) {
       });
     },
     // The turn is done: see foldReplySteps.
-    foldSteps() { foldReplySteps(el); },
+    foldSteps(options) { return foldReplySteps(el, options); },
     // `task_started`: a task launched by a `task_start` that is still running (wait=true): bind its card to the id now.
     taskStarted(p) {
       const { steps, index } = toolStepBindTask(liveSteps, p);
@@ -10575,9 +10605,9 @@ function handleEvent(raw, request) {
     reply.settleMemory();
     request.done = true;
     if (state.preferences?.auto_fold_steps === true) {
-      const fold = !request.errored && isCurrent(request) && stuckToBottom;
-      state.foldLast = { key: chatKey(request.agentId, request.chatId), at: Date.now(), fold };  // the redraw from saved history just after keeps the same state
-      if (fold) reply.foldSteps?.();
+      // a reader not at the bottom keeps the groups in view open; the redraw from saved history just after keeps the same ones open
+      const open = !request.errored && isCurrent(request) ? reply.foldSteps?.({ box: $("messages"), atBottom: stuckToBottom }) ?? [] : null;
+      state.foldLast = { key: chatKey(request.agentId, request.chatId), at: Date.now(), fold: open !== null && open.length === 0, open: open ?? [] };
     } else state.foldLast = null;
   }
   else if (event === "usage_data" && request === state.latest) {
