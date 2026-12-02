@@ -8693,7 +8693,13 @@ function addMessage(role, parent = state.view ?? $("messages"), author = null) {
       new MutationObserver(() => { if (el.lastElementChild !== agentFilesBox) el.append(agentFilesBox); })
         .observe(el, { childList: true });
     }
-    agentFilesBox.append(...files.map((file) => attachmentView(file)));
+    agentFilesBox.append(...files.map((file) => {
+      const item = attachmentView(file);
+      // a copy was kept in the uploads folder: the same small button as on an upload opens it in the file panel
+      const open = file.file && globalThis.FilePanel?.attachmentButton({ name: file.name, file: file.file }, state.chatId);
+      if (open) item.append(open);
+      return item;
+    }));
   }
   let fileCardBox = null;
   function renderFileCards(cards, live) {

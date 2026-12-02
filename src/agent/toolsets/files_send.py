@@ -7,9 +7,10 @@ from typing import TYPE_CHECKING, Annotated, Callable
 from src.agent.tooling import tool
 from src.agent.toolsets import notify as notify_module
 from src.agent.toolsets.fileaccess import FileAccessError, fetch_file
-from src.config.settings import CONFIG_DIR, TELEGRAM_ALLOWED_USERS_ENV
+from src.config.settings import CONFIG_DIR, DATA_DIR, TELEGRAM_ALLOWED_USERS_ENV
 from src.config.spaces import notification_targets
 from src.utils.logger import get_logger
+from src.utils.uploads import UploadStore
 from src.providers.telegram_notify import TelegramNotifier
 
 logger = get_logger("files_send")
@@ -30,6 +31,20 @@ def modality_of(mime: str) -> str:
 def _error(message: str) -> str:
     """A refusal from the file access, as the tool result (a terminal denial already says what it is)."""
     return message if message.lower().startswith(("error", "denied")) else f"error: {message}"
+
+
+def _keep_copy(user_id: str, chat_id: str | None, name: str, data: bytes) -> str | None:
+    """Save the file in the user's uploads folder so the web can open it in the file panel; its stored name, or None.
+
+    The chat still gets the file itself (a download); a failed copy only means there is no panel button.
+    """
+    if not chat_id:
+        return None
+    try:
+        return UploadStore(DATA_DIR).save(user_id, chat_id, name, data).name
+    except Exception:
+        logger.warning("could not keep a copy of %s for the file panel", name, exc_info=True)
+        return None
 
 
 def build_files_send_tools(
@@ -71,8 +86,10 @@ def build_files_send_tools(
         mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
         if telegram:
             return _send_to_telegram(name, data, mime, caption)
+        stored = _keep_copy(user_id, getattr(agent, "chat_id", None), name, data)
         agent.outbox.append({
             "name": name, "modality": modality_of(mime), "mime_type": mime, "size": size,
+            **({"file": stored} if stored else {}),
             "data_url": f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}",
             **({"caption": caption.strip()[:1000]} if caption.strip() else {}),
         })
