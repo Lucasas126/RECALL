@@ -231,6 +231,9 @@ const QUEUE_ES = {
   "Queue a message…": "Pon un mensaje en cola…",
   "Send the queue now": "Enviar la cola ahora",
   "Discard queued message": "Descartar mensaje en cola",
+  "Editing": "Editando",
+  "Edit queued message": "Editar mensaje en cola",
+  "Save changes": "Guardar cambios",
 };
 
 function queueLabel(key) {
@@ -9609,6 +9612,8 @@ function messageQueueForOpenChat() {
     return null;
   }
   if (!state.messageQueue || !isCurrent(state.messageQueue)) {
+    const left = state.messageQueue;
+    if (left?.editing) { clearInterval(left.editing.timer); left.editing = null; void holdQueue(left, false); }  // moved to another chat mid-edit
     state.messageQueue = {
       userId: state.user.id, session: state.session, agentId: state.agentId, chatId: state.chatId,
       items: null, revision: 0, acting: false,
@@ -9644,7 +9649,8 @@ function renderMessageQueue() {
   if (!box) return;
   const queue = state.messageQueue;
   const items = queue && queueIsOpen(queue) ? queue.items ?? [] : [];
-  const signature = JSON.stringify([state.preferences?.language, queue?.acting, items]);
+  const editing = queue && queueIsOpen(queue) ? queue.editing?.id ?? null : null;
+  const signature = JSON.stringify([state.preferences?.language, queue?.acting, editing, items]);
   if (box.dataset.snapshot === signature) return;
   box.dataset.snapshot = signature;
   const focused = document.activeElement && box.contains(document.activeElement) ? document.activeElement.dataset : null;
@@ -9652,9 +9658,26 @@ function renderMessageQueue() {
   const discardLabel = queueLabel("Discard queued message");
   const buttons = new Map();
   box.replaceChildren(...items.map((item) => {
+    const isEditing = item.id === editing;
     const body = element("div", { className: "queue-body" });
-    body.append(element("span", { className: "queue-label", textContent: queueLabel("Queued") }));
-    if (item.text) body.append(element("span", { className: "queue-text", textContent: item.text }));
+    body.append(element("span", { className: "queue-label", textContent: queueLabel(isEditing ? "Editing" : "Queued") }));
+    if (isEditing) {
+      const field = element("textarea", { className: "queue-edit", value: queue.editing.value, rows: 2 });
+      field.setAttribute("aria-label", queueLabel("Edit queued message"));
+      field.dataset.item = item.id;
+      field.dataset.action = "field";
+      field.addEventListener("input", () => { queue.editing.value = field.value; });
+      field.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") { event.preventDefault(); void finishQueueEdit(queue, false); }
+        else if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); void finishQueueEdit(queue, true); }
+      });
+      body.append(field);
+      buttons.set(item.id, { field });
+    } else if (item.text) {
+      const text = element("span", { className: "queue-text", textContent: item.text, title: queueLabel("Edit queued message") });
+      text.addEventListener("click", () => startQueueEdit(queue, item));
+      body.append(text);
+    }
     if (item.attachments?.length) body.append(element("span", { className: "queue-attachments" },
       ...item.attachments.map(({ name }) => element("span", { className: "attachment-name", textContent: name }))));
     const steer = element("button", { type: "button", className: "queue-steer", title: sendLabel });
@@ -9668,14 +9691,60 @@ function renderMessageQueue() {
       button.dataset.action = action;
       button.addEventListener("click", () => actOnMessageQueue(queue, action === "discard" ? item.id : null));
     }
-    buttons.set(item.id, { steer, discard });
-    return element("div", { className: "msg user queued-message" }, body,
-      element("div", { className: "queue-actions" }, discard, steer));
+    buttons.set(item.id, { ...buttons.get(item.id), steer, discard });
+    const actions = [discard, steer];
+    if (isEditing) {
+      const save = element("button", { type: "button", className: "queue-save", textContent: "✓", title: queueLabel("Save changes") });
+      save.setAttribute("aria-label", queueLabel("Save changes"));
+      save.addEventListener("click", () => finishQueueEdit(queue, true));
+      actions.unshift(save);
+    }
+    return element("div", { className: "msg user queued-message" }, body, element("div", { className: "queue-actions" }, ...actions));
   }));
-  if (focused && !queue?.acting) {
+  if (editing && !focused) buttons.get(editing)?.field?.focus({ preventScroll: true });
+  else if (focused && !queue?.acting) {
     const button = buttons.get(focused.item)?.[focused.action] ?? buttons.values().next().value?.steer;
     if (button) button.focus({ preventScroll: true });
     else focusComposer();
+  }
+}
+
+// While a queued message is edited the server keeps the queue back, even when the reply has ended. The hold lapses
+// on its own if the page stops renewing it, so a closed tab cannot block the queue.
+const QUEUE_HOLD_RENEW_MS = 30000;
+
+function startQueueEdit(queue, item) {
+  if (!queueIsOpen(queue) || queue.acting || queue.editing) return;
+  queue.editing = { id: item.id, value: item.text, timer: setInterval(() => holdQueue(queue, true), QUEUE_HOLD_RENEW_MS) };
+  void holdQueue(queue, true);
+  renderMessageQueue();
+}
+
+function holdQueue(queue, hold) {
+  return api(`${queueUrl(queue.agentId, queue.chatId)}/hold`, { method: "POST", body: JSON.stringify({ hold }) }).catch(() => {});
+}
+
+// Ends the edit: `save` writes the new text first. An empty text keeps the old one (discard is the × button).
+async function finishQueueEdit(queue, save) {
+  const editing = queue.editing;
+  if (!editing) return;
+  clearInterval(editing.timer);
+  queue.editing = null;
+  try {
+    const text = editing.value.trim();
+    const original = (queue.items ?? []).find((item) => item.id === editing.id);
+    if (save && text && original && text !== original.text) {
+      const revision = ++queue.revision;
+      const response = await queueAcceptance(queue, () => api(`${queueUrl(queue.agentId, queue.chatId)}/${encodeURIComponent(editing.id)}`, {
+        method: "PUT", body: JSON.stringify({ content: text }),
+      }));
+      if (queueIsOpen(queue) && revision === queue.revision) queue.items = queueSnapshot(response).items;
+    }
+  } catch (err) {
+    if (queueIsOpen(queue)) addMessage("assistant", state.view).error(err);
+  } finally {
+    await holdQueue(queue, false);
+    if (queueIsOpen(queue)) { renderMessageQueue(); void refreshMessageQueue(queue); }
   }
 }
 
@@ -9751,6 +9820,7 @@ async function enqueueMessage(content, attachments, draft) {
 
 async function actOnMessageQueue(queue, itemId) {
   if (!queueIsOpen(queue) || queue.acting) return;
+  if (queue.editing) { clearInterval(queue.editing.timer); queue.editing = null; }
   queue.acting = true;
   renderMessageQueue();
   try {

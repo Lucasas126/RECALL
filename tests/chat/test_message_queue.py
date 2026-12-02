@@ -154,6 +154,49 @@ class MessageQueueTests(SteeringFixture):
         self.service.delete_chat(*self.key)
         self.assertFalse(self.source.has_queue(self.chat))
 
+    def test_edit_replaces_the_text_and_keeps_attachments(self) -> None:
+        events, release = self._blocked_reply()
+        item = self.service.queue_add(*self.key, "Old", [attachment("first.png")])["item"]
+        items = self.service.queue_update(*self.key, item["id"], "New")["items"]
+        self.assertEqual([i["text"] for i in items], ["New"])
+        self.assertEqual(items[0]["attachments"][0]["name"], "first.png")
+        with self.assertRaises(UnknownQueueItem):
+            self.service.queue_update(*self.key, "missing", "x")
+        self.service.stop_chat(*self.key)
+        release.set()
+        list(events)
+
+    def test_a_held_queue_waits_for_the_edit_even_after_the_reply_ends(self) -> None:
+        events, release = self._blocked_reply()
+        item = self.service.queue_add(*self.key, "Later")["item"]
+        self.assertEqual(self.service.queue_hold(*self.key, True), {"held": True})
+        release.set()
+        list(events)
+        self._finish_workers()
+        self.assertEqual(self._texts(), ["Original"])  # still waiting
+        self.service.queue_update(*self.key, item["id"], "Edited")
+        self.service.queue_hold(*self.key, False)
+        self._finish_workers()
+        self.assertEqual(self._texts(), ["Original", "Edited"])
+
+    def test_a_message_queued_while_held_waits_even_if_idle(self) -> None:
+        self.service.queue_hold(*self.key, True)
+        self.assertEqual(self.service.queue_add(*self.key, "Wait")["status"], "queued")
+        self.service.queue_hold(*self.key, False)
+        self._finish_workers()
+        self.assertEqual(self._texts(), ["Wait"])
+
+    def test_a_hold_lapses_on_its_own(self) -> None:
+        with patch("src.service.chat._QUEUE_HOLD_SECONDS", 0.05):
+            self.service.queue_hold(*self.key, True)
+            self.service.queue_add(*self.key, "Wait")
+            for _ in range(100):
+                if self._texts():
+                    break
+                threading.Event().wait(0.05)
+        self._finish_workers()
+        self.assertEqual(self._texts(), ["Wait"])
+
     def test_send_now_steers_and_uses_only_the_first_author(self) -> None:
         events, release = self._blocked_reply()
         self.service.queue_add(*self.key, "Second", author="user-one")

@@ -5,6 +5,9 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Web: a queued message can be edited in place (click its text; Enter saves, Esc cancels). While it is edited the queue is
+  held back even if the reply has ended, and goes out when the edit is done. Clicking a queued message no longer sends it;
+  only the send button does. The context ring follows the chat on screen when you switch chats.
 - Approvals: each user sets how long an approval card waits before it is denied (Settings > Chats > Approval card expiry,
   minutes; 0 = it never expires). The default stays `terminal.approval_timeout_seconds`.
 - Approvals: the shipped `settings.yaml` has one installation rule, `sandbox-free`: on a backend of `kind: sandbox` everything
