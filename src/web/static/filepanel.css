@@ -60,6 +60,10 @@ button.fp-tabclose:not(.icon-btn):not(.link):not(.primary) { min-height: 0; padd
 .fp-root .icon { width: 13px; height: 13px; }
 .fp-crumbs { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; padding: 4px 12px 6px; font-size: var(--s-1); color: var(--muted); border-bottom: 1px solid var(--line); }
 .fp-crumbs .icon-btn { margin-left: auto; width: 30px; height: 30px; }
+.fp-sortbar { display: flex; align-items: center; gap: 6px; padding: 6px 12px; font-size: var(--s-1); color: var(--muted); }
+.fp-sortlabel { margin-right: 2px; }
+.fp-sort { padding: 2px 10px; font-size: var(--s-1); border-radius: 999px; background: none; color: var(--muted); }
+.fp-sort[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
 .fp-crumb { padding: 2px 6px; border: 0; background: none; color: var(--accent); border-radius: 4px; overflow-wrap: anywhere; text-align: left; }
 .fp-crumb[aria-current] { color: var(--text); font-weight: 600; cursor: default; }
 .fp-crumb[aria-current]:hover { border-color: transparent; }
