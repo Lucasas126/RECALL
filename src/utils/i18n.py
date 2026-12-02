@@ -555,6 +555,8 @@ _SPANISH = {
     "Edit agent": "Editar agente",
     "Select an agent to edit it, or create a new one.": "Selecciona un agente para editarlo o crea uno nuevo.",
     "Name": "Nombre",
+    "Sort by": "Ordenar por",
+    "Modified": "Modificado",
     "Description": "Descripción",
     "Optional. Shown in the agent list; not sent to the agent's chat model. The Telegram orchestrator reads it to pick agents: one or two sentences, what topics should this agent answer?": "Opcional. Se muestra en la lista de agentes; no se envía al modelo de chat del agente. El orquestador de Telegram lo lee para elegir agente: una o dos frases, ¿de qué temas debe responder este agente?",
     "Choose the agent automatically in Telegram": "Elegir el agente automáticamente en Telegram",

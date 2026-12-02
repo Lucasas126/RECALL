@@ -97,11 +97,17 @@
     const date = new Date(n < 1e11 ? n * 1000 : n);  // seconds or milliseconds
     return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
   }
-  // Folders first, then names in natural order.
-  function sortEntries(entries) {
+  // Folders first, then by name (natural order) or by modification time; `desc` flips the order inside each group.
+  function sortEntries(entries, by = "name", desc = false) {
+    const sign = desc ? -1 : 1;
+    const byName = (a, b) => String(a.name).localeCompare(String(b.name), undefined, { numeric: true, sensitivity: "base" });
     return [...(entries || [])].sort((a, b) => {
       if ((a.type === "dir") !== (b.type === "dir")) return a.type === "dir" ? -1 : 1;
-      return String(a.name).localeCompare(String(b.name), undefined, { numeric: true, sensitivity: "base" });
+      if (by === "date") {
+        const diff = (Number(a.mtime) || 0) - (Number(b.mtime) || 0);
+        if (diff) return sign * diff;
+      }
+      return sign * byName(a, b);
     });
   }
 
@@ -278,6 +284,7 @@
   if (typeof document !== "undefined") {
     const OPEN_KEY = "filePanelOpen";
     const WIDTH_KEY = "filePanelWidth";
+    const SORT_KEY = "filePanelSort";
     const WIDTH_MIN = 300;
     const WIDTH_DEFAULT = 440;
     const SVG = {
@@ -330,7 +337,11 @@
       t,
     });
     const panels = new Map();  // tab id -> { panel, tabButton, wrap, loaded, render }
-    const explorer = { agent: null, roots: [], root: null, path: "", entries: [], truncated: false, state: "idle", error: "", token: 0 };
+    const explorer = { agent: null, roots: [], root: null, path: "", entries: [], truncated: false, state: "idle", error: "", token: 0, sortBy: "name", desc: false };
+    try {
+      const saved = JSON.parse(storageLocal?.getItem(SORT_KEY) || "null");
+      if (saved && (saved.by === "name" || saved.by === "date")) { explorer.sortBy = saved.by; explorer.desc = Boolean(saved.desc); }
+    } catch { /* ignore */ }
     let panelEl = null, tabbar = null, tablist = null, body = null, toggle = null, filesPanel = null, filesBody = null;
 
     const isOpen = () => document.documentElement.classList.contains("filepanel-open");
@@ -507,7 +518,8 @@
       try {
         const data = await client.list(explorer.agent, rootId, explorer.path);
         if (token !== explorer.token) return;
-        explorer.entries = sortEntries(data.entries);
+        explorer.rawEntries = data.entries;
+        explorer.entries = sortEntries(data.entries, explorer.sortBy, explorer.desc);
         explorer.truncated = Boolean(data.truncated);
         explorer.state = "ready";
         refreshRootsQuietly();  // a backend that was just allowed loses its lock
@@ -569,6 +581,7 @@
         nav.append(iconButton("refresh", t("Refresh"), () => loadList(explorer.root, explorer.path)));
         nodes.push(nav);
       }
+      if (explorer.root && explorer.state === "ready" && explorer.entries.length > 1) nodes.push(sortBar());
       const list = el("div", "fp-list");
       list.setAttribute("aria-busy", String(explorer.state === "loading"));
       if (explorer.state === "loading") list.append(el("p", "fp-note", t("Loading…")));
@@ -595,6 +608,27 @@
       }
       nodes.push(list);
       filesBody.replaceChildren(...nodes);
+    }
+    function sortBar() {
+      const bar = el("div", "fp-sortbar");
+      bar.setAttribute("role", "group");
+      bar.setAttribute("aria-label", t("Sort by"));
+      bar.append(el("span", "fp-sortlabel", t("Sort by")));
+      for (const [by, label] of [["name", t("Name")], ["date", t("Modified")]]) {
+        const active = explorer.sortBy === by;
+        const button = el("button", "fp-sort", label + (active ? (explorer.desc ? " \u2193" : " \u2191") : ""));
+        button.type = "button";
+        button.setAttribute("aria-pressed", String(active));
+        button.addEventListener("click", () => {
+          if (active) explorer.desc = !explorer.desc;
+          else { explorer.sortBy = by; explorer.desc = by === "date"; }  // dates start with the newest, names with A first
+          try { storageLocal?.setItem(SORT_KEY, JSON.stringify({ by: explorer.sortBy, desc: explorer.desc })); } catch { /* ignore */ }
+          explorer.entries = sortEntries(explorer.rawEntries, explorer.sortBy, explorer.desc);
+          renderExplorer();
+        });
+        bar.append(button);
+      }
+      return bar;
     }
     function entryRow(entry) {
       const li = el("li");

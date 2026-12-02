@@ -47,6 +47,10 @@ test("sizes, kinds and entry order", () => {
   assert.equal(fp.guessKind("a.PDF"), "pdf");
   const sorted = fp.sortEntries([{ name: "b.txt", type: "file" }, { name: "z", type: "dir" }, { name: "a10", type: "file" }, { name: "a2", type: "file" }]);
   assert.deepEqual(sorted.map((e) => e.name), ["z", "a2", "a10", "b.txt"]);
+  const dated = [{ name: "old", type: "file", mtime: 100 }, { name: "new", type: "file", mtime: 300 }, { name: "mid", type: "file", mtime: 200 }, { name: "d", type: "dir", mtime: 1 }];
+  assert.deepEqual(fp.sortEntries(dated, "date", true).map((e) => e.name), ["d", "new", "mid", "old"]);
+  assert.deepEqual(fp.sortEntries(dated, "date", false).map((e) => e.name), ["d", "old", "mid", "new"]);
+  assert.deepEqual(fp.sortEntries(dated, "name", true).map((e) => e.name), ["d", "old", "new", "mid"]);
 });
 
 test("tabs: open adds and focuses, opening again only focuses", () => {
