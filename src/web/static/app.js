@@ -47,7 +47,7 @@ const state = {
   tab: "chats",
   agentConfigs: [], agentForm: { originalId: null, busy: false },
   dream: null,
-  foldLast: null,  // {key, at}: the chat whose reply was just auto-folded live, so the redraw right after folds it again
+  foldLast: null,  // {key, at, fold}: the chat whose reply just ended, and whether its steps were folded (else the redraw right after reopens them)
 };
 // thinking blocks start open (streamed live); closing one keeps them closed from then on
 const prefs = { thinkingOpen: localStorage.getItem("thinkingOpen") !== "false" };
@@ -426,9 +426,9 @@ function writeShowHidden(storage, key, on) {
   try { storage.setItem(key, on ? "1" : "0"); } catch { /* private mode: keep it for this page only */ }
 }
 
-// Auto-fold of a finished reply (pure). `items` describes the children of the reply in order: {step: part of the
-// timeline (thinking, action, approval card), count: 1 when it counts as a step}. Returns the contiguous runs of steps
-// worth folding as {from, to (exclusive), count}; a run without a counted step is left alone.
+// Steps of a reply are grouped (pure helpers first). `items` describes the children of the reply in order: {step: part
+// of the timeline (thinking, action, approval card), count: 1 when it counts as a step}. Returns the contiguous runs of
+// steps worth grouping as {from, to (exclusive), count}; a run without a counted step is left alone.
 function stepGroupRuns(items) {
   const runs = [];
   let run = null;
@@ -445,24 +445,58 @@ function stepGroupLabel(count, tr) {
   return tr(count === 1 ? "Reasoning and tools · {count} step" : "Reasoning and tools · {count} steps", { count });
 }
 
-// The turn is done: each run of steps of the reply `el` becomes one closed "Reasoning and tools" group, the text stays
-// visible. Nothing folds while a step still runs or an approval waits; the nodes keep their state and stay openable inside.
-function foldReplySteps(el) {
-  if (!el || el.classList.contains("interrupted") || el.classList.contains("error-only") || el.querySelector(":scope > .error-card")) return;
-  const children = [...el.children];
-  const isStep = (node) => node.matches("details.thinking, details.action, .approval-card");
-  if (children.some((node) => runningSteps.has(node) || node.matches("details.action.running") || (node.matches(".approval-card") && !node.classList.contains("resolved")))) return;
+// The number a group shows: the sum of the counts of its steps. A group with no counted step and no approval card
+// has nothing to show (`visible` false).
+function stepGroupSummary(items) {
+  const count = items.reduce((sum, item) => sum + (item.count || 0), 0);
+  return { count, visible: count > 0 || items.some((item) => item.card) };
+}
+
+// Where a new step goes: into the group right before the current text (`previousIsGroup`), else into a new open one.
+function stepGroupPlacement(previousIsGroup) {
+  return previousIsGroup ? "join" : "create";
+}
+
+const STEP_SELECTOR = "details.thinking, details.action, .approval-card";
+function stepItem(node) {
   const showThinking = state.preferences?.show_thinking !== false;
-  const items = children.map((node) => ({
-    step: isStep(node),
+  return {
+    step: node.matches(STEP_SELECTOR),
     count: node.matches("details.action") || (showThinking && node.matches("details.thinking")) ? 1 : 0,
-  }));
-  for (const { from, to, count } of stepGroupRuns(items).reverse()) {
-    const group = element("details", { className: "steps-group" });
-    group.append(element("summary", { textContent: stepGroupLabel(count, tr) }));
+    card: node.matches(".approval-card"),
+  };
+}
+
+// Refreshes the summary line of a group (and hides a group with nothing to show).
+function updateStepGroup(group) {
+  const { count, visible } = stepGroupSummary([...group.children].filter((node) => node.tagName !== "SUMMARY").map(stepItem));
+  group.querySelector(":scope > summary").textContent = stepGroupLabel(count, tr);
+  group.hidden = !visible;
+}
+
+function newStepGroup() {
+  const group = element("details", { className: "steps-group" });
+  group.open = true;
+  group.append(element("summary", { textContent: stepGroupLabel(0, tr) }));
+  return group;
+}
+
+// The turn is done (or the reply comes from the saved history): the groups of the reply `el` close, and a run of steps
+// not yet in a group is wrapped in a closed one. The text stays visible. Nothing folds while a step still runs or an
+// approval waits; `history` also folds an interrupted reply. The nodes keep their state and stay openable inside.
+function foldReplySteps(el, { history = false } = {}) {
+  if (!el) return;
+  if (!history && (el.classList.contains("interrupted") || el.classList.contains("error-only") || el.querySelector(":scope > .error-card"))) return;
+  if ([...el.querySelectorAll(STEP_SELECTOR)].some((node) => runningSteps.has(node) || node.matches("details.action.running") || (node.matches(".approval-card") && !node.classList.contains("resolved")))) return;
+  const children = [...el.children];
+  const items = children.map((node) => (node.matches("details.steps-group") ? { step: false } : stepItem(node)));
+  for (const { from, to } of stepGroupRuns(items).reverse()) {
+    const group = newStepGroup();
     children[from].before(group);
     group.append(...children.slice(from, to));
+    updateStepGroup(group);
   }
+  for (const group of el.querySelectorAll(":scope > details.steps-group")) group.open = false;
 }
 
 // True when the scroll position is within `slack` pixels of the bottom (the user is following the latest content).
@@ -902,7 +936,7 @@ function translateInterface() {
     ["settings-thinking-hint", "Shows the model's reasoning above its replies in the chat."],
     ["settings-agent-avatar-label", "Show the agent's picture in replies"],
     ["settings-auto-fold-label", "Auto-fold reasoning and tool steps"],
-    ["settings-auto-fold-hint", "When a reply finishes and you are at the bottom of the chat, the reasoning and tool steps fold into one line, leaving only the reply text."],
+    ["settings-auto-fold-hint", "Reasoning and tool steps are grouped in one collapsible block. When a reply finishes and you are at the bottom of the chat, it folds; chats you reopen show it folded. While you read higher up it stays open."],
     ["settings-agent-avatar-hint", "Shows the agent's profile picture at the start of its replies in the chat. Agents without a picture are not affected."],
     ["settings-assoc-max-label", "Maximum associative memory matches"],
     ["settings-assoc-max-hint", "Most memory fragments suggested to the agent per message. The minimum similarity is set by the application, not by you."],
@@ -6454,9 +6488,9 @@ function renderMessages(messages, window = null, limit = CHAT_PAGE, keepPosition
   mountChatView(container);
   if (!messages.length && !(window?.total > 0)) container.append(emptyChatHero());
   drawMessages(container, messages, { usage: true });
-  // the reply just auto-folded is redrawn from the saved history after it ends: fold it again
-  if (state.foldLast && state.foldLast.key === chatKey(state.agentId, state.chatId) && Date.now() - state.foldLast.at < 20000 && state.preferences?.auto_fold_steps === true) {
-    foldReplySteps([...container.querySelectorAll(":scope > .msg.assistant")].pop());
+  // the reply that just ended is redrawn from the saved history (always folded): one left open (the user was reading) opens again
+  if (state.foldLast && !state.foldLast.fold && state.foldLast.key === chatKey(state.agentId, state.chatId) && Date.now() - state.foldLast.at < 20000 && state.preferences?.auto_fold_steps === true) {
+    [...container.querySelectorAll(":scope > .msg.assistant")].pop()?.querySelectorAll(":scope > details.steps-group").forEach((group) => { group.open = true; });
   }
   renderContextRing();
   updateHistoryBar(container);
@@ -6537,6 +6571,7 @@ function drawMessages(container, messages, { usage }) {
       if (m.media?.length) view.attachments(m.media, m.uploads?.length ? m.uploads : uploadsFromText(m.content));
     }
     if (m.interrupted) view.interrupted(null, m.interrupted_by);
+    if (m.role === "assistant" && state.preferences?.auto_fold_steps === true) foldReplySteps(view.el, { history: true });  // saved replies show their steps folded
     if (!usage) continue;
     if (m.role === "assistant" && state.chatId) {
       const key = chatKey(state.agentId, state.chatId);
@@ -8860,16 +8895,26 @@ function addMessage(role, parent = state.view ?? $("messages"), author = null) {
   // Puts a step in the timeline at the current point: after the text so far, with fresh text below it.
   function addStep(node, keepThinking = false) {
     if (!keepThinking) thinking = null;
+    let anchor = body;
     if (raw.length > starts[starts.length - 1]) {
       const next = document.createElement("div");
       next.className = "body";
-      body.after(node, next);
+      body.after(next);
+      anchor = next;
       body = next;
       bodies.push(body);
       starts.push(raw.length);
-    } else {
-      el.insertBefore(node, body);
     }
+    // with auto-fold on, steps live in a group ("Reasoning and tools"), open while the reply streams
+    if (state.preferences?.auto_fold_steps === true && node.matches(STEP_SELECTOR)) {
+      let group = anchor.previousElementSibling;
+      if (stepGroupPlacement(group?.matches("details.steps-group")) === "create") {
+        group = newStepGroup();
+        anchor.before(group);
+      }
+      group.append(node);
+      updateStepGroup(group);
+    } else anchor.before(node);
   }
   // Attachments of a message: images, audio and video play right there; anything else shows its name.
   function renderAttachmentNames(attachments, replace = false, uploads = null) {
@@ -9087,7 +9132,7 @@ function addMessage(role, parent = state.view ?? $("messages"), author = null) {
     },
     // Restored pending card: before its tool step when one matches, else at the end of the message.
     placeApproval(node, approval) {
-      const steps = [...el.querySelectorAll(":scope > details.action")];
+      const steps = [...el.querySelectorAll(":scope > details.action, :scope > details.steps-group > details.action")];
       const index = approvalStepIndex(steps.map((step) => ({ name: step.dataset.tool, command: step.dataset.command })), approval);
       if (index >= 0) steps[index].before(node);
       else el.append(node);
@@ -9100,7 +9145,7 @@ function addMessage(role, parent = state.view ?? $("messages"), author = null) {
         for (let i = starts.length - 1; i > 0; i--) if (starts[i] > raw.length) starts[i] = raw.length;
         renderBody(true);
         // the thinking segments already shown stay; the snapshot only fills in a view that saw none
-        if (snapshot.reasoning && !el.querySelector(":scope > details.thinking")) this.thinking(snapshot.reasoning);
+        if (snapshot.reasoning && !el.querySelector(":scope > details.thinking, :scope > details.steps-group > details.thinking")) this.thinking(snapshot.reasoning);
         // the step that was running when Stop came is completed in place by its final action (no second card)
         for (const action of snapshot.actions.slice(actionCount)) this.action(action);
       }
@@ -10529,9 +10574,10 @@ function handleEvent(raw, request) {
   else if (event === "done") {
     reply.settleMemory();
     request.done = true;
-    if (state.preferences?.auto_fold_steps === true && !request.errored && isCurrent(request) && stuckToBottom) {
-      state.foldLast = { key: chatKey(request.agentId, request.chatId), at: Date.now() };  // the redraw from saved history just after folds its last reply too
-      reply.foldSteps?.();
+    if (state.preferences?.auto_fold_steps === true) {
+      const fold = !request.errored && isCurrent(request) && stuckToBottom;
+      state.foldLast = { key: chatKey(request.agentId, request.chatId), at: Date.now(), fold };  // the redraw from saved history just after keeps the same state
+      if (fold) reply.foldSteps?.();
     } else state.foldLast = null;
   }
   else if (event === "usage_data" && request === state.latest) {

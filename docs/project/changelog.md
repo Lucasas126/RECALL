@@ -5,9 +5,9 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
-- Web: new preference **Auto-fold reasoning and tool steps** (Settings > General > Appearance, off by default). When a live
-  reply finishes and you are at the bottom of the chat, its reasoning and tool steps fold into one line ("Reasoning and
-  tools · N steps") that opens on click, leaving the reply text. Chats reloaded from the server are not folded.
+- Web: new preference **Auto-fold reasoning and tool steps** (Settings > General > Appearance, off by default). Reasoning and
+  tool steps are grouped in one collapsible block ("Reasoning and tools · N steps"). When a reply finishes and you are at
+  the bottom of the chat, it folds; chats you reopen show it folded. While you read higher up it stays open.
 
 ## 0.9.1 (2 December 2026)
 

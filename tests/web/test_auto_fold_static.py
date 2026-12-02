@@ -28,15 +28,23 @@ class AutoFoldStaticTests(unittest.TestCase):
         self.assertIn('checkboxRow("settings-auto-fold", () => prefDefault("auto_fold_steps"))', APP_JS)
         self.assertIn('"auto_fold_steps": False', CHAT_PY)
 
-    def test_done_folds_only_when_on_and_at_the_bottom(self) -> None:
-        self.assertIn("foldReplySteps([...container.querySelectorAll", APP_JS)  # the re-render after the stream folds again
-        self.assertRegex(APP_JS, r'auto_fold_steps === true && !request\.errored && isCurrent\(request\) && stuckToBottom\) \{[\s\S]{0,300}reply\.foldSteps')
+    def test_steps_go_into_a_group_while_streaming_when_on(self) -> None:
+        self.assertRegex(APP_JS, r'auto_fold_steps === true && node\.matches\(STEP_SELECTOR\)[\s\S]{0,400}newStepGroup\(\)')
+        self.assertIn(":scope > details.steps-group > details.action", APP_JS)  # placeApproval sees grouped steps
+        self.assertIn(":scope > details.steps-group > details.thinking", APP_JS)
+
+    def test_done_closes_only_when_on_and_at_the_bottom(self) -> None:
+        self.assertRegex(APP_JS, r'const fold = !request\.errored && isCurrent\(request\) && stuckToBottom;[\s\S]{0,300}if \(fold\) reply\.foldSteps')
+        self.assertIn("!state.foldLast.fold", APP_JS)  # the redraw reopens a reply left open
+
+    def test_history_is_folded_when_on(self) -> None:
+        self.assertIn('state.preferences?.auto_fold_steps === true) foldReplySteps(view.el, { history: true })', APP_JS)
 
     def test_label_hint_and_summary_are_translated_and_styled(self) -> None:
         table = messages("es")
         for text in (
             "Auto-fold reasoning and tool steps",
-            "When a reply finishes and you are at the bottom of the chat, the reasoning and tool steps fold into one line, leaving only the reply text.",
+            "Reasoning and tool steps are grouped in one collapsible block. When a reply finishes and you are at the bottom of the chat, it folds; chats you reopen show it folded. While you read higher up it stays open.",
             "Reasoning and tools · {count} step", "Reasoning and tools · {count} steps",
         ):
             self.assertTrue(table.get(text), text)

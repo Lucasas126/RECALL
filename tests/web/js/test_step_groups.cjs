@@ -8,8 +8,10 @@ const vm = require("node:vm");
 const source = readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", "app.js"), "utf8");
 const runs = source.match(/function stepGroupRuns\([\s\S]*?\r?\n\}\r?\n/)[0];
 const label = source.match(/function stepGroupLabel\([\s\S]*?\r?\n\}\r?\n/)[0];
+const summary = source.match(/function stepGroupSummary\([\s\S]*?\r?\n\}\r?\n/)[0];
+const placement = source.match(/function stepGroupPlacement\([\s\S]*?\r?\n\}\r?\n/)[0];
 const context = vm.createContext({});
-vm.runInContext(`${runs}\n${label}\nthis.stepGroupRuns = stepGroupRuns; this.stepGroupLabel = stepGroupLabel;`, context);
+vm.runInContext(`${runs}\n${label}\n${summary}\n${placement}\nthis.stepGroupRuns = stepGroupRuns; this.stepGroupLabel = stepGroupLabel; this.stepGroupSummary = stepGroupSummary; this.stepGroupPlacement = stepGroupPlacement;`, context);
 const S = (count = 1) => ({ step: true, count });
 const T = { step: false };
 const groups = (items) => JSON.parse(JSON.stringify(context.stepGroupRuns(items)));
@@ -36,4 +38,17 @@ test("label is singular or plural", () => {
   const tr = (text, values) => text.replace("{count}", values.count);
   assert.equal(context.stepGroupLabel(1, tr), "Reasoning and tools · 1 step");
   assert.equal(context.stepGroupLabel(5, tr), "Reasoning and tools · 5 steps");
+});
+
+test("the live count adds the counted steps; a group of only a card still shows", () => {
+  const sum = (items) => JSON.parse(JSON.stringify(context.stepGroupSummary(items)));
+  assert.deepEqual(sum([{ count: 1 }, { count: 0, card: true }, { count: 1 }]), { count: 2, visible: true });
+  assert.deepEqual(sum([{ count: 0, card: true }]), { count: 0, visible: true });
+  assert.deepEqual(sum([{ count: 0 }]), { count: 0, visible: false });
+});
+
+test("a step joins the group right before the text, else opens a new one", () => {
+  assert.equal(context.stepGroupPlacement(true), "join");
+  assert.equal(context.stepGroupPlacement(false), "create");
+  assert.equal(context.stepGroupPlacement(undefined), "create");
 });
