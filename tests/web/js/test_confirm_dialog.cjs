@@ -14,13 +14,13 @@ const translate = (text) => text;
 
 test("a plain message gets the default labels and is not dangerous", () => {
   assert.deepEqual(plain(context.confirmSpec("Sure?", translate)), {
-    title: "", message: "Sure?", confirmLabel: "Confirm", cancelLabel: "Cancel", danger: false, requireText: "", inputLabel: "",
+    title: "", message: "Sure?", confirmLabel: "Confirm", cancelLabel: "Cancel", danger: false, requireText: "", inputLabel: "", notice: false,
   });
 });
 
 test("named labels, title and danger are kept; labels go through the translator", () => {
   const spec = context.confirmSpec({ title: "T", message: "M", confirmLabel: "Delete chat", danger: 1 }, (text) => `<${text}>`);
-  assert.deepEqual(plain(spec), { title: "T", message: "M", confirmLabel: "Delete chat", cancelLabel: "<Cancel>", danger: true, requireText: "", inputLabel: "" });
+  assert.deepEqual(plain(spec), { title: "T", message: "M", confirmLabel: "Delete chat", cancelLabel: "<Cancel>", danger: true, requireText: "", inputLabel: "", notice: false });
 });
 
 test("no options give empty texts rather than throwing", () => {
@@ -44,4 +44,8 @@ test("a required text enables the confirm button only when typed exactly", () =>
   for (const typed of ["", "user-", "User-b", " user-b", "user-b "]) assert.equal(context.confirmTextMatches("user-b", typed), false);
   assert.equal(context.confirmTextMatches("", "anything"), true);
   assert.equal(context.confirmSpec({ message: "m", requireText: "user-b" }, translate).requireText, "user-b");
+});
+
+test("a notice has no cancel button", () => {
+  assert.equal(context.confirmSpec({ message: "M", notice: true }, translate).notice, true);
 });

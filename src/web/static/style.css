@@ -603,7 +603,6 @@ details.msg.task-wake { align-self: flex-start; padding: 6px 12px; border-style:
 
 #pending-attachments { flex-basis: 100%; display: flex; gap: 6px; flex-wrap: wrap; }
 .pending-attachment, .attachment-name { display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px; border-radius: 12px; background: var(--line); font-size: .85em; }
-.pending-attachment .data-badge { font-size: .75em; font-weight: 600; padding: 0 5px; border-radius: 8px; background: var(--accent, #4a7); color: #fff; }
 .pending-attachment button { border: 0; background: transparent; padding: 0 2px; cursor: pointer; }
 .message-attachments { display: flex; gap: 6px; flex-wrap: wrap; align-items: flex-start; margin-bottom: 6px; }   /* flex-start: a small chip must not stretch to the height of a picture */
 
@@ -767,7 +766,8 @@ details.thinking { border-left: 2px solid var(--line); padding-left: 10px; displ
 #new-chat-row #new-disposable-chat { flex: none; width: 40px; padding-inline: 0; color: var(--muted); }
 #new-chat-row .icon { width: 18px; height: 18px; }
 #new-chat-row[hidden] { display: none; }
-#chat-list .chat-badge { display: inline-grid; place-items: center; flex-shrink: 0; color: var(--warn); }
+#chat-list .chat-actions { display: flex; flex-direction: column; align-items: center; flex-shrink: 0; }
+#chat-list .chat-badge { margin-right: 6px; display: inline-grid; place-items: center; flex-shrink: 0; color: var(--warn); }
 #chat-list .chat-badge svg { width: 14px; height: 14px; }
 #update-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 10px var(--gutter) 0; padding: 8px 12px; border: 1px solid var(--accent); border-radius: 10px; background: var(--accent-soft); color: var(--text); font-size: .9em; }
 #update-banner[hidden] { display: none; }
@@ -1112,6 +1112,19 @@ select.warning { border-color: var(--warn); color: var(--warn); }
 @media (max-width: 600px) { .ap-swatches { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (forced-colors: active) { .sw:has(input:checked) { outline: 2px solid Highlight; } .tgl .track { border-color: ButtonText; } }
 
+/* Top bar: the pill of a chat an @mention opened, next to the title, and the action that shows it in the chat lists */
+#chat-linked { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 2px 10px; border: 1px dashed var(--line); border-radius: 14px; background: transparent; color: var(--muted); font-size: var(--s-1); white-space: nowrap; cursor: pointer; }
+#chat-linked:hover { border-color: var(--accent); color: var(--text); }
+#chat-linked.missing { opacity: .65; text-decoration: line-through; }
+#chat-make-visible { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 3px 10px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--muted); font-size: var(--s-1); font-weight: 500; white-space: nowrap; margin-left: auto; }
+#chat-make-visible:hover:not(:disabled) { background: var(--raised); color: var(--text); }
+#chat-make-visible:not([hidden]) + #chat-make-disposable { margin-left: 0; }
+#chat-make-visible:not([hidden]) + #chat-make-disposable + #filepanel-toggle { margin-left: 0; }
+@media (max-width: 600px) {
+  #chat-make-visible { padding: 0; min-width: 44px; justify-content: center; gap: 0; }
+  #chat-make-visible-text, #chat-linked-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  #chat-linked { min-width: 44px; justify-content: center; gap: 0; padding: 0; }
+}
 /* Top bar: the "make disposable" action sits at the right end of the bar */
 #chat-make-disposable { margin-left: auto; position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 3px 10px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--muted); font-size: var(--s-1); font-weight: 500; white-space: nowrap; }
 #chat-make-disposable:hover:not(:disabled) { background: var(--raised); color: var(--text); }
@@ -1603,3 +1616,9 @@ select option { background: var(--panel); color: var(--text); }
 .agent-form .agent-group[hidden] { display: none; }
 .agent-form .approval-section { margin: 0; }
 
+.msg.mention-call { align-self: flex-start; max-width: 100%; padding: 8px 12px; border-style: dashed; background: transparent; font-size: .92em; }
+.mention-call-head { color: var(--muted); font-weight: 600; }
+.mention-call-context { margin-top: 4px; color: var(--muted); }
+.mention-call-context > summary { cursor: pointer; }
+.mention-call-context pre { margin: 6px 0 0; white-space: pre-wrap; word-break: break-word; max-height: 240px; overflow: auto; font: 12px/1.4 var(--mono); }
+.mention-call-body { margin-top: 6px; white-space: pre-wrap; word-break: break-word; }
