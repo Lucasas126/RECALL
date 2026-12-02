@@ -8315,10 +8315,8 @@ function buildTerminalConfig(saved, enabled, fields) {
   if (!allowed.length) return null;
   const backends = {};
   for (const field of allowed) {
-    backends[field.name] = {
-      ...(saved?.backends?.[field.name] ?? {}),
-      workdir: field.workdir.trim() || "~",
-    };
+    const { approvals: _removed, ...kept } = saved?.backends?.[field.name] ?? {};  // the per-backend mode no longer exists
+    backends[field.name] = { ...kept, workdir: field.workdir.trim() || "~" };
   }
   const { backend: _old, workdir: _oldWorkdir, allow_in_dream: _oldDream, ...rest } = saved ?? {};
   return {
