@@ -29,8 +29,8 @@ class AutoFoldStaticTests(unittest.TestCase):
         self.assertIn('"auto_fold_steps": False', CHAT_PY)
 
     def test_done_folds_only_when_on_and_at_the_bottom(self) -> None:
-        self.assertIn("foldReplySteps([...state.view.querySelectorAll", APP_JS)  # the re-render after the stream folds again
-        self.assertRegex(APP_JS, r'auto_fold_steps === true && !request\.errored && isCurrent\(request\) && stuckToBottom\) \{[^}]*reply\.foldSteps')
+        self.assertIn("foldReplySteps([...container.querySelectorAll", APP_JS)  # the re-render after the stream folds again
+        self.assertRegex(APP_JS, r'auto_fold_steps === true && !request\.errored && isCurrent\(request\) && stuckToBottom\) \{[\s\S]{0,300}reply\.foldSteps')
 
     def test_label_hint_and_summary_are_translated_and_styled(self) -> None:
         table = messages("es")
