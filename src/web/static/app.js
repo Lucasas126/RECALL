@@ -4803,6 +4803,8 @@ async function refreshChats() {
         li.append(badge);
       }
       li.append(meta);
+      const actions = document.createElement("span");
+      actions.className = "chat-actions";  // rename above delete: a narrow column instead of two buttons side by side
       // empty chats are pruned, so only chats with messages can keep a title
       if (chat.turns > 0) {
         const rename = document.createElement("button");
@@ -4817,9 +4819,10 @@ async function refreshChats() {
           e.stopPropagation();
           startRenameChat(chat, title);
         });
-        li.append(rename);
+        actions.append(rename);
       }
-      li.append(del);
+      actions.append(del);
+      li.append(actions);
       li.addEventListener("click", async () => {
         if (state.modelBusy || state.settingsBusy) return;
         highlightChat(chat.agent_id, chat.id);  // at once: the list is redrawn only after the chat and a second request
