@@ -6906,7 +6906,7 @@ function autoApprovalBadge(approval, translate = (text) => text) {
 function ruleApprovalNote(approval, translate = (text) => text) {
   if (approval?.kind !== "rule") return "";
   const rule = typeof approval.rule === "string" ? approval.rule : "";
-  return rule ? translate("Allowed by rule {rule}").replace("{rule}", rule) : translate("Allowed by the agent rules");
+  return rule ? translate("Allowed by rule {rule}", { rule }).replace("{rule}", rule) : translate("Allowed by the agent rules");
 }
 
 // The reviewer's failure reason (fixed English texts of the server with a variable tail) in the user's language.

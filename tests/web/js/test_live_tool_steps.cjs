@@ -114,6 +114,9 @@ test("a running task_start step without an id matches the newest free running ta
 test("a rule approval is only noted inside the opened step", () => {
   assert.equal(context.ruleNote({ kind: "rule", rule: "agent:x" }), "Allowed by rule agent:x");
   assert.equal(context.ruleNote({ kind: "rule" }), "Allowed by the agent rules");
+  // the page translator fills {placeholders} from its second argument itself (a missing value reads "undefined")
+  const fill = (text, values = {}) => text.replace(/\{(\w+)\}/g, (_, key) => values[key]);
+  assert.equal(context.ruleNote({ kind: "rule", rule: "agent:x" }, fill), "Allowed by rule agent:x");
   for (const kind of ["reviewer", "user", "default", "unrestricted"]) assert.equal(context.ruleNote({ kind }), "");
   assert.equal(context.ruleNote(undefined), "");
 });
