@@ -93,8 +93,10 @@ class _Pending:
 
 
 class ApprovalBroker:
-    def __init__(self, timeout_seconds: float = 300.0):
+    def __init__(self, timeout_seconds: float = 300.0, user_timeout: Callable[[str], float | None] | None = None):
         self.timeout_seconds = timeout_seconds
+        # the user's own card timeout in seconds (0 = never expires), or None to use `timeout_seconds`
+        self.user_timeout = user_timeout
         self._lock = threading.Lock()
         self._pending: dict[str, _Pending] = {}
         self._closed_ids: dict[str, tuple[str, Outcome]] = {}  # id -> (user_id, outcome), bounded
@@ -119,7 +121,8 @@ class ApprovalBroker:
         explainer; a `review_reason` says the reviewer FAILED to decide (the card shows it apart from any explanation);
         `denied_by_rule` flags a card asked although a rule denies the action (unrestricted mode).
         """
-        timeout = self.timeout_seconds if timeout_seconds is None else timeout_seconds
+        timeout = self._timeout_for(user_id) if timeout_seconds is None else timeout_seconds
+        expires = timeout > 0  # 0: the card waits until it is answered, cancelled or the service stops
         gate = getattr(run, "approval_gate", None)
         if gate is not None and (refusal := gate()):  # e.g. a task past its approval cap: denied, nobody is asked
             return Outcome(False, refusal)
@@ -127,7 +130,7 @@ class ApprovalBroker:
         now = time.time()
         payload = {
             "id": approval_id, "tool": tool, "command": command, "cwd": cwd, "reason": reason, "risk": risk,
-            "timeout_seconds": int(timeout), "expires_at": now + timeout, "chat_id": chat_id, "agent_id": agent_id,
+            "timeout_seconds": int(timeout), "expires_at": (now + timeout) if expires else None, "chat_id": chat_id, "agent_id": agent_id,
             "backend": backend, "options": list(options),
         }
         if task:
@@ -154,12 +157,12 @@ class ApprovalBroker:
                 logger.exception("could not deliver approval %s", approval_id)
             if not explanation:
                 self._explain_async(item)
-            deadline = time.monotonic() + timeout
+            deadline = (time.monotonic() + timeout) if expires else None
             cancellation = getattr(run, "cancellation", None)
             while not item.event.wait(_POLL_SECONDS):
                 if cancellation is not None and _is_cancelled(cancellation):
                     self._close(item, Outcome(False, "cancelled"))
-                elif time.monotonic() >= deadline:
+                elif deadline is not None and time.monotonic() >= deadline:
                     self._close(item, Outcome(False, "timed out"))
         finally:
             if waiting is not None:
@@ -168,6 +171,18 @@ class ApprovalBroker:
         if not outcome.explanation:
             outcome.explanation = str(item.payload.get("explanation") or "")
         return outcome
+
+    def _timeout_for(self, user_id: str) -> float:
+        """The card timeout for this user in seconds: their own choice (0 = never expires) or the installation default."""
+        if self.user_timeout is not None:
+            try:
+                chosen = self.user_timeout(user_id)
+            except Exception:  # an unreadable preference must not block or widen anything: the default applies
+                logger.warning("could not read the approval timeout of %s", user_id, exc_info=True)
+                chosen = None
+            if chosen is not None:
+                return max(0.0, float(chosen))
+        return self.timeout_seconds
 
     # ---------------------------------------------------------------- explaining
     def _explain_async(self, item: _Pending) -> None:

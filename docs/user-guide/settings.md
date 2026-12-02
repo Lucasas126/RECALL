@@ -8,7 +8,7 @@ across the top on narrow screens); only one section shows at a time.
 | --- | --- |
 | General | show model thinking; show the agent's picture in replies (on by default); your **Profile picture**; theme and accent colour (**Appearance**, applied at once and synced across your devices); language of alerts and errors; **Default agent** (the agent new chats open with when you do not pick one, and the Telegram router's fallback when it is unsure and no core agent is set; empty means the first agent in your list) |
 | Models | model profiles, default LLM model and default speech-to-text model (the model picker) |
-| Chats & memory | maximum associative memory matches (1-20); days to keep disposable chats (1-365) |
+| Chats & memory | maximum associative memory matches (1-20); days to keep disposable chats (1-365); approval mode for new chats; **Approval card expiry** (minutes a card waits before it is denied, 0 = it never expires; default from `terminal.approval_timeout_seconds`); the Smart reviewer's instructions |
 | Telegram | choose the agent automatically (the orchestrator) and the core agent used when it is unsure (empty: *Same as default agent*) |
 | Connections | your own account for each MCP server (see [MCP servers](mcp.md)); it has no Save button |
 | Users | only for a user whose maximum level is `admin` (the tab is hidden for everyone else); see [users](#users-administrators-only) |

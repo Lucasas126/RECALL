@@ -68,8 +68,10 @@ if __name__ == "__main__":
 class MakeDisposableNarrowTests(unittest.TestCase):
     def test_phones_show_only_the_icon_and_keep_the_name_for_assistive_technology(self) -> None:
         css = (STATIC / "style.css").read_text(encoding="utf-8")
-        block = re.search(r"@media \(max-width: 600px\) \{\s*#chat-make-disposable \{[^}]*\}[^@]*?\n\}", css, re.S)
-        self.assertIsNotNone(block, "the narrow-screen rule of the make-disposable button is missing")
+        # the header actions give their text up when the chat panel (not the window) is narrow
+        block = re.search(r"@container main \(max-width: 900px\) \{.*?\n\}", css, re.S)
+        self.assertIsNotNone(block, "the narrow-panel rule of the make-disposable button is missing")
+        self.assertIn("#chat-make-disposable {", block.group(0).replace("#chat-make-visible, #chat-make-disposable {", "#chat-make-disposable {"))
         self.assertIn("min-width: 44px", block.group(0))
         self.assertIn("#chat-make-disposable-text", block.group(0))
         self.assertNotIn("display: none", block.group(0))  # hidden visually only, still in the accessibility tree

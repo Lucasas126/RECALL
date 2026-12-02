@@ -3,6 +3,17 @@
 The notes of each release are on the GitHub Releases page. This file groups what changed by topic, starting with 0.4.0, which
 sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases between 5 and 15 November.
 
+## Unreleased
+
+- Approvals: each user sets how long an approval card waits before it is denied (Settings > Chats > Approval card expiry,
+  minutes; 0 = it never expires). The default stays `terminal.approval_timeout_seconds`.
+- Approvals: the shipped `settings.yaml` has one installation rule, `sandbox-free`: on a backend of `kind: sandbox` everything
+  that is not dangerous runs without a card; machines and the local backend still ask. A user or agent `ask` rule takes it back.
+- Chat: a queued voice message is transcribed while it waits, so sending the queue does not wait for speech-to-text; the
+  transcript of a queued recording sent with "send now" shows at once.
+- Web: the chat header actions (make visible, make disposable, linked chat) fold to icons when the chat panel is narrow
+  and never overlap; the file panel can no longer shrink the chat column below 400 px.
+
 ## 0.9.0 (2 December 2026)
 
 Sums up the 0.8 series (0.8.0 to 0.8.6) and removes the compatibility code it carried. Upgrade from 0.8.6 only.

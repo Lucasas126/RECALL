@@ -3,8 +3,11 @@
 /* ---- shell: a third grid column while the panel is open; a full-screen overlay on phones */
 #file-panel { position: relative; display: none; flex-direction: column; min-width: 0; min-height: 0; height: 100vh; height: 100dvh; height: var(--app-h, 100dvh); background: var(--side); border-left: 1px solid var(--line); overflow: hidden; }
 html.filepanel-open #file-panel { display: flex; }
-html.filepanel-open #app { grid-template-columns: var(--sidebar-w, 300px) minmax(0, 1fr) var(--filepanel-w, 440px); }
-html.panel-collapsed.filepanel-open #app { grid-template-columns: 0 minmax(0, 1fr) var(--filepanel-w, 440px) !important; }
+/* the panel never takes the chat column below --chat-min (its header, messages and composer need that much); the
+   same limit is applied by the resizer in filepanel.js */
+html { --chat-min: 400px; }
+html.filepanel-open #app { grid-template-columns: var(--sidebar-w, 300px) minmax(0, 1fr) max(300px, min(var(--filepanel-w, 440px), calc(100vw - var(--sidebar-w, 300px) - var(--chat-min)))); }
+html.panel-collapsed.filepanel-open #app { grid-template-columns: 0 minmax(0, 1fr) max(300px, min(var(--filepanel-w, 440px), calc(100vw - var(--chat-min)))) !important; }
 html.resizing-filepanel #app { transition: none; }
 html.resizing-filepanel, html.resizing-filepanel * { cursor: col-resize !important; user-select: none !important; }
 html.resizing-filepanel iframe { pointer-events: none; }

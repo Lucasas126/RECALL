@@ -1782,7 +1782,8 @@ def _approval_text(language: str, data: dict) -> str:
     lines.append(message(language, "Working directory: {cwd}", cwd=_md_escape(str(data.get("cwd", "")))))
     if data.get("reason"):
         lines.append(message(language, "Reason: {reason}", reason=_md_escape(str(data["reason"]))))
-    lines.append(message(language, "It is denied automatically after {seconds} s.", seconds=int(data.get("timeout_seconds", 0))))
+    if data.get("expires_at") is not None:  # a card with no expiry waits until it is answered
+        lines.append(message(language, "It is denied automatically after {seconds} s.", seconds=int(data.get("timeout_seconds", 0))))
     return "\n".join(lines)
 
 

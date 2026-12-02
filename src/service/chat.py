@@ -4,11 +4,12 @@ import base64
 import binascii
 import json
 import os
+import hashlib
 import re
 import threading
 from collections import deque
 from collections.abc import Collection
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FutureTimeout
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -43,7 +44,7 @@ from src.config.models import (
 )
 from src.agent.tool_groups import DEFAULT_TOOL_GROUPS, TOOL_GROUP_CATALOG
 from src.config.preferences import (
-    ASSOCIATIVE_MAX_MATCHES_BOUNDS, ASSOCIATIVE_PALACE_SLOTS_BOUNDS, DISPOSABLE_RETENTION_DAYS_BOUNDS, PreferencesError, UserPreferences,
+    APPROVAL_TIMEOUT_MINUTES_BOUNDS, ASSOCIATIVE_MAX_MATCHES_BOUNDS, ASSOCIATIVE_PALACE_SLOTS_BOUNDS, DISPOSABLE_RETENTION_DAYS_BOUNDS, PreferencesError, UserPreferences,
     UserPreferencesStore,
 )
 from src.config.field_defaults import agent_defaults
@@ -445,6 +446,58 @@ _REPLAY_MAX_EVENTS = 5000  # replay history kept per run; older events fall off 
 _MERGED_KINDS = ("reasoning", "text")
 
 
+class _EarlyTranscripts:
+    """Speech-to-text of queued recordings, started when the message is queued and picked up when it is sent.
+
+    Keyed by user, recording bytes and the transcription settings, so a result is only reused for exactly the same
+    request. Bounded: at most `MAX` entries, each forgotten after `TTL` seconds; a discarded queue item just lets its
+    entry expire. `take` waits for a transcription still running (it was going to be done anyway) and returns None
+    when there is none or it failed, so the caller transcribes as usual."""
+
+    MAX = 32
+    TTL = 30 * 60
+    WAIT = 120
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._entries: dict[str, tuple[float, Future]] = {}
+        self._pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="early-stt")
+
+    @staticmethod
+    def key(user_id: str, encoded: str, model: str, language: str | None, zdr: bool) -> str:
+        digest = hashlib.sha256(encoded.encode("ascii", "ignore")).hexdigest()
+        return "\0".join((user_id, digest, model, language or "", "zdr" if zdr else ""))
+
+    def start(self, key: str, work: Callable[[], str]) -> None:
+        now = monotonic()
+        with self._lock:
+            for old in [k for k, (born, _) in self._entries.items() if now - born > self.TTL]:
+                self._entries.pop(old)[1].cancel()
+            if key in self._entries or len(self._entries) >= self.MAX:
+                return
+            try:
+                self._entries[key] = (now, self._pool.submit(work))
+            except RuntimeError:  # the pool is shut down: the service is closing
+                return
+
+    def take(self, key: str) -> str | None:
+        with self._lock:
+            entry = self._entries.pop(key, None)
+        if entry is None or monotonic() - entry[0] > self.TTL:
+            return None
+        try:
+            return entry[1].result(timeout=self.WAIT) or None
+        except Exception:  # failed or too slow: transcribe again in the normal path
+            return None
+
+    def close(self) -> None:
+        with self._lock:
+            for _, future in self._entries.values():
+                future.cancel()
+            self._entries.clear()
+        self._pool.shutdown(wait=False, cancel_futures=True)
+
+
 class _RunFeed:
     """Fan-out of one reply's events: every subscriber gets the whole history, then the live events.
 
@@ -596,7 +649,9 @@ class ChatService:
         self._mcp_refresh_thread: threading.Thread | None = None
         self._mcp_refresh_stop = threading.Event()
         self._last_cleanup = 0.0
-        self._approvals = ApprovalBroker(TERMINAL.approval_timeout_seconds)
+        self._approvals = ApprovalBroker(TERMINAL.approval_timeout_seconds, self._approval_timeout_seconds)
+        # speech-to-text of queued recordings started early, so sending the queue does not wait for it (see `_pre_transcribe`)
+        self._early_transcripts = _EarlyTranscripts()
         self._origins = frozenset(origins)
         self._tasks = TaskManager(self, DATA_DIR, self._origins)  # subagent tasks launched by the `delegate` tools
         process_registry(DATA_DIR).subscribe_finish(self._wake_for_process)  # background terminal processes
@@ -844,6 +899,7 @@ class ChatService:
         self._tasks.stop_poller()
         self._tasks.shutdown()  # running subagent tasks end as cancelled (their partial work stays in the hidden chats)
         self._approvals.close()  # tools waiting for an approval are denied so their threads can end
+        self._early_transcripts.close()
         if self._cleanup_thread is not None:
             self._cleanup_thread.join(5)
             self._cleanup_thread = None
@@ -1501,6 +1557,11 @@ class ChatService:
         with self._slots_guard:
             self._slots.pop((user_id, agent_id), None)
 
+    def _approval_timeout_seconds(self, user_id: str) -> float | None:
+        """The user's approval card timeout in seconds (0 = never expires), or None to follow settings.yaml."""
+        minutes = self._preferences.get(user_id).approval_timeout_minutes
+        return None if minutes is None else minutes * 60.0
+
     def get_preferences(self, user_id: str) -> dict:
         """Read current user-wide preferences, including configuration-derived defaults."""
         user = self._user(user_id)
@@ -1546,6 +1607,10 @@ class ChatService:
                 },
                 "orchestrator": ORCHESTRATOR.enabled,
                 "approval_mode": user.approval_mode,
+                "approval_timeout_minutes": {
+                    "default": TERMINAL.approval_timeout_seconds / 60,
+                    "min": APPROVAL_TIMEOUT_MINUTES_BOUNDS[0], "max": APPROVAL_TIMEOUT_MINUTES_BOUNDS[1],
+                },
                 "approval_review_prompt": {"default": user.approval_review_prompt or "", "builtin": reviewer.DEFAULT_GUIDANCE, "max": APPROVAL_REVIEW_PROMPT_MAX},
                 "default_agent_id": None,
                 "core_agent_id": None,
@@ -2632,6 +2697,7 @@ class ChatService:
                 except FileNotFoundError as exc:
                     raise UnknownChat("unknown chat: {chat_id}", chat_id=chat_id) from exc
                 self.changes.publish(user_id, agent_id, chat_id, "queue")
+                self._pre_transcribe(user_id, agent_id, chat_id, files)
                 return {"status": "queued", "item": self._queue_preview(item),
                         "queue": [self._queue_preview(item) for item in items]}
         # Don't cancel a new reply if another request got in while this message's files were being prepared.
@@ -3879,13 +3945,17 @@ class ChatService:
                 encoded = attachment["data_url"].split(",", 1)[1]
             except IndexError as exc:
                 raise InputError("invalid audio data for '{name}'", name=attachment["name"]) from exc
-            transcript = transcriber.transcribe(
-                encoded,
-                attachment["format"],
-                model=transcription_model,
-                language=language,
-                zdr=zdr_required(resolved.require_zdr, SPEECH_TO_TEXT.zdr),
-            )
+            zdr = zdr_required(resolved.require_zdr, SPEECH_TO_TEXT.zdr)
+            early_key = _EarlyTranscripts.key(user_id, encoded, transcription_model, language, zdr)
+            transcript = self._early_transcripts.take(early_key)  # heard while the message waited in the queue
+            if transcript is None:
+                transcript = transcriber.transcribe(
+                    encoded,
+                    attachment["format"],
+                    model=transcription_model,
+                    language=language,
+                    zdr=zdr,
+                )
             logger.info(
                 "transcribed audio '%s' (format=%s, mime=%s, %d bytes) with %s, language=%s: %d characters",
                 attachment["name"], attachment["format"], attachment.get("mime_type"),
@@ -3905,6 +3975,39 @@ class ChatService:
                 self._transcription_text(transcript) for transcript in transcripts
             )] if part)
         return text, remaining
+
+    def _pre_transcribe(self, user_id: str, agent_id: str, chat_id: str, attachments: list[dict]) -> None:
+        """Start speech-to-text of a queued message's recordings now, with the settings it would be sent with.
+
+        Best effort: the result is only used if the same recording is sent with the same model, language and ZDR
+        setting (`_EarlyTranscripts.key`); anything that fails here is simply done again when the turn is sent."""
+        audio = [a for a in attachments if a["modality"] == "audio"]
+        if not audio:
+            return
+        try:
+            resolved = load_agent(user_id, agent_id)
+            user = self._user(user_id)
+            models = user_models(user, self._preferences)
+            model = self._profiles_for(user).model_for("transcription") or models.stt
+            language = models.stt_language or SPEECH_TO_TEXT.language
+            if provider_of(model, resolved.provider_name) != OPENROUTER:
+                return
+            api_key = resolved.api_key if resolved.provider_name == OPENROUTER else get_secret(resolved.openrouter.api_key).strip()
+            if not api_key:
+                return
+            zdr = zdr_required(resolved.require_zdr, SPEECH_TO_TEXT.zdr)
+        except Exception:
+            logger.debug("no early transcription for chat %s/%s/%s", user_id, agent_id, chat_id, exc_info=True)
+            return
+        for attachment in audio:
+            encoded = attachment["data_url"].partition(",")[2]
+            if not encoded:
+                continue
+            self._early_transcripts.start(
+                _EarlyTranscripts.key(user_id, encoded, model, language, zdr),
+                lambda encoded=encoded, fmt=attachment["format"]: OpenRouterProvider(api_key=api_key).transcribe(
+                    encoded, fmt, model=model, language=language, zdr=zdr),
+            )
 
     @staticmethod
     def _extract_documents(text: str, attachments: list[dict]) -> tuple[str, list[dict]]:

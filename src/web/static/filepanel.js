@@ -348,7 +348,13 @@
     }
 
     // ---- width: a handle on the left edge, like the side panel's
-    function widthMax() { return Math.max(WIDTH_MIN, Math.min(900, Math.round(window.innerWidth * 0.7))); }
+    // as wide as 900 px or 70 % of the window, but never so wide that the chat column drops below --chat-min
+    function widthMax() {
+      const root = document.documentElement;
+      const sidebar = root.classList.contains("panel-collapsed") ? 0 : (document.querySelector("#app > aside")?.getBoundingClientRect().width ?? 300);
+      const chatMin = parseInt(getComputedStyle(root).getPropertyValue("--chat-min"), 10) || 400;
+      return Math.max(WIDTH_MIN, Math.min(900, Math.round(window.innerWidth * 0.7), Math.round(window.innerWidth - sidebar - chatMin)));
+    }
     function applyWidth(px) {
       const value = Math.min(widthMax(), Math.max(WIDTH_MIN, Math.round(px)));
       document.documentElement.style.setProperty("--filepanel-w", `${value}px`);

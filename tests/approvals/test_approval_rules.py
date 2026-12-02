@@ -145,11 +145,19 @@ class ShapeValidationTests(unittest.TestCase):
                 "terminal_backends": {"l": {"type": "local", "workdir": "/x", "kind": "machine"}},
             })
 
-    def test_shipped_installation_defaults_keep_todays_behaviour(self) -> None:
+    def test_shipped_installation_defaults_free_sandboxes_and_ask_elsewhere(self) -> None:
         from src.config.settings import APPROVAL_RULES
 
+        shipped = RuleSet.build(APPROVAL_RULES, None, None)
         self.assertEqual(APPROVAL_RULES.default, "ask")
-        self.assertEqual(APPROVAL_RULES.rules, [])
+        self.assertEqual(evaluate(shipped, cmd("ls", kind="sandbox", backend="box")).verdict, "allow")
+        self.assertEqual(evaluate(shipped, files("file_write", "/x", kind="sandbox", backend="box")).verdict, "allow")
+        self.assertEqual(evaluate(shipped, cmd("rm -rf x", kind="sandbox", backend="box", dangerous=True)).verdict, "ask")
+        self.assertEqual(evaluate(shipped, cmd("ls", kind="machine", backend="pc")).verdict, "ask")
+        self.assertEqual(evaluate(shipped, cmd("ls", kind="local", backend="here")).verdict, "ask")
+        # a user or agent rule can take it back
+        strict = RuleSet.build(APPROVAL_RULES, ApprovalRuleList(rules=[ApprovalRule(verdict="ask", backend_kind="sandbox")]), None)
+        self.assertEqual(evaluate(strict, cmd("ls", kind="sandbox", backend="box")).verdict, "ask")
 
 
 class ResolutionTests(unittest.TestCase):
