@@ -18,7 +18,6 @@ import hashlib
 import json
 import math
 import re
-import shutil
 import sqlite3
 import threading
 import time
@@ -50,7 +49,6 @@ MANIFEST_FILE = "manifest.sqlite3"
 _STORE_LOCK = "store.lock"
 _WRITE_LOCK = "write.lock"
 _KEY_PREFIX = "idx-"  # one folder per embeddings identity inside an agent's index folder
-_LEGACY_LOCK = "migrate.lock"
 # file sources: only prose is embedded; `.jsonl` is indexed as conversations only
 _TEXT_EXTS = {"md", "txt"}
 _IDLE_CHECK_SECONDS = 60.0
@@ -492,28 +490,6 @@ class _Embedder:
         return vectors
 
 
-def _drop_unkeyed_index(root: Path) -> None:
-    """Remove an index stored directly in `root` (made before indexes were kept per embeddings identity).
-
-    It is only a cache: the keyed index is rebuilt from the sources, and leaving it would keep chunks of
-    deleted chats that no deletion would ever reach.
-    """
-    if not (root / MANIFEST_FILE).exists():
-        return
-    close_index(root)
-    with exclusive_file_lock(root / _LEGACY_LOCK):
-        if not (root / MANIFEST_FILE).exists():
-            return
-        logger.info("dropping the index in %s, made before indexes were kept per embeddings model", root)
-        for entry in root.iterdir():
-            if entry.name.startswith(_KEY_PREFIX) or entry.name == _LEGACY_LOCK:
-                continue
-            if entry.is_dir() and not entry.is_symlink():
-                shutil.rmtree(entry)
-            else:
-                entry.unlink()
-
-
 def _forget_chat_in(store: _Store, chat_id: str) -> None:
     """Drop a chat from another identity's index folder (its own locks and manifest)."""
     with store.writing(), store.session() as opened:
@@ -559,7 +535,6 @@ class VectorIndex:
     ) -> "VectorIndex":
         root = (data_dir or DATA_DIR) / user_id / agent_id / INDEX.dir_name
         identity = IndexIdentity(model_name(model), chunking_signature(INDEX), getattr(provider, "name", "") or "")
-        _drop_unkeyed_index(root)
         return cls(root / identity.key, registry, provider, model)
 
     # ------------------------------------------------------------------ scheduling
