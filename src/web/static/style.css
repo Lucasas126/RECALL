@@ -318,7 +318,6 @@ main { position: relative; isolation: isolate; container: main / inline-size; di
 .queue-actions button { display: inline-grid; place-items: center; min-width: 28px; min-height: 28px; padding: 0; border: 0; border-radius: 50%; color: var(--muted); background: transparent; color: inherit; font: inherit; font-size: .85em; }
 .queue-actions button:hover:not(:disabled), .queue-actions button:focus-visible { color: var(--text, inherit); background: var(--line); }
 .queue-steer .icon { width: 16px; height: 16px; }
-#message-queue-help { flex: 1; min-width: 0; margin: 0 4px; }
 .msg.assistant { align-self: flex-start; width: 100%; max-width: 100%; padding: 2px 0 4px; border: 0; border-radius: 0; background: none; }
 .msg-edit { position: absolute; right: -34px; top: 50%; transform: translateY(-50%); width: 28px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer; opacity: 0; transition: opacity var(--ease), color var(--ease); }
 .msg.user:hover > .msg-edit, .msg.user:focus-within > .msg-edit, .msg-edit:focus-visible { opacity: 1; }

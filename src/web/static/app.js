@@ -229,13 +229,11 @@ const QUEUE_ES = {
   "Queue a message…": "Pon un mensaje en cola…",
   "Send the queue now": "Enviar la cola ahora",
   "Discard queued message": "Descartar mensaje en cola",
-  "Queue help": "Mientras se genera una respuesta, los mensajes nuevos esperan en la cola. Pulsa Corregir en un mensaje en cola para enviar toda la cola ahora.",
 };
-const QUEUE_EN_HELP = "While a reply runs, new messages wait in the queue. Use Steer on a queued message to send the entire queue now.";
 
 function queueLabel(key) {
   if (state.preferences?.language === "es") return QUEUE_ES[key];
-  return key === "Queue help" ? QUEUE_EN_HELP : key;
+  return key;
 }
 
 function tr(template, values = {}) {
@@ -843,7 +841,6 @@ function translateModelDialog() {
 
 function translateInterface() {
   renderVersion();
-  $("message-queue-help").textContent = queueLabel("Queue help");
   renderMessageQueue();
   updateSendButton();
   for (const [id, text] of [
@@ -5840,7 +5837,6 @@ function setComposer(enabled) {
 function updateBusy() {
   // busy refers to the open chat only; other chats may keep generating in the background
   state.busy = isGenerating(state.agentId, state.chatId);
-  $("message-queue-help").hidden = !state.busy;
   $("agent-select").disabled = state.modelBusy || state.settingsBusy;
   $("new-chat").disabled = state.modelBusy || state.settingsBusy;
   $("new-disposable-chat").disabled = state.modelBusy || state.settingsBusy;

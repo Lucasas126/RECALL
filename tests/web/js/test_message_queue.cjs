@@ -8,7 +8,7 @@ const vm = require("node:vm");
 const source = readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", "app.js"), "utf8");
 const take = (name) => source.match(new RegExp(`function ${name}\\([\\s\\S]*?\\r?\\n\\}\\r?\\n`))[0];
 const names = ["isComposerCommand", "sendMode", "queueSnapshot", "mergedQueueTurn", "isQueueChange", "mergeQueueDraft", "queueUrl", "queueLabel"];
-const consts = source.match(/const QUEUE_ES = \{[\s\S]*?\r?\n\};/)[0] + "\n" + source.match(/const QUEUE_EN_HELP = .*;/)[0];
+const consts = source.match(/const QUEUE_ES = \{[\s\S]*?\r?\n\};/)[0];
 const context = vm.createContext({
   DREAM_COMMAND: /^\/dream(?:@\w+)?(?:\s[\s\S]*)?$/i,
   COMPACT_COMMAND: /^\/compact(?:@\w+)?(?:\s[\s\S]*)?$/i,
@@ -78,7 +78,7 @@ test("queue url escapes ids", () => {
 });
 
 test("labels exist in English and Spanish for every queue string", () => {
-  const keys = ["Queue", "Queued", "Queue a message…", "Send the queue now", "Discard queued message", "Queue help"];
+  const keys = ["Queue", "Queued", "Queue a message…", "Send the queue now", "Discard queued message"];
   for (const key of keys) assert.ok(context.queueLabel(key));
   context.state.preferences.language = "es";
   for (const key of keys) assert.ok(context.queueLabel(key));
