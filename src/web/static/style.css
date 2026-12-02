@@ -353,7 +353,7 @@ main { position: relative; isolation: isolate; container: main / inline-size; di
 .memory-indicator { display: table; margin-bottom: 8px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: .78em; }
 .memory-indicator.searching, .memory-indicator.none, .memory-indicator.skipped { background: transparent; color: var(--muted); }
 .memory-indicator.expandable { padding: 0; }
-.memory-indicator.expandable > button { all: unset; display: block; padding: 2px 8px; cursor: pointer; border-radius: 999px; }
+.memory-indicator.expandable > button, .memory-indicator.expandable > button:not(.icon-btn):not(.link):not(.primary) { all: unset; display: block; min-height: 0; padding: 2px 8px; cursor: pointer; border-radius: 999px; }
 .memory-indicator.expandable > button:hover { text-decoration: underline; }
 .memory-indicator.expandable > button:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 #assoc-dialog { color: var(--text); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 14px; box-shadow: var(--shadow); width: min(720px, calc(100vw - 32px)); max-height: 85vh; padding: 16px; }
