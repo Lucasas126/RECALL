@@ -311,6 +311,7 @@ _SPANISH = {
     "No sound detected: check the microphone": "No se detecta sonido: revisa el micrófono",
     "Save and resend": "Guardar y reenviar",
     "Cancel editing": "Cancelar edición",
+    "Add file": "Añadir archivo",
     "This removes the message after it.": "Esto elimina el mensaje posterior.",
     "This removes the {count} messages after it.": "Esto elimina los {count} mensajes posteriores.",
     "Interrupted by a new message": "Interrumpido por un mensaje nuevo",
