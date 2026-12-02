@@ -3,15 +3,22 @@
 The notes of each release are on the GitHub Releases page. This file groups what changed by topic, starting with 0.4.0, which
 sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases between 5 and 15 November.
 
-## Unreleased
+## 0.9.0 (2 December 2026)
+
+Sums up the 0.8 series (0.8.0 to 0.8.6) and removes the compatibility code it carried. Upgrade from 0.8.6 only.
 
 - **Breaking: the per-backend `approvals` key is gone.** `terminal.backends.<name>.approvals` (`manual | dangerous | off`) no longer
   exists: what asks is decided only by the approval rules (installation, user, agent) and the chat approval mode. An agent file that
   still has the key fails to load with a message saying so; delete the line, and where you want "everything that is not dangerous" on a
-  backend, add a rule `{verdict: allow, backend: <name>, dangerous: false}`. Workers follow the same rules as their agent and the launching
-  chat's mode; automations use the user's default approval mode, so with `normal` they do only what a rule allows.
-- **Upgrade from 0.8.6 only.** The read-time migrations of 0.8.6 are removed: a model profile with the old `worker` role and the index
-  layout from before 0.8.6 are no longer converted. Upgrade to 0.8.6 first, open each agent once, then upgrade.
+  backend, add a rule `{verdict: allow, backend: <name>, dangerous: false}` (or `backend_kind: sandbox` in `settings.yaml` for every
+  agent). Workers follow the same rules as their agent and the launching chat's mode; automations use the user's default approval mode,
+  so with `normal` they do only what a rule allows.
+- **Breaking: the 0.8.6 read-time migrations are removed.** A model profile with the old `worker` role and the index layout from before
+  0.8.6 are no longer converted. Upgrade to 0.8.6 first and open each agent once, then upgrade.
+- Terminal: an ssh backend of kind `sandbox` can be used from level `assistant`; `upload_to_backend` copies a saved attachment into a
+  backend inbox.
+- Web: files an agent sends open in the file panel; data-file cards in the composer; a mention chat links to the chat it came from and
+  can be shown in the chat lists; the queue's send-now shows the transcript at once.
 
 ## 0.8.6 (1 December 2026)
 
