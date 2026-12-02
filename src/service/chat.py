@@ -2303,7 +2303,7 @@ class ChatService:
                         "source", "task_ids",  # a wake turn: a subagent result, not written by the user
                         "task_brief", "task_message",  # a worker chat's first message / follow-up, structured for the UI
                         "tokens_before", "tokens_after", "manual", "kept_percent",
-                        "author_agent", "author_name", "mention",  # an @mention: who wrote the reply / whom the user asked  # a compaction turn: the divider shows the reduction
+                        "author_agent", "author_name", "mention", "mention_from",  # an @mention: who wrote the reply / whom the user asked  # a compaction turn: the divider shows the reduction
                     )
                     if t.get(k) is not None
                 },

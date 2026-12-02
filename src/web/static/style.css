@@ -603,7 +603,6 @@ details.msg.task-wake { align-self: flex-start; padding: 6px 12px; border-style:
 
 #pending-attachments { flex-basis: 100%; display: flex; gap: 6px; flex-wrap: wrap; }
 .pending-attachment, .attachment-name { display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px; border-radius: 12px; background: var(--line); font-size: .85em; }
-.pending-attachment .data-badge { font-size: .75em; font-weight: 600; padding: 0 5px; border-radius: 8px; background: var(--accent, #4a7); color: #fff; }
 .pending-attachment button { border: 0; background: transparent; padding: 0 2px; cursor: pointer; }
 .message-attachments { display: flex; gap: 6px; flex-wrap: wrap; align-items: flex-start; margin-bottom: 6px; }   /* flex-start: a small chip must not stretch to the height of a picture */
 
@@ -1603,3 +1602,9 @@ select option { background: var(--panel); color: var(--text); }
 .agent-form .agent-group[hidden] { display: none; }
 .agent-form .approval-section { margin: 0; }
 
+.msg.mention-call { align-self: flex-start; max-width: 100%; padding: 8px 12px; border-style: dashed; background: transparent; font-size: .92em; }
+.mention-call-head { color: var(--muted); font-weight: 600; }
+.mention-call-context { margin-top: 4px; color: var(--muted); }
+.mention-call-context > summary { cursor: pointer; }
+.mention-call-context pre { margin: 6px 0 0; white-space: pre-wrap; word-break: break-word; max-height: 240px; overflow: auto; font: 12px/1.4 var(--mono); }
+.mention-call-body { margin-top: 6px; white-space: pre-wrap; word-break: break-word; }

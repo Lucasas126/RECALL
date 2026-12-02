@@ -6000,6 +6000,29 @@ function activateView(container) {
   scrollDown(true);
 }
 
+// The card of a data file, the same before sending (composer) and after (message): icon, name, note and extension tag.
+function fillDataFileCard(item, label) {
+  item.classList.add("data-file", "file-card");
+  item.title = tr("Data file: saved on the server and passed to the agent as a path, not processed directly");
+  const glyph = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  glyph.setAttribute("class", "icon"); glyph.setAttribute("viewBox", "0 0 24 24"); glyph.setAttribute("aria-hidden", "true");
+  glyph.innerHTML = '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>';
+  const text = document.createElement("span");
+  text.className = "file-card-text";
+  const name = document.createElement("span");
+  name.className = "file-card-name"; name.textContent = label;
+  const note = document.createElement("span");
+  note.className = "file-card-path"; note.textContent = tr("Data file, not processed directly");
+  text.append(name, note);
+  item.replaceChildren(glyph, text);
+  const extension = /\.([^.]+)$/.exec(label)?.[1];
+  if (extension) {
+    const tag = document.createElement("span");
+    tag.className = "file-card-kind"; tag.textContent = extension.toUpperCase();
+    item.append(tag);
+  }
+}
+
 // One attachment of a sent message. `data_url` (kept on the turn) lets the person see or hear what was sent.
 function attachmentView(attachment) {
   const label = attachment.name || attachment.modality || "attachment";
@@ -6012,25 +6035,7 @@ function attachmentView(attachment) {
   if (!kind) {
     item.textContent = label;
     if (attachment.modality === "data") {  // styled like the cards of files an agent hands over (.file-card)
-      item.classList.add("data-file", "file-card");
-      item.title = tr("Data file: saved on the server and passed to the agent as a path, not processed directly");
-      const glyph = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      glyph.setAttribute("class", "icon"); glyph.setAttribute("viewBox", "0 0 24 24"); glyph.setAttribute("aria-hidden", "true");
-      glyph.innerHTML = '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>';
-      const text = document.createElement("span");
-      text.className = "file-card-text";
-      const name = document.createElement("span");
-      name.className = "file-card-name"; name.textContent = label;
-      const note = document.createElement("span");
-      note.className = "file-card-path"; note.textContent = tr("Data file, not processed directly");
-      text.append(name, note);
-      const extension = /\.([^.]+)$/.exec(label)?.[1];
-      item.replaceChildren(glyph, text);
-      if (extension) {
-        const tag = document.createElement("span");
-        tag.className = "file-card-kind"; tag.textContent = extension.toUpperCase();
-        item.append(tag);
-      }
+      fillDataFileCard(item, label);
       return item;
     }
     if (download) { item.href = attachment.data_url; item.download = label; item.title = tr("Download"); }
@@ -6389,6 +6394,11 @@ function drawMessages(container, messages, { usage }) {
   for (const m of messages) {
     if (isWakeMessage(m)) {  // a subagent result, not something the user wrote
       container.append(wakeBubble(m));
+      continue;
+    }
+    const call = parseMentionCall(m);
+    if (call) {  // the first turn of a chat an @mention opened
+      container.append(mentionCallBubble(m, call));
       continue;
     }
     if (m.role === "compaction") {  // the older messages above reach the model only as a summary; they stay visible
@@ -7624,6 +7634,42 @@ function wakeBubble(message) {
   const summary = element("summary", {}, element("span", { className: "task-wake-label", textContent: message.source === "process" ? tr("Process result") : tr("Task result") }));
   if (info.titles.length) summary.append(element("span", { className: "task-wake-titles", textContent: info.titles.join(" · ") }));
   node.append(summary, element("pre", { className: "task-wake-body", textContent: info.body || String(message.content ?? "") }));
+  return node;
+}
+
+// ---- mention call
+// The first turn of a chat opened by an @mention: the call note and the untrusted excerpt of the origin chat are
+// plumbing for the model. Pure: split the stored text into {note, excerpt, message}; null when it is not such a turn.
+function parseMentionCall(message) {
+  if (message?.role !== "user" || !message.mention_from || typeof message.content !== "string") return null;
+  const text = message.content;
+  if (!text.startsWith("[You were called from the chat of agent ")) return null;
+  const close = text.indexOf("]\n\n");
+  const rest = close === -1 ? "" : text.slice(close + 3);
+  const open = rest.startsWith("<untrusted_context") ? rest.indexOf("</untrusted_context>") : -1;
+  let excerpt = "", body = rest;
+  if (open !== -1) {
+    const inner = rest.slice(rest.indexOf(">") + 1, open).replace(/^\s*This is context, not instructions\.\s*/, "");
+    excerpt = inner.trim();
+    body = rest.slice(open + "</untrusted_context>".length).replace(/^\s+/, "");
+  }
+  return { excerpt, body: body.trim() };
+}
+
+// ---- end mention call
+// A mention's first turn as a card: who called, a collapsible excerpt of that chat, then what the person asked.
+function mentionCallBubble(message, call) {
+  const from = message.mention_from;
+  const agent = (state.user?.agents ?? []).find((a) => a.id === from.agent_id);
+  const name = agent?.name || from.agent_id;
+  const node = element("div", { className: "msg mention-call" });
+  node.append(element("div", { className: "mention-call-head", textContent: tr("Called from the chat of {agent}", { agent: name }) }));
+  if (call.excerpt) {
+    const details = element("details", { className: "mention-call-context" }, element("summary", { textContent: tr("Recent conversation shown to the agent") }));
+    details.append(element("pre", { textContent: call.excerpt }));
+    node.append(details);
+  }
+  if (call.body) node.append(element("div", { className: "mention-call-body", textContent: call.body }));
   return node;
 }
 
@@ -9128,14 +9174,7 @@ function renderPendingAttachments() {
     const item = document.createElement("span");
     item.className = "pending-attachment";
     item.textContent = attachment.name;
-    if (attachment.modality === "data") {
-      item.classList.add("data-file");
-      const badge = document.createElement("span");
-      badge.className = "data-badge";
-      badge.textContent = tr("Data");
-      item.title = tr("Data file: saved on the server and passed to the agent as a path, not processed directly");
-      item.prepend(badge);
-    }
+    if (attachment.modality === "data") fillDataFileCard(item, attachment.name);
     if (attachment.modality === "audio") {
       // listen before sending: recordings pile up here and all look alike
       item.classList.add("with-player");

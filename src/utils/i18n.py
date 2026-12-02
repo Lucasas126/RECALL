@@ -1113,6 +1113,8 @@ _SPANISH = {
     "Send": "Enviar",
     "Open chat": "Abrir chat",
     "Task result": "Resultado de tarea",
+    "Called from the chat of {agent}": "Llamado desde el chat de {agent}",
+    "Recent conversation shown to the agent": "Conversación reciente que ve el agente",
     "Compact long chats": "Compactar los chats largos",
     "When the context grows past the trigger, a small model summarises the older part; the recent messages stay word for word. /compact does it on demand.": "Cuando el contexto supera el umbral, un modelo pequeño resume la parte antigua; los mensajes recientes se quedan tal cual. /compact lo hace cuando quieras.",
     "Compaction units": "Unidades de la compactación",
