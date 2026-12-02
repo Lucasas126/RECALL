@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.support.terminal_helpers import FakeBackend, Responder, StubBroker, ssh_config
+from tests.support.terminal_helpers import FakeBackend, Responder, StubBroker, mode_ruleset, ssh_config
 from src.agent.toolsets import processes as process_tools
 from src.agent.toolsets.processes import build_process_tools
 from src.config.models import AgentTerminalBackend, AgentTerminalConfig, LocalBackendConfig, TerminalSettings
@@ -28,8 +28,8 @@ class ToolsBase(unittest.TestCase):
     def tools(self, approvals: str = "off", agent: str = "a", *, backend=None, name: str = "box") -> dict:
         backend = backend or LocalBackend(name, LocalBackendConfig(type="local", workdir=str(self.root / "work")))
         session = TerminalSession(
-            backend, AgentTerminalConfig(backends={name: AgentTerminalBackend(approvals=approvals, workdir=str(self.root / "work"))}),
-            TerminalSettings(), user_id="u", agent_id=agent, name=name, audit_file=audit_path(self.root, "u", agent),
+            backend, AgentTerminalConfig(backends={name: AgentTerminalBackend(workdir=str(self.root / "work"))}),
+            TerminalSettings(), rules=mode_ruleset(approvals), user_id="u", agent_id=agent, name=name, audit_file=audit_path(self.root, "u", agent),
             local=isinstance(backend, LocalBackend),
         )
         built = build_process_tools({name: session}, name, self.root, agent_id=agent, user_id="u")
@@ -65,7 +65,7 @@ class ProcessToolTests(ToolsBase):
         tools = self.tools()
         tools["process_start"]("echo audited")
         records = [json.loads(line) for line in audit_path(self.root, "u", "a").read_text().splitlines()]
-        self.assertEqual([(r["tool"], r["command"], r["decision"]) for r in records], [("process_start", "echo audited", "auto:off")])
+        self.assertEqual([(r["tool"], r["command"], r["decision"]) for r in records], [("process_start", "echo audited", "auto:rule")])
 
     def test_manual_mode_asks_and_a_denial_starts_nothing(self) -> None:
         tools = self.tools("manual")

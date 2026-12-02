@@ -108,44 +108,41 @@ class NarrowRuleTests(unittest.TestCase):
 
 class OfferedScopesTests(unittest.TestCase):
     def test_a_plain_ask_offers_once_session_and_agent(self) -> None:
-        self.assertEqual(offered_scopes(RuleSet(), cmd("ls"), shorthand=None, decision=ASK), ("once", "session", "agent"))
+        self.assertEqual(offered_scopes(RuleSet(), cmd("ls"), decision=ASK), ("once", "session", "agent"))
         self.assertEqual(
-            offered_scopes(RuleSet(), file_action("file_write", "/a"), shorthand="manual", decision=ASK),
+            offered_scopes(RuleSet(), file_action("file_write", "/a"), decision=ASK),
             ("once", "session", "agent"),
         )
 
     def test_a_dangerous_action_offers_only_once(self) -> None:
-        self.assertEqual(offered_scopes(RuleSet(), cmd("rm -rf x", dangerous=True), shorthand=None, decision=ASK), ("once",))
+        self.assertEqual(offered_scopes(RuleSet(), cmd("rm -rf x", dangerous=True), decision=ASK), ("once",))
 
     def test_a_deny_decision_offers_nothing_more(self) -> None:
         deny = Decision("deny", "agent", "agent:0", "rule", "rule agent:0")
-        self.assertEqual(offered_scopes(RuleSet(), cmd("ls"), shorthand=None, decision=deny), ("once",))
+        self.assertEqual(offered_scopes(RuleSet(), cmd("ls"), decision=deny), ("once",))
 
     def test_an_ask_rule_allows_session_but_not_agent_because_an_allow_rule_would_never_win(self) -> None:
         rules = ruleset(user={"rules": [{"verdict": "ask", "command": "deploy*"}]})
         decision = evaluate(rules, cmd("deploy now"))
         self.assertEqual(decision.verdict, "ask")
-        self.assertEqual(offered_scopes(rules, cmd("deploy now"), shorthand=None, decision=decision), ("once", "session"))
+        self.assertEqual(offered_scopes(rules, cmd("deploy now"), decision=decision), ("once", "session"))
 
     def test_one_asking_segment_among_asking_rules_blocks_agent(self) -> None:
         rules = ruleset(user={"rules": [{"verdict": "ask", "command": "make"}]})
         action = cmd("ls && make")
         decision = evaluate(rules, action)
-        self.assertEqual(offered_scopes(rules, action, shorthand=None, decision=decision), ("once", "session"))
+        self.assertEqual(offered_scopes(rules, action, decision=decision), ("once", "session"))
 
     def test_a_deny_segment_never_reaches_a_card(self) -> None:
         rules = ruleset(agent={"rules": [{"verdict": "deny", "command": "rm"}]})
         decision = evaluate(rules, cmd("ls && rm x"))
         self.assertEqual(decision.verdict, "deny")
-        self.assertEqual(offered_scopes(rules, cmd("ls && rm x"), shorthand=None, decision=decision), ("once",))
-
-    def test_manual_shorthand_is_lifted_by_the_learned_rule(self) -> None:
-        self.assertIn("agent", offered_scopes(RuleSet(), cmd("ls"), shorthand="manual", decision=ASK))
+        self.assertEqual(offered_scopes(rules, cmd("ls && rm x"), decision=decision), ("once",))
 
     def test_an_action_without_a_target_or_backend_offers_once_only(self) -> None:
-        self.assertEqual(offered_scopes(RuleSet(), cmd("ls", backend=""), shorthand=None, decision=ASK), ("once",))
-        self.assertEqual(offered_scopes(RuleSet(), cmd(""), shorthand=None, decision=ASK), ("once",))
-        self.assertEqual(offered_scopes(RuleSet(), cmd("x" * 600), shorthand=None, decision=ASK), ("once", "session"))
+        self.assertEqual(offered_scopes(RuleSet(), cmd("ls", backend=""), decision=ASK), ("once",))
+        self.assertEqual(offered_scopes(RuleSet(), cmd(""), decision=ASK), ("once",))
+        self.assertEqual(offered_scopes(RuleSet(), cmd("x" * 600), decision=ASK), ("once", "session"))
 
     def test_a_learned_rule_never_touches_the_floor_order(self) -> None:
         # the floor is decided before the rules (TerminalSession.decide); here only that an appended rule is an

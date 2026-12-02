@@ -2292,8 +2292,6 @@ async function loadEffectiveRules() {
       nodes.push(Object.assign(document.createElement("strong"), { textContent: heading }));
       nodes.push(layer.rules.length ? list : Object.assign(document.createElement("p"), { className: "model-note", textContent: tr("No rules.") }));
     }
-    const shorthand = Object.entries(data.shorthand).map(([name, mode]) => `${name}: ${mode ?? tr("not set")}`).join(", ");
-    if (shorthand) nodes.push(Object.assign(document.createElement("p"), { className: "model-note", textContent: `${tr("Approvals per backend")}: ${shorthand}` }));
     nodes.push(Object.assign(document.createElement("p"), { className: "model-note", textContent: `${tr("When no rule matches")}: ${data.default}` }));
     body.replaceChildren(...nodes);
   } catch (err) {
@@ -2526,22 +2524,7 @@ function buildTerminalBackendRow(row) {
   workdir.value = row.workdir;
   const workdirLabel = make("label");
   workdirLabel.append(make("span", null, tr("Working directory")), workdir);
-  const approvals = document.createElement("select");
-  approvals.className = "terminal-approvals";
-  for (const [value, label] of [
-    ["manual", tr("Manual: ask for everything")], ["dangerous", tr("Dangerous only: ask for dangerous actions")],
-    ["off", tr("Off: never ask (risky)")],
-  ]) approvals.append(Object.assign(document.createElement("option"), { value, textContent: label }));
-  approvals.value = row.approvals;
-  const hint = make("span", "model-note", terminalApprovalHint(row.approvals));
-  const approvalsLabel = make("label");
-  approvalsLabel.append(make("span", null, tr("Approvals")), approvals, hint);
-  approvals.classList.toggle("warning", row.approvals === "off");
-  approvals.addEventListener("change", () => {
-    hint.textContent = terminalApprovalHint(approvals.value);
-    approvals.classList.toggle("warning", approvals.value === "off");
-  });
-  details.append(workdirLabel, approvalsLabel);
+  details.append(workdirLabel);
   details.hidden = !row.allowed;
   box.append(details);
   allow.addEventListener("change", () => {
@@ -2557,7 +2540,6 @@ function readTerminalBackendFields() {
     name: box.dataset.name,
     allowed: box.querySelector(".terminal-allow").checked,
     workdir: box.querySelector(".terminal-workdir").value,
-    approvals: box.querySelector(".terminal-approvals").value,
   }));
 }
 
@@ -8294,14 +8276,6 @@ function resetApprovals() {
 
 // ------------------------------------------------------------------ terminal settings (agent form)
 
-function terminalApprovalHint(value) {
-  switch (value) {
-    case "dangerous": return tr("Only dangerous actions wait for your approval; the rest run on their own.");
-    case "off": return tr("Nothing asks. Everything runs without approval, except what the hardline always refuses.");
-    default: return tr("Every command and file operation waits for your approval.");
-  }
-}
-
 // Backend choices by name and type (never hosts or keys), with the user's description; a saved backend that no longer
 // exists stays selectable so the error can be seen. `savedNames` are the backends the agent already uses.
 function terminalBackendOptions(backends, savedNames) {
@@ -8323,7 +8297,7 @@ function terminalBackendRows(backends, saved) {
     const entry = used[option.value];
     return {
       name: option.value, label: option.label, description: option.description, allowed: Boolean(entry),
-      workdir: entry?.workdir ?? "~", approvals: entry?.approvals ?? "manual",
+      workdir: entry?.workdir ?? "~",
     };
   });
 }
@@ -8344,10 +8318,9 @@ function buildTerminalConfig(saved, enabled, fields) {
     backends[field.name] = {
       ...(saved?.backends?.[field.name] ?? {}),
       workdir: field.workdir.trim() || "~",
-      approvals: field.approvals,
     };
   }
-  const { backend: _old, workdir: _oldWorkdir, approvals: _oldApprovals, allow_in_dream: _oldDream, ...rest } = saved ?? {};
+  const { backend: _old, workdir: _oldWorkdir, allow_in_dream: _oldDream, ...rest } = saved ?? {};
   return {
     ...rest,
     backends,

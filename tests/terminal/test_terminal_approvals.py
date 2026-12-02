@@ -139,8 +139,7 @@ class UnattendedTests(unittest.TestCase):
         cases = [  # (mode, command, runs?)
             ("manual", "ls", False), ("manual", RM, False),
             ("dangerous", "ls", True), ("dangerous", RM, False),
-            ("off", "ls", True), ("off", RM, False),  # `off` never widens what runs unattended
-            ("manual", HARDLINE, False), ("dangerous", HARDLINE, False), ("off", HARDLINE, False),
+            ("manual", HARDLINE, False), ("dangerous", HARDLINE, False),
         ]
         for how in ("flag", "no-context", "non-interactive"):
             for mode, command, runs in cases:

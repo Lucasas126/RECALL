@@ -20,8 +20,6 @@ class ApprovalInfoTests(unittest.TestCase):
     def test_each_decision_type(self) -> None:
         info = TerminalSession.approval_info
         self.assertEqual(info("auto:unrestricted"), {"kind": "unrestricted"})
-        self.assertEqual(info("auto:dangerous"), {"kind": "dangerous"})
-        self.assertEqual(info("auto:off"), {"kind": "off"})
         self.assertEqual(info("auto:default", Ruling(True, "", "auto:default")), {"kind": "default"})
         self.assertEqual(info("auto:rule", Ruling(True, "", "auto:rule", rule="agent:x")), {"kind": "rule", "rule": "agent:x"})
         self.assertEqual(
@@ -51,7 +49,7 @@ class RecordedOnTheRunTests(ModeCase):
         context = Responder(ApprovalBroker(2), answer="approve").context(interactive=True)
         context.approval_mode, context.review = mode, kw.get("review")
         with run_context(context):
-            self.session(kw.get("shorthand")).run("terminal", command, command)
+            self.session().run("terminal", command, command)
         return context.auto_approval
 
     def test_reviewer(self) -> None:
@@ -62,9 +60,6 @@ class RecordedOnTheRunTests(ModeCase):
 
     def test_rule(self) -> None:
         self.assertEqual(self.recorded("echo allowed", "normal")["kind"], "rule")
-
-    def test_dangerous_shorthand(self) -> None:
-        self.assertEqual(self.recorded("ls", "normal", shorthand="dangerous"), {"kind": "dangerous"})
 
     def test_a_user_card_is_recorded_as_the_users_answer(self) -> None:
         self.assertEqual(self.recorded("echo asked", "normal"), {"kind": "user", "scope": "once"})

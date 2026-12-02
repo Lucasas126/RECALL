@@ -107,7 +107,7 @@ def parse_assignment(item: str, model=None, *, raw_text: bool = False) -> tuple[
         raise AdminError(f"invalid --set '{path or item}': use path=value, e.g. chat_config.model=openrouter:vendor/model")
     parts = path.split(".")
     if any(not re.fullmatch(r"[A-Za-z0-9_-]+", part) for part in parts):
-        raise AdminError(f"invalid path '{path}': use dotted keys such as terminal.backends.local.approvals")
+        raise AdminError(f"invalid path '{path}': use dotted keys such as terminal.backends.local.workdir")
     if raw_text or (model is not None and _field_type(model, parts) is str):
         return parts, _strip_quotes(raw)
     try:
@@ -366,8 +366,7 @@ def _print_effective_rules(service, user_id: str, agent_id: str) -> None:
         print(f"{layer['name']} layer{default}:" + ("" if layer["rules"] else " no rules"))
         for entry in layer["rules"]:
             print(_rule_line(entry))
-    shorthand = ", ".join(f"{name}={mode or '(not set)'}" for name, mode in data["shorthand"].items()) or "(no terminal)"
-    print(f"per-backend approvals shorthand: {shorthand}\neffective default when no rule matches: {data['default']}")
+    print(f"effective default when no rule matches: {data['default']}")
 
 
 def agent_rules(service, user_id: str, agent_id: str, *, clear: bool, effective: bool = False) -> int:
@@ -616,7 +615,7 @@ def add_parsers(sub) -> None:
     delete.add_argument("--yes", action="store_true", help="confirm the deletion")
     rules = with_user(asub.add_parser("rules", help="list the agent's own approval rules, or remove them all"), True)
     rules.add_argument("--clear", action="store_true", help="remove every approval rule of the agent (audited)")
-    rules.add_argument("--effective", action="store_true", help="show the installation, user and agent layers and the shorthand")
+    rules.add_argument("--effective", action="store_true", help="show the installation, user and agent layers")
     check = asub.add_parser("check", help="load every user and agent with the real loader; exit 1 on errors")
     check.add_argument("--user", help="only this user")
 

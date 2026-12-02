@@ -274,11 +274,11 @@ class Agent:
             self.config.mcp = {}
         cfg = self.config.terminal
         if cfg is not None and "terminal" in task.groups:
-            # only the granted backends the parent has, manual approvals unless `inherit` (a child never gets `off`)
+            # only the granted backends the parent has; the approval rules of the agent apply to the worker as they are
             keep = [name for name in task.backends if name in cfg.backends and name in self.config.terminal_backends]
             if keep:
                 self.config.terminal = cfg.model_copy(update={
-                    "backends": {name: cfg.backends[name].model_copy(update={"approvals": self._worker_approvals(task, cfg.backends[name])}) for name in keep},
+                    "backends": {name: cfg.backends[name] for name in keep},
                     "default_backend": cfg.default_backend if cfg.default_backend in keep else keep[0],
                 })
                 self.config.terminal_backends = {name: self.config.terminal_backends[name] for name in keep}
@@ -288,17 +288,6 @@ class Agent:
             self.config.terminal = None
         # a worker never outranks its launcher: groups, MCP, backends and delegation above the cap are dropped
         self.config = restrict_config(self.config, task.level)
-
-    @staticmethod
-    def _worker_approvals(task: ChatTask, backend) -> str:
-        """Approval mode of a worker's backend: `manual`, except an unattended task keeps `dangerous` (nobody is asked
-        anyway: dangerous and manual actions are denied, safe ones run) and an `inherit` worker keeps its parent's mode;
-        `off` is never inherited."""
-        if backend.approvals == "off":
-            return "manual"
-        if task.unattended and backend.approvals == "dangerous" or task.inherit:
-            return backend.approvals
-        return "manual"
 
     def _build_base_tools(self) -> tuple[list[dict], dict]:
         config = self.config

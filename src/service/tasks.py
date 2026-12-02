@@ -934,7 +934,7 @@ class TaskManager:
         """A backend name granted to an agent target must mean the same for both agents (workdir and approval mode).
 
         The machine itself (type, host) is the user's one definition per name; what differs per agent is how it is
-        used. A target whose own settings of that backend differ (another workdir, a laxer approval mode) would hand
+        used. A target whose own settings of that backend differ (another workdir) would hand
         the worker a terminal the parent never had.
         """
         try:
@@ -945,9 +945,9 @@ class TaskManager:
         theirs = target.get("backend_configs") or {}
         for name in names:
             a, b = mine.get(name), theirs.get(name)
-            if a is None or b is None or (a.workdir, a.approvals) != (b.workdir, b.approvals):
+            if a is None or b is None or a.workdir != b.workdir:
                 raise TaskError(
-                    f"backend {name} of agent '{target['id']}' is configured differently from yours (workdir or approval mode); "
+                    f"backend {name} of agent '{target['id']}' is configured differently from yours (working directory); "
                     "it cannot be granted"
                 )
 

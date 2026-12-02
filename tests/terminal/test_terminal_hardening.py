@@ -25,56 +25,6 @@ from tests.terminal.test_terminal_protected import ProtectedCase, write
 RM = "rm -rf build"
 
 
-class OffModeUnattendedTests(unittest.TestCase):
-    """(1) `off` must not widen what runs when nobody can answer."""
-
-    def run_cmd(self, command, how, mode="off"):
-        backend = FakeBackend()
-        session = make_session(backend, mode, unattended=(how == "flag"))
-        responder = Responder(ApprovalBroker(1), answer="approve")
-        if how == "no-context":
-            result, denial = session.run("terminal", command, command)
-        else:
-            with run_context(responder.context(interactive=(how != "non-interactive"))):
-                result, denial = session.run("terminal", command, command)
-        return backend, denial
-
-    def test_unattended_off_refuses_dangerous_and_runs_normal(self) -> None:
-        for how in ("flag", "no-context", "non-interactive"):
-            with self.subTest(how=how):
-                backend, denial = self.run_cmd(RM, how)
-                self.assertIn("nobody is attached", denial)
-                self.assertEqual(backend.calls, [])
-                backend, denial = self.run_cmd("ls", how)
-                self.assertIsNone(denial)
-                self.assertEqual(len(backend.calls), 1)
-
-    def test_unattended_off_refuses_file_writes_but_not_reads(self) -> None:
-        for how in ("flag", "no-context"):
-            with self.subTest(how=how):
-                backend = FakeBackend()
-                session = make_session(backend, "off", unattended=(how == "flag"))
-                self.assertIn("Denied", files.sandbox_write(session, "a.txt", "x"))
-                self.assertIn("Denied", files.sandbox_patch(session, "a.txt", "x", "y"))
-                self.assertEqual(backend.calls, [])
-                files.sandbox_read(session, "a.txt")
-                self.assertEqual(len(backend.calls), 1)
-
-    def test_hardline_still_wins_in_every_mode(self) -> None:
-        for how in ("flag", "no-context"):
-            backend, denial = self.run_cmd("rm -rf /", how)
-            self.assertIn("hardline", denial)
-            self.assertEqual(backend.calls, [])
-
-    def test_attended_off_still_allows(self) -> None:
-        backend = FakeBackend()
-        session = make_session(backend, "off")
-        with run_context(RunContext("u", "a", "c", None, lambda *a: None, interactive=True)):
-            result, denial = session.run("terminal", RM, RM)
-        self.assertIsNone(denial)
-        self.assertEqual(len(backend.calls), 1)
-
-
 class InteractiveDefaultTests(unittest.TestCase):
     """(2) `interactive` defaults to False; the chat path says True explicitly."""
 

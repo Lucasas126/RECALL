@@ -3267,7 +3267,7 @@ class ChatService:
         return self.list_approval_rules(user_id, agent_id)
 
     def effective_approval_rules(self, user_id: str, agent_id: str) -> dict:
-        """The three layers of approval rules that apply to the agent (read only) and its per-backend legacy shorthand."""
+        """The three layers of approval rules that apply to the agent (read only)."""
         from src.config.settings import APPROVAL_RULES
 
         user = self._owned_agent(user_id, agent_id)
@@ -3285,9 +3285,8 @@ class ChatService:
 
         layers = [layer("installation", APPROVAL_RULES), layer("user", user.approval_rules), layer("agent", config.approval_rules)]
         terminal = config.terminal
-        shorthand = {name: terminal.shorthand(name) for name in terminal.backends} if terminal is not None else {}
         default = next((item["default"] for item in reversed(layers) if item["default"]), "ask")
-        return {"layers": layers, "shorthand": shorthand, "default": default}
+        return {"layers": layers, "default": default}
 
     # ------------------------------------------------------------------ user administration (administrators only)
 

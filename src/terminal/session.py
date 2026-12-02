@@ -46,7 +46,7 @@ class Ruling:
 
     allowed: bool
     text: str
-    label: str  # 'approved', 'auto:off', 'denied:unattended', ... (the audit `decision`)
+    label: str  # 'approved', 'auto:rule', 'denied:unattended', ... (the audit `decision`)
     decision: Decision | None = None  # None for the fixed floor and for the same-operation second step
     layer: str | None = None
     rule: str | None = None
@@ -87,7 +87,6 @@ class TerminalSession:
         self._learned: tuple[ApprovalRule, ...] = ()  # learned rules not yet seen in a reloaded rule set
         self._learned_base: RuleSet | None = None
         self.kind = kind or ("local" if self.local else "machine")  # sandbox | machine | local
-        self.shorthand = config.shorthand(name)  # the explicit `approvals` mode of this backend, if the config sets one
 
     @property
     def rules(self) -> RuleSet:
@@ -179,16 +178,13 @@ class TerminalSession:
             kind, command if kind == "terminal" else "", path, self.name, self.kind, dangerous, assessment.reason,
         )
         # unrestricted never asks: it needs the verdict as if somebody could answer, to tell `ask` (runs) from `deny`
-        decision = evaluate(self.rules, action, shorthand=self.shorthand, attended=attended or mode == "unrestricted")
+        decision = evaluate(self.rules, action, attended=attended or mode == "unrestricted")
         if mode == "manual" and decision.verdict == "allow":  # nothing runs on its own: the rule's allow becomes a card
             decision = Decision("ask", decision.layer, decision.rule, decision.source, "this chat's approval mode is manual")
             if not attended:
                 decision = Decision("deny", decision.layer, decision.rule, "unattended", decision.reason, asked="ask")
         if decision.verdict == "allow":
-            if decision.source == "shorthand":
-                label = "auto:off" if decision.rule == "approvals:off" else "auto:dangerous"
-            else:
-                label = "auto:rule" if decision.source == "rule" else "auto:default"
+            label = "auto:rule" if decision.source == "rule" else "auto:default"
             return Ruling(True, "", label, decision, decision.layer, decision.rule)
         denied_by_rule = False
         if mode == "unrestricted":
@@ -211,8 +207,6 @@ class TerminalSession:
         # a rule's reason says which rule asked; the policy's reason says why the action is dangerous
         if denied_by_rule:
             reason = f"explicitly denied by {decision.rule or 'the rules'}; asking because this chat is unrestricted"
-        elif decision.source == "shorthand":
-            reason = assessment.reason or decision.reason
         else:
             reason = decision.reason + (f"; {assessment.reason}" if dangerous and assessment.reason else "")
         shown = display + (f"\n{detail}" if detail else "")
@@ -279,7 +273,7 @@ class TerminalSession:
         (a subagent task asks in its parent's chat and is never remembered); `agent` needs the service's writer."""
         if run.task is not None or getattr(run, "approval_target", None) is not None:
             return ("once",), None
-        scopes = offered_scopes(self.rules, action, shorthand=self.shorthand, decision=decision)
+        scopes = offered_scopes(self.rules, action, decision=decision)
         if mode == "manual":  # a learned allow rule would never take effect in this mode
             scopes = tuple(scope for scope in scopes if scope != "agent")
         writer = getattr(run, "learn_rules", None)
@@ -297,13 +291,6 @@ class TerminalSession:
         """The text for the model when a rule denies, or when an `ask` became a denial because nobody can answer."""
         if decision.source != "unattended":
             return f"Denied: {decision.reason}. {DENIED_HINT}"
-        mode = (decision.rule or "").removeprefix("approvals:") if (decision.rule or "").startswith("approvals:") else ""
-        if mode == "manual":
-            return f"Denied: approvals are manual and nobody is attached to approve actions here. {DENIED_HINT}"
-        if mode == "off":
-            return f"Denied: {decision.reason} and nobody is attached to approve it, whatever the approval mode. {DENIED_HINT}"
-        if mode == "dangerous":
-            return f"Denied: this action is dangerous ({decision.reason}) and nobody is attached to approve it. {DENIED_HINT}"
         return f"Denied: this action needs approval ({decision.reason}) and nobody is attached to approve it. {DENIED_HINT}"
 
     @staticmethod
@@ -319,7 +306,7 @@ class TerminalSession:
         if decision == "approved:session":
             return {"kind": "user", "scope": "session"}
         kinds = {"approved:reviewer": "reviewer", "auto:unrestricted": "unrestricted", "auto:rule": "rule",
-                 "auto:default": "default", "auto:dangerous": "dangerous", "auto:off": "off"}
+                 "auto:default": "default"}
         kind = kinds.get(decision)
         if kind is None:
             return None
@@ -344,13 +331,6 @@ class TerminalSession:
             return "[ran without approval: unrestricted mode]"
         if decision.startswith("approved"):
             return "[approved by the user]"
-        if decision == "auto:off":
-            return "[approvals off]"
-        if decision == "auto:dangerous":
-            run = current_run()
-            if self.unattended or run is None or not run.interactive:
-                return "[ran without approval: dangerous mode, nobody attached to approve]"
-            return "[ran without approval: dangerous mode, normal command]"
         if decision in ("auto:rule", "auto:default"):
             by = ruling.rule if ruling is not None and ruling.rule else (ruling.layer + " default" if ruling and ruling.layer else "approval rules")
             return f"[ran without approval: allowed by {by}]"

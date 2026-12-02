@@ -65,7 +65,7 @@ class TerminalToolTests(ToolFixture):
     def test_result_format_and_cwd(self) -> None:
         backend = FakeBackend(lambda c, cwd, t, s: Result(2, "out\n", "boom\n"))
         text = self.build(backend)["terminal"]("make", timeout=7, workdir="~/proj")
-        self.assertEqual(text, "[approvals off]\nexit code: 2\nstdout:\nout\n\nstderr:\nboom\n")
+        self.assertEqual(text, "[ran without approval: allowed by agent:0]\nexit code: 2\nstdout:\nout\n\nstderr:\nboom\n")
         call = backend.calls[0]
         self.assertEqual((call.command, call.cwd, call.timeout), ("make", "~/proj", 7.0))
 
@@ -73,7 +73,7 @@ class TerminalToolTests(ToolFixture):
         backend = FakeBackend(lambda *a: Result(None, timed_out=True))
         self.assertIn("timed out after 60s", self.build(backend)["terminal"]("sleep 999"))
         backend = FakeBackend(lambda *a: Result(0))
-        self.assertEqual(self.build(backend)["terminal"]("true"), "[approvals off]\nexit code: 0\n(no output)")
+        self.assertEqual(self.build(backend)["terminal"]("true"), "[ran without approval: allowed by agent:0]\nexit code: 0\n(no output)")
 
     def test_output_is_redacted_and_truncated(self) -> None:
         secret = "sk-or-" + "a1b2c3d4" * 4
@@ -84,12 +84,11 @@ class TerminalToolTests(ToolFixture):
         self.assertIn("characters omitted", text)
 
     def test_result_starts_with_the_approval_outcome(self) -> None:
-        self.assertTrue(self.build(FakeBackend(), "off")["terminal"]("ls").startswith("[approvals off]\nexit code: 0"))
-        dangerous = self.build(FakeBackend(), "dangerous")["terminal"]
-        self.assertTrue(dangerous("ls").startswith("[ran without approval: dangerous mode, nobody attached to approve]\n"))
+        self.assertTrue(self.build(FakeBackend(), "off")["terminal"]("ls").startswith("[ran without approval: allowed by agent:0]\nexit code: 0"))
+        allowed = self.build(FakeBackend(), "dangerous")["terminal"]
         responder = Responder(ApprovalBroker())
         with run_context(responder.context()):
-            self.assertTrue(dangerous("ls").startswith("[ran without approval: dangerous mode, normal command]\n"))
+            self.assertTrue(allowed("ls").startswith("[ran without approval: allowed by agent:0]\n"))
         manual = self.build(FakeBackend(), "manual")["terminal"]
         with run_context(Responder(ApprovalBroker(), "approve").context()):
             text = manual("ls")
@@ -329,9 +328,9 @@ class ResolveAndConfigTests(unittest.TestCase):
     def test_agent_terminal_validation_and_defaults(self) -> None:
         term = AgentTerminalConfig(backends={"box": {}})
         entry = term.backends["box"]
-        self.assertEqual((entry.approvals, entry.workdir, entry.timeout_seconds), ("manual", "~", None))
+        self.assertEqual((entry.workdir, entry.timeout_seconds), ("~", None))
         self.assertEqual((term.default_backend, term.timeout_seconds), ("box", 60))
-        two = {"sandbox": {"approvals": "dangerous", "timeout_seconds": 5}, "pc": {}}
+        two = {"sandbox": {"timeout_seconds": 5}, "pc": {}}
         self.assertEqual(AgentTerminalConfig(backends=two, default_backend="pc").timeout_for_backend("sandbox"), 5)
         self.assertEqual(AgentTerminalConfig(backends=two, default_backend="pc").timeout_for_backend("pc"), 60)
         for bad in ({"backends": {}}, {"backends": {"Bad Name": {}}}, {"backends": {"box": {"approvals": "always"}}},
@@ -399,7 +398,7 @@ class AuditTests(ToolFixture):
         self.assertEqual(len(lines), 2)
         self.assertNotIn("STDOUT-MARKER", raw)
         self.assertNotIn(secret, raw)
-        self.assertEqual((lines[0]["decision"], lines[0]["exit_code"], lines[0]["tool"]), ("auto:off", 0, "terminal"))
+        self.assertEqual((lines[0]["decision"], lines[0]["exit_code"], lines[0]["tool"]), ("auto:rule", 0, "terminal"))
         self.assertEqual((lines[1]["decision"], lines[1]["exit_code"]), ("hardline", None))
         for key in ("ts", "user", "agent", "backend", "command", "cwd", "duration_ms"):
             self.assertIn(key, lines[0])

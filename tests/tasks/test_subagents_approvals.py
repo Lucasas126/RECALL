@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 from unittest.mock import Mock, patch
 
-from tests.support.terminal_helpers import FakeBackend, Responder, make_session, resolved_multi
+from tests.support.terminal_helpers import FakeBackend, Responder, make_session, mode_ruleset, resolved_multi
 from tests.tasks.test_subagents import LIMITS, SubagentFixture, mark
 
 from src.agent.agent import Agent
@@ -158,8 +158,8 @@ class ProtectedPathTests(unittest.TestCase):
             for interactive in (True, False):
                 with self.subTest(mode=mode, interactive=interactive):
                     session = TerminalSession(
-                        FakeBackend(), AgentTerminalConfig(backends={"box": AgentTerminalBackend(approvals=mode, workdir="~/workspace")}),
-                        TerminalSettings(), user_id="u", agent_id="a", name="box", local=True,
+                        FakeBackend(), AgentTerminalConfig(backends={"box": AgentTerminalBackend(workdir="~/workspace")}),
+                        TerminalSettings(), user_id="u", agent_id="a", name="box", local=True, rules=mode_ruleset(mode),
                     )
                     with run_context(child_context(broker, responder, interactive=interactive)):
                         result, denial = session.run("terminal", "cat ~/.ssh/id_rsa", "cat ~/.ssh/id_rsa")
