@@ -47,6 +47,14 @@ class SendFileToolTests(unittest.TestCase):
         self.assertEqual(self.agent.outbox[1]["modality"], "image")
         self.assertNotIn("caption", self.agent.outbox[1])
 
+    def test_a_copy_is_kept_for_the_file_panel(self) -> None:
+        self.agent.chat_id = "chat1"
+        with TemporaryDirectory(ignore_cleanup_errors=True) as data, patch.object(files_send, "DATA_DIR", Path(data)):
+            self.send("notes:sub/recipe.md")
+            stored = self.agent.outbox[0]["file"]
+            self.assertTrue(stored.endswith("-recipe.md"))
+            self.assertEqual((Path(data) / "user-a" / ".uploads" / "chat1" / stored).read_bytes(), b"# Pasta\n")
+
     def test_nothing_outside_the_readable_sources_goes_out(self) -> None:
         outside = self.root.parent / "outside.txt"
         outside.write_text("secret", encoding="utf-8")
