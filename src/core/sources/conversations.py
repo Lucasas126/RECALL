@@ -600,6 +600,17 @@ class ConversationsSource(Source):
         except OSError as exc:
             raise ChatMetadataError("Could not save the mention mark of chat {chat_id}.", chat_id=chat_id) from exc
 
+    def mention_source(self, chat_id: str) -> dict | None:
+        """`{agent_id, chat_id}` of the chat this one answers @mentions from, or None when it is not a mention chat."""
+        self._path(chat_id)  # validates the id
+        try:
+            mark = json.loads(self.resolve(f"{chat_id}{_MENTION_SUFFIX}").read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, ValueError):
+            return None
+        if isinstance(mark, dict) and isinstance(mark.get("agent_id"), str) and isinstance(mark.get("chat_id"), str):
+            return {"agent_id": mark["agent_id"], "chat_id": mark["chat_id"]}
+        return None
+
     def find_by_mention(self, agent_id: str, source_chat_id: str) -> str | None:
         """The chat that answers @mentions from that chat of that agent, if it still exists."""
         for path in sorted(self.root.glob(f"*{_MENTION_SUFFIX}")):

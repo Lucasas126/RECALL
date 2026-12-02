@@ -157,6 +157,7 @@ function confirmDialog(options) {
     $("confirm-message").textContent = spec.message;
     $("confirm-ok").textContent = spec.confirmLabel;
     $("confirm-cancel").textContent = spec.cancelLabel;
+    $("confirm-cancel").hidden = spec.notice;
     const input = $("confirm-input");
     input.hidden = !spec.requireText;
     input.value = "";
@@ -203,6 +204,7 @@ function confirmSpec(options, translate) {
     danger: Boolean(spec.danger),
     requireText: spec.requireText ? String(spec.requireText) : "",  // the text the person must type before Confirm works
     inputLabel: spec.inputLabel ? String(spec.inputLabel) : "",
+    notice: Boolean(spec.notice),  // only an OK button: the message informs, there is nothing to decide
   };
 }
 
@@ -5066,6 +5068,7 @@ function disposableView(chat) {
 }
 
 function renderDisposable() {
+  renderLinked();
   const chat = state.chatId && state.chatInfo?.id === state.chatId ? state.chatInfo : null;
   const view = disposableView(chat);
   $("disposable-banner").hidden = view.banner === null;
@@ -5079,6 +5082,69 @@ function renderDisposable() {
   $("disposable-convert").disabled = locked;
   $("chat-make-disposable").disabled = locked;
 }
+
+// ---- linked chat: a chat an @mention opened says which chat it answers and offers to show it in the chat lists
+// Pure: what the header offers for the open chat. `linked_from` comes from the server ({agent_name, exists, ...}).
+function linkedView(chat) {
+  const from = chat?.linked_from;
+  if (!from) return { linked: null, canMakeVisible: false };
+  return { linked: { name: from.agent_name || from.agent_id, exists: from.exists !== false }, canMakeVisible: Boolean(chat.hidden) };
+}
+// ---- end linked chat
+
+function renderLinked() {
+  const chat = state.chatId && state.chatInfo?.id === state.chatId ? state.chatInfo : null;
+  const view = linkedView(chat);
+  $("chat-linked").hidden = !view.linked;
+  if (view.linked) {
+    const label = tr("Linked · {agent}", { agent: view.linked.name });
+    $("chat-linked-text").textContent = label;
+    $("chat-linked").classList.toggle("missing", !view.linked.exists);
+    $("chat-linked").title = view.linked.exists ? tr("Go to the chat that called this one") : tr("The chat that called this one was deleted");
+    $("chat-linked").setAttribute("aria-label", $("chat-linked").title);
+  }
+  $("chat-make-visible").hidden = !view.canMakeVisible;
+  $("chat-make-visible-text").textContent = tr("Make it visible");
+  $("chat-make-visible").title = tr("Show this chat in the chat list");
+  $("chat-make-visible").setAttribute("aria-label", tr("Show this chat in the chat list"));
+  $("chat-make-visible").disabled = state.busy || state.modelBusy;
+}
+
+async function makeChatVisible() {
+  if (!state.chatId || state.busy || state.modelBusy) return;
+  const session = state.session, agentId = state.agentId, chatId = state.chatId;
+  try {
+    const chat = await api(chatsUrl(`/${chatId}/hidden`), { method: "POST", body: JSON.stringify({ hidden: false }) });
+    if (session !== state.session || agentId !== state.agentId || chatId !== state.chatId) return;
+    state.chatInfo = { ...(state.chatInfo ?? {}), ...chat };
+    renderLinked();
+    await refreshChats();
+  } catch (err) {
+    if (session === state.session) addMessage("assistant").error(err);
+  }
+}
+
+async function openLinkedChat() {
+  const from = state.chatInfo?.linked_from;
+  if (!from) return;
+  if (from.exists === false) {
+    await confirmDialog({
+      title: tr("Chat deleted"),
+      message: tr("The chat of {agent} that called this one was deleted, so there is nothing to open.", { agent: from.agent_name || from.agent_id }),
+      confirmLabel: tr("Close"), notice: true,
+    });
+    return;
+  }
+  if (state.busy || state.modelBusy) return;
+  if (!(await restoreChat("#" + chatHash(from.agent_id, from.chat_id)))) {
+    // the chat vanished since the header was drawn: say so and keep this chat
+    state.chatInfo = { ...state.chatInfo, linked_from: { ...from, exists: false } };
+    renderLinked();
+  }
+}
+
+$("chat-make-visible").addEventListener("click", makeChatVisible);
+$("chat-linked").addEventListener("click", openLinkedChat);
 
 async function setChatDisposable(disposable) {
   if (!state.chatId || state.busy || state.modelBusy) return;

@@ -165,6 +165,10 @@ class ChatDisposableIn(BaseModel):
     disposable: bool = Field(strict=True)
 
 
+class ChatHiddenIn(BaseModel):
+    hidden: bool = Field(strict=True)
+
+
 class ChatTitleIn(BaseModel):
     title: str = Field(max_length=1000)
 
@@ -717,6 +721,12 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
         agent_id: str, chat_id: str, body: ChatDisposableIn, owner: str = Depends(agent_owner),
     ):
         return service.set_chat_disposable(owner, agent_id, chat_id, body.disposable)
+
+    @app.post("/api/agents/{agent_id}/chats/{chat_id}/hidden")
+    def set_chat_hidden(
+        agent_id: str, chat_id: str, body: ChatHiddenIn, owner: str = Depends(agent_owner),
+    ):
+        return service.set_chat_hidden(owner, agent_id, chat_id, body.hidden)
 
     @app.get("/api/agents/{agent_id}/chats/{chat_id}")
     def get_chat(

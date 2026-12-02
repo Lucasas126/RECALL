@@ -95,6 +95,35 @@ class HiddenListingTests(steering.SteeringFixture):
         latest = self.service.latest_chat("user-one", origin="mention")
         self.assertEqual(latest["id"], mention)
 
+    def test_a_mention_chat_says_where_it_comes_from_and_can_be_shown_in_the_lists(self) -> None:
+        mention = self._mention_chat()
+        chat = self.service.get_chat("user-one", "agent-two", mention)["chat"]
+        link = chat["linked_from"]
+        self.assertEqual((link["agent_id"], link["chat_id"], link["exists"]), ("agent-one", self.chat, True))
+        shown = self.service.set_chat_hidden("user-one", "agent-two", mention, False)
+        self.assertFalse(shown["hidden"])
+        self.assertEqual(shown["linked_from"]["chat_id"], self.chat, "the link stays after the chat becomes visible")
+        self.assertIn(mention, [c["id"] for c in self.service.list_chats("user-one", "agent-two")])
+        hidden_again = self.service.set_chat_hidden("user-one", "agent-two", mention, True)
+        self.assertTrue(hidden_again["hidden"])
+
+    def test_a_mention_from_the_same_chat_still_uses_the_chat_after_it_became_visible(self) -> None:
+        mention = self._mention_chat()
+        self.service.set_chat_hidden("user-one", "agent-two", mention, False)
+        self.assertEqual(self.sources[B].find_by_mention("agent-one", self.chat), mention)
+
+    def test_the_link_says_when_the_origin_chat_is_gone(self) -> None:
+        mention = self._mention_chat()
+        self.service.delete_chat("user-one", "agent-one", self.chat)
+        link = self.service.get_chat("user-one", "agent-two", mention)["chat"]["linked_from"]
+        self.assertFalse(link["exists"])
+        self.assertEqual(link["agent_id"], "agent-one")
+
+    def test_an_ordinary_chat_has_no_link(self) -> None:
+        direct = self.service.create_chat("user-one", "agent-two")["id"]
+        self.assertNotIn("linked_from", self.service.get_chat("user-one", "agent-two", direct)["chat"])
+        self.assertIsNone(self.sources[B].mention_source(direct))
+
 
 if __name__ == "__main__":
     unittest.main()

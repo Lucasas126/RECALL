@@ -1111,6 +1111,19 @@ select.warning { border-color: var(--warn); color: var(--warn); }
 @media (max-width: 600px) { .ap-swatches { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (forced-colors: active) { .sw:has(input:checked) { outline: 2px solid Highlight; } .tgl .track { border-color: ButtonText; } }
 
+/* Top bar: the pill of a chat an @mention opened, next to the title, and the action that shows it in the chat lists */
+#chat-linked { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 2px 10px; border: 1px dashed var(--line); border-radius: 14px; background: transparent; color: var(--muted); font-size: var(--s-1); white-space: nowrap; cursor: pointer; }
+#chat-linked:hover { border-color: var(--accent); color: var(--text); }
+#chat-linked.missing { opacity: .65; text-decoration: line-through; }
+#chat-make-visible { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 3px 10px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--muted); font-size: var(--s-1); font-weight: 500; white-space: nowrap; margin-left: auto; }
+#chat-make-visible:hover:not(:disabled) { background: var(--raised); color: var(--text); }
+#chat-make-visible:not([hidden]) + #chat-make-disposable { margin-left: 0; }
+#chat-make-visible:not([hidden]) + #chat-make-disposable + #filepanel-toggle { margin-left: 0; }
+@media (max-width: 600px) {
+  #chat-make-visible { padding: 0; min-width: 44px; justify-content: center; gap: 0; }
+  #chat-make-visible-text, #chat-linked-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  #chat-linked { min-width: 44px; justify-content: center; gap: 0; padding: 0; }
+}
 /* Top bar: the "make disposable" action sits at the right end of the bar */
 #chat-make-disposable { margin-left: auto; position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 3px 10px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--muted); font-size: var(--s-1); font-weight: 500; white-space: nowrap; }
 #chat-make-disposable:hover:not(:disabled) { background: var(--raised); color: var(--text); }

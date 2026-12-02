@@ -2018,7 +2018,30 @@ class ChatService:
         """The summary (title, turns, last activity) of one chat."""
         conversations = self._conversations(user_id, agent_id)
         self._load(conversations, chat_id)
-        return conversations.summary(chat_id, self._retention_days(user_id))
+        return self._with_link(user_id, conversations, chat_id, conversations.summary(chat_id, self._retention_days(user_id)))
+
+    def _with_link(self, user_id: str, conversations, chat_id: str, summary: dict) -> dict:
+        """Add `linked_from` to the summary of a chat an @mention opened: the chat it answers, and whether that chat is still there."""
+        source = conversations.mention_source(chat_id)
+        if source is None:
+            return summary
+        try:
+            exists = self._conversations(user_id, source["agent_id"]).exists_chat(source["chat_id"])
+        except Exception:  # the origin agent is gone or the id is unreadable: the chat is not there any more
+            exists = False
+        return {**summary, "linked_from": {**source, "agent_name": self._agent_name(user_id, source["agent_id"]), "exists": exists}}
+
+    def set_chat_hidden(self, user_id: str, agent_id: str, chat_id: str, hidden: bool) -> dict:
+        """Show a hidden chat in the chat lists (or hide it again); the link to the chat it answers stays."""
+        conversations = self._conversations(user_id, agent_id)
+        self._load(conversations, chat_id)
+        if conversations.is_task_chat(chat_id):
+            raise InputError("a task chat is internal and cannot be shown in the chat lists")
+        try:
+            conversations.set_hidden(chat_id, hidden)
+        except FileNotFoundError as exc:
+            raise UnknownChat("unknown chat: {chat_id}", chat_id=chat_id) from exc
+        return self.chat_summary(user_id, agent_id, chat_id)
 
     def discard_chat(self, user_id: str, agent_id: str, chat_id: str, *, wait: float = 5.0) -> None:
         """Cancel the chat's active and queued replies, wait for them to stop, then delete the chat."""
@@ -2321,7 +2344,7 @@ class ChatService:
                 message["author_name"] = names[message["author"]]
         return {
             "chat": {
-                **conversations.summary(chat_id, self._retention_days(user_id)),
+                **self._with_link(user_id, conversations, chat_id, conversations.summary(chat_id, self._retention_days(user_id))),
                 "active": active,
             },
             "messages": messages,
