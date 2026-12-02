@@ -389,9 +389,10 @@ test("the settings form patches only fields edited since opening", async () => {
   const harness = pickerHarness();
   harness.state.user = { id: "demo", agents: [{ id: "agent-a", name: "First" }] };
   harness.state.preferences = { show_thinking: true, language: "es", agent_id: "agent-a" };
-  harness.state.settingsOriginal = { show_thinking: true, show_agent_avatar: true, language: "en", agent_id: "agent-a" };
+  harness.state.settingsOriginal = { show_thinking: true, show_agent_avatar: true, auto_fold_steps: true, language: "en", agent_id: "agent-a" };
   harness.elements.get("settings-thinking").checked = false;
   harness.elements.get("settings-agent-avatar").checked = true;
+  harness.elements.get("settings-auto-fold").checked = true;
   harness.elements.get("settings-language").value = "en";
   let saved;
   harness.context.fetch = async (url, options) => {
@@ -413,6 +414,7 @@ test("settings failures retain prior preferences and expose an error", async () 
   harness.state.settingsOriginal = { ...harness.state.preferences };
   harness.elements.get("settings-thinking").checked = false;
   harness.elements.get("settings-agent-avatar").checked = true;
+  harness.elements.get("settings-auto-fold").checked = true;
   harness.elements.get("settings-language").value = "en";
   harness.context.fetch = async () => ({ ok: false, status: 500, json: async () => ({ detail: "Cannot save" }) });
   await harness.elements.get("settings-form").listeners.submit({ preventDefault() {} });

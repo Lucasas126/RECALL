@@ -3,6 +3,13 @@
 The notes of each release are on the GitHub Releases page. This file groups what changed by topic, starting with 0.4.0, which
 sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases between 5 and 15 November.
 
+## 0.9.3 (2 December 2026)
+
+- Web: new preference **Auto-fold reasoning and tool steps** (Settings > General > Appearance, on by default; turning it off is kept). Reasoning and
+  tool steps are grouped in one collapsible block ("Reasoning and tools · N steps"). When a reply finishes, the block
+  folds unless you are reading it (a block in view stays open; the others close without moving the text you read); chats you reopen show it folded.
+- Web: the "jump to latest" button stays round on touch screens, and the associative memory pill keeps its compact size.
+
 ## 0.9.2 (2 December 2026)
 
 - Web: the file panel can sort a folder by name or by modification date (newest first to start; click the active one again to

@@ -77,7 +77,7 @@ class AvatarTranslationTests(unittest.TestCase):
         for dom_id in ("settings-agent-avatar", "settings-agent-avatar-label", "settings-agent-avatar-hint"):
             with self.subTest(id=dom_id):
                 self.assertEqual(len(re.findall(rf'\bid="{dom_id}"', INDEX_HTML)), 1)
-        self.assertIn('general: ["show_thinking", "show_agent_avatar", "language"', APP_JS)
+        self.assertIn('general: ["show_thinking", "show_agent_avatar", "auto_fold_steps", "language"', APP_JS)
         self.assertIn('show_agent_avatar: saved.show_agent_avatar', APP_JS)
         self.assertIn('show_agent_avatar: $("settings-agent-avatar").checked', APP_JS)
         self.assertIn('$("settings-agent-avatar").checked = state.preferences.show_agent_avatar', APP_JS)
