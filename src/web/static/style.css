@@ -376,6 +376,8 @@ main { position: relative; isolation: isolate; container: main / inline-size; di
 .body > :last-child { margin-bottom: 0; }
 .body p, .body ul, .body ol, .body pre, .body blockquote, .body table { margin: 0 0 .8em; }
 .body ul, .body ol { padding-left: 1.4em; }
+/* flow-root: a list beside the floated agent picture keeps its numbers and bullets next to the text instead of running under the picture */
+.body ul, .body ol, .body blockquote { display: flow-root; }
 .body h1, .body h2, .body h3, .body h4 { margin: 1em 0 .4em; line-height: 1.25; }
 .body h1 { font-size: 1.4em; } .body h2 { font-size: 1.25em; } .body h3 { font-size: 1.1em; }
 .body { max-width: none; }
