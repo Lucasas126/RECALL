@@ -229,13 +229,11 @@ const QUEUE_ES = {
   "Queue a message…": "Pon un mensaje en cola…",
   "Send the queue now": "Enviar la cola ahora",
   "Discard queued message": "Descartar mensaje en cola",
-  "Queue help": "Mientras se genera una respuesta, los mensajes nuevos esperan en la cola. Pulsa Corregir en un mensaje en cola para enviar toda la cola ahora.",
 };
-const QUEUE_EN_HELP = "While a reply runs, new messages wait in the queue. Use Steer on a queued message to send the entire queue now.";
 
 function queueLabel(key) {
   if (state.preferences?.language === "es") return QUEUE_ES[key];
-  return key === "Queue help" ? QUEUE_EN_HELP : key;
+  return key;
 }
 
 function tr(template, values = {}) {
@@ -843,7 +841,6 @@ function translateModelDialog() {
 
 function translateInterface() {
   renderVersion();
-  $("message-queue-help").textContent = queueLabel("Queue help");
   renderMessageQueue();
   updateSendButton();
   for (const [id, text] of [
@@ -5840,7 +5837,6 @@ function setComposer(enabled) {
 function updateBusy() {
   // busy refers to the open chat only; other chats may keep generating in the background
   state.busy = isGenerating(state.agentId, state.chatId);
-  $("message-queue-help").hidden = !state.busy;
   $("agent-select").disabled = state.modelBusy || state.settingsBusy;
   $("new-chat").disabled = state.modelBusy || state.settingsBusy;
   $("new-disposable-chat").disabled = state.modelBusy || state.settingsBusy;
@@ -9517,6 +9513,23 @@ function messageQueueForOpenChat() {
   return state.messageQueue;
 }
 
+// Items sent with "send now" stay on the server until the turn is committed: hide them here at once so they do not
+// linger next to the message that now shows as a normal turn.
+function hideSentQueueItems(items) {
+  const queue = state.messageQueue;
+  if (!queue) return;
+  queue.sentIds = new Set(items.map((item) => item.id));
+  queue.items = (queue.items ?? []).filter((item) => !queue.sentIds.has(item.id));
+  renderMessageQueue();
+}
+
+function unhideSentQueueItems() {
+  const queue = state.messageQueue;
+  if (!queue) return;
+  queue.sentIds = null;
+  void refreshMessageQueue(queue);
+}
+
 function queueIsOpen(queue) {
   return state.messageQueue === queue && isCurrent(queue);
 }
@@ -9570,7 +9583,7 @@ async function refreshMessageQueue(queue = messageQueueForOpenChat()) {
   try {
     const response = await api(queueUrl(queue.agentId, queue.chatId));
     if (!queueIsOpen(queue) || revision !== queue.revision) return;
-    queue.items = queueSnapshot(response).items;
+    queue.items = queueSnapshot(response).items.filter((item) => !queue.sentIds?.has(item.id));
     renderMessageQueue();
   } catch { /* transient read failure: keep the previous snapshot and retry on the next sync */ }
 }
@@ -10087,6 +10100,7 @@ async function followReply(agentId, chatId, attempt = 0, { sendNow = null } = {}
     sent = addMessage("user", state.view, userAuthor(state.user?.agents?.find((a) => a.id === agentId)?.shared, state.user));
     sent.text(turn.text);
     sent.attachments(turn.attachments);
+    hideSentQueueItems(sendNow);
   }
   const reply = addMessage("assistant", state.view);
   const note = element("div", { className: "generating-note", textContent: tr("Generating…") });
@@ -10094,7 +10108,7 @@ async function followReply(agentId, chatId, attempt = 0, { sendNow = null } = {}
   reply.el.append(note);
   const request = {
     userId: state.user.id, agentId, chatId, session: state.session, controller: new AbortController(), reply,
-    generationId: null, done: false, follower: true,
+    generationId: null, done: false, follower: true, userMessage: sent,
   };
   state.requests.add(request);
   state.views.set(key, state.view);
@@ -10119,7 +10133,7 @@ async function followReply(agentId, chatId, attempt = 0, { sendNow = null } = {}
     if (err.name === "AbortError") outcome = "aborted";
     else {
       outcome = "failed";
-      if (sendNow && !request.accepted) sent?.el.remove();
+      if (sendNow && !request.accepted) { sent?.el.remove(); unhideSentQueueItems(); }
       if (sameSession(request)) reply.error(err);
     }
   } finally {
@@ -11989,6 +12003,8 @@ $("settings-profiles-delete").addEventListener("click", async () => {
 
 const USAGE_LABELS = { session: "Session (5 h)", week: "Week", week_opus: "Week (Opus)", week_sonnet: "Week (Sonnet)" };
 const USAGE_REFRESH_MS = 120000;
+const USAGE_RETRIES = 3;
+const USAGE_RETRY_MS = 4000;
 
 // green below 50 %, then yellow, orange and red from 80 % and 95 %
 function usageLevel(percent) {
@@ -12075,7 +12091,7 @@ function renderUsage() {
 
 let usageTimer = null;
 // An older refresh or a response from a previous login must not replace the current account's usage.
-async function refreshSubscriptionUsage() {
+async function refreshSubscriptionUsage(attempt = 0) {
   if (!state.user) return;
   const request = ++usageRequest;
   const session = state.session;
@@ -12087,6 +12103,10 @@ async function refreshSubscriptionUsage() {
     if (request !== usageRequest || session !== state.session) return;
     usageReports[provider] = report;
     renderUsage();
+    // a failed first answer (slow start, network blip) is retried soon instead of waiting for the 2-minute refresh
+    if (!report?.available && report?.reason !== "no_own_login" && report?.reason !== "no_credentials" && attempt < USAGE_RETRIES) {
+      setTimeout(() => { if (request === usageRequest) refreshSubscriptionUsage(attempt + 1); }, USAGE_RETRY_MS);
+    }
   }));
 }
 // the dots open a floating panel above them; a click outside, Escape or the dots again close it
