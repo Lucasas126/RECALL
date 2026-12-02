@@ -1194,6 +1194,8 @@ select.warning { border-color: var(--warn); color: var(--warn); }
 /* Associative memory status: on the line of the author name, not inside the reply */
 .msg.assistant { position: relative; }
 .msg.assistant[data-author]:not([data-author=""]) > .memory-indicator { position: absolute; top: -5px; right: 0; margin: 0; }
+/* the badge is taller than the author line: reserve its height so it never covers the first lines of the reply */
+.msg.assistant[data-author]:not([data-author=""]):has(> .memory-indicator)::before { margin-bottom: 16px; }
 
 /* Resizable sidebar */
 #app { grid-template-columns: var(--sidebar-w, 300px) minmax(0, 1fr); }
