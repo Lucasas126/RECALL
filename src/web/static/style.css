@@ -355,7 +355,7 @@ main { position: relative; isolation: isolate; container: main / inline-size; di
 .memory-indicator.expandable { padding: 0; }
 .memory-indicator.expandable > button { all: unset; display: block; padding: 2px 8px; cursor: pointer; border-radius: 999px; }
 .memory-indicator.expandable > button:hover { text-decoration: underline; }
-.memory-indicator.expandable > button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.memory-indicator.expandable > button:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 #assoc-dialog { color: var(--text); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 14px; box-shadow: var(--shadow); width: min(720px, calc(100vw - 32px)); max-height: 85vh; padding: 16px; }
 #assoc-dialog[open] { display: flex; flex-direction: column; gap: 10px; }
 #assoc-dialog::backdrop { background: var(--backdrop); }
