@@ -5206,6 +5206,23 @@ function renderChatHeader(chat) {
   $("chat-title").title = headerChat.turns > 0 && headerChat.title ? `${headerChat.title}\n${tr("Rename chat")}` : headerChat.turns > 0 ? tr("Rename chat") : text;
   $("chat-title").disabled = !(headerChat.turns > 0);
   $("chat-title-edit").innerHTML = headerChat.turns > 0 ? ICONS.pencil : "";
+  measureChatTitle();
+}
+// In a chat pane the title is one line; wider than its room, it slides like the composer hint.
+function measureChatTitle() {
+  const text = $("chat-title-text");
+  if (!text) return;
+  text.classList.remove("scrolling");
+  if (typeof IS_PANE === "undefined" || !IS_PANE) return;
+  const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const shift = hintShift(text.scrollWidth, text.clientWidth, reduced);
+  if (!shift) return;
+  text.style.setProperty("--hint-shift", `${shift}px`);
+  text.style.setProperty("--hint-duration", `${hintDuration(shift)}s`);
+  text.classList.add("scrolling");
+}
+if (typeof ResizeObserver !== "undefined" && typeof document !== "undefined" && document.getElementById("chat-title-wrap")) {
+  new ResizeObserver(measureChatTitle).observe(document.getElementById("chat-title-wrap"));
 }
 
 function startHeaderRename() {

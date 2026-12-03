@@ -1166,6 +1166,13 @@ select.warning { border-color: var(--warn); color: var(--warn); }
   #chat-linked-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 
+/* chat panes (split view): the title always shows, on one line; when it is wider than its room it slides back and forth like the composer hint (app.js measures) */
+html.pane #chat-title-wrap { display: flex; flex: 0 1 auto; min-width: 0; }
+html.pane #chat-title { overflow: hidden; }
+html.pane #chat-title-text { display: block; flex: 0 1 auto; min-width: 0; white-space: nowrap; -webkit-line-clamp: unset; line-clamp: unset; -webkit-box-orient: initial; }
+html.pane #chat-title-text.scrolling { overflow: visible; text-overflow: clip; animation: input-hint-marquee var(--hint-duration, 12s) ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { html.pane #chat-title-text.scrolling { animation: none; overflow: hidden; text-overflow: ellipsis; } }
+
 /* Sidebar: date groups */
 #chat-list .chat-section { display: flex; align-items: center; gap: 10px; margin: 16px 0 4px; padding: 0 0 0 8px; border: 0; font: 600 .6875rem/1 var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); cursor: default; }
 #chat-list .chat-section:first-child { margin-top: 4px; }
