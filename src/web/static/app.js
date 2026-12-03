@@ -1676,17 +1676,30 @@ async function showApp(user) {
   state.showHiddenAgents = readShowHidden(localStorage, "showHiddenAgents", true);
   renderShowHiddenButton();
   refreshSubscriptionUsage();
-  requestModelProfiles();
+  if (!IS_PANE) requestModelProfiles();   // a pane asks after its chat is drawn: the chat is what the owner is waiting for
   showTab("chats");
   try {
+    if (IS_PANE) {
+      // a pane knows its chat from the address: it needs neither the default agent nor the sidebar list, and it must not
+      // write the agent preference (the page that owns the layout does)
+      const target = parseChatHash(route);
+      await refreshPreferences({ models: false });
+      if (session !== state.session) return;
+      const agent = target && state.user.agents.some((a) => a.id === target.agentId) ? target.agentId : state.preferences.agent_id;
+      await selectAgent(agent, { list: false });
+      const opened = session === state.session && state.agentId && await restoreChat(route);
+      if (session !== state.session) return;
+      if (!opened) {
+        // the chat of this pane is gone: the pane never starts a chat of its own, the owner closes it
+        SplitView.toParent({ action: "close" });
+        return;
+      }
+      requestModelProfiles();
+      return;
+    }
     await refreshPreferences();
     if (session !== state.session) return;
     await selectAgent(state.preferences.agent_id);
-    if (IS_PANE && session === state.session && !(state.agentId && await restoreChat(route))) {
-      // the chat of this pane is gone: the pane never starts a chat of its own, the owner closes it
-      if (session === state.session) SplitView.toParent({ action: "close" });
-      return;
-    }
     if (!IS_PANE && session === state.session && state.agentId && !(await restoreChat(route))) {
       // no chat to reopen: a new chat opens with the default agent, not the last selected one
       const agentId = defaultAgentId(state.preferences, state.user.agents);
@@ -1842,7 +1855,7 @@ function isGenerating(agentId, chatId) {
   return false;
 }
 
-async function selectAgent(agentId) {
+async function selectAgent(agentId, { list = true } = {}) {
   if (state.modelBusy) return;
   state.agentId = agentId;
   state.chatId = null;
@@ -1854,7 +1867,7 @@ async function selectAgent(agentId) {
   setComposer(false);
   if (!agentId && state.user && !state.user.agents.length) renderNoAgents();
   globalThis.FilePanel?.sync?.();  // the explorer follows the agent
-  await refreshChats();
+  if (list) await refreshChats();
 }
 
 // Switching agent opens a fresh chat with it. If that cannot finish (a busy flag appeared, the new chat failed), go
@@ -11760,7 +11773,7 @@ registerRow("dream-schedule-row", {
 
 // ------------------------------------------------------------------ boot
 
-api("/api/version").then((info) => { state.versionInfo = info; renderVersion(); }, () => {});
+if (!IS_PANE) api("/api/version").then((info) => { state.versionInfo = info; renderVersion(); }, () => {});   // the update banner is the owner's
 api("/api/me").then(showApp, showLogin);
 
 

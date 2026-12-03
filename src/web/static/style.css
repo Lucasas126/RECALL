@@ -1659,7 +1659,10 @@ html.pane #app { grid-template-columns: minmax(0, 1fr) !important; }
 html.pane body { background: var(--bg); }
 #split-view { display: none; flex: 1; min-height: 0; flex-direction: column; }
 html.split-on #split-view { display: flex; }
-#split-row { flex: 1; min-height: 0; display: flex; }
+#split-row { flex: 1; min-height: 0; display: flex; position: relative; }
+/* while a chat is dragged its pane already loads, unseen: the frames sit over the row and the drop adopts them */
+html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
+.split-pane.warm { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
 #split-footer { position: relative; z-index: 2; flex: none; display: flex; align-items: center; justify-content: flex-end; padding: 2px var(--gutter) calc(2px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--bg); }
 #split-footer:not(:has(> :not([hidden]))) { display: none; }
 #split-footer #claude-usage { margin-left: 0; max-width: 100%; }
