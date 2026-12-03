@@ -1383,7 +1383,7 @@ _SPANISH = {
     "Enter an agent id: 1-64 letters, digits, '_' or '-'.": "Escribe un id de agente: de 1 a 64 letras, dígitos, '_' o '-'.",
     "Add user": "Añadir usuario",
     "Platform models": "Modelos de la plataforma",
-    "Models shared by every user. A change applies at once, to web and Telegram. Hover a row for who pays and which setting it is.": "Modelos compartidos por todos los usuarios. El cambio se aplica al instante, en web y en Telegram. Pasa el cursor por una fila para ver quién paga y qué ajuste es.",
+    "Models shared by every user. A change applies at once.": "Modelos compartidos por todos los usuarios. El cambio se aplica al instante.",
     "Names chats once they are long enough.": "Pone nombre a los chats cuando son lo bastante largos.",
     "Smart mode: reads the action and the recent conversation, then approves it or escalates to you. Never denies. It makes the safety call: use a stronger model than the explanation.": "Modo inteligente: lee la acción y la conversación reciente y la aprueba o te la pasa a ti. Nunca deniega. Decide la seguridad: usa un modelo más potente que el de la explicación.",
     "Writes the one or two sentences on an approval card. Informational only, it never decides: a cheap model is enough.": "Escribe las una o dos frases de una tarjeta de aprobación. Solo informa, nunca decide: basta un modelo barato.",
