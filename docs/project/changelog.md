@@ -3,6 +3,10 @@
 The notes of each release are on the GitHub Releases page. This file groups what changed by topic, starting with 0.4.0, which
 sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases between 5 and 15 November.
 
+## Unreleased
+
+- Web: experimental **split view**. On a wide screen with a mouse (1100 px or more), drag a chat from the list to the left or right of the chat area to open it beside the current one; each pane is a full chat with its own composer. A click in the list replaces the focused pane, a button in each pane returns it to the list, separators resize, and the layout is remembered per user.
+
 ## 0.9.3 (2 December 2026)
 
 - Web: new preference **Auto-fold reasoning and tool steps** (Settings > General > Appearance, on by default; turning it off is kept). Reasoning and
