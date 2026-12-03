@@ -3,6 +3,7 @@
 /* ---- shell: a third grid column while the panel is open; a full-screen overlay on phones */
 #file-panel { position: relative; display: none; flex-direction: column; min-width: 0; min-height: 0; height: 100vh; height: 100dvh; height: var(--app-h, 100dvh); background: var(--side); border-left: 1px solid var(--line); overflow: hidden; }
 html.filepanel-open #file-panel { display: flex; }
+#file-panel:focus { outline: none; }
 /* the panel never takes the chat column below --chat-min (its header, messages and composer need that much); the
    same limit is applied by the resizer in filepanel.js */
 html { --chat-min: 400px; }
@@ -28,18 +29,22 @@ html.resizing-filepanel iframe { pointer-events: none; }
 #model-bar > #filepanel-toggle { order: 100; }   /* the panel opens on the right: its button is the last header icon */
 
 /* ---- tab bar: the fixed Files tab, the document tabs (they scroll, with fades at the cut edges) and the close button on the right */
-.fp-tabbar { display: flex; align-items: center; gap: 4px; min-height: 40px; padding: 0 6px 0 4px; border-bottom: 1px solid var(--line); background: var(--side); }
-#fp-close { align-self: center; width: 30px; height: 30px; margin: 0; }
+.fp-tabbar { display: flex; align-items: flex-end; gap: 4px; min-height: 40px; padding: 0 6px 0 4px; border-bottom: 1px solid var(--line); background: var(--raised); }
+#fp-close { align-self: center; margin-bottom: 0; width: 30px; height: 30px; margin: 0; }
 #fp-close .icon { width: 15px; height: 15px; }
 #fp-tablist { display: flex; align-items: stretch; align-self: stretch; gap: 2px; min-width: 0; flex: 1; overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
-  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 14px), transparent 100%); mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 14px), transparent 100%); }
+  -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 14px), transparent 100%); mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 14px), transparent 100%); }
 #fp-tablist::-webkit-scrollbar { display: none; }
-.fp-tabwrap { position: relative; display: flex; flex-shrink: 0; max-width: 200px; }
-.fp-tabwrap:first-child { position: sticky; left: 0; z-index: 1; background: var(--side); }
-.fp-tab, button.fp-tab:not(.icon-btn):not(.link):not(.primary) { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 0; padding: 0 10px; font-size: var(--s-1); border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--muted); cursor: pointer; }
+.fp-tabwrap { position: relative; display: flex; flex: 0 1 auto; min-width: 72px; max-width: 200px; }
+.fp-tabwrap:first-child { flex-shrink: 0; }
+.fp-tabwrap { background: var(--raised); border-right: 1px solid var(--line); }
+.fp-tabwrap:has([aria-selected="true"]) { background: var(--bg); }
+.fp-tab, button.fp-tab:not(.icon-btn):not(.link):not(.primary) { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 0; padding: 0 10px; font-size: var(--s-1); border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: none; color: var(--muted); cursor: pointer; }
 .fp-tabwrap:has(.fp-tabclose) button.fp-tab:not(.icon-btn):not(.link):not(.primary) { padding-right: 26px; }
-.fp-tab:hover:not(:disabled) { color: var(--text); background: var(--raised); border-color: transparent; }
-.fp-tab[aria-selected="true"], .fp-tab[aria-selected="true"]:hover:not(:disabled) { color: var(--text); border-bottom-color: var(--accent); background: none; }
+.fp-tabwrap:hover:not(:has([aria-selected="true"])) { background: color-mix(in srgb, var(--raised) 55%, var(--bg)); }
+.fp-tab:hover:not(:disabled) { color: var(--text); background: none; border-color: transparent; }
+.fp-tab[aria-selected="true"], .fp-tab[aria-selected="true"]:hover:not(:disabled) { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); background: none; }
+.fp-tab-agent { width: 16px; height: 16px; font-size: .55rem; border-width: 1px; }
 .fp-tab .icon { width: 15px; height: 15px; }
 .fp-tab[aria-selected="true"] .icon { color: var(--accent); }
 .fp-tab-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
@@ -164,8 +169,11 @@ button.attachment-open:not(.icon-btn):not(.link):not(.primary) { min-height: 0; 
 .attachment-open:hover:not(:disabled) { color: var(--accent); background: var(--line); }
 .attachment-open .icon { width: 13px; height: 13px; }
 
-.fp-agent { margin: 0; padding: 6px 12px 0; color: var(--muted); font-size: var(--s-2); }
-.fp-agent::first-line { font-weight: 600; }
+.fp-agent { display: flex; align-items: center; gap: 8px; min-height: 36px; margin: 0; padding: 0 12px; color: var(--text); font-size: var(--s-1); border-bottom: 1px solid var(--line); background: var(--panel); }
+.fp-agent .fp-avatar { width: 20px; height: 20px; font-size: .62rem; border-color: var(--accent); }
+.fp-agent-text { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.fp-explorerbar > .fp-nav { flex-shrink: 0; }
+.fp-explorerbar > .fp-nav:disabled { opacity: .35; cursor: default; }
 
 /* In a media attachment the open button shares a row instead of adding one: a player has it on its right, a picture or video
    on the right of its label. */
@@ -191,9 +199,12 @@ html.pane.pane-rightmost #filepanel-toggle { display: inline-grid; }
 /* the agent switcher of the shared panel: shown only when several agents have a pane */
 .fp-agentbar { display: flex; gap: 4px; padding: 6px 8px; overflow-x: auto; border-bottom: 1px solid var(--line); background: var(--side); scrollbar-width: none; }
 .fp-agentbar[hidden], .fp-agentbody[hidden] { display: none; }
-.fp-agenttab, button.fp-agenttab:not(.icon-btn):not(.link):not(.primary) { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; min-height: 0; height: 30px; padding: 0 10px 0 4px; font-size: var(--s-1); border: 1px solid transparent; border-radius: 999px; background: none; color: var(--muted); cursor: pointer; }
+.fp-agenttab, button.fp-agenttab:not(.icon-btn):not(.link):not(.primary) { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; min-height: 0; height: 30px; padding: 0 10px 0 4px; font-size: var(--s-1); border: 1px solid transparent; border-radius: 999px; background: none; color: var(--muted); font-weight: 600; cursor: pointer; }
+.fp-agenttab:not([aria-selected="true"]) .fp-avatar { opacity: .6; }
+.fp-agenttab[aria-selected="true"] .fp-agentname { font-weight: 700; }
 .fp-agenttab:hover:not(:disabled) { background: var(--raised); color: var(--text); }
-.fp-agenttab[aria-selected="true"], .fp-agenttab[aria-selected="true"]:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent); color: var(--text); font-weight: 600; }
+button.fp-agenttab[aria-selected="true"]:not(.icon-btn):not(.link):not(.primary), button.fp-agenttab[aria-selected="true"]:hover:not(:disabled):not(.icon-btn) { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 700; }
+.fp-agenttab[aria-selected="true"] .fp-avatar { border-color: var(--on-accent); background: var(--accent-soft); color: var(--text); }
 .fp-avatar { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line-strong); font-size: .7rem; font-weight: 700; overflow: hidden; flex-shrink: 0; }
 .fp-avatar img { width: 100%; height: 100%; object-fit: cover; }
 .fp-agentbody { display: flex; flex-direction: column; min-height: 0; }

@@ -235,3 +235,53 @@ test("pickAgent: follows the focus unless one was picked by hand since the focus
   assert.deepEqual(fp.pickAgent(null, agents, "nope"), { selected: "a", manual: false, focus: "a" });
   assert.deepEqual(fp.pickAgent(null, [], "a"), { selected: "", manual: false, focus: "" });
 });
+
+const stopAt = (path) => ({ kind: "loc", root: "r", path });
+
+test("history: push, back and forward walk the visited places", () => {
+  let h = fp.historyNew();
+  assert.equal(fp.historyCan(h, -1), false);
+  assert.equal(fp.historyCan(h, 1), false);
+  for (const p of ["", "a", "a/b"]) h = fp.historyPush(h, stopAt(p));
+  assert.equal(h.stops.length, 3);
+  assert.equal(h.index, 2);
+  assert.equal(fp.historyCan(h, 1), false);
+  const back = fp.historyStep(h, -1);
+  assert.equal(back.stop.path, "a");
+  const again = fp.historyStep(back.history, -1);
+  assert.equal(again.stop.path, "");
+  assert.equal(fp.historyStep(again.history, -1), null);
+  assert.equal(fp.historyStep(again.history, 1).stop.path, "a");
+});
+
+test("history: a new visit drops what was ahead; the same place twice is one stop", () => {
+  let h = fp.historyNew();
+  for (const p of ["", "a", "b"]) h = fp.historyPush(h, stopAt(p));
+  h = fp.historyStep(h, -1).history;
+  h = fp.historyStep(h, -1).history;
+  h = fp.historyPush(h, stopAt("c"));
+  assert.deepEqual(h.stops.map((s) => s.path), ["", "c"]);
+  assert.equal(fp.historyCan(h, 1), false);
+  assert.equal(fp.historyPush(h, stopAt("c/")), h);  // normalised: same place
+});
+
+test("history: capped at 50 stops, the oldest fall off", () => {
+  let h = fp.historyNew();
+  for (let i = 0; i < 80; i++) h = fp.historyPush(h, stopAt(`d${i}`));
+  assert.equal(h.stops.length, fp.HISTORY_CAP);
+  assert.equal(h.stops[0].path, "d30");
+  assert.equal(h.stops[49].path, "d79");
+  assert.equal(h.index, 49);
+});
+
+test("history: tab stops count, and a closed tab is skipped", () => {
+  let h = fp.historyNew();
+  h = fp.historyPush(h, stopAt(""));
+  h = fp.historyPush(h, { kind: "tab", id: "fp1" });
+  h = fp.historyPush(h, { kind: "tab", id: "fp2" });
+  assert.equal(fp.historyStep(h, -1).stop.id, "fp1");
+  const open = (stop) => stop.kind !== "tab" || stop.id === "fp2";
+  assert.equal(fp.historyStep(h, -1, open).stop.kind, "loc");  // fp1 is closed: skipped
+  assert.equal(fp.historyCan({ stops: h.stops, index: 1 }, 1, open), true);
+  assert.equal(fp.historyCan({ stops: h.stops, index: 0 }, -1, open), false);
+});

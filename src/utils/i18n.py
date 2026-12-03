@@ -127,6 +127,7 @@ _SPANISH = {
     "None": "Ninguno",
     "Thinking: {visibility}": "Thinking: {visibility}",
     "Back": "Volver",
+    "Forward": "Adelante",
     "Create a chat first with /newchat.": "Crea primero un chat con /newchat.",
     "No active chat. Use /newchat.": "No hay ningún chat activo. Usa /newchat.",
     "I cannot load the models right now. Please try again in a few seconds.": "No se pueden cargar los modelos ahora. Inténtalo de nuevo en unos segundos.",

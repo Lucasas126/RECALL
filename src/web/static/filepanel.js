@@ -253,6 +253,28 @@
     return store;
   }
 
+  // ---- the history of one explorer: the places the person visited in the panel (a folder of a location, or a document tab
+  // in focus). Pure and immutable: every function returns a new history { stops, index }; nothing touches the browser history.
+  const HISTORY_CAP = 50;
+  const historyNew = () => ({ stops: [], index: -1 });
+  const sameStop = (a, b) => Boolean(a && b && a.kind === b.kind && (a.kind === "tab" ? a.id === b.id : a.root === b.root && normalizePath(a.path) === normalizePath(b.path)));
+  // A new visit drops everything that was ahead; the same place twice in a row is one stop; the oldest stops fall off at the cap.
+  function historyPush(history, stop, cap = HISTORY_CAP) {
+    if (!stop) return history;
+    if (sameStop(history.stops[history.index], stop)) return history;
+    const stops = [...history.stops.slice(0, history.index + 1), stop];
+    while (stops.length > Math.max(1, cap)) stops.shift();
+    return { stops, index: stops.length - 1 };
+  }
+  // One step back (dir -1) or forward (+1), skipping stops that are no longer valid (a closed tab); null when there is none.
+  function historyStep(history, dir, valid = () => true) {
+    let i = history.index + dir;
+    while (i >= 0 && i < history.stops.length && !valid(history.stops[i])) i += dir;
+    if (i < 0 || i >= history.stops.length) return null;
+    return { history: { stops: history.stops, index: i }, stop: history.stops[i] };
+  }
+  const historyCan = (history, dir, valid) => historyStep(history, dir, valid) !== null;
+
   // ---- the API client. A backend that is not open answers 403 { error: "approval_required", backend }: the person is
   // asked once, the grant is posted and the request retried. Concurrent requests for one backend share one question.
   class FilesError extends Error {
@@ -318,7 +340,7 @@
 
   const api = {
     parseCsv, normalizePath, joinPath, parentPath, breadcrumbs, collapseCrumbs, SORT_CHOICES, sameSort, fileIconName, pickAgent, baseName, formatSize, formatDate, sortEntries, guessKind, orderRoots, isLockedRoot,
-    codeLanguageFor, extension, tabKey, createTabStore, createFilesClient, FilesError, CSV_MAX_ROWS, TEXT_MAX_CHARS,
+    codeLanguageFor, extension, tabKey, HISTORY_CAP, historyNew, historyPush, historyStep, historyCan, sameStop, createTabStore, createFilesClient, FilesError, CSV_MAX_ROWS, TEXT_MAX_CHARS,
   };
 
   // ------------------------------------------------------------------ the panel (browser only)
@@ -337,6 +359,8 @@
       refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
       close: '<path d="M18 6 6 18M6 6l12 12"/>',
       back: '<path d="m15 18-6-6 6-6"/>',
+      arrowleft: '<path d="M19 12H5m0 0 6-6m-6 6 6 6"/>',
+      arrowright: '<path d="M5 12h14m0 0-6-6m6 6-6 6"/>',
       doc: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
       code: '<path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/>',
       image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m21 16-5-5-8 8"/>',
@@ -402,6 +426,14 @@
     const nameOfRoot = (r) => (r.kind === "source" && ROOT_NAMES[r.id] ? t(ROOT_NAMES[r.id]) : r.label || r.id);
     // The display name of an agent: sources such as the mind palace belong to one agent, so the panel says which.
     const agentName = (id) => (typeof state !== "undefined" && state.user?.agents?.find((a) => a.id === id)?.name) || id || "";
+    // the round avatar of an agent (its picture or its initial), as in the switcher
+    function agentAvatar(id) {
+      const avatar = el("span", "fp-avatar");
+      const name = agentName(id);
+      const info = typeof state !== "undefined" ? state.user?.agents?.find((a) => a.id === id) : null;
+      try { if (typeof renderAvatar === "function") renderAvatar(avatar, info?.avatar, name); else avatar.textContent = name.slice(0, 1).toUpperCase(); } catch { avatar.textContent = name.slice(0, 1).toUpperCase(); }
+      return avatar;
+    }
     const isLocked = isLockedRoot;
     // ---- a small popup menu (roots, sort, collapsed path); closes on a pick, Escape or a click elsewhere
     let menuEl = null, menuAnchor = null, menuOff = null;
@@ -463,7 +495,16 @@
       }
     }
     function createExplorer(opts) {
-      const explorer = { agent: null, roots: [], root: null, path: "", entries: [], truncated: false, state: "idle", error: "", token: 0, sortBy: "name", desc: false };
+      const explorer = { agent: null, roots: [], root: null, path: "", entries: [], truncated: false, state: "idle", error: "", token: 0, sortBy: "name", desc: false, hist: historyNew() };
+      let navButtons = null;
+      const validStop = (stop) => stop.kind !== "tab" || Boolean(store.get(stop.id));
+      const here = () => (explorer.root ? { kind: "loc", root: explorer.root, path: explorer.path } : null);
+      function syncNav() {
+        if (!navButtons) return;
+        navButtons.back.disabled = !historyCan(explorer.hist, -1, validStop);
+        navButtons.forward.disabled = !historyCan(explorer.hist, 1, validStop);
+      }
+      const record = (stop) => { explorer.hist = historyPush(explorer.hist, stop); syncNav(); };
       try {
         const saved = JSON.parse(storageLocal?.getItem(SORT_KEY) || "null");
         if (saved && (saved.by === "name" || saved.by === "date")) { explorer.sortBy = saved.by; explorer.desc = Boolean(saved.desc); }
@@ -476,6 +517,7 @@
       }
       async function loadRoots(agent) {
         const token = ++explorer.token;
+        if (explorer.agent && explorer.agent !== agent) explorer.hist = historyNew();  // another agent: another history
         explorer.agent = agent;
         explorer.state = "loading";
         renderExplorer();
@@ -496,10 +538,11 @@
           renderExplorer();
         }
       }
-      async function loadList(rootId, path) {
+      async function loadList(rootId, path, { remember = true } = {}) {
         const token = ++explorer.token;
         explorer.root = rootId;
         explorer.path = normalizePath(path);
+        if (remember) record(here());
         explorer.state = "loading";
         renderExplorer();
         try {
@@ -533,10 +576,19 @@
         if (!filesBody) return;
         closeMenu();
         const nodes = [];
-        if (opts.heading !== false) nodes.push(el("p", "fp-agent", t("Files of {name}", { name: agentName(explorer.agent) })));
+        if (explorer.agent) {
+          const heading = el("p", "fp-agent");
+          heading.append(agentAvatar(explorer.agent), el("span", "fp-agent-text", t("Files of {name}", { name: agentName(explorer.agent) })));
+          nodes.push(heading);
+        }
         const bar = el("div", "fp-explorerbar");
         bar.setAttribute("role", "toolbar");
         bar.setAttribute("aria-label", t("Locations"));
+        navButtons = { back: iconButton("arrowleft", t("Back"), () => navigate(-1)), forward: iconButton("arrowright", t("Forward"), () => navigate(1)) };
+        navButtons.back.classList.add("fp-nav");
+        navButtons.forward.classList.add("fp-nav");
+        bar.append(navButtons.back, navButtons.forward);
+        syncNav();
         // locations that need approval (the lock) always come last; each group keeps the order the server gave
         const ordered = orderRoots(explorer.roots);
         const current = explorer.roots.find((r) => r.id === explorer.root);
@@ -647,7 +699,12 @@
         li.append(row);
         return li;
       }
-      return { state: explorer, ensure, render: renderExplorer };
+      // a step of the history: back to a folder (no new stop is recorded) or to a tab
+      const go = (stop) => loadList(stop.root, stop.path, { remember: false });
+      return {
+        state: explorer, ensure, render: renderExplorer, record, here, syncNav, go, validStop,
+        history: () => explorer.hist, setHistory: (h) => { explorer.hist = h; syncNav(); },
+      };
     }
     let panelEl = null, tabbar = null, tablist = null, body = null, toggle = null, filesPanel = null, filesBody = null;
 
@@ -737,9 +794,14 @@
         button.dataset.tab = item.id;
         if (item.dot) button.dataset.dot = "1";
         button.append(icon(item.fixed ? "folder" : fileIconName(item.name)));
-        const label = el("span", "fp-tab-label", shared.agents.length > 1 && !item.fixed && item.agent ? `${item.name} \u00b7 ${agentName(item.agent)}` : item.name);
-        button.append(label);
-        if (!item.fixed) button.title = `${item.root}:${item.path}`;
+        // with several agents in the panel a small avatar says whose file the tab is
+        if (shared.agents.length > 1 && !item.fixed && item.agent) {
+          const badge = agentAvatar(item.agent);
+          badge.classList.add("fp-tab-agent");
+          button.append(badge);
+        }
+        button.append(el("span", "fp-tab-label", item.name));
+        if (!item.fixed) button.title = `${shared.agents.length > 1 && item.agent ? `${agentName(item.agent)} \u00b7 ` : ""}${item.root}:${item.path}`;
         button.addEventListener("click", () => activate(item.id));
         button.addEventListener("auxclick", (event) => { if (event.button === 1 && !item.fixed) { event.preventDefault(); closeTab(item.id); } });
         button.addEventListener("mousedown", (event) => { if (event.button === 1) event.preventDefault(); });
@@ -759,6 +821,7 @@
       syncPanels();
       markSelected();
       tablist.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+      currentExplorer()?.syncNav();
     }
     function syncPanels() {
       filesPanel.hidden = store.active !== "files";
@@ -766,12 +829,51 @@
       const entry = panels.get(store.active);
       if (entry && !entry.loaded) { entry.loaded = true; entry.render(); }
     }
-    function activate(id, { focusTab = false } = {}) {
+    function activate(id, { focusTab = false, remember = true } = {}) {
       if (!store.focus(id)) return;
       if (id === "files") ensureExplorer();  // the agent may have changed since it was last shown
       if (id !== "files" && !panels.has(id)) buildDocPanel(store.get(id));
+      if (remember) rememberFocus(id);
       renderTabs();
       if (focusTab) tablist.querySelector(`[data-tab="${id}"]`)?.focus();
+    }
+    // ---- back and forward: the history of the explorer on screen (folders and the tab in focus), only inside the panel
+    const currentExplorer = () => (shared.on ? shared.sections.get(shared.sel.selected)?.explorer : main) || null;
+    function rememberFocus(id) {
+      const explorer = currentExplorer();
+      explorer?.record(id === "files" ? explorer.here() : { kind: "tab", id });
+    }
+    function navigate(dir) {
+      const explorer = currentExplorer();
+      const step = explorer && historyStep(explorer.history(), dir, explorer.validStop);
+      if (!step) return false;
+      const hadFocus = panelEl.contains(document.activeElement);
+      explorer.setHistory(step.history);
+      if (step.stop.kind === "tab") activate(step.stop.id, { remember: false });
+      else {
+        store.focus("files");
+        explorer.go(step.stop);
+        renderTabs();
+      }
+      // the list is redrawn: keep the focus in the panel so Alt+arrows go on working
+      if (hadFocus && !panelEl.contains(document.activeElement)) panelEl.focus({ preventScroll: true });
+      return true;
+    }
+    function wireNavigation() {
+      panelEl.addEventListener("keydown", (event) => {
+        if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        event.preventDefault();
+        navigate(event.key === "ArrowLeft" ? -1 : 1);
+      });
+      // the mouse back (3) and forward (4) buttons: the browser would leave the page, so the panel takes them
+      for (const type of ["mouseup", "auxclick"]) {
+        panelEl.addEventListener(type, (event) => {
+          if (event.button !== 3 && event.button !== 4) return;
+          event.preventDefault();
+          if (type === "mouseup") navigate(event.button === 3 ? -1 : 1);
+        });
+      }
     }
     function closeTab(id) {
       const entry = panels.get(id);
@@ -784,6 +886,7 @@
     }
     function wireTabKeys() {
       tablist.addEventListener("keydown", (event) => {
+        if (event.altKey) return;  // Alt+arrows are back and forward
         const ids = ["files", ...store.tabs.map((tab) => tab.id)];
         const at = ids.indexOf(document.activeElement?.dataset?.tab || store.active);
         let target = null;
@@ -813,7 +916,7 @@
     function buildSection(agent) {
       const mount = el("div", "fp-agentbody");
       const entry = { mount, explorer: null };
-      entry.explorer = createExplorer({ agent: () => agent, mount: () => mount, heading: false });
+      entry.explorer = createExplorer({ agent: () => agent, mount: () => mount });
       return entry;
     }
     function paintSwitcher() {
@@ -829,10 +932,8 @@
         button.setAttribute("aria-selected", String(on));
         button.tabIndex = on ? 0 : -1;
         button.dataset.agent = id;
-        const avatar = el("span", "fp-avatar");
-        const info = typeof state !== "undefined" ? state.user?.agents?.find((a) => a.id === id) : null;
-        try { if (typeof renderAvatar === "function") renderAvatar(avatar, info?.avatar, agentName(id)); else avatar.textContent = agentName(id).slice(0, 1).toUpperCase(); } catch { avatar.textContent = agentName(id).slice(0, 1).toUpperCase(); }
-        button.append(avatar, el("span", "fp-agentname", agentName(id)));
+        button.title = t("Files of {name}", { name: agentName(id) });
+        button.append(agentAvatar(id), el("span", "fp-agentname", agentName(id)));
         button.addEventListener("click", () => {
           shared.sel = { selected: id, manual: true, focus: shared.sel.focus };
           paintShared();
@@ -1109,6 +1210,7 @@
       if (!isOpen()) setOpen(true);
       const { tab } = store.open({ ...card, agent: card.agent || currentAgent() }, { focus });
       if (!panels.has(tab.id) && focus) buildDocPanel(tab);
+      if (focus) rememberFocus(tab.id);
       renderTabs();
       if (focus && isNarrow()) panelEl?.scrollIntoView?.({ block: "nearest" });
       return tab;
@@ -1166,6 +1268,8 @@
       filesBody = document.getElementById("fp-files-body");
       toggle = document.getElementById("filepanel-toggle");
       wireTabKeys();
+      panelEl.tabIndex = -1;
+      wireNavigation();
       wireResizer(document.getElementById("filepanel-resizer"));
       document.getElementById("fp-close").addEventListener("click", () => setOpen(false));
       toggle?.addEventListener("click", () => setOpen(!isOpen()));
