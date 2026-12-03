@@ -20,6 +20,9 @@ const ICONS = {
   eyeOff: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24\"/><path d=\"M1 1l22 22\"/></svg>",
   moon: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z\"/></svg>",
 };
+// a split-view pane: an iframe of this page that shows one chat (see splitview.js); index.html sets the class before first paint
+const IS_PANE = document.documentElement.classList.contains("pane");
+
 const state = {
   versionInfo: null, user: null, agentId: null, chatId: null, busy: false, session: 0,
   requests: new Set(), latest: null, sendQueue: Promise.resolve(),
@@ -1175,7 +1178,7 @@ function translateInterface() {
   $("agent-model").placeholder = tr("Your default model");
   $("agent-delegation-model").placeholder = tr("The model of the chat");
   for (const [id, text] of [
-    ["settings-open", "Settings"], ["settings-close", "Close"], ["tasks-open", "Automations"], ["tasks-close", "Close"], ["assoc-close", "Close"],
+    ["settings-open", "Settings"], ["pane-close", "Return to side list"], ["settings-close", "Close"], ["tasks-open", "Automations"], ["tasks-close", "Close"], ["assoc-close", "Close"],
     ["logout", "Log out"], ["jump-latest", "Jump to latest"], ["composer-options", "Chat options"], ["claude-usage-toggle", "Subscription usage"], ["approval-mode-menu", "Approval mode"], ["claude-usage-body", "Subscription usage"], ["theme-toggle", "Switch theme"], ["header-resizer", "Resize the header"],
   ]) {
     $(id).title = tr(text);
@@ -1353,6 +1356,7 @@ function notifyChatChanges(seen, chats) {
 // ------------------------------------------------------------------ login
 
 function showLogin() {
+  globalThis.SplitView?.reset?.();
   resetStreams();
   state.user = null;
   state.agentId = null;
@@ -1660,9 +1664,11 @@ function readLastChat(storage, userId) {
   } catch { return null; }
 }
 function writeLastChat(storage, userId, agentId, chatId) {
+  if (typeof IS_PANE !== "undefined" && IS_PANE) return;   // the last chat is the one of the page that owns the layout
   try { storage.setItem(LAST_CHAT_PREFIX + userId, JSON.stringify({ agentId, chatId })); } catch { /* private mode: the address bar still holds it */ }
 }
 function clearLastChat(storage, userId) {
+  if (typeof IS_PANE !== "undefined" && IS_PANE) return;
   try { storage.removeItem(LAST_CHAT_PREFIX + userId); } catch { /* nothing stored */ }
 }
 // ---- end last open chat
@@ -1684,13 +1690,31 @@ async function showApp(user) {
   state.showHiddenAgents = readShowHidden(localStorage, "showHiddenAgents", true);
   renderShowHiddenButton();
   refreshSubscriptionUsage();
-  requestModelProfiles();
+  if (!IS_PANE) requestModelProfiles();   // a pane asks after its chat is drawn: the chat is what the owner is waiting for
   showTab("chats");
   try {
+    if (IS_PANE) {
+      // a pane knows its chat from the address: it needs neither the default agent nor the sidebar list, and it must not
+      // write the agent preference (the page that owns the layout does)
+      const target = parseChatHash(route);
+      await refreshPreferences({ models: false });
+      if (session !== state.session) return;
+      const agent = target && state.user.agents.some((a) => a.id === target.agentId) ? target.agentId : state.preferences.agent_id;
+      await selectAgent(agent, { list: false });
+      const opened = session === state.session && state.agentId && await restoreChat(route);
+      if (session !== state.session) return;
+      if (!opened) {
+        // the chat of this pane is gone: the pane never starts a chat of its own, the owner closes it
+        SplitView.toParent({ action: "close" });
+        return;
+      }
+      requestModelProfiles();
+      return;
+    }
     await refreshPreferences();
     if (session !== state.session) return;
     await selectAgent(state.preferences.agent_id);
-    if (session === state.session && state.agentId && !(await restoreChat(route))) {
+    if (!IS_PANE && session === state.session && state.agentId && !(await restoreChat(route))) {
       // no chat to reopen: a new chat opens with the default agent, not the last selected one
       const agentId = defaultAgentId(state.preferences, state.user.agents);
       if (agentId && agentId !== state.agentId) {
@@ -1701,7 +1725,8 @@ async function showApp(user) {
       if (session === state.session) await newChat();
     }
     // a deep link (for example from a dream notification) opens its agent page after login
-    if (session === state.session && route) await routeFromHash(route);
+    if (!IS_PANE && session === state.session && route) await routeFromHash(route);
+    if (!IS_PANE && session === state.session) SplitView.restore();
   } catch (err) {
     if (session === state.session) addMessage("assistant").error(err);
   }
@@ -1773,7 +1798,7 @@ function watchForUpdates(registration) {
   window.addEventListener("focus", check);
 }
 function registerServiceWorker() {
-  if (!("serviceWorker" in navigator)) return;
+  if (!("serviceWorker" in navigator) || IS_PANE) return;   // the page that owns the pane registers it
   navigator.serviceWorker.register("/sw.js", { scope: "/" }).then(watchForUpdates)
     .catch((err) => console.warn("service worker not registered", err));
 }
@@ -1846,7 +1871,7 @@ function isGenerating(agentId, chatId) {
   return false;
 }
 
-async function selectAgent(agentId) {
+async function selectAgent(agentId, { list = true } = {}) {
   if (state.modelBusy) return;
   state.agentId = agentId;
   state.chatId = null;
@@ -1858,7 +1883,7 @@ async function selectAgent(agentId) {
   setComposer(false);
   if (!agentId && state.user && !state.user.agents.length) renderNoAgents();
   globalThis.FilePanel?.sync?.();  // the explorer follows the agent
-  await refreshChats();
+  if (list) await refreshChats();
 }
 
 // Switching agent opens a fresh chat with it. If that cannot finish (a busy flag appeared, the new chat failed), go
@@ -1945,6 +1970,7 @@ async function restoreChat(route) {
 // Keep the address bar and storage pointing at the open chat; a chat without turns is only linked, never stored.
 function rememberChat(agentId, chatId, hasTurns) {
   setDreamHash(chatHash(agentId, chatId));
+  globalThis.SplitView?.paneChat?.(agentId, chatId);
   if (hasTurns && state.user) writeLastChat(localStorage, state.user.id, agentId, chatId);
 }
 
@@ -1963,6 +1989,7 @@ function showTab(tab) {
   $("new-chat-row").hidden = agents;
   $("agent-list").hidden = !agents;
   $("agent-new").hidden = !agents;
+  globalThis.SplitView?.sync?.();
   if (agents) { refreshInvitations(); return loadAgentConfigs(); }
   stopDreamPoll();
   setDreamHash(state.agentId && state.chatId ? chatHash(state.agentId, state.chatId) : null);
@@ -5062,6 +5089,7 @@ async function refreshChats() {
   );
   const bar = chatLimitBar(chats.length, state.chatTotal, state.chatLimit);
   if (bar) list.append(bar);
+  globalThis.SplitView?.decorate?.();
 }
 
 // The bar at the end of the sidebar list: how many chats show of all, and buttons to bring in more.
@@ -9496,6 +9524,10 @@ function addMessage(role, parent = state.view ?? $("messages"), author = null) {
 
 
 async function runErrorAction(action) {
+  if (IS_PANE && ["create-agent", "choose-model", "open-settings", "open-providers"].includes(action) && !(action === "choose-model" && state.chatId && !state.busy)) {
+    SplitView.ownerAction(action === "choose-model" ? "open-settings" : action);   // settings and agents live in the page that owns the layout
+    return;
+  }
   if (action === "create-agent") {
     await showTab("agents");
     openNewAgent();
@@ -12033,7 +12065,7 @@ registerRow("dream-schedule-row", {
 
 // ------------------------------------------------------------------ boot
 
-api("/api/version").then((info) => { state.versionInfo = info; renderVersion(); }, () => {});
+if (!IS_PANE) api("/api/version").then((info) => { state.versionInfo = info; renderVersion(); }, () => {});   // the update banner is the owner's
 api("/api/me").then(showApp, showLogin);
 
 
@@ -12765,7 +12797,7 @@ function renderUsage() {
 let usageTimer = null;
 // An older refresh or a response from a previous login must not replace the current account's usage.
 async function refreshSubscriptionUsage(attempt = 0) {
-  if (!state.user) return;
+  if (!state.user || IS_PANE) return;   // the subscription usage is one block, kept by the page that owns the layout
   const request = ++usageRequest;
   const session = state.session;
   await Promise.allSettled(Object.entries({
@@ -13066,6 +13098,7 @@ async function notifyBellPressed() {
 }
 
 async function notifyShow(event) {
+  if (typeof IS_PANE !== "undefined" && IS_PANE) return;
   if (!notifyShouldShow({
     kind: event.kind, bell: notifyActive(), supported: notifySupported(window), permission: notifyPermission(),
     hidden: document.hidden, focused: document.hasFocus(),
@@ -13106,7 +13139,7 @@ function notifyScan(chats) {
 
 // Automations run without any page: a page that is away asks the server what ended since its marker.
 async function notifyPoll() {
-  if (!state.user || !notifyActive() || !notifyPageAway()) return;
+  if (IS_PANE || !state.user || !notifyActive() || !notifyPageAway()) return;
   notify.lastPoll = Date.now();
   try {
     if (document.hidden) notifyScan(await fetchChatList());
@@ -13117,6 +13150,7 @@ async function notifyPoll() {
 }
 // When the page goes away the marker restarts from the server's clock, so what finished while it was watched is not announced.
 function notifyAwayCheck() {
+  if (typeof IS_PANE !== "undefined" && IS_PANE) return;
   const away = notifyPageAway();
   if (away && !notify.away) notify.since = null;
   notify.away = away;

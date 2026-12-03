@@ -26,6 +26,8 @@ One list of ideas and planned work. Implemented behaviour is documented in the
 
 ### interface
 
+- Split view gaps: touch and narrow screens keep the single chat; panes reload when moved; no vertical split or drag to reorder panes; settings and agents open in the page that owns the layout; panes are full iframes (memory cost grows with their number, soft hint above 4); no automated browser test; the shared files panel keeps its own open/closed state and tabs apart from the single-chat panel, and a file card an agent shows live while its pane is not the rightmost still reaches the shared panel only as a tab dot.
+
 - **Admin web interface**, visible only to administrators:
   - *First run*: when no user exists, the web UI opens a setup page that creates the first (admin) user, its password, provider and key variable name, instead of `create-user` and hand-edited YAML. It must be impossible to reach once a user exists.
   - *User management*: list, create, edit (name, language, provider, `max_level`) and delete users, reset a password and see each user's agents and levels; the same rules as the admin CLI (`max_level` only set by an administrator, refusals named the same way).

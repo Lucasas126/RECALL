@@ -77,6 +77,14 @@
     }
     return crumbs;
   }
+  // Keeps a long path on one row: the first crumb, a "..." entry holding the middle ones, and the last `max - 2` crumbs.
+  // The result items are crumbs ({ label, path }) or { ellipsis: true, hidden: [crumbs] }.
+  function collapseCrumbs(crumbs, max = 4) {
+    const limit = Math.max(3, Math.floor(max));
+    if (crumbs.length <= limit) return [...crumbs];
+    const tail = limit - 2;
+    return [crumbs[0], { ellipsis: true, hidden: crumbs.slice(1, crumbs.length - tail) }, ...crumbs.slice(crumbs.length - tail)];
+  }
   function baseName(path) {
     const parts = normalizePath(path).split("/").filter(Boolean);
     return parts.length ? parts[parts.length - 1] : "";
@@ -111,6 +119,15 @@
     });
   }
 
+  // The four orders of the sort menu; the label is an English template translated by the panel.
+  const SORT_CHOICES = [
+    { by: "name", desc: false, label: "Name (A to Z)" },
+    { by: "name", desc: true, label: "Name (Z to A)" },
+    { by: "date", desc: true, label: "Newest first" },
+    { by: "date", desc: false, label: "Oldest first" },
+  ];
+  const sameSort = (choice, by, desc) => choice.by === by && choice.desc === Boolean(desc);
+
   const EXT_KIND = {
     md: "markdown", markdown: "markdown", txt: "text", log: "text", pdf: "pdf", csv: "csv", tsv: "csv",
     html: "html", htm: "html", png: "image", jpg: "image", jpeg: "image", gif: "image", webp: "image", svg: "image",
@@ -138,11 +155,42 @@
     return HLJS_ALIAS[ext] || ext;
   }
 
+  // The icon of an explorer row: folders, then a guess from the name.
+  function fileIconName(name, isDir = false) {
+    if (isDir) return "folder";
+    switch (guessKind(name)) {
+      case "markdown": case "text": return "doc";
+      case "code": return "code";
+      case "image": return "image";
+      case "csv": return "table";
+      case "html": return "code";
+      case "pdf": return "pdf";
+      case "binary": return "archive";
+      default: return "file";
+    }
+  }
+  // Which agent the shared panel shows: the focused pane's agent follows the focus unless the person picked one by hand
+  // since that focus last changed. `previous` is { selected, manual, focus }; the result is the same shape.
+  function pickAgent(previous, agents, focusAgent) {
+    const list = agents || [];
+    const prev = previous || {};
+    const focus = list.includes(focusAgent) ? focusAgent : list[0] || "";
+    if (prev.manual && list.includes(prev.selected) && prev.focus === focus) return { selected: prev.selected, manual: true, focus };
+    return { selected: focus, manual: false, focus };
+  }
+
   function tabKey(card) {
     return [card.agent || "", card.root || "", normalizePath(card.path)].join("|");
   }
 
   // ---- the tab store: which documents are open and which tab is shown. "files" is the fixed explorer tab.
+  // Where a dragged tab lands: `centers` are the x centres of the other document tabs, left to right; the result is the
+// index among them (0 = before the first) for a pointer at `x`.
+function tabDropIndex(centers, x) {
+  let index = 0;
+  for (const center of centers) if (x > center) index += 1;
+  return index;
+}
   const TABS_KEY = "filePanelTabs";
   function createTabStore(storage) {
     let counter = 0;
@@ -190,6 +238,17 @@
         store.save();
         return true;
       },
+      // move a document tab to a position among the document tabs (0 = first after "Files"); the active tab stays active
+      move(id, to) {
+        const from = store.tabs.findIndex((tab) => tab.id === id);
+        if (from < 0) return false;
+        const target = Math.max(0, Math.min(store.tabs.length - 1, to));
+        if (target === from) return false;
+        const [tab] = store.tabs.splice(from, 1);
+        store.tabs.splice(target, 0, tab);
+        store.save();
+        return true;
+      },
       save() {
         try {
           storage?.setItem(TABS_KEY, JSON.stringify({
@@ -211,6 +270,28 @@
     };
     return store;
   }
+
+  // ---- the history of one explorer: the places the person visited in the panel (a folder of a location, or a document tab
+  // in focus). Pure and immutable: every function returns a new history { stops, index }; nothing touches the browser history.
+  const HISTORY_CAP = 50;
+  const historyNew = () => ({ stops: [], index: -1 });
+  const sameStop = (a, b) => Boolean(a && b && a.kind === b.kind && (a.kind === "tab" ? a.id === b.id : a.root === b.root && normalizePath(a.path) === normalizePath(b.path)));
+  // A new visit drops everything that was ahead; the same place twice in a row is one stop; the oldest stops fall off at the cap.
+  function historyPush(history, stop, cap = HISTORY_CAP) {
+    if (!stop) return history;
+    if (sameStop(history.stops[history.index], stop)) return history;
+    const stops = [...history.stops.slice(0, history.index + 1), stop];
+    while (stops.length > Math.max(1, cap)) stops.shift();
+    return { stops, index: stops.length - 1 };
+  }
+  // One step back (dir -1) or forward (+1), skipping stops that are no longer valid (a closed tab); null when there is none.
+  function historyStep(history, dir, valid = () => true) {
+    let i = history.index + dir;
+    while (i >= 0 && i < history.stops.length && !valid(history.stops[i])) i += dir;
+    if (i < 0 || i >= history.stops.length) return null;
+    return { history: { stops: history.stops, index: i }, stop: history.stops[i] };
+  }
+  const historyCan = (history, dir, valid) => historyStep(history, dir, valid) !== null;
 
   // ---- the API client. A backend that is not open answers 403 { error: "approval_required", backend }: the person is
   // asked once, the grant is posted and the request retried. Concurrent requests for one backend share one question.
@@ -276,8 +357,8 @@
   }
 
   const api = {
-    parseCsv, normalizePath, joinPath, parentPath, breadcrumbs, baseName, formatSize, formatDate, sortEntries, guessKind, orderRoots, isLockedRoot,
-    codeLanguageFor, extension, tabKey, createTabStore, createFilesClient, FilesError, CSV_MAX_ROWS, TEXT_MAX_CHARS,
+    parseCsv, normalizePath, joinPath, parentPath, breadcrumbs, collapseCrumbs, SORT_CHOICES, sameSort, fileIconName, pickAgent, baseName, formatSize, formatDate, sortEntries, guessKind, orderRoots, isLockedRoot,
+    tabDropIndex, codeLanguageFor, extension, tabKey, HISTORY_CAP, historyNew, historyPush, historyStep, historyCan, sameStop, createTabStore, createFilesClient, FilesError, CSV_MAX_ROWS, TEXT_MAX_CHARS,
   };
 
   // ------------------------------------------------------------------ the panel (browser only)
@@ -296,6 +377,24 @@
       refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
       close: '<path d="M18 6 6 18M6 6l12 12"/>',
       back: '<path d="m15 18-6-6 6-6"/>',
+      arrowleft: '<path d="M19 12H5m0 0 6-6m-6 6 6 6"/>',
+      arrowright: '<path d="M5 12h14m0 0-6-6m6 6-6 6"/>',
+      doc: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
+      code: '<path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/>',
+      image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m21 16-5-5-8 8"/>',
+      table: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16"/>',
+      pdf: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M8.5 16.5h1.6a1.2 1.2 0 0 0 0-2.4H8.5v4M13 18.1v-4h1a2 2 0 0 1 0 4z"/>',
+      archive: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4"/>',
+      palace: '<path d="M4 20V10l8-6 8 6v10M2 20h20M9 20v-6h6v6"/>',
+      chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1.1-4.6A8 8 0 1 1 21 12z"/>',
+      robot: '<rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4M9 13v1.5M15 13v1.5"/><circle cx="12" cy="3.5" r="1"/>',
+      upload: '<path d="M12 16V4m0 0-4 4m4-4 4 4M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/>',
+      book: '<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/>',
+      server: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/>',
+      chevron: '<path d="m6 9 6 6 6-6"/>',
+      sort: '<path d="M7 5v14m0 0-3-3m3 3 3-3M17 19V5m0 0-3 3m3-3 3 3"/>',
+      check: '<path d="m5 12 5 5 9-10"/>',
+      more: '<path d="M6 12h.01M12 12h.01M18 12h.01"/>',
       wrap: '<path d="M4 6h16M4 12h13a3 3 0 0 1 0 6h-4m0 0 2-2m-2 2 2 2M4 18h5"/>',
     };
     const icon = (name) => {
@@ -337,25 +436,320 @@
       t,
     });
     const panels = new Map();  // tab id -> { panel, tabButton, wrap, loaded, render }
-    const explorer = { agent: null, roots: [], root: null, path: "", entries: [], truncated: false, state: "idle", error: "", token: 0, sortBy: "name", desc: false };
-    try {
-      const saved = JSON.parse(storageLocal?.getItem(SORT_KEY) || "null");
-      if (saved && (saved.by === "name" || saved.by === "date")) { explorer.sortBy = saved.by; explorer.desc = Boolean(saved.desc); }
-    } catch { /* ignore */ }
+    // One explorer: the locations of one agent, a path in one of them and the sorted entries. The panel has one for the
+    // chat on screen; the shared panel of the split view has one per agent. `opts.agent()` and `opts.mount()` say whose
+    // files and where to draw them; `heading: false` leaves out the "Files of ..." line (the section header says it).
+    const ROOT_NAMES = { mind_palace: "Mind palace", conversations: "Conversations", agent: "Agent files", uploads: "Uploads", recall_docs: "RECALL docs" };
+    const AGENT_ROOTS = new Set(["mind_palace", "conversations", "agent"]);  // what belongs to one agent (uploads are the user's)
+    const nameOfRoot = (r) => (r.kind === "source" && ROOT_NAMES[r.id] ? t(ROOT_NAMES[r.id]) : r.label || r.id);
+    // The display name of an agent: sources such as the mind palace belong to one agent, so the panel says which.
+    const agentName = (id) => (typeof state !== "undefined" && state.user?.agents?.find((a) => a.id === id)?.name) || id || "";
+    // the round avatar of an agent (its picture or its initial), as in the switcher
+    function agentAvatar(id) {
+      const avatar = el("span", "fp-avatar");
+      const name = agentName(id);
+      const info = typeof state !== "undefined" ? state.user?.agents?.find((a) => a.id === id) : null;
+      try { if (typeof renderAvatar === "function") renderAvatar(avatar, info?.avatar, name); else avatar.textContent = name.slice(0, 1).toUpperCase(); } catch { avatar.textContent = name.slice(0, 1).toUpperCase(); }
+      return avatar;
+    }
+    const isLocked = isLockedRoot;
+    // ---- a small popup menu (roots, sort, collapsed path); closes on a pick, Escape or a click elsewhere
+    let menuEl = null, menuAnchor = null, menuOff = null;
+    function closeMenu({ restoreFocus = false } = {}) {
+      if (!menuEl) return;
+      menuEl.remove();
+      menuAnchor?.setAttribute?.("aria-expanded", "false");
+      menuOff?.();
+      if (restoreFocus) menuAnchor?.focus?.();
+      menuEl = menuAnchor = menuOff = null;
+    }
+    function openMenu(anchor, items, { label = "", align = "left" } = {}) {
+      const again = menuAnchor === anchor;
+      closeMenu();
+      if (again) return;
+      const menu = el("div", "fp-menu");
+      menu.setAttribute("role", "menu");
+      if (label) menu.setAttribute("aria-label", label);
+      for (const item of items) {
+        const button = el("button", "fp-menuitem");
+        button.type = "button";
+        button.setAttribute("role", item.checked === undefined ? "menuitem" : "menuitemradio");
+        if (item.checked !== undefined) button.setAttribute("aria-checked", String(item.checked));
+        button.append(item.icon ? icon(item.icon) : el("span", "fp-icon fp-icon-gap"), el("span", "fp-menutext", item.label));
+        if (item.hint) button.title = item.hint;
+        if (item.checked) button.append(icon("check"));
+        button.addEventListener("click", () => { closeMenu(); item.onPick(); });
+        menu.append(button);
+      }
+      document.body.append(menu);
+      const rect = anchor.getBoundingClientRect();
+      menu.style.top = `${Math.round(rect.bottom + 4)}px`;
+      if (align === "right") menu.style.right = `${Math.max(8, Math.round(window.innerWidth - rect.right))}px`;
+      else menu.style.left = `${Math.max(8, Math.round(rect.left))}px`;
+      anchor.setAttribute("aria-expanded", "true");
+      const buttons = [...menu.querySelectorAll("button")];
+      const onDown = (event) => { if (!menu.contains(event.target) && !anchor.contains(event.target)) closeMenu(); };
+      const onKey = (event) => {
+        if (event.key === "Escape") { event.preventDefault(); closeMenu({ restoreFocus: true }); return; }
+        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+        event.preventDefault();
+        const at = buttons.indexOf(document.activeElement);
+        buttons[(at + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length]?.focus();
+      };
+      document.addEventListener("pointerdown", onDown, true);
+      menu.addEventListener("keydown", onKey);
+      menuOff = () => document.removeEventListener("pointerdown", onDown, true);
+      menuEl = menu;
+      menuAnchor = anchor;
+      (buttons.find((b) => b.getAttribute("aria-checked") === "true") || buttons[0])?.focus();
+    }
+    // the explorer row of the document that is on show gets the selected look
+    function markSelected() {
+      const tab = store.get(store.active);
+      for (const row of document.querySelectorAll("#fp-files-body .fp-entry[data-key]")) {
+        const on = Boolean(tab) && row.dataset.key === tab.key;
+        row.classList.toggle("selected", on);
+        if (on) row.setAttribute("aria-current", "true"); else row.removeAttribute("aria-current");
+      }
+    }
+    function createExplorer(opts) {
+      const explorer = { agent: null, roots: [], root: null, path: "", entries: [], truncated: false, state: "idle", error: "", token: 0, sortBy: "name", desc: false, hist: historyNew() };
+      let navButtons = null;
+      const validStop = (stop) => stop.kind !== "tab" || Boolean(store.get(stop.id));
+      const here = () => (explorer.root ? { kind: "loc", root: explorer.root, path: explorer.path } : null);
+      function syncNav() {
+        if (!navButtons) return;
+        navButtons.back.disabled = !historyCan(explorer.hist, -1, validStop);
+        navButtons.forward.disabled = !historyCan(explorer.hist, 1, validStop);
+      }
+      const record = (stop) => { explorer.hist = historyPush(explorer.hist, stop); syncNav(); };
+      try {
+        const saved = JSON.parse(storageLocal?.getItem(SORT_KEY) || "null");
+        if (saved && (saved.by === "name" || saved.by === "date")) { explorer.sortBy = saved.by; explorer.desc = Boolean(saved.desc); }
+      } catch { /* ignore */ }
+      const rootLabel = (rootId) => { const r = explorer.roots.find((x) => x.id === rootId); return r ? nameOfRoot(r) : rootId || ""; };
+      function ensure() {
+        const agent = opts.agent();
+        if (!agent) return;
+        if (explorer.state === "idle" || (agent && explorer.agent !== agent)) loadRoots(agent);
+      }
+      async function loadRoots(agent) {
+        const token = ++explorer.token;
+        if (explorer.agent && explorer.agent !== agent) explorer.hist = historyNew();  // another agent: another history
+        explorer.agent = agent;
+        explorer.state = "loading";
+        renderExplorer();
+        try {
+          const data = await client.roots(agent);
+          if (token !== explorer.token) return;
+          explorer.roots = data.roots || [];
+          const kept = explorer.root && explorer.roots.some((r) => r.id === explorer.root);
+          const saved = kept ? explorer.root : explorer.roots[0]?.id || null;
+          explorer.root = saved;
+          if (!kept) explorer.path = "";
+          if (!saved) { explorer.state = "ready"; explorer.entries = []; renderExplorer(); return; }
+          await loadList(explorer.root, explorer.path);
+        } catch (error) {
+          if (token !== explorer.token) return;
+          explorer.state = "error";
+          explorer.error = error.message;
+          renderExplorer();
+        }
+      }
+      async function loadList(rootId, path, { remember = true } = {}) {
+        const token = ++explorer.token;
+        explorer.root = rootId;
+        explorer.path = normalizePath(path);
+        if (remember) record(here());
+        explorer.state = "loading";
+        renderExplorer();
+        try {
+          const data = await client.list(explorer.agent, rootId, explorer.path);
+          if (token !== explorer.token) return;
+          explorer.rawEntries = data.entries;
+          explorer.entries = sortEntries(data.entries, explorer.sortBy, explorer.desc);
+          explorer.truncated = Boolean(data.truncated);
+          explorer.state = "ready";
+          refreshRootsQuietly();  // a backend that was just allowed loses its lock
+        } catch (error) {
+          if (token !== explorer.token) return;
+          explorer.state = "error";
+          explorer.error = error.code === "declined" ? t("Browsing was not allowed.") : error.message;
+          explorer.entries = [];
+        }
+        renderExplorer();
+      }
+      async function refreshRootsQuietly() {
+        try {
+          const data = await client.roots(explorer.agent);
+          const before = JSON.stringify(explorer.roots);
+          explorer.roots = data.roots || explorer.roots;
+          if (JSON.stringify(explorer.roots) !== before) renderExplorer();
+        } catch { /* the lock icon stays as it was */ }
+      }
+      const ROOT_ICONS = { mind_palace: "palace", conversations: "chat", agent: "robot", uploads: "upload", recall_docs: "book" };
+      const rootIcon = (r) => (isLocked(r) ? "lock" : (r.kind === "source" && ROOT_ICONS[r.id]) || "server");
+      function renderExplorer() {
+        const filesBody = opts.mount();
+        if (!filesBody) return;
+        closeMenu();
+        const nodes = [];
+        if (explorer.agent) {
+          const heading = el("p", "fp-agent");
+          heading.append(agentAvatar(explorer.agent), el("span", "fp-agent-text", t("Files of {name}", { name: agentName(explorer.agent) })));
+          nodes.push(heading);
+        }
+        const bar = el("div", "fp-explorerbar");
+        bar.setAttribute("role", "toolbar");
+        bar.setAttribute("aria-label", t("Locations"));
+        navButtons = { back: iconButton("arrowleft", t("Back"), () => navigate(-1)), forward: iconButton("arrowright", t("Forward"), () => navigate(1)) };
+        navButtons.back.classList.add("fp-nav");
+        navButtons.forward.classList.add("fp-nav");
+        bar.append(navButtons.back, navButtons.forward);
+        syncNav();
+        // locations that need approval (the lock) always come last; each group keeps the order the server gave
+        const ordered = orderRoots(explorer.roots);
+        const current = explorer.roots.find((r) => r.id === explorer.root);
+        if (ordered.length) {
+          const picker = el("button", "fp-rootbtn");
+          picker.type = "button";
+          picker.setAttribute("aria-haspopup", "menu");
+          picker.setAttribute("aria-expanded", "false");
+          picker.title = t("Locations");
+          picker.append(icon(current ? rootIcon(current) : "folder"), el("span", "fp-rootlabel", current ? nameOfRoot(current) : t("Locations")), icon("chevron"));
+          picker.addEventListener("click", () => openMenu(picker, ordered.map((r) => ({
+            label: nameOfRoot(r), icon: rootIcon(r), checked: r.id === explorer.root, hint: isLocked(r) ? t("Needs your approval") : "",
+            onPick: () => loadList(r.id, ""),
+          })), { label: t("Locations") }));
+          bar.append(picker);
+        }
+        if (explorer.root) {
+          const nav = el("nav", "fp-crumbs");
+          nav.setAttribute("aria-label", t("Path"));
+          const all = breadcrumbs("/", explorer.path);
+          collapseCrumbs(all, 4).forEach((crumb, index, shown) => {
+            if (index > 1) nav.append(el("span", "fp-sep", "/"));
+            if (crumb.ellipsis) {
+              const more = el("button", "fp-crumb fp-crumb-more", "\u2026");
+              more.type = "button";
+              more.title = crumb.hidden.map((c) => c.label).join(" / ");
+              more.setAttribute("aria-haspopup", "menu");
+              more.addEventListener("click", () => openMenu(more, crumb.hidden.map((c) => ({ label: c.label, icon: "folder", onPick: () => loadList(explorer.root, c.path) })), { label: t("Path") }));
+              nav.append(more);
+              return;
+            }
+            const last = index === shown.length - 1;
+            const button = el("button", "fp-crumb", crumb.label);
+            button.type = "button";
+            button.title = crumb.path || crumb.label;
+            if (last) button.setAttribute("aria-current", "page");
+            else button.addEventListener("click", () => loadList(explorer.root, crumb.path));
+            nav.append(button);
+          });
+          bar.append(nav);
+          bar.append(iconButton("refresh", t("Refresh"), () => loadList(explorer.root, explorer.path)));
+          const sortButton = iconButton("sort", t("Sort by"));
+          sortButton.setAttribute("aria-haspopup", "menu");
+          sortButton.setAttribute("aria-expanded", "false");
+          sortButton.addEventListener("click", () => openMenu(sortButton, SORT_CHOICES.map((choice) => ({
+            label: t(choice.label), checked: sameSort(choice, explorer.sortBy, explorer.desc), onPick: () => setSort(choice.by, choice.desc),
+          })), { label: t("Sort by"), align: "right" }));
+          bar.append(sortButton);
+        }
+        nodes.push(bar);
+        const list = el("div", "fp-list");
+        list.setAttribute("aria-busy", String(explorer.state === "loading"));
+        if (explorer.state === "loading") list.append(el("p", "fp-note", t("Loading…")));
+        else if (explorer.state === "error") {
+          const note = el("p", "fp-note fp-error", explorer.error);
+          note.setAttribute("role", "alert");
+          list.append(note);
+        } else if (!explorer.roots.length) list.append(el("p", "fp-note", t("No locations are available.")));
+        else {
+          const ul = el("ul", "fp-entries");
+          if (explorer.path) {
+            const li = el("li");
+            const up = el("button", "fp-entry");
+            up.type = "button";
+            up.append(icon("back"), el("span", "fp-name", ".."), el("span", "fp-size"), el("span", "fp-date"));
+            up.addEventListener("click", () => loadList(explorer.root, parentPath(explorer.path)));
+            li.append(up);
+            ul.append(li);
+          }
+          for (const entry of explorer.entries) ul.append(entryRow(entry));
+          if (!explorer.entries.length) list.append(el("p", "fp-note", t("This folder is empty.")));
+          list.append(ul);
+          if (explorer.truncated) list.append(el("p", "fp-note", t("Only the first entries are shown.")));
+        }
+        nodes.push(list);
+        filesBody.replaceChildren(...nodes);
+        markSelected();
+      }
+      function setSort(by, desc) {
+        explorer.sortBy = by;
+        explorer.desc = desc;
+        try { storageLocal?.setItem(SORT_KEY, JSON.stringify({ by, desc })); } catch { /* ignore */ }
+        explorer.entries = sortEntries(explorer.rawEntries, by, desc);
+        renderExplorer();
+      }
+      function entryRow(entry) {
+        const li = el("li");
+        const isDir = entry.type === "dir";
+        const binary = !isDir && guessKind(entry.name) === "binary";
+        const row = el("div", "fp-row");
+        const main = el("button", "fp-entry");
+        main.type = "button";
+        if (!isDir) main.dataset.key = tabKey({ agent: explorer.agent, root: explorer.root, path: joinPath(explorer.path, entry.name) });
+        main.append(icon(fileIconName(entry.name, isDir)), el("span", "fp-name", entry.name),
+          el("span", "fp-size", isDir ? "" : formatSize(entry.size)), el("span", "fp-date", formatDate(entry.mtime)));
+        if (isDir) main.classList.add("fp-dir");
+        main.addEventListener("click", () => {
+          if (isDir) loadList(explorer.root, joinPath(explorer.path, entry.name));
+          else if (binary) download(explorer.root, joinPath(explorer.path, entry.name), explorer.agent);
+          else openCard({ root: explorer.root, path: joinPath(explorer.path, entry.name), name: entry.name, agent: explorer.agent });
+        });
+        row.append(main);
+        if (binary) {
+          const link = iconButton("download", t("Download {name}", { name: entry.name }));
+          link.addEventListener("click", () => download(explorer.root, joinPath(explorer.path, entry.name), explorer.agent));
+          row.append(link);
+        }
+        li.append(row);
+        return li;
+      }
+      // a step of the history: back to a folder (no new stop is recorded) or to a tab
+      const go = (stop) => loadList(stop.root, stop.path, { remember: false });
+      return {
+        state: explorer, ensure, render: renderExplorer, record, here, syncNav, go, validStop,
+        history: () => explorer.hist, setHistory: (h) => { explorer.hist = h; syncNav(); },
+      };
+    }
     let panelEl = null, tabbar = null, tablist = null, body = null, toggle = null, filesPanel = null, filesBody = null;
+
+    const IS_PANE_PAGE = document.documentElement.classList.contains("pane");   // a split-view pane never owns a files panel
+    const SHARED_OPEN_KEY = "filePanelSharedOpen";
+    const PANE_MIN_PX = 280;
+    // The split view: the panel is shared by all panes, an agent switcher and one explorer per agent that has a pane (see setShared)
+    const shared = { on: false, agents: [], sections: new Map(), panes: 0, sel: { selected: "", manual: false, focus: "" } };
+    const switcher = el("div", "fp-agentbar");
+    switcher.setAttribute("role", "tablist");
+    switcher.hidden = true;
+    const splitApi = () => (typeof globalThis !== "undefined" ? globalThis.SplitView : undefined);
 
     const isOpen = () => document.documentElement.classList.contains("filepanel-open");
     const isNarrow = () => window.matchMedia("(max-width: 800px)").matches;
 
     function setOpen(open, { remember = true } = {}) {
+      if (IS_PANE_PAGE) return;
       document.documentElement.classList.toggle("filepanel-open", open);
       if (panelEl) panelEl.hidden = !open;
       if (toggle) {
         toggle.setAttribute("aria-expanded", String(open));
         if (open) delete toggle.dataset.dot;
       }
-      if (remember) { try { storageLocal?.setItem(OPEN_KEY, open ? "1" : "0"); } catch { /* ignore */ } }
+      if (remember) { try { storageLocal?.setItem(shared.on ? SHARED_OPEN_KEY : OPEN_KEY, open ? "1" : "0"); } catch { /* ignore */ } }
       if (open) { ensureExplorer(); renderTabs(); }
+      splitApi()?.pushLayout?.();   // the files button of the rightmost pane shows whether the panel is open
     }
 
     // ---- width: a handle on the left edge, like the side panel's
@@ -363,7 +757,7 @@
     function widthMax() {
       const root = document.documentElement;
       const sidebar = root.classList.contains("panel-collapsed") ? 0 : (document.querySelector("#app > aside")?.getBoundingClientRect().width ?? 300);
-      const chatMin = parseInt(getComputedStyle(root).getPropertyValue("--chat-min"), 10) || 400;
+      const chatMin = shared.on ? PANE_MIN_PX * Math.max(1, shared.panes) : parseInt(getComputedStyle(root).getPropertyValue("--chat-min"), 10) || 400;
       return Math.max(WIDTH_MIN, Math.min(900, Math.round(window.innerWidth * 0.7), Math.round(window.innerWidth - sidebar - chatMin)));
     }
     function applyWidth(px) {
@@ -417,14 +811,20 @@
         button.tabIndex = store.active === item.id ? 0 : -1;
         button.dataset.tab = item.id;
         if (item.dot) button.dataset.dot = "1";
-        if (item.fixed) button.append(icon("files"));
-        const label = el("span", "fp-tab-label", item.name);
-        button.append(label);
-        if (!item.fixed) button.title = `${item.root}:${item.path}`;
+        button.append(icon(item.fixed ? "folder" : fileIconName(item.name)));
+        // with several agents in the panel a small avatar says whose file the tab is
+        if (shared.agents.length > 1 && !item.fixed && item.agent) {
+          const badge = agentAvatar(item.agent);
+          badge.classList.add("fp-tab-agent");
+          button.append(badge);
+        }
+        button.append(el("span", "fp-tab-label", item.name));
+        if (!item.fixed) button.title = `${shared.agents.length > 1 && item.agent ? `${agentName(item.agent)} \u00b7 ` : ""}${item.root}:${item.path}`;
         button.addEventListener("click", () => activate(item.id));
         button.addEventListener("auxclick", (event) => { if (event.button === 1 && !item.fixed) { event.preventDefault(); closeTab(item.id); } });
         button.addEventListener("mousedown", (event) => { if (event.button === 1) event.preventDefault(); });
         wrap.append(button);
+        if (!item.fixed) wireTabDrag(wrap, item.id);
         if (!item.fixed) {
           const close = el("button", "fp-tabclose");
           close.type = "button";
@@ -438,7 +838,45 @@
         return wrap;
       }));
       syncPanels();
+      markSelected();
       tablist.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+      currentExplorer()?.syncNav();
+    }
+    // reorder document tabs by dragging them inside the strip ("Files" stays first); Ctrl+Shift+Left/Right moves the focused one
+    let tabDrag = null;
+    function wireTabDrag(wrap, id) {
+      wrap.draggable = true;
+      wrap.addEventListener("dragstart", (event) => {
+        tabDrag = id;
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("application/x-recall-fptab", id);
+        wrap.classList.add("fp-tab-dragging");
+      });
+      wrap.addEventListener("dragend", () => { tabDrag = null; tablist.querySelectorAll(".fp-tab-dragging, .fp-tab-before, .fp-tab-after").forEach((n) => n.classList.remove("fp-tab-dragging", "fp-tab-before", "fp-tab-after")); });
+    }
+    function dropSlot(event) {
+      const others = [...tablist.querySelectorAll(".fp-tabwrap:not(:first-child)")].filter((n) => !n.classList.contains("fp-tab-dragging"));
+      const centers = others.map((n) => { const r = n.getBoundingClientRect(); return r.left + r.width / 2; });
+      return { others, index: tabDropIndex(centers, event.clientX) };
+    }
+    function wireTabStrip() {
+      tablist.addEventListener("dragover", (event) => {
+        if (!tabDrag) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        const { others, index } = dropSlot(event);
+        tablist.querySelectorAll(".fp-tab-before, .fp-tab-after").forEach((n) => n.classList.remove("fp-tab-before", "fp-tab-after"));
+        if (index < others.length) others[index].classList.add("fp-tab-before");
+        else others[others.length - 1]?.classList.add("fp-tab-after");
+      });
+      tablist.addEventListener("drop", (event) => {
+        if (!tabDrag) return;
+        event.preventDefault();
+        const id = tabDrag;
+        tabDrag = null;
+        if (store.move(id, dropSlot(event).index)) renderTabs();
+        else tablist.querySelectorAll(".fp-tab-before, .fp-tab-after").forEach((n) => n.classList.remove("fp-tab-before", "fp-tab-after"));
+      });
     }
     function syncPanels() {
       filesPanel.hidden = store.active !== "files";
@@ -446,12 +884,51 @@
       const entry = panels.get(store.active);
       if (entry && !entry.loaded) { entry.loaded = true; entry.render(); }
     }
-    function activate(id, { focusTab = false } = {}) {
+    function activate(id, { focusTab = false, remember = true } = {}) {
       if (!store.focus(id)) return;
       if (id === "files") ensureExplorer();  // the agent may have changed since it was last shown
       if (id !== "files" && !panels.has(id)) buildDocPanel(store.get(id));
+      if (remember) rememberFocus(id);
       renderTabs();
       if (focusTab) tablist.querySelector(`[data-tab="${id}"]`)?.focus();
+    }
+    // ---- back and forward: the history of the explorer on screen (folders and the tab in focus), only inside the panel
+    const currentExplorer = () => (shared.on ? shared.sections.get(shared.sel.selected)?.explorer : main) || null;
+    function rememberFocus(id) {
+      const explorer = currentExplorer();
+      explorer?.record(id === "files" ? explorer.here() : { kind: "tab", id });
+    }
+    function navigate(dir) {
+      const explorer = currentExplorer();
+      const step = explorer && historyStep(explorer.history(), dir, explorer.validStop);
+      if (!step) return false;
+      const hadFocus = panelEl.contains(document.activeElement);
+      explorer.setHistory(step.history);
+      if (step.stop.kind === "tab") activate(step.stop.id, { remember: false });
+      else {
+        store.focus("files");
+        explorer.go(step.stop);
+        renderTabs();
+      }
+      // the list is redrawn: keep the focus in the panel so Alt+arrows go on working
+      if (hadFocus && !panelEl.contains(document.activeElement)) panelEl.focus({ preventScroll: true });
+      return true;
+    }
+    function wireNavigation() {
+      panelEl.addEventListener("keydown", (event) => {
+        if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        event.preventDefault();
+        navigate(event.key === "ArrowLeft" ? -1 : 1);
+      });
+      // the mouse back (3) and forward (4) buttons: the browser would leave the page, so the panel takes them
+      for (const type of ["mouseup", "auxclick"]) {
+        panelEl.addEventListener(type, (event) => {
+          if (event.button !== 3 && event.button !== 4) return;
+          event.preventDefault();
+          if (type === "mouseup") navigate(event.button === 3 ? -1 : 1);
+        });
+      }
     }
     function closeTab(id) {
       const entry = panels.get(id);
@@ -463,7 +940,19 @@
       renderTabs();
     }
     function wireTabKeys() {
+      wireTabStrip();
       tablist.addEventListener("keydown", (event) => {
+        if (event.altKey) return;  // Alt+arrows are back and forward
+        if (event.ctrlKey && event.shiftKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+          const id = document.activeElement?.dataset?.tab;
+          const at = store.tabs.findIndex((tab) => tab.id === id);
+          if (at >= 0 && store.move(id, at + (event.key === "ArrowRight" ? 1 : -1))) {
+            event.preventDefault();
+            renderTabs();
+            tablist.querySelector(`[data-tab="${id}"]`)?.focus();
+          }
+          return;
+        }
         const ids = ["files", ...store.tabs.map((tab) => tab.id)];
         const at = ids.indexOf(document.activeElement?.dataset?.tab || store.active);
         let target = null;
@@ -481,178 +970,93 @@
       });
     }
 
-    // ---- explorer
+    // ---- explorer of the chat on screen
+    const main = createExplorer({ agent: currentAgent, mount: () => (shared.on ? null : filesBody) });
     function ensureExplorer() {
-      const agent = currentAgent();
-      if (!agent) return;
-      if (explorer.state === "idle" || (agent && explorer.agent !== agent)) loadRoots(agent);
+      if (shared.on) { shared.sections.get(shared.sel.selected)?.explorer.ensure(); return; }
+      main.ensure();
     }
-    async function loadRoots(agent) {
-      const token = ++explorer.token;
-      explorer.agent = agent;
-      explorer.state = "loading";
-      renderExplorer();
-      try {
-        const data = await client.roots(agent);
-        if (token !== explorer.token) return;
-        explorer.roots = data.roots || [];
-        const kept = explorer.root && explorer.roots.some((r) => r.id === explorer.root);
-        const saved = kept ? explorer.root : explorer.roots[0]?.id || null;
-        explorer.root = saved;
-        if (!kept) explorer.path = "";
-        if (!saved) { explorer.state = "ready"; explorer.entries = []; renderExplorer(); return; }
-        await loadList(explorer.root, explorer.path);
-      } catch (error) {
-        if (token !== explorer.token) return;
-        explorer.state = "error";
-        explorer.error = error.message;
-        renderExplorer();
-      }
-    }
-    async function loadList(rootId, path) {
-      const token = ++explorer.token;
-      explorer.root = rootId;
-      explorer.path = normalizePath(path);
-      explorer.state = "loading";
-      renderExplorer();
-      try {
-        const data = await client.list(explorer.agent, rootId, explorer.path);
-        if (token !== explorer.token) return;
-        explorer.rawEntries = data.entries;
-        explorer.entries = sortEntries(data.entries, explorer.sortBy, explorer.desc);
-        explorer.truncated = Boolean(data.truncated);
-        explorer.state = "ready";
-        refreshRootsQuietly();  // a backend that was just allowed loses its lock
-      } catch (error) {
-        if (token !== explorer.token) return;
-        explorer.state = "error";
-        explorer.error = error.code === "declined" ? t("Browsing was not allowed.") : error.message;
-        explorer.entries = [];
-      }
-      renderExplorer();
-    }
-    async function refreshRootsQuietly() {
-      try {
-        const data = await client.roots(explorer.agent);
-        const before = JSON.stringify(explorer.roots);
-        explorer.roots = data.roots || explorer.roots;
-        if (JSON.stringify(explorer.roots) !== before) renderExplorer();
-      } catch { /* the lock icon stays as it was */ }
-    }
-    const ROOT_NAMES = { mind_palace: "Mind palace", conversations: "Conversations", agent: "Agent files", uploads: "Uploads", recall_docs: "RECALL docs" };
-    const AGENT_ROOTS = new Set(["mind_palace", "conversations", "agent"]);  // what belongs to one agent (uploads are the user's)
-    const nameOfRoot = (r) => (r.kind === "source" && ROOT_NAMES[r.id] ? t(ROOT_NAMES[r.id]) : r.label || r.id);
-    const rootLabel = (rootId) => { const r = explorer.roots.find((x) => x.id === rootId); return r ? nameOfRoot(r) : rootId || ""; };
-    // The display name of an agent: sources such as the mind palace belong to one agent, so the panel says which.
-    const agentName = (id) => (typeof state !== "undefined" && state.user?.agents?.find((a) => a.id === id)?.name) || id || "";
-    const isLocked = isLockedRoot;
 
-    function renderExplorer() {
-      if (!filesBody) return;
-      const nodes = [];
-      const rootsBar = el("div", "fp-roots");
-      rootsBar.setAttribute("role", "toolbar");
-      rootsBar.setAttribute("aria-label", t("Locations"));
-      // locations that need approval (the lock) always come last; each group keeps the order the server gave
-      const ordered = orderRoots(explorer.roots);
-      for (const r of ordered) {
-        const button = el("button", "fp-root");
-        button.type = "button";
-        button.setAttribute("aria-pressed", String(r.id === explorer.root));
-        if (isLocked(r)) { button.dataset.locked = "1"; button.append(icon("lock")); button.title = t("Needs your approval"); }
-        button.append(el("span", "", nameOfRoot(r)));
-        button.addEventListener("click", () => loadList(r.id, ""));
-        rootsBar.append(button);
-      }
-      nodes.unshift(el("p", "fp-agent", t("Files of {name}", { name: agentName(explorer.agent) })));
-      nodes.push(rootsBar);
-      if (explorer.root) {
-        const nav = el("nav", "fp-crumbs");
-        nav.setAttribute("aria-label", t("Path"));
-        breadcrumbs(rootLabel(explorer.root), explorer.path).forEach((crumb, index, all) => {
-          if (index) nav.append(el("span", "fp-sep", "/"));
-          const last = index === all.length - 1;
-          const button = el("button", "fp-crumb", crumb.label);
-          button.type = "button";
-          if (last) button.setAttribute("aria-current", "page");
-          else button.addEventListener("click", () => loadList(explorer.root, crumb.path));
-          nav.append(button);
-        });
-        nav.append(iconButton("refresh", t("Refresh"), () => loadList(explorer.root, explorer.path)));
-        nodes.push(nav);
-      }
-      if (explorer.root && explorer.state === "ready" && explorer.entries.length > 1) nodes.push(sortBar());
-      const list = el("div", "fp-list");
-      list.setAttribute("aria-busy", String(explorer.state === "loading"));
-      if (explorer.state === "loading") list.append(el("p", "fp-note", t("Loading…")));
-      else if (explorer.state === "error") {
-        const note = el("p", "fp-note fp-error", explorer.error);
-        note.setAttribute("role", "alert");
-        list.append(note);
-      } else if (!explorer.roots.length) list.append(el("p", "fp-note", t("No locations are available.")));
-      else {
-        const ul = el("ul", "fp-entries");
-        if (explorer.path) {
-          const li = el("li");
-          const up = el("button", "fp-entry");
-          up.type = "button";
-          up.append(icon("folder"), el("span", "fp-name", ".."), el("span", "fp-size"), el("span", "fp-date"));
-          up.addEventListener("click", () => loadList(explorer.root, parentPath(explorer.path)));
-          li.append(up);
-          ul.append(li);
-        }
-        for (const entry of explorer.entries) ul.append(entryRow(entry));
-        if (!explorer.entries.length) list.append(el("p", "fp-note", t("This folder is empty.")));
-        list.append(ul);
-        if (explorer.truncated) list.append(el("p", "fp-note", t("Only the first entries are shown.")));
-      }
-      nodes.push(list);
-      filesBody.replaceChildren(...nodes);
+    // ---- the shared panel of the split view: a switcher of the agents that have a pane (shown when there are several) and
+    // the explorer of the selected one; each agent keeps its own explorer (location, path, sort) while it has a pane
+    function buildSection(agent) {
+      const mount = el("div", "fp-agentbody");
+      const entry = { mount, explorer: null };
+      entry.explorer = createExplorer({ agent: () => agent, mount: () => mount });
+      return entry;
     }
-    function sortBar() {
-      const bar = el("div", "fp-sortbar");
-      bar.setAttribute("role", "group");
-      bar.setAttribute("aria-label", t("Sort by"));
-      bar.append(el("span", "fp-sortlabel", t("Sort by")));
-      for (const [by, label] of [["name", t("Name")], ["date", t("Modified")]]) {
-        const active = explorer.sortBy === by;
-        const button = el("button", "fp-sort", label + (active ? (explorer.desc ? " \u2193" : " \u2191") : ""));
+    function paintSwitcher() {
+      const list = shared.agents;
+      switcher.hidden = list.length < 2;
+      panelEl?.classList.toggle("fp-multi", list.length > 1);   // the switcher row says "Files of X", so the explorer drops its own line
+      switcher.replaceChildren();
+      if (list.length < 2) return;
+      const label = el("span", "fp-agentlabel", t("Files of {name}", { name: agentName(shared.sel.selected) }));
+      label.setAttribute("aria-live", "polite");
+      switcher.append(label);
+      for (const id of list) {
+        const on = id === shared.sel.selected;
+        const button = el("button", "fp-agenttab");
         button.type = "button";
-        button.setAttribute("aria-pressed", String(active));
+        button.setAttribute("role", "tab");
+        button.setAttribute("aria-selected", String(on));
+        button.tabIndex = on ? 0 : -1;
+        button.dataset.agent = id;
+        button.title = t("Files of {name}", { name: agentName(id) });
+        button.setAttribute("aria-label", t("Files of {name}", { name: agentName(id) }));
+        button.append(agentAvatar(id));
         button.addEventListener("click", () => {
-          if (active) explorer.desc = !explorer.desc;
-          else { explorer.sortBy = by; explorer.desc = by === "date"; }  // dates start with the newest, names with A first
-          try { storageLocal?.setItem(SORT_KEY, JSON.stringify({ by: explorer.sortBy, desc: explorer.desc })); } catch { /* ignore */ }
-          explorer.entries = sortEntries(explorer.rawEntries, explorer.sortBy, explorer.desc);
-          renderExplorer();
+          shared.sel = { selected: id, manual: true, focus: shared.sel.focus };
+          paintShared();
+          if (isOpen() && store.active === "files") ensureExplorer();
         });
-        bar.append(button);
+        switcher.append(button);
       }
-      return bar;
     }
-    function entryRow(entry) {
-      const li = el("li");
-      const isDir = entry.type === "dir";
-      const binary = !isDir && guessKind(entry.name) === "binary";
-      const row = el("div", "fp-row");
-      const main = el("button", "fp-entry");
-      main.type = "button";
-      main.append(icon(isDir ? "folder" : "file"), el("span", "fp-name", entry.name),
-        el("span", "fp-size", isDir ? "" : formatSize(entry.size)), el("span", "fp-date", formatDate(entry.mtime)));
-      main.addEventListener("click", () => {
-        if (isDir) loadList(explorer.root, joinPath(explorer.path, entry.name));
-        else if (binary) download(explorer.root, joinPath(explorer.path, entry.name), explorer.agent);
-        else openCard({ root: explorer.root, path: joinPath(explorer.path, entry.name), name: entry.name, agent: explorer.agent });
-      });
-      row.append(main);
-      if (binary) {
-        const link = iconButton("download", t("Download {name}", { name: entry.name }));
-        link.addEventListener("click", () => download(explorer.root, joinPath(explorer.path, entry.name), explorer.agent));
-        row.append(link);
+    function paintShared() {
+      paintSwitcher();
+      for (const [agent, entry] of shared.sections) entry.mount.hidden = agent !== shared.sel.selected;
+      renderTabs();
+    }
+    // The page that owns the split says which agents have a pane (none: the split is over) and which agent has the
+    // focus. Idempotent.
+    function setShared(agents, { panes = 0, focusAgent = "" } = {}) {
+      if (IS_PANE_PAGE || !panelEl) return;
+      const list = [...new Set(agents || [])];
+      const was = shared.on;
+      if (!list.length && !was) return;
+      if (!list.length) {
+        shared.on = false;
+        shared.agents = [];
+        shared.sections.clear();
+        shared.sel = { selected: "", manual: false, focus: "" };
+        switcher.hidden = true;
+        switcher.replaceChildren();
+        document.documentElement.style.removeProperty("--chat-min");
+        let open = false;
+        try { open = storageLocal?.getItem(OPEN_KEY) === "1"; } catch { /* ignore */ }
+        setOpen(open && !isNarrow(), { remember: false });
+        main.render();
+        renderTabs();
+        return;
       }
-      li.append(row);
-      return li;
+      shared.on = true;
+      shared.panes = panes;
+      document.documentElement.style.setProperty("--chat-min", `${PANE_MIN_PX * Math.max(1, panes)}px`);
+      for (const id of [...shared.sections.keys()]) if (!list.includes(id)) shared.sections.delete(id);
+      for (const id of list) if (!shared.sections.has(id)) shared.sections.set(id, buildSection(id));
+      shared.agents = list;
+      shared.sel = pickAgent(shared.sel, list, focusAgent);
+      filesBody.replaceChildren(switcher, ...list.map((id) => shared.sections.get(id).mount));
+      paintShared();
+      if (!was) {
+        let open = false;
+        try { open = storageLocal?.getItem(SHARED_OPEN_KEY) === "1"; } catch { /* ignore */ }
+        setOpen(open && !isNarrow(), { remember: false });
+      } else if (isOpen()) { ensureExplorer(); applyWidth(currentWidth()); }
+      splitApi()?.pushLayout?.();
     }
+    function toggleShared() { if (shared.on) setOpen(!isOpen()); }
     function download(rootId, path, agent) {
       const link = document.createElement("a");
       link.href = client.contentUrl(agent, rootId, path, { download: 1 });
@@ -873,15 +1277,18 @@
 
     // ---- opening documents
     function openCard(card, { focus = true } = {}) {
+      if (IS_PANE_PAGE) { splitApi()?.filesCard?.({ ...card, agent: card.agent || currentAgent() }, false); return null; }
       if (!isOpen()) setOpen(true);
       const { tab } = store.open({ ...card, agent: card.agent || currentAgent() }, { focus });
       if (!panels.has(tab.id) && focus) buildDocPanel(tab);
+      if (focus) rememberFocus(tab.id);
       renderTabs();
       if (focus && isNarrow()) panelEl?.scrollIntoView?.({ block: "nearest" });
       return tab;
     }
     // A file card that arrives live from the agent: no focus change; a dot says there is something new.
     function receiveCard(card) {
+      if (IS_PANE_PAGE) { splitApi()?.filesCard?.({ ...card, agent: card.agent || currentAgent() }, true); return null; }
       const { tab, buttonDot } = store.receive({ ...card, agent: card.agent || currentAgent() }, { panelOpen: isOpen() });
       if (buttonDot && toggle) toggle.dataset.dot = "1";
       if (isOpen()) renderTabs();
@@ -919,6 +1326,10 @@
 
     // ---- start-up
     function init() {
+      if (IS_PANE_PAGE) {   // the panel is the owner's: this page only asks for it
+        document.getElementById("filepanel-toggle")?.addEventListener("click", () => splitApi()?.filesToggle?.());
+        return;
+      }
       panelEl = document.getElementById("file-panel");
       if (!panelEl) return;
       tabbar = panelEl.querySelector(".fp-tabbar");
@@ -928,6 +1339,8 @@
       filesBody = document.getElementById("fp-files-body");
       toggle = document.getElementById("filepanel-toggle");
       wireTabKeys();
+      panelEl.tabIndex = -1;
+      wireNavigation();
       wireResizer(document.getElementById("filepanel-resizer"));
       document.getElementById("fp-close").addEventListener("click", () => setOpen(false));
       toggle?.addEventListener("click", () => setOpen(!isOpen()));
@@ -947,7 +1360,10 @@
     api.cardElement = cardElement;
     api.attachmentButton = attachmentButton;
     api.setOpen = setOpen;
-    api.sync = () => { if (isOpen()) ensureExplorer(); };
+    api.setShared = setShared;
+    api.toggleShared = toggleShared;
+    api.isOpen = () => isOpen();
+    api.sync = () => { if (!IS_PANE_PAGE && isOpen() && !shared.on) ensureExplorer(); };
     api.store = store;
     api.client = client;
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

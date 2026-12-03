@@ -196,3 +196,119 @@ test("locations that need approval always come last, the rest keep the server or
   assert.deepEqual(fp.orderRoots(roots).map((r) => r.id), ["mind_palace", "backend:dev", "uploads", "backend:desktop", "backend:orion", "backend:atlas"]);
   assert.equal(fp.isLockedRoot({ kind: "source" }), false);
 });
+
+test("collapseCrumbs: keeps the first and the last crumbs and hides the middle", () => {
+  const crumbs = ["r", "a", "b", "c", "d", "e"].map((label) => ({ label, path: label }));
+  assert.deepEqual(fp.collapseCrumbs(crumbs.slice(0, 4), 4).map((c) => c.label), ["r", "a", "b", "c"]);
+  const out = fp.collapseCrumbs(crumbs, 4);
+  assert.equal(out.length, 4);
+  assert.equal(out[0].label, "r");
+  assert.equal(out[1].ellipsis, true);
+  assert.deepEqual(out[1].hidden.map((c) => c.label), ["a", "b", "c"]);
+  assert.deepEqual(out.slice(2).map((c) => c.label), ["d", "e"]);
+  assert.equal(fp.collapseCrumbs(crumbs, 1).length, 3);  // never fewer than three slots
+});
+
+test("sort choices: four options and the one in use is found", () => {
+  assert.equal(fp.SORT_CHOICES.length, 4);
+  assert.deepEqual(fp.SORT_CHOICES.filter((c) => fp.sameSort(c, "name", false)).map((c) => c.label), ["Name (A to Z)"]);
+  assert.deepEqual(fp.SORT_CHOICES.filter((c) => fp.sameSort(c, "date", true)).map((c) => c.label), ["Newest first"]);
+  assert.equal(fp.SORT_CHOICES.filter((c) => fp.sameSort(c, "date", undefined)).length, 1);
+});
+
+test("fileIconName: folders and file kinds", () => {
+  assert.equal(fp.fileIconName("x", true), "folder");
+  assert.equal(fp.fileIconName("notes.md"), "doc");
+  assert.equal(fp.fileIconName("main.py"), "code");
+  assert.equal(fp.fileIconName("a.png"), "image");
+  assert.equal(fp.fileIconName("a.csv"), "table");
+  assert.equal(fp.fileIconName("a.pdf"), "pdf");
+  assert.equal(fp.fileIconName("a.zip"), "archive");
+});
+
+test("pickAgent: follows the focus unless one was picked by hand since the focus changed", () => {
+  const agents = ["a", "b", "c"];
+  assert.deepEqual(fp.pickAgent(null, agents, "b"), { selected: "b", manual: false, focus: "b" });
+  assert.deepEqual(fp.pickAgent({ selected: "c", manual: true, focus: "b" }, agents, "b"), { selected: "c", manual: true, focus: "b" });
+  assert.deepEqual(fp.pickAgent({ selected: "c", manual: true, focus: "b" }, agents, "a"), { selected: "a", manual: false, focus: "a" });
+  assert.deepEqual(fp.pickAgent({ selected: "z", manual: true, focus: "b" }, agents, "b"), { selected: "b", manual: false, focus: "b" });
+  assert.deepEqual(fp.pickAgent(null, agents, "nope"), { selected: "a", manual: false, focus: "a" });
+  assert.deepEqual(fp.pickAgent(null, [], "a"), { selected: "", manual: false, focus: "" });
+});
+
+const stopAt = (path) => ({ kind: "loc", root: "r", path });
+
+test("history: push, back and forward walk the visited places", () => {
+  let h = fp.historyNew();
+  assert.equal(fp.historyCan(h, -1), false);
+  assert.equal(fp.historyCan(h, 1), false);
+  for (const p of ["", "a", "a/b"]) h = fp.historyPush(h, stopAt(p));
+  assert.equal(h.stops.length, 3);
+  assert.equal(h.index, 2);
+  assert.equal(fp.historyCan(h, 1), false);
+  const back = fp.historyStep(h, -1);
+  assert.equal(back.stop.path, "a");
+  const again = fp.historyStep(back.history, -1);
+  assert.equal(again.stop.path, "");
+  assert.equal(fp.historyStep(again.history, -1), null);
+  assert.equal(fp.historyStep(again.history, 1).stop.path, "a");
+});
+
+test("history: a new visit drops what was ahead; the same place twice is one stop", () => {
+  let h = fp.historyNew();
+  for (const p of ["", "a", "b"]) h = fp.historyPush(h, stopAt(p));
+  h = fp.historyStep(h, -1).history;
+  h = fp.historyStep(h, -1).history;
+  h = fp.historyPush(h, stopAt("c"));
+  assert.deepEqual(h.stops.map((s) => s.path), ["", "c"]);
+  assert.equal(fp.historyCan(h, 1), false);
+  assert.equal(fp.historyPush(h, stopAt("c/")), h);  // normalised: same place
+});
+
+test("history: capped at 50 stops, the oldest fall off", () => {
+  let h = fp.historyNew();
+  for (let i = 0; i < 80; i++) h = fp.historyPush(h, stopAt(`d${i}`));
+  assert.equal(h.stops.length, fp.HISTORY_CAP);
+  assert.equal(h.stops[0].path, "d30");
+  assert.equal(h.stops[49].path, "d79");
+  assert.equal(h.index, 49);
+});
+
+test("history: tab stops count, and a closed tab is skipped", () => {
+  let h = fp.historyNew();
+  h = fp.historyPush(h, stopAt(""));
+  h = fp.historyPush(h, { kind: "tab", id: "fp1" });
+  h = fp.historyPush(h, { kind: "tab", id: "fp2" });
+  assert.equal(fp.historyStep(h, -1).stop.id, "fp1");
+  const open = (stop) => stop.kind !== "tab" || stop.id === "fp2";
+  assert.equal(fp.historyStep(h, -1, open).stop.kind, "loc");  // fp1 is closed: skipped
+  assert.equal(fp.historyCan({ stops: h.stops, index: 1 }, 1, open), true);
+  assert.equal(fp.historyCan({ stops: h.stops, index: 0 }, -1, open), false);
+});
+
+test("tab reorder: drop index counts the tab centres left of the pointer", () => {
+  assert.equal(fp.tabDropIndex([50, 150, 250], 10), 0);
+  assert.equal(fp.tabDropIndex([50, 150, 250], 100), 1);
+  assert.equal(fp.tabDropIndex([50, 150, 250], 400), 3);
+  assert.equal(fp.tabDropIndex([], 100), 0);
+});
+
+test("tab reorder: move keeps the active tab and the saved order", () => {
+  const storage = memory();
+  const store = fp.createTabStore(storage);
+  const a = store.open({ root: "uploads", path: "a.md", name: "a.md", agent: "example_agent" }).tab;
+  const b = store.open({ root: "uploads", path: "b.md", name: "b.md", agent: "example_agent" }).tab;
+  const c = store.open({ root: "uploads", path: "c.md", name: "c.md", agent: "example_agent" }).tab;
+  assert.equal(store.active, c.id);
+  assert.equal(store.move(c.id, 0), true);
+  assert.deepEqual(store.tabs.map((tab) => tab.name), ["c.md", "a.md", "b.md"]);
+  assert.equal(store.active, c.id);
+  assert.equal(store.move(a.id, 99), true);   // clamped to the end
+  assert.deepEqual(store.tabs.map((tab) => tab.name), ["c.md", "b.md", "a.md"]);
+  assert.equal(store.move(a.id, 2), false);   // already there
+  assert.equal(store.move("missing", 0), false);
+  const next = fp.createTabStore(storage);
+  next.load();
+  assert.deepEqual(next.tabs.map((tab) => tab.name), ["c.md", "b.md", "a.md"]);
+  assert.equal(b.name, "b.md");
+});
