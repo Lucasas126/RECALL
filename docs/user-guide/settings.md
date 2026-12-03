@@ -4,6 +4,8 @@ The **Settings** button (gear, bottom of the left panel) opens the user settings
 shared with Telegram (`/settings`); agent options live in the [Agents](agents.md) tab. The dialog has a section list on the left (a strip
 across the top on narrow screens); only one section shows at a time.
 
+The **search box** above the section list finds a setting by name, description or related words (English or Spanish, accents and small typos are ignored): type "tempratura" or "notif", pick a result with the arrow keys and Enter, and the dialog opens the right section, scrolls to the setting and highlights it. Press `/` or Ctrl+K to focus the box and Esc to clear it. The agent editor has the same box above its settings.
+
 | Section | Settings |
 | --- | --- |
 | General | show model thinking; show the agent's picture in replies (on by default); **Auto-fold reasoning and tool steps** (on by default, turning it off is kept: reasoning and tool steps are grouped in one collapsible block, "Reasoning and tools · N steps". When a reply finishes and you are at the bottom of the chat, it folds; chats you reopen show it folded. While you read higher up it stays open); your **Profile picture**; theme and accent colour (**Appearance**, applied at once and synced across your devices); language of alerts and errors; **Default agent** (the agent new chats open with when you do not pick one, and the Telegram router's fallback when it is unsure and no core agent is set; empty means the first agent in your list) |

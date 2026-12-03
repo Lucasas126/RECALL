@@ -70,6 +70,7 @@ function pickerHarness() {
     Intl,
   });
   context.window = context;
+  context.SettingsSearch = { mount: () => ({ reset() {}, focus() {} }), collectDocuments: () => [], isTyping: () => false };   // the search box has its own test
   vm.runInContext(
     readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", "app.js"), "utf8"),
     context,
