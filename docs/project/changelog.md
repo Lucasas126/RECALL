@@ -3,8 +3,10 @@
 The notes of each release are on the GitHub Releases page. This file groups what changed by topic, starting with 0.4.0, which
 sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases between 5 and 15 November.
 
-## Unreleased
+## 0.10.0 (3 December 2026)
 
+- Web (touch screens): the message box is tighter: 38 px buttons instead of 44 px, less padding, and once the text needs more than one line it takes the whole width with the buttons on a row under it, instead of a narrow column between them.
+- Web: the folded "approved" / "denied" notes of terminal approvals in the chat are much more compact (one small line of about 20 px instead of 44 px, thinner border, tight stacking); hovering one shows the full command.
 - Web: a search box at the top of the settings dialog and of the agent editor finds a setting by its name, description or related words in English or Spanish (for example "notifications", "oscuro", "context"). It ignores accents, tolerates typos and matches word beginnings. Press `/` or Ctrl+K to focus it, the arrow keys and Enter to pick a result (Esc clears). Picking one opens the right tab and group, scrolls to the setting and highlights it. It is computed in the browser (`settings-search.js`).
 - Web: switching chats greys out and freezes the chat you are leaving until the new one is shown (only when the load takes
   longer than a blink). Each switch logs its timings (`window.__chatSwitchTimings`), and the chat route sends a `Server-Timing` header.
@@ -12,6 +14,11 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 - Web: renaming a chat in the sidebar is no longer cut short when a reply or step finishes, and the rename and delete buttons sit a little further apart.
 - Web: new settings **Date order** (day/month/year, month/day/year or year-month-day) and **Time format** (24 h or 12 h) apply to the chat list and the message times, are synced across devices, and the year is left out for dates in the current year.
 - Web: each message shows its time (`HH:MM`, or date and time for another day) when you hover it, or hold a finger on it on touch screens.
+- Web: experimental **split view**. On a wide screen with a mouse (1100 px or more), drag a chat from the list to the left or right of the chat area to open it beside the current one; each pane is a full chat with its own composer. A click in the list replaces the focused pane, a button at the right end of each pane header returns it to the list, one subscription usage bar sits under all the columns, separators resize, and the layout is remembered per user. The files panel is one panel for the whole split, at the right of all columns: a switcher of the agents that have a pane (shown when there are several; it follows the focused pane) with one explorer at a time, and its button appears only in the rightmost pane.
+- Web: the file panel explorer has a one-row toolbar (location menu, collapsed path, refresh, sort menu), rows with file-type icons and a marked open file, and a tab strip with the close button at the right end.
+- Web: the files panel makes the agent obvious (the active agent in the switcher is a filled pill, a "Files of <agent>" line with its avatar sits above the explorer, and document tabs of another agent carry its small avatar), the open tab stands out from the background tabs, and the explorer has back and forward buttons (also Alt+Left/Alt+Right and the mouse back/forward buttons inside the panel) over a per-agent history of folders and tab focus. The browser history is not touched.
+- Web: document tabs of the files panel can be reordered by dragging them inside the tab strip (a bar shows where the tab lands; "Files" stays first) or with Ctrl+Shift+Left/Right on the focused tab; the order is remembered for the session.
+- Web: **split view opens a dropped chat faster**. The pane starts loading as soon as the drag begins (a hidden frame the drop adopts), so it is ready about 0.5 s sooner; a pane no longer asks for the update check, the chat list, the model profiles before its chat, or the default-agent write, and reads its chat as soon as the preferences arrive.
 
 ## 0.9.3 (2 December 2026)
 
