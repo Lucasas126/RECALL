@@ -16,7 +16,7 @@ test("today shows the clock only", () => {
 });
 test("another day shows date and clock", () => {
   const now = new Date(2026, 11, 3, 15, 0);
-  assert.equal(format(new Date(2026, 10, 2, 23, 59).toISOString(), now), "2026-11-02 23:59");
+  assert.equal(format(new Date(2026, 10, 2, 23, 59).toISOString(), now), "02/11/2026 23:59");
 });
 test("invalid time is empty", () => {
   assert.equal(format("nope"), "");

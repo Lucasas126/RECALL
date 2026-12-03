@@ -5029,7 +5029,7 @@ function formatChatTime(iso, now = new Date()) {
   const two = (n) => String(n).padStart(2, "0");
   const clock = `${two(when.getHours())}:${two(when.getMinutes())}`;
   const sameDay = when.getFullYear() === now.getFullYear() && when.getMonth() === now.getMonth() && when.getDate() === now.getDate();
-  return sameDay ? clock : `${when.getFullYear()}-${two(when.getMonth() + 1)}-${two(when.getDate())} ${clock}`;
+  return sameDay ? clock : `${two(when.getDate())}/${two(when.getMonth() + 1)}/${when.getFullYear()} ${clock}`;
 }
 
 // the date group a chat belongs to in the sidebar, from the day of its last activity (local time)
