@@ -189,7 +189,8 @@
       drop.append(zoneLeft, zoneRight);
       main.append(view, drop);
 
-      const save = () => { if (userId()) saveSplit(localStorage, userId(), split); };
+      let restored = false;                // nothing is saved before the stored layout was read, or an early sync would erase it
+      const save = () => { if (restored && userId()) saveSplit(localStorage, userId(), split); };
 
       // ---- frames
       const keyOfPane = (pane) => paneKey(pane.agentId, pane.chatId);
@@ -465,6 +466,7 @@
         const known = new Set((state.user?.agents ?? []).map((a) => a.id));
         const panes = saved.panes.filter((p) => known.has(p.agentId));
         setSplit({ panes, focus: panes.some((p) => keyOfPane(p) === saved.focus) ? saved.focus : null });
+        restored = true;
         sync();
       };
       // on logout the frames go, the saved layout stays for the next login
@@ -473,6 +475,7 @@
         nodes.clear();
         mounted = false;
         split = emptyState();
+        restored = false;
         document.documentElement.classList.remove("split-on");
         view.hidden = true;
         chatView.style.display = "";
