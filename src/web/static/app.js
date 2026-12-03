@@ -4849,7 +4849,7 @@ function paintNavAttention(chats = state.navChats ?? []) {
 async function fetchChatList() {
   let total = null;
   const chats = await api(`/api/chats${chatListQuery(state.chatId, state.showHiddenChats, state.chatLimit)}`, {
-    onResponse: (res) => { total = Number(res.headers.get("X-Total-Chats")); },
+    onResponse: (res) => { total = Number(res.headers?.get("X-Total-Chats")); },
   });
   state.chatTotal = Number.isFinite(total) && total > 0 ? total : chats.length;
   return chats;
