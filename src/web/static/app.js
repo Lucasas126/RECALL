@@ -1825,7 +1825,8 @@ syncNavToggles();
 $("nav-scrim").addEventListener("click", () => setNav(false));
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") setNav(false); });
 // choosing a chat or agent, or starting a new one, closes the drawer
-$("sidebar").addEventListener("click", (e) => { if (e.target.closest("#chat-list li, #agent-list button, #new-chat, #new-disposable-chat")) setNav(false); });
+// the "load more" bar of the chat list keeps the panel open
+$("sidebar").addEventListener("click", (e) => { if (e.target.closest("#chat-list li, #agent-list button, #new-chat, #new-disposable-chat") && !e.target.closest(".chat-limit-bar")) setNav(false); });
 
 // ------------------------------------------------------------------ agents & chats
 
