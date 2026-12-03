@@ -225,3 +225,8 @@ button.fp-agenttab[aria-selected="true"]:not(.icon-btn):not(.link):not(.primary)
 .fp-tabwrap.fp-tab-before::before, .fp-tabwrap.fp-tab-after::after { content: ""; position: absolute; top: 6px; bottom: 0; width: 3px; border-radius: 2px; background: var(--accent); z-index: 2; }
 .fp-tabwrap.fp-tab-before::before { left: -2px; }
 .fp-tabwrap.fp-tab-after::after { right: -2px; }
+
+/* tabs keep room for the name: the strip scrolls sideways instead of squeezing the label away */
+.fp-tabwrap:not(:first-child) { min-width: 104px; }
+.fp-multi .fp-tabwrap:not(:first-child) { min-width: 136px; }
+.fp-tab-agent { width: 14px; height: 14px; font-size: .5rem; }
