@@ -214,3 +214,8 @@ button.fp-agenttab[aria-selected="true"]:not(.icon-btn):not(.link):not(.primary)
 .fp-multi .fp-agent { display: none; }
 .fp-agenttab, button.fp-agenttab:not(.icon-btn):not(.link):not(.primary) { height: 30px; width: 30px; padding: 0; justify-content: center; border-radius: 50%; }
 .fp-agenttab .fp-avatar { width: 24px; height: 24px; }
+
+/* softer tab corners: rounded on top like a browser tab, flat where the tab meets the viewer */
+.fp-tabwrap { border-radius: 8px 8px 0 0; border-right-color: transparent; }
+.fp-tab, button.fp-tab:not(.icon-btn):not(.link):not(.primary) { border-radius: 8px 8px 0 0; }
+.fp-tabclose { border-radius: 6px; }
