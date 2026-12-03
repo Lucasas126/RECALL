@@ -780,7 +780,7 @@ details.thinking { border-left: 2px solid var(--line); padding-left: 10px; displ
 #new-chat-row #new-disposable-chat { flex: none; width: 40px; padding-inline: 0; color: var(--muted); }
 #new-chat-row .icon { width: 18px; height: 18px; }
 #new-chat-row[hidden] { display: none; }
-#chat-list .chat-actions { display: flex; flex-direction: column; align-items: center; flex-shrink: 0; }
+#chat-list .chat-actions { display: flex; flex-direction: column; align-items: center; flex-shrink: 0; gap: 5px; }
 #chat-list .chat-actions > button { min-height: 0; height: 18px; line-height: 1; }   /* the stacked rename and delete never make a row taller than its text: rows size to title (2 lines at most) plus agent name */
 #chat-list .chat-badge { margin-right: 6px; display: inline-grid; place-items: center; flex-shrink: 0; color: var(--warn); }
 #chat-list .chat-badge svg { width: 14px; height: 14px; }

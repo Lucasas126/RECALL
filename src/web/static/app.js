@@ -4863,6 +4863,9 @@ async function refreshChats() {
   notifyScan(chats);
   renderChatHeader(chats.find((chat) => chat.id === state.chatId && chat.agent_id === state.agentId) ?? state.chatInfo);
   paintNavAttention(chats);
+  // a row is being renamed: redrawing the list would destroy the input and drop the edit. Leave the list as it is;
+  // saveChatTitle refreshes it as soon as the edit ends (Enter, Escape or leaving the field).
+  if (document.querySelector("#chat-list .rename-input")) return;
   const list = $("chat-list");
   let section = null;
   list.replaceChildren(

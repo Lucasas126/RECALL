@@ -6,6 +6,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 ## 0.9.3 (2 December 2026)
 
 - Web: the sidebar shows the 25 newest chats with "Load 10 more" / "Load all" buttons (`GET /api/chats?limit=N`, total in the `X-Total-Chats` header; chats needing attention are always included), and each chat row shows its last-use time.
+- Web: renaming a chat in the sidebar is no longer cut short when a reply or step finishes, and the rename and delete buttons sit a little further apart.
 - Web: new preference **Auto-fold reasoning and tool steps** (Settings > General > Appearance, on by default; turning it off is kept). Reasoning and
   tool steps are grouped in one collapsible block ("Reasoning and tools · N steps"). When a reply finishes, the block
   folds unless you are reading it (a block in view stays open; the others close without moving the text you read); chats you reopen show it folded.
