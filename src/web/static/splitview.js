@@ -176,7 +176,11 @@
       hint.append(hintText, hintClose);
       const row = document.createElement("div");
       row.id = "split-row";
-      view.append(hint, row);
+      const footer = document.createElement("div");
+      footer.id = "split-footer";   // the one subscription usage bar of the whole split lives here while it is on screen
+      view.append(hint, row, footer);
+      const usageBox = $("claude-usage");
+      const underComposer = $("under-composer");
 
       const drop = document.createElement("div");
       drop.id = "split-drop";
@@ -294,6 +298,9 @@
         document.documentElement.classList.toggle("split-on", visible);
         view.hidden = !visible;
         chatView.style.display = visible ? "none" : "";
+        // the subscription usage is one block: it moves to the strip under all columns and goes back when the split closes
+        if (visible && usageBox.parentNode !== footer) footer.append(usageBox);
+        else if (!visible && usageBox.parentNode === footer) underComposer.append(usageBox);
         if (want) render();
         decorate();
         relabel();
