@@ -3,6 +3,11 @@
 The notes of each release are on the GitHub Releases page. This file groups what changed by topic, starting with 0.4.0, which
 sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases between 5 and 15 November.
 
+## Unreleased
+
+- Web: switching chats greys out and freezes the chat you are leaving until the new one is shown (only when the load takes
+  longer than a blink). Each switch logs its timings (`window.__chatSwitchTimings`), and the chat route sends a `Server-Timing` header.
+
 ## 0.9.3 (2 December 2026)
 
 - Web: new preference **Auto-fold reasoning and tool steps** (Settings > General > Appearance, on by default; turning it off is kept). Reasoning and

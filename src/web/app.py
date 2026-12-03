@@ -746,10 +746,14 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
 
     @app.get("/api/agents/{agent_id}/chats/{chat_id}")
     def get_chat(
-        agent_id: str, chat_id: str, limit: Optional[int] = Query(None, ge=1, le=5000), before: Optional[int] = Query(None, ge=0),
-        owner: str = Depends(agent_owner),
+        response: Response, agent_id: str, chat_id: str, limit: Optional[int] = Query(None, ge=1, le=5000),
+        before: Optional[int] = Query(None, ge=0), owner: str = Depends(agent_owner),
     ):
-        return service.get_chat(owner, agent_id, chat_id, limit=limit, before=before)
+        started = time.perf_counter()
+        chat = service.get_chat(owner, agent_id, chat_id, limit=limit, before=before)
+        # the time spent in the chat service, for the browser's switch timings
+        response.headers["Server-Timing"] = f"chat;dur={(time.perf_counter() - started) * 1000:.1f}"
+        return chat
 
     @app.get("/api/agents/{agent_id}/chats/{chat_id}/models")
     def get_chat_models(agent_id: str, chat_id: str, owner: str = Depends(agent_owner)):

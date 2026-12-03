@@ -1193,10 +1193,12 @@ function tokenPrice(value) {
 
 async function api(path, options = {}) {
   const session = state.session;
+  const { timing, ...init } = options;  // timing(name, res): optional probe of the response stages (see createSwitchTimer)
   const res = await fetch(path, {
     headers: { "Content-Type": "application/json", "Accept-Language": state.preferences?.language ?? "en" },
-    ...options,
+    ...init,
   });
+  if (timing) timing("response", res);
   if (res.status === 401) {
     const error = tr("not logged in");
     if (session === state.session) showLogin();
@@ -1206,7 +1208,10 @@ async function api(path, options = {}) {
     const body = await res.json().catch(() => ({}));
     throw httpError(body, res.status);
   }
-  return res.status === 204 ? null : res.json();
+  if (res.status === 204) return null;
+  const body = await res.json();
+  if (timing) timing("json", res);
+  return body;
 }
 
 function formatApiError(detail) {
@@ -4930,6 +4935,7 @@ async function refreshChats() {
       li.append(actions);
       li.addEventListener("click", async () => {
         if (state.modelBusy || state.settingsBusy) return;
+        switchClickAt = typeof performance !== "undefined" ? performance.now() : null;
         highlightChat(chat.agent_id, chat.id);  // at once: the list is redrawn only after the chat and a second request
         try {
           await openChatFromList(chat);
@@ -5273,6 +5279,43 @@ async function setChatDisposable(disposable) {
 $("disposable-convert").addEventListener("click", () => setChatDisposable(false));
 $("chat-make-disposable").addEventListener("click", () => setChatDisposable(true));
 
+// Timings of the last chat switches (click -> request -> response -> JSON -> render -> paint), in ms, for `window.__chatSwitchTimings`
+// and one console.debug line per switch. Server-Timing carries the time the server spent in the chat service.
+let switchClickAt = null;
+const SWITCH_TIMINGS_KEPT = 20;
+function createSwitchTimer(chatId) {
+  const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+  const clickedAt = switchClickAt !== null && now() - switchClickAt < 2000 ? switchClickAt : now();
+  switchClickAt = null;
+  const t = { chat: chatId, click: 0 };
+  const at = (name) => { t[name] = Math.round((now() - clickedAt) * 10) / 10; };
+  return {
+    mark: at,
+    // the api() probe: response headers arrived, then the body was parsed
+    probe: (stage, res) => {
+      at(stage);
+      if (stage === "response") {
+        const m = /dur=([\d.]+)/.exec(res.headers?.get?.("Server-Timing") ?? "");
+        if (m) t.server = Number(m[1]);
+      }
+    },
+    // after the next paint: two animation frames
+    finish() {
+      const done = () => {
+        at("paint");
+        if (typeof window === "undefined") return;
+        const list = (window.__chatSwitchTimings ??= []);
+        list.push(t);
+        if (list.length > SWITCH_TIMINGS_KEPT) list.splice(0, list.length - SWITCH_TIMINGS_KEPT);
+        try { performance.measure(`chat-switch ${chatId}`, { start: clickedAt, end: now() }); } catch (err) { /* marks are best effort */ }
+        console.debug?.(`chat switch: request ${t.request}ms, server ${t.server ?? "?"}ms, response ${t.response}ms, json ${t.json}ms, render ${t.render}ms, paint ${t.paint}ms`);
+      };
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => requestAnimationFrame(done));
+      else done();
+    },
+  };
+}
+
 // A thin bar over the messages while a chat is opening or being created. It appears only after a short delay, so a
 // fast load never flickers; calls nest (a new chat opens its chat inside), and the bar goes when the last one ends.
 const LOADING_DELAY_MS = 120;
@@ -5294,12 +5337,42 @@ function beginLoading() {
   };
 }
 
+// The chat being left greys out and goes inert while the next one loads; only after a short delay, so an instant switch
+// does not flash. Calls nest like beginLoading (a rapid second click keeps it until the last switch ends).
+const SWITCH_GREY_DELAY_MS = 60;
+let switchingDepth = 0;
+let switchingTimer = null;
+function beginSwitching() {
+  switchingDepth += 1;
+  if (switchingDepth === 1) {
+    switchingTimer = setTimeout(() => {
+      switchingTimer = null;
+      const view = $("chat-view");
+      view.classList.add("switching");
+      view.setAttribute("aria-busy", "true");
+    }, SWITCH_GREY_DELAY_MS);
+  }
+  let ended = false;
+  return () => {
+    if (ended) return;
+    ended = true;
+    switchingDepth = Math.max(0, switchingDepth - 1);
+    if (switchingDepth > 0) return;
+    if (switchingTimer !== null) { clearTimeout(switchingTimer); switchingTimer = null; }
+    const view = $("chat-view");
+    view.classList.remove("switching");
+    view.removeAttribute("aria-busy");
+  };
+}
+
 async function openChat(chatId) {
   if (state.modelBusy) return;
   const endLoading = beginLoading();
+  const endSwitching = beginSwitching();
   try {
     await openChatNow(chatId);
   } finally {
+    endSwitching();
     endLoading();
   }
 }
@@ -5310,7 +5383,9 @@ async function openChatNow(chatId, { keepPosition = false } = {}) {
   const revision = ++state.chatModelRevision;
   // the chat carries its own models, and the preferences were read when the page loaded and again when a chat is created
   // or a setting saved, so a switch does not ask for them at all
-  const data = await api(chatsUrl(`/${chatId}${chatQuery()}`));
+  const timer = createSwitchTimer(chatId);
+  timer.mark("request");
+  const data = await api(chatsUrl(`/${chatId}${chatQuery()}`), { timing: timer.probe });
   if (session !== state.session || agentId !== state.agentId || revision !== state.chatModelRevision || state.modelBusy) return;
   state.chatId = chatId;
   state.chatInfo = data.chat;
@@ -5328,6 +5403,8 @@ async function openChatNow(chatId, { keepPosition = false } = {}) {
     // a reply started elsewhere (another tab, an earlier page load) is still running: replay it and follow it live
     if (data.chat.active) followReply(agentId, chatId);
   }
+  timer.mark("render");
+  timer.finish();
   renderContextRing();  // the ring always follows the chat on screen, also when its live view was reused above
   restoreQueueDraft();
   updateBusy();
