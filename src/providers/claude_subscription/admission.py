@@ -120,6 +120,28 @@ def upstream_proxy(upstream: SplitResult) -> tuple[str, int, dict | None] | None
     return proxy.hostname, port, headers
 
 
+
+def request_profile(payload: bytes, top: int = 3) -> dict:
+    """Sizes of the request sent upstream (bytes, never content): the parts of the body and its biggest messages.
+
+    Logged for every request, so an odd token count in the usage can be told apart from an oversized request.
+    """
+    profile: dict = {"bytes": len(payload)}
+    try:
+        body = json.loads(payload)
+        messages = body.get("messages") or []
+        sized = sorted(((len(json.dumps(m, ensure_ascii=False)), i, m.get("role")) for i, m in enumerate(messages)), reverse=True)
+        profile.update(
+            system_bytes=len(json.dumps(body.get("system") or "", ensure_ascii=False)),
+            tools=len(body.get("tools") or []),
+            tools_bytes=len(json.dumps(body.get("tools") or [], ensure_ascii=False)),
+            messages=len(messages),
+            biggest=[{"index": i, "role": role, "bytes": size} for size, i, role in sized[:top]],
+        )
+    except (ValueError, AttributeError, TypeError):
+        profile["parsed"] = False
+    return profile
+
 class _Server(HTTPServer):
     """Quiet about clients that hang up early (Claude Code's warm-up probe does on every run)."""
 
@@ -263,6 +285,7 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             payload = self.rfile.read(int(self.headers["Content-Length"]))
             payload, gate.unrestored = cache_ready(payload, gate.queried)
+            logger.info("upstream request %s", request_profile(payload))
             conn, upstream_socket = self._connect()
             if conn is None:
                 return
