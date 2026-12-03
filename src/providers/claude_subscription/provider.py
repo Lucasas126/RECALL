@@ -289,6 +289,7 @@ class ClaudeSubscriptionProvider(LLMProvider):
             replay.setdefault("role", "assistant")
             self._remember_native(tuple(call["id"] for call in calls), replay)
         usage = _usage(message.get("usage") or (result or {}).get("usage"), result, admission)
+        logger.info("upstream usage: message=%s result=%s", message.get("usage"), (result or {}).get("usage"))
         logger.debug(format_completion("claude-subscription", thinking or reasoned, text, usage, model))
         yield {"reasoning": thinking or reasoned, "response": text, "usage": usage, "model": model, "tool_calls": calls or None}
 
