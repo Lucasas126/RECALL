@@ -12185,7 +12185,7 @@ function writeHeaderHeight(storage, px) {
   if (!input || !composer || typeof ResizeObserver === "undefined") return;
   new ResizeObserver(() => {
     if (!input.value) composer.classList.remove("multiline");
-    else if (input.clientHeight > 44) composer.classList.add("multiline");
+    else if (input.clientHeight > 40) composer.classList.add("multiline");
   }).observe(input);
   input.addEventListener("input", () => { if (!input.value) composer.classList.remove("multiline"); });
 })();

@@ -1719,3 +1719,20 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 #chat-list li.pane-focus::before { content: ""; position: absolute; left: -1px; top: -1px; bottom: -1px; width: 4px; background: var(--line-strong); border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
 #chat-list li[draggable="true"] { -webkit-user-drag: element; }
 @media (max-width: 1099px) { #split-view, #split-drop { display: none !important; } }
+
+/* Touch: a tighter message box. The buttons are 38px (still a comfortable target) and the box has less air around the text; once the text needs
+   more than one line it takes the whole width and the buttons move to a row under it, instead of a narrow column between the buttons. */
+@media (pointer: coarse) {
+  #composer { padding: 3px 5px; }
+  #composer #attach, #composer #mic, #composer #send, #composer #composer-options { width: 38px; height: 38px; min-height: 38px; }
+  #composer #mic.recording { width: auto; }
+  #composer #input { min-height: 38px; }
+  #composer #send .icon, #composer #attach .icon, #composer #mic .icon, #composer #composer-options .icon { width: 20px; height: 20px; }
+  #input, #input-hint { min-height: 38px; padding-block: calc((38px - 1.5 * .9375rem) / 2); }
+}
+@container main (max-width: 680px) {
+  @media (pointer: coarse) {
+    #input, #input-hint { min-height: 38px; padding-block: calc((38px - 1.5 * .9375rem) / 2); }
+    #composer.multiline { grid-template-columns: auto auto minmax(0, 1fr) auto auto; grid-template-areas: "pend pend pend pend pend" "input input input input input" "attach opts . mic send"; }
+  }
+}
