@@ -515,6 +515,8 @@
           row.append(link);
         }
         li.append(row);
+        return li;
+      }
       return { state: explorer, ensure, render: renderExplorer };
     }
     let panelEl = null, tabbar = null, tablist = null, body = null, toggle = null, filesPanel = null, filesBody = null;
@@ -602,7 +604,7 @@
         button.dataset.tab = item.id;
         if (item.dot) button.dataset.dot = "1";
         if (item.fixed) button.append(icon("files"));
-        const label = el("span", "fp-tab-label", item.name);
+        const label = el("span", "fp-tab-label", shared.on && !item.fixed && item.agent ? `${item.name} \u00b7 ${agentName(item.agent)}` : item.name);
         button.append(label);
         if (!item.fixed) button.title = `${item.root}:${item.path}`;
         button.addEventListener("click", () => activate(item.id));
@@ -728,8 +730,6 @@
       splitApi()?.pushLayout?.();
     }
     function toggleShared() { if (shared.on) setOpen(!isOpen()); }
-      return li;
-    }
     function download(rootId, path, agent) {
       const link = document.createElement("a");
       link.href = client.contentUrl(agent, rootId, path, { download: 1 });
