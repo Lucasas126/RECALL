@@ -82,6 +82,23 @@ class HiddenListingTests(steering.SteeringFixture):
         self.assertNotIn(mention, [c["id"] for c in self.service.list_all_chats("user-one")])
         self.assertIn(mention, [c["id"] for c in self.service.list_all_chats("user-one", include_hidden=True)])
 
+    def test_limited_listing_cuts_to_the_newest_but_keeps_unread_and_the_open_chat(self) -> None:
+        first = self.service.create_chat("user-one", "agent-one")["id"]
+        second = self.service.create_chat("user-one", "agent-two")["id"]
+        third = self.service.create_chat("user-one", "agent-two")["id"]
+        for source, chat in ((self.sources[A], first), (self.sources[B], second), (self.sources[B], third)):
+            source.append(chat, "user", "hi")
+        everything, total = self.service.list_all_chats_page("user-one", keep=third)
+        self.assertEqual(total, len(everything))
+        ids = [c["id"] for c in everything]
+        page, total = self.service.list_all_chats_page("user-one", keep=third, limit=1)
+        self.assertEqual((total, [c["id"] for c in page]), (len(ids), ids[:1] if ids[0] == third else [ids[0], third]))
+        self.sources[A].set_unread(first, True)
+        page, _ = self.service.list_all_chats_page("user-one", keep=third, limit=1)
+        self.assertIn(first, [c["id"] for c in page])
+        full, total = self.service.list_all_chats_page("user-one", limit=50)
+        self.assertEqual(len(full), total)
+
     def test_a_message_sent_directly_into_a_hidden_chat_keeps_it_hidden_and_reachable(self) -> None:
         mention = self._mention_chat()
         list(self.service.send("user-one", "agent-two", mention, "direct follow-up", stream=True))

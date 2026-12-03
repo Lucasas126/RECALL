@@ -284,6 +284,8 @@ _SPANISH = {
     "OpenRouter transcription catalog request failed (HTTP {status}); retry later.": "La solicitud del catálogo de transcripción de OpenRouter ha fallado (HTTP {status}); inténtalo más tarde.",
     "Delete \"{title}\"?": "¿Eliminar \"{title}\"?",
     "{hidden} earlier messages not shown (of {total})": "{hidden} mensajes anteriores sin mostrar (de {total})",
+    "Showing {shown} of {total} chats": "Mostrando {shown} de {total} chats",
+    "Load all ({total})": "Cargar todos ({total})",
     "Load {count} more": "Cargar {count} más",
     "Load all": "Cargar todo",
     "New chat": "Chat nuevo",

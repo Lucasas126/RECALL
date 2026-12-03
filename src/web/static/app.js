@@ -43,6 +43,8 @@ const state = {
   translations: null, toolGroupCatalog: [], levels: null, adminUsers: [],
   mcpServers: [], mcpTools: new Map(), connectionsPoll: null,
   showHiddenChats: false,
+  chatLimit: 25,  // how many chats the sidebar asks for; reset on logout
+  chatTotal: 0,
   showHiddenAgents: true,
   tab: "chats",
   agentConfigs: [], agentForm: { originalId: null, busy: false },
@@ -411,8 +413,9 @@ function sharedAgentNote(agent, translate, me = null) {
 }
 
 // Query string of the chat list request: the open chat is kept (an empty one is not pruned) and hidden chats are asked for.
-function chatListQuery(keepId, includeHidden) {
+function chatListQuery(keepId, includeHidden, limit = null) {
   const params = [];
+  if (limit) params.push(`limit=${limit}`);
   if (keepId) params.push(`keep=${encodeURIComponent(keepId)}`);
   if (includeHidden) params.push("include_hidden=true");
   return params.length ? `?${params.join("&")}` : "";
@@ -1193,10 +1196,12 @@ function tokenPrice(value) {
 
 async function api(path, options = {}) {
   const session = state.session;
+  const { onResponse, ...init } = options;
   const res = await fetch(path, {
     headers: { "Content-Type": "application/json", "Accept-Language": state.preferences?.language ?? "en" },
-    ...options,
+    ...init,
   });
+  onResponse?.(res);
   if (res.status === 401) {
     const error = tr("not logged in");
     if (session === state.session) showLogin();
@@ -1713,6 +1718,7 @@ $("login-form").addEventListener("submit", async (e) => {
 
 $("logout").addEventListener("click", async () => {
   await api("/api/logout", { method: "POST" });
+  state.chatLimit = CHAT_LIST_LIMIT;
   await clearShellCaches();
   if (state.user) clearLastChat(localStorage, state.user.id);
   showLogin();
@@ -4839,10 +4845,20 @@ function paintNavAttention(chats = state.navChats ?? []) {
   else delete chatsTab.dataset.attention;
 }
 
+// The chat list with the user's chosen limit; the server keeps chats needing attention beyond it and says the total.
+async function fetchChatList() {
+  let total = null;
+  const chats = await api(`/api/chats${chatListQuery(state.chatId, state.showHiddenChats, state.chatLimit)}`, {
+    onResponse: (res) => { total = Number(res.headers.get("X-Total-Chats")); },
+  });
+  state.chatTotal = Number.isFinite(total) && total > 0 ? total : chats.length;
+  return chats;
+}
+
 async function refreshChats() {
   if (!state.user) return;
   const session = state.session;
-  const chats = await api(`/api/chats${chatListQuery(state.chatId, state.showHiddenChats)}`);
+  const chats = await fetchChatList();
   if (session !== state.session) return;
   notifyScan(chats);
   renderChatHeader(chats.find((chat) => chat.id === state.chatId && chat.agent_id === state.agentId) ?? state.chatInfo);
@@ -4881,7 +4897,13 @@ async function refreshChats() {
       agent.className = "chat-agent";
       agent.textContent = chat.agent_name;
       if (chat.shared) agent.append(" ", sharedTag());
-      meta.append(title, agent);
+      const used = document.createElement("span");
+      used.className = "chat-time";
+      used.textContent = formatChatTime(chat.updated);
+      const sub = document.createElement("div");
+      sub.className = "chat-sub";
+      sub.append(agent, used);
+      meta.append(title, sub);
       const del = document.createElement("button");
       del.className = "del";
       del.innerHTML = ICONS.trash;
@@ -4942,6 +4964,37 @@ async function refreshChats() {
       return items;
     })
   );
+  const bar = chatLimitBar(chats.length, state.chatTotal, state.chatLimit);
+  if (bar) list.append(bar);
+}
+
+// The bar at the end of the sidebar list: how many chats show of all, and buttons to bring in more.
+function chatLimitBar(shown, total, limit) {
+  const remaining = total - shown;
+  if (!limit || remaining <= 0) return null;
+  const bar = document.createElement("li");
+  bar.className = "history-bar chat-limit-bar";
+  bar.setAttribute("role", "presentation");
+  const label = document.createElement("span");
+  label.textContent = tr("Showing {shown} of {total} chats", { shown, total });
+  const more = document.createElement("button");
+  more.type = "button";
+  more.textContent = tr("Load {count} more", { count: Math.min(CHAT_LIST_MORE, remaining) });
+  more.addEventListener("click", () => setChatLimit(Math.max(limit, shown) + CHAT_LIST_MORE));
+  bar.append(label, more);
+  if (remaining > CHAT_LIST_MORE) {
+    const all = document.createElement("button");
+    all.type = "button";
+    all.textContent = tr("Load all ({total})", { total });
+    all.addEventListener("click", () => setChatLimit(total));
+    bar.append(all);
+  }
+  return bar;
+}
+
+async function setChatLimit(limit) {
+  state.chatLimit = limit;
+  try { await refreshChats(); } catch { /* the next poll tries again */ }
 }
 
 // Marks one chat of the sidebar as the open one without redrawing the list (a click shows at once, before the chat loads).
@@ -4959,6 +5012,16 @@ function highlightChat(agentId, chatId) {
     }
   }
   return found;
+}
+
+// "HH:MM" for a chat used today, "YYYY-MM-DD HH:MM" otherwise (24 h, local time); "" for a missing or invalid time.
+function formatChatTime(iso, now = new Date()) {
+  const when = new Date(iso);
+  if (!iso || Number.isNaN(when.getTime())) return "";
+  const two = (n) => String(n).padStart(2, "0");
+  const clock = `${two(when.getHours())}:${two(when.getMinutes())}`;
+  const sameDay = when.getFullYear() === now.getFullYear() && when.getMonth() === now.getMonth() && when.getDate() === now.getDate();
+  return sameDay ? clock : `${when.getFullYear()}-${two(when.getMonth() + 1)}-${two(when.getDate())} ${clock}`;
 }
 
 // the date group a chat belongs to in the sidebar, from the day of its last activity (local time)
@@ -6448,6 +6511,8 @@ $("messages").addEventListener("click", (event) => {
 // How many messages a chat opens with. The rest waits behind a bar at the top ("load earlier").
 const CHAT_PAGE = 25;
 const CHAT_MORE = 25;
+const CHAT_LIST_LIMIT = 25;  // chats the sidebar shows to start with
+const CHAT_LIST_MORE = 10;
 
 // `?limit=` for a chat request: ask for as many messages as the open view already shows (never fewer than a page).
 function chatQuery(limit = CHAT_PAGE) {
@@ -12817,7 +12882,7 @@ async function notifyPoll() {
   if (!state.user || !notifyActive() || !notifyPageAway()) return;
   notify.lastPoll = Date.now();
   try {
-    if (document.hidden) notifyScan(await api(`/api/chats${chatListQuery(state.chatId, state.showHiddenChats)}`));
+    if (document.hidden) notifyScan(await fetchChatList());
     const data = await api(`/api/automations/events${notify.since ? `?since=${encodeURIComponent(notify.since)}` : ""}`);
     notify.since = data.now;
     for (const item of data.events) notifyShow({ kind: "automation", id: item.automation_id, title: item.title });
