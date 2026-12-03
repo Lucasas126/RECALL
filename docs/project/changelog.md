@@ -5,6 +5,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Web: a search box at the top of the settings dialog and of the agent editor finds a setting by its name, description or related words in English or Spanish (for example "notifications", "oscuro", "context"). It ignores accents, tolerates typos and matches word beginnings. Press `/` or Ctrl+K to focus it, the arrow keys and Enter to pick a result (Esc clears). Picking one opens the right tab and group, scrolls to the setting and highlights it. It is computed in the browser (`settings-search.js`).
 - Web: switching chats greys out and freezes the chat you are leaving until the new one is shown (only when the load takes
   longer than a blink). Each switch logs its timings (`window.__chatSwitchTimings`), and the chat route sends a `Server-Timing` header.
 - Web: the sidebar shows the 25 newest chats with "Load 10 more" / "Load all" buttons (`GET /api/chats?limit=N`, total in the `X-Total-Chats` header; chats needing attention are always included), and each chat row shows its last-use time.
