@@ -1,0 +1,491 @@
+// Experimental split view: several chats side by side on a wide screen. Every pane is an iframe of this same app
+// (`/?pane=1#chat/<agent>/<chat>`) with its own state; the page that owns the sidebar owns the layout. Loaded before
+// app.js; the DOM part reads app.js globals (state, tr, $, newChat, openChatFromList...) only when something happens.
+// The pure helpers (layout state, resizing, drop zones, persistence, pane URLs) take what they touch as arguments so the
+// Node tests run them without a browser.
+"use strict";
+
+(function (root) {
+  // ------------------------------------------------------------------ pure helpers
+  const STORE_PREFIX = "splitView:";
+  const MIN_WINDOW_WIDTH = 1100;   // below this the sidebar and the single chat behave as always
+  const MIN_PANE_PX = 280;
+  const SOFT_LIMIT = 4;            // more panes than this only get a hint about performance
+  const CHAT_MIME = "application/x-recall-chat";
+  const MESSAGE_TYPE = "recall-split";
+
+  const paneKey = (agentId, chatId) => `${agentId}/${chatId}`;
+
+  // the same hash the address bar uses for an open chat (see chatHash in app.js)
+  function paneUrl(agentId, chatId) {
+    return `/?pane=1#chat/${encodeURIComponent(agentId)}/${encodeURIComponent(chatId)}`;
+  }
+
+  // The split needs room and a mouse: narrow windows and touch screens keep the single chat; a pane never splits further.
+  function splitEligible({ width, finePointer, pane }) {
+    return !pane && finePointer !== false && Number(width) >= MIN_WINDOW_WIDTH;
+  }
+
+  // "left" or "right" of the chat area, from the mouse position
+  function dropSide(clientX, rect) {
+    return clientX < rect.left + rect.width / 2 ? "left" : "right";
+  }
+
+  function equalSizes(count) {
+    return count > 0 ? Array.from({ length: count }, () => 1 / count) : [];
+  }
+
+  // sizes are shares of the width that add up to 1; anything unusable becomes equal shares
+  function normalizeSizes(sizes, count) {
+    if (!Array.isArray(sizes) || sizes.length !== count || sizes.some((s) => !(Number.isFinite(s) && s > 0))) return equalSizes(count);
+    const total = sizes.reduce((sum, s) => sum + s, 0);
+    return sizes.map((s) => s / total);
+  }
+
+  const emptyState = () => ({ panes: [], focus: null });
+
+  function findPane(split, agentId, chatId) {
+    return split.panes.findIndex((pane) => pane.agentId === agentId && pane.chatId === chatId);
+  }
+
+  // Adds a pane at the left or the right end; the others shrink to make room. A chat already open only takes the focus.
+  function addPane(split, pane, side) {
+    const existing = findPane(split, pane.agentId, pane.chatId);
+    if (existing >= 0) return { split: { ...split, focus: paneKey(pane.agentId, pane.chatId) }, index: existing, added: false };
+    const count = split.panes.length;
+    const share = 1 / (count + 1);
+    const scaled = split.panes.map((p) => ({ ...p, size: p.size * (1 - share) }));
+    const fresh = { agentId: pane.agentId, chatId: pane.chatId, size: share };
+    const panes = side === "left" ? [fresh, ...scaled] : [...scaled, fresh];
+    return { split: { panes, focus: paneKey(pane.agentId, pane.chatId) }, index: side === "left" ? 0 : count, added: true };
+  }
+
+  function removePane(split, index) {
+    if (index < 0 || index >= split.panes.length) return split;
+    const rest = split.panes.filter((_, i) => i !== index);
+    const sizes = normalizeSizes(rest.map((p) => p.size), rest.length);
+    const panes = rest.map((p, i) => ({ ...p, size: sizes[i] }));
+    const focused = split.panes[index] && paneKey(split.panes[index].agentId, split.panes[index].chatId) === split.focus;
+    const focus = focused ? (panes[Math.min(index, panes.length - 1)] ? paneKey(panes[Math.min(index, panes.length - 1)].agentId, panes[Math.min(index, panes.length - 1)].chatId) : null) : split.focus;
+    return { panes, focus };
+  }
+
+  // The chat of the focused pane (the last one when none is) is replaced; a chat that is already open takes the focus instead.
+  function replaceFocused(split, agentId, chatId) {
+    const existing = findPane(split, agentId, chatId);
+    if (existing >= 0) return { split: { ...split, focus: paneKey(agentId, chatId) }, index: existing, replaced: false };
+    let index = split.panes.findIndex((p) => paneKey(p.agentId, p.chatId) === split.focus);
+    if (index < 0) index = split.panes.length - 1;
+    if (index < 0) return { split, index: -1, replaced: false };
+    const panes = split.panes.map((p, i) => (i === index ? { ...p, agentId, chatId } : p));
+    return { split: { panes, focus: paneKey(agentId, chatId) }, index, replaced: true };
+  }
+
+  // A pane moved on to another chat by itself (new chat, task chat): follow it without reloading the frame.
+  function paneChatChanged(split, index, agentId, chatId) {
+    const pane = split.panes[index];
+    if (!pane || (pane.agentId === agentId && pane.chatId === chatId)) return split;
+    const wasFocused = paneKey(pane.agentId, pane.chatId) === split.focus;
+    const panes = split.panes.map((p, i) => (i === index ? { ...p, agentId, chatId } : p));
+    return { panes, focus: wasFocused ? paneKey(agentId, chatId) : split.focus };
+  }
+
+  // Moves the separator after pane `index` by `delta` (a share of the width); neither neighbour goes under `min`.
+  function resizeSizes(sizes, index, delta, min) {
+    if (index < 0 || index >= sizes.length - 1) return sizes;
+    const pair = sizes[index] + sizes[index + 1];
+    const floor = Math.min(min, pair / 2);
+    const left = Math.min(pair - floor, Math.max(floor, sizes[index] + delta));
+    return sizes.map((s, i) => (i === index ? left : i === index + 1 ? pair - left : s));
+  }
+
+  function loadSplit(storage, userId) {
+    try {
+      const raw = JSON.parse(storage.getItem(STORE_PREFIX + userId));
+      if (!raw || !Array.isArray(raw.panes)) return emptyState();
+      const valid = raw.panes.filter((p) => p && typeof p.agentId === "string" && typeof p.chatId === "string" && p.agentId && p.chatId);
+      const unique = valid.filter((p, i) => valid.findIndex((q) => q.agentId === p.agentId && q.chatId === p.chatId) === i);
+      const sizes = normalizeSizes(unique.map((p) => p.size), unique.length);
+      const panes = unique.map((p, i) => ({ agentId: p.agentId, chatId: p.chatId, size: sizes[i] }));
+      const focus = typeof raw.focus === "string" && panes.some((p) => paneKey(p.agentId, p.chatId) === raw.focus) ? raw.focus : null;
+      return { panes, focus };
+    } catch { return emptyState(); }
+  }
+
+  function saveSplit(storage, userId, split) {
+    try {
+      if (split.panes.length < 2) storage.removeItem(STORE_PREFIX + userId);
+      else storage.setItem(STORE_PREFIX + userId, JSON.stringify({ panes: split.panes, focus: split.focus }));
+    } catch { /* private mode: the split just is not remembered */ }
+  }
+
+  const api = {
+    MIN_WINDOW_WIDTH, MIN_PANE_PX, SOFT_LIMIT, CHAT_MIME, MESSAGE_TYPE,
+    paneKey, paneUrl, splitEligible, dropSide, equalSizes, normalizeSizes, emptyState, findPane,
+    addPane, removePane, replaceFocused, paneChatChanged, resizeSizes, loadSplit, saveSplit,
+  };
+
+  // ------------------------------------------------------------------ DOM
+  if (typeof document !== "undefined") {
+    const isPane = document.documentElement.classList.contains("pane");
+
+    // pane side: tell the page that owns the layout what happens here (same origin only)
+    const toParent = (message) => {
+      try { root.parent.postMessage({ type: MESSAGE_TYPE, ...message }, root.location.origin); } catch { /* no parent */ }
+    };
+    api.toParent = toParent;
+    api.isPane = isPane;
+    // a pane moved on to another chat on its own (new chat, a task chat): the owner keeps the list and the storage current
+    api.paneChat = (agentId, chatId) => { if (isPane) toParent({ action: "chat", agentId, chatId }); };
+    // an action that only the owner can do (settings, agents): the owner runs it
+    api.ownerAction = (name) => { toParent({ action: "owner", name }); };
+
+    const initPane = () => {
+      document.addEventListener("pointerdown", () => toParent({ action: "focus" }), true);
+      document.addEventListener("focusin", () => toParent({ action: "focus" }));
+      document.getElementById("pane-close")?.addEventListener("click", () => toParent({ action: "close" }));
+    };
+
+    const initOwner = () => {
+      const $ = (id) => document.getElementById(id);
+      const main = document.querySelector("main");
+      const chatView = $("chat-view");
+      const list = $("chat-list");
+      const fine = root.matchMedia("(hover: hover) and (pointer: fine)");
+      let split = emptyState();
+      let nextId = 1;
+      let mounted = false;                 // the frames exist (a wide window and two or more panes)
+      let hintDismissed = false;
+      const nodes = new Map();             // pane id -> { wrap, frame }
+      const eligible = () => splitEligible({ width: root.innerWidth, finePointer: fine.matches, pane: false });
+      const userId = () => state.user?.id;
+
+      const view = document.createElement("div");
+      view.id = "split-view";
+      view.hidden = true;
+      const hint = document.createElement("p");
+      hint.id = "split-hint";
+      hint.setAttribute("role", "status");
+      hint.hidden = true;
+      const hintText = document.createElement("span");
+      const hintClose = document.createElement("button");
+      hintClose.type = "button";
+      hintClose.className = "icon-btn";
+      hintClose.textContent = "\u00d7";
+      hintClose.addEventListener("click", () => { hintDismissed = true; hint.hidden = true; });
+      hint.append(hintText, hintClose);
+      const row = document.createElement("div");
+      row.id = "split-row";
+      view.append(hint, row);
+
+      const drop = document.createElement("div");
+      drop.id = "split-drop";
+      drop.hidden = true;
+      drop.setAttribute("aria-hidden", "true");
+      const zoneLeft = document.createElement("div");
+      zoneLeft.className = "split-zone left";
+      const zoneRight = document.createElement("div");
+      zoneRight.className = "split-zone right";
+      drop.append(zoneLeft, zoneRight);
+      main.append(view, drop);
+
+      const save = () => { if (userId()) saveSplit(localStorage, userId(), split); };
+
+      // ---- frames
+      const keyOfPane = (pane) => paneKey(pane.agentId, pane.chatId);
+      function makeFrame(pane) {
+        const frame = document.createElement("iframe");
+        frame.className = "split-frame";
+        frame.src = paneUrl(pane.agentId, pane.chatId);
+        frame.title = tr("Chat");
+        return frame;
+      }
+      function relabel() {
+        for (const { wrap } of nodes.values()) wrap.querySelector(".split-sep")?.setAttribute("aria-label", tr("Resize panes"));
+        for (const sep of row.querySelectorAll(".split-sep")) sep.setAttribute("aria-label", tr("Resize panes"));
+        zoneLeft.textContent = tr("Drop here to open on the left");
+        zoneRight.textContent = tr("Drop here to open on the right");
+        hintText.textContent = tr("Many chats open at once can slow this page down.");
+        hintClose.title = tr("Dismiss");
+        hintClose.setAttribute("aria-label", tr("Dismiss"));
+        for (const frame of row.querySelectorAll("iframe")) frame.title = tr("Chat");
+      }
+
+      function render() {
+        const live = new Set(split.panes.map((p) => p.id));
+        for (const [id, node] of nodes) {
+          if (!live.has(id)) { node.wrap.remove(); nodes.delete(id); }
+        }
+        for (const sep of row.querySelectorAll(".split-sep")) sep.remove();
+        split.panes.forEach((pane, i) => {
+          let node = nodes.get(pane.id);
+          if (!node) {
+            const wrap = document.createElement("div");
+            wrap.className = "split-pane";
+            wrap.dataset.id = String(pane.id);
+            node = { wrap, frame: makeFrame(pane) };
+            wrap.append(node.frame);
+            nodes.set(pane.id, node);
+            row.append(wrap);   // appended once; its place comes from `order`, so a frame is never moved (moving reloads it)
+          }
+          node.wrap.style.order = String(i * 2);
+          node.wrap.style.flex = `${pane.size} 1 0`;
+          node.wrap.classList.toggle("focused", keyOfPane(pane) === split.focus);
+          if (i < split.panes.length - 1) {
+            const sep = document.createElement("div");
+            sep.className = "split-sep";
+            sep.setAttribute("role", "separator");
+            sep.setAttribute("aria-orientation", "vertical");
+            sep.setAttribute("aria-label", tr("Resize panes"));
+            sep.tabIndex = 0;
+            sep.style.order = String(i * 2 + 1);
+            sep.addEventListener("pointerdown", (event) => startResize(event, i, sep));
+            sep.addEventListener("keydown", (event) => {
+              if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+              event.preventDefault();
+              resizeBy(i, (event.key === "ArrowLeft" ? -0.02 : 0.02));
+              save();
+            });
+            row.append(sep);
+          }
+        });
+        hint.hidden = hintDismissed || split.panes.length <= SOFT_LIMIT;
+      }
+
+      function resizeBy(index, delta) {
+        const width = row.clientWidth || 1;
+        const sizes = resizeSizes(split.panes.map((p) => p.size), index, delta, MIN_PANE_PX / width);
+        split = { ...split, panes: split.panes.map((p, i) => ({ ...p, size: sizes[i] })) };
+        for (const pane of split.panes) {
+          const node = nodes.get(pane.id);
+          if (node) node.wrap.style.flex = `${pane.size} 1 0`;
+        }
+      }
+
+      function startResize(event, index, sep) {
+        event.preventDefault();
+        sep.setPointerCapture(event.pointerId);   // keeps the moves coming while the mouse is over a frame
+        view.classList.add("resizing");
+        let last = event.clientX;
+        const move = (e) => { resizeBy(index, (e.clientX - last) / (row.clientWidth || 1)); last = e.clientX; };
+        const end = () => {
+          sep.removeEventListener("pointermove", move);
+          sep.removeEventListener("pointerup", end);
+          sep.removeEventListener("pointercancel", end);
+          view.classList.remove("resizing");
+          save();
+        };
+        sep.addEventListener("pointermove", move);
+        sep.addEventListener("pointerup", end);
+        sep.addEventListener("pointercancel", end);
+      }
+
+      // ---- mounting
+      function sync() {
+        const want = split.panes.length >= 2 && eligible() && !!state.user;
+        const visible = want && state.tab === "chats";
+        if (!want && mounted) {
+          for (const node of nodes.values()) node.wrap.remove();
+          nodes.clear();
+          mounted = false;
+        }
+        if (want && !mounted) mounted = true;
+        document.documentElement.classList.toggle("split-on", visible);
+        view.hidden = !visible;
+        chatView.style.display = visible ? "none" : "";
+        if (want) render();
+        decorate();
+        relabel();
+        save();
+      }
+
+      function nextPaneId() { return nextId++; }
+      function setSplit(next) {
+        // keep ids across edits; new panes get one
+        const byKey = new Map(split.panes.map((p) => [keyOfPane(p), p.id]));
+        split = { ...next, panes: next.panes.map((p) => ({ ...p, id: p.id ?? byKey.get(keyOfPane(p)) ?? nextPaneId() })) };
+      }
+
+      function focusPane(index) {
+        const pane = split.panes[index];
+        if (!pane) return;
+        split = { ...split, focus: keyOfPane(pane) };
+        for (const [id, node] of nodes) node.wrap.classList.toggle("focused", String(pane.id) === String(id));
+        decorate();
+        save();
+      }
+
+      // Opens a chat as a new pane at the left or right end. The first drop turns the chat on screen into the first pane.
+      function dropChat(agentId, chatId, side) {
+        if (!eligible() || !state.user) return;
+        if (!split.panes.length) {
+          const here = state.chatId && state.agentId ? { agentId: state.agentId, chatId: state.chatId } : null;
+          if (!here || (here.agentId === agentId && here.chatId === chatId)) return;   // nothing to put next to it
+          setSplit({ panes: [{ ...here, size: 1 }], focus: paneKey(here.agentId, here.chatId) });
+        }
+        const result = addPane(split, { agentId, chatId }, side);
+        setSplit(result.split);
+        sync();
+        if (!result.added) focusPane(result.index);
+      }
+      function openSingle(agentId, chatId) { return openChatFromList({ agent_id: agentId, id: chatId }); }
+
+      // a click in the sidebar or a new chat: the focused pane shows it
+      function showInFocused(agentId, chatId) {
+        const result = replaceFocused(split, agentId, chatId);
+        if (result.index < 0) return;
+        setSplit(result.split);
+        if (result.replaced) {
+          const pane = split.panes[result.index];
+          const node = nodes.get(pane.id);
+          if (node) { const frame = makeFrame(pane); node.frame.replaceWith(frame); node.frame = frame; }
+        }
+        render();
+        focusPane(result.index);
+      }
+
+      function closePane(index) {
+        const gone = split.panes[index];
+        if (!gone) return;
+        setSplit(removePane(split, index));
+        if (split.panes.length < 2) {
+          const left = split.panes[0];
+          split = emptyState();
+          sync();
+          if (left) openSingle(left.agentId, left.chatId);   // the last chat goes back to the normal view
+          return;
+        }
+        sync();
+      }
+
+      // ---- the sidebar: draggable rows, marks, and clicks that go to the focused pane
+      function rowChat(li) {
+        const del = li.querySelector(".del");
+        return del ? { agentId: del.dataset.agent, chatId: del.dataset.chat } : null;
+      }
+      function decorate() {
+        const canDrag = eligible();
+        for (const li of list.children) {
+          const chat = rowChat(li);
+          if (!chat) continue;
+          const key = paneKey(chat.agentId, chat.chatId);
+          li.draggable = canDrag;
+          li.classList.toggle("in-pane", mounted && split.panes.some((p) => keyOfPane(p) === key));
+          li.classList.toggle("pane-focus", mounted && key === split.focus);
+        }
+      }
+      const visibleSplit = () => mounted && !view.hidden;
+
+      list.addEventListener("click", (event) => {
+        if (!visibleSplit() || event.target.closest("button")) return;
+        const li = event.target.closest("li");
+        const chat = li && rowChat(li);
+        if (!chat) return;
+        event.stopPropagation();   // the single-chat handler of the row must not run
+        showInFocused(chat.agentId, chat.chatId);
+      }, true);
+      for (const id of ["new-chat", "new-disposable-chat"]) {
+        $(id).addEventListener("click", async (event) => {
+          if (!visibleSplit()) return;
+          event.stopImmediatePropagation();
+          if (await newChat({ disposable: id === "new-disposable-chat" }) && state.chatId) showInFocused(state.agentId, state.chatId);
+        }, true);
+      }
+
+      // ---- drag and drop: the overlay exists from the start of the drag, because frames swallow drag events
+      let dragging = false;
+      const hideDrop = () => { dragging = false; drop.hidden = true; zoneLeft.classList.remove("hot"); zoneRight.classList.remove("hot"); };
+      list.addEventListener("dragstart", (event) => {
+        const li = event.target.closest?.("li");
+        const chat = li && rowChat(li);
+        if (!chat || !eligible()) return;
+        event.dataTransfer.setData(CHAT_MIME, JSON.stringify(chat));
+        event.dataTransfer.effectAllowed = "move";
+        dragging = true;
+        // showing the overlay inside dragstart can cancel the drag in some browsers
+        setTimeout(() => { if (dragging) { drop.hidden = false; relabel(); } }, 0);
+      });
+      list.addEventListener("dragend", hideDrop);
+      const carries = (event) => [...(event.dataTransfer?.types ?? [])].includes(CHAT_MIME);
+      drop.addEventListener("dragover", (event) => {
+        if (!carries(event)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        const side = dropSide(event.clientX, drop.getBoundingClientRect());
+        zoneLeft.classList.toggle("hot", side === "left");
+        zoneRight.classList.toggle("hot", side === "right");
+      });
+      drop.addEventListener("dragleave", (event) => {
+        if (event.target === drop || !drop.contains(event.relatedTarget)) { zoneLeft.classList.remove("hot"); zoneRight.classList.remove("hot"); }
+      });
+      drop.addEventListener("drop", (event) => {
+        if (!carries(event)) return;
+        event.preventDefault();
+        const side = dropSide(event.clientX, drop.getBoundingClientRect());
+        let chat = null;
+        try { chat = JSON.parse(event.dataTransfer.getData(CHAT_MIME)); } catch { chat = null; }
+        hideDrop();
+        if (chat && typeof chat.agentId === "string" && typeof chat.chatId === "string") dropChat(chat.agentId, chat.chatId, side);
+      });
+
+      // ---- messages from the panes (same origin, from one of our frames)
+      root.addEventListener("message", async (event) => {
+        if (event.origin !== root.location.origin || event.data?.type !== MESSAGE_TYPE) return;
+        const entry = [...nodes.entries()].find(([, node]) => node.frame.contentWindow === event.source);
+        if (!entry) return;
+        const index = split.panes.findIndex((p) => p.id === entry[0]);
+        if (index < 0) return;
+        const { action } = event.data;
+        if (action === "focus") {
+          if (keyOfPane(split.panes[index]) !== split.focus) focusPane(index);
+        } else if (action === "close") {
+          closePane(index);
+        } else if (action === "chat" && typeof event.data.agentId === "string" && typeof event.data.chatId === "string") {
+          split = paneChatChanged(split, index, event.data.agentId, event.data.chatId);
+          decorate();
+          save();
+        } else if (action === "owner") {
+          if (event.data.name === "open-settings") $("settings-open").click();
+          else if (event.data.name === "open-providers") { $("settings-open").click(); showSettingsSection("providers"); }
+          else if (event.data.name === "create-agent") { await showTab("agents"); openNewAgent(); }
+        }
+      });
+
+      // ---- lifecycle
+      const recheck = () => { if (state.user) sync(); };
+      root.addEventListener("resize", recheck);
+      fine.addEventListener?.("change", recheck);
+
+      api.sync = sync;
+      api.decorate = decorate;
+      api.relabel = relabel;
+      // after login: bring back the panes of this user (only agents they still have)
+      api.restore = () => {
+        const saved = loadSplit(localStorage, userId());
+        const known = new Set((state.user?.agents ?? []).map((a) => a.id));
+        const panes = saved.panes.filter((p) => known.has(p.agentId));
+        setSplit({ panes, focus: panes.some((p) => keyOfPane(p) === saved.focus) ? saved.focus : null });
+        sync();
+      };
+      // on logout the frames go, the saved layout stays for the next login
+      api.reset = () => {
+        for (const node of nodes.values()) node.wrap.remove();
+        nodes.clear();
+        mounted = false;
+        split = emptyState();
+        document.documentElement.classList.remove("split-on");
+        view.hidden = true;
+        chatView.style.display = "";
+      };
+      api.state = () => split;
+      relabel();
+    };
+
+    api.init = () => { if (isPane) initPane(); else initOwner(); };
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", api.init);
+    else api.init();
+  }
+
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.SplitView = api;
+})(typeof globalThis !== "undefined" ? globalThis : this);
