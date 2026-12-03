@@ -1827,6 +1827,7 @@ function writePanelCollapsed(storage, collapsed) {
 }
 const narrowScreen = window.matchMedia("(max-width: 800px)");
 function syncNavToggles() {
+  if (IS_PANE) return;   // a pane's button is labelled by the page that owns the layout
   const collapsed = document.documentElement.classList.contains("panel-collapsed");
   const open = document.body.classList.contains("nav-open");
   const label = narrowScreen.matches ? tr("Menu") : tr(collapsed ? "Show panel" : "Hide panel");
@@ -1847,6 +1848,7 @@ function setNav(open) {
 }
 for (const button of document.querySelectorAll(".nav-toggle")) {
   button.addEventListener("click", () => {
+    if (IS_PANE) return;   // splitview.js sends this click to the owner
     if (narrowScreen.matches) setNav(!document.body.classList.contains("nav-open"));
     else setPanel(!document.documentElement.classList.contains("panel-collapsed"));
   });
@@ -5206,6 +5208,24 @@ function renderChatHeader(chat) {
   $("chat-title").title = headerChat.turns > 0 && headerChat.title ? `${headerChat.title}\n${tr("Rename chat")}` : headerChat.turns > 0 ? tr("Rename chat") : text;
   $("chat-title").disabled = !(headerChat.turns > 0);
   $("chat-title-edit").innerHTML = headerChat.turns > 0 ? ICONS.pencil : "";
+  measureChatTitle();
+}
+// In a chat pane the title is one line; wider than its room, it slides like the composer hint.
+function measureChatTitle() {
+  const text = $("chat-title-text");
+  if (!text) return;
+  const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // scrollWidth also counts the overflow while it slides, so the class stays put: removing it would restart the animation on every poll
+  const shift = typeof IS_PANE !== "undefined" && IS_PANE ? hintShift(text.scrollWidth, text.clientWidth, reduced) : 0;
+  if (!shift) { text.classList.remove("scrolling"); return; }
+  const duration = `${hintDuration(shift)}s`;
+  if (text.classList.contains("scrolling") && text.style.getPropertyValue("--hint-shift") === `${shift}px` && text.style.getPropertyValue("--hint-duration") === duration) return;
+  text.style.setProperty("--hint-shift", `${shift}px`);
+  text.style.setProperty("--hint-duration", duration);
+  text.classList.add("scrolling");
+}
+if (typeof ResizeObserver !== "undefined" && typeof document !== "undefined" && document.getElementById("chat-title-wrap")) {
+  new ResizeObserver(measureChatTitle).observe(document.getElementById("chat-title-wrap"));
 }
 
 function startHeaderRename() {
