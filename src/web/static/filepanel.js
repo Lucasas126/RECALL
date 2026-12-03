@@ -654,8 +654,11 @@
     const IS_PANE_PAGE = document.documentElement.classList.contains("pane");   // a split-view pane never owns a files panel
     const SHARED_OPEN_KEY = "filePanelSharedOpen";
     const PANE_MIN_PX = 280;
-    // The split view: the panel is shared by all panes, one section per agent that has a pane (see setShared)
-    const shared = { on: false, agents: [], sections: new Map(), panes: 0 };
+    // The split view: the panel is shared by all panes, an agent switcher and one explorer per agent that has a pane (see setShared)
+    const shared = { on: false, agents: [], sections: new Map(), panes: 0, sel: { selected: "", manual: false, focus: "" } };
+    const switcher = el("div", "fp-agentbar");
+    switcher.setAttribute("role", "tablist");
+    switcher.hidden = true;
     const splitApi = () => (typeof globalThis !== "undefined" ? globalThis.SplitView : undefined);
 
     const isOpen = () => document.documentElement.classList.contains("filepanel-open");
@@ -733,8 +736,8 @@
         button.tabIndex = store.active === item.id ? 0 : -1;
         button.dataset.tab = item.id;
         if (item.dot) button.dataset.dot = "1";
-        if (item.fixed) button.append(icon("files"));
-        const label = el("span", "fp-tab-label", shared.on && !item.fixed && item.agent ? `${item.name} \u00b7 ${agentName(item.agent)}` : item.name);
+        button.append(icon(item.fixed ? "folder" : fileIconName(item.name)));
+        const label = el("span", "fp-tab-label", shared.agents.length > 1 && !item.fixed && item.agent ? `${item.name} \u00b7 ${agentName(item.agent)}` : item.name);
         button.append(label);
         if (!item.fixed) button.title = `${item.root}:${item.path}`;
         button.addEventListener("click", () => activate(item.id));
@@ -754,6 +757,7 @@
         return wrap;
       }));
       syncPanels();
+      markSelected();
       tablist.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     }
     function syncPanels() {
@@ -800,48 +804,68 @@
     // ---- explorer of the chat on screen
     const main = createExplorer({ agent: currentAgent, mount: () => (shared.on ? null : filesBody) });
     function ensureExplorer() {
-      if (shared.on) { for (const section of shared.sections.values()) section.explorer.ensure(); return; }
+      if (shared.on) { shared.sections.get(shared.sel.selected)?.explorer.ensure(); return; }
       main.ensure();
     }
 
-    // ---- the shared panel of the split view: one collapsible section per agent that has a pane, each with its own explorer
+    // ---- the shared panel of the split view: a switcher of the agents that have a pane (shown when there are several) and
+    // the explorer of the selected one; each agent keeps its own explorer (location, path, sort) while it has a pane
     function buildSection(agent) {
-      const section = el("section", "fp-agentsec");
-      const head = el("button", "fp-agenthead");
-      head.type = "button";
-      const label = el("span", "fp-agentname");
-      const chevron = el("span", "fp-chevron", "\u25BE");
-      head.append(chevron, label);
       const mount = el("div", "fp-agentbody");
-      const entry = { section, head, label, chevron, mount, collapsed: false, explorer: null };
+      const entry = { mount, explorer: null };
       entry.explorer = createExplorer({ agent: () => agent, mount: () => mount, heading: false });
-      head.addEventListener("click", () => { entry.collapsed = !entry.collapsed; paintSection(entry); });
-      section.append(head, mount);
       return entry;
     }
-    function paintSection(entry) {
-      entry.head.setAttribute("aria-expanded", String(!entry.collapsed));
-      entry.mount.hidden = entry.collapsed;
-      entry.chevron.textContent = entry.collapsed ? "\u25B8" : "\u25BE";
+    function paintSwitcher() {
+      const list = shared.agents;
+      switcher.hidden = list.length < 2;
+      switcher.replaceChildren();
+      if (list.length < 2) return;
+      for (const id of list) {
+        const on = id === shared.sel.selected;
+        const button = el("button", "fp-agenttab");
+        button.type = "button";
+        button.setAttribute("role", "tab");
+        button.setAttribute("aria-selected", String(on));
+        button.tabIndex = on ? 0 : -1;
+        button.dataset.agent = id;
+        const avatar = el("span", "fp-avatar");
+        const info = typeof state !== "undefined" ? state.user?.agents?.find((a) => a.id === id) : null;
+        try { if (typeof renderAvatar === "function") renderAvatar(avatar, info?.avatar, agentName(id)); else avatar.textContent = agentName(id).slice(0, 1).toUpperCase(); } catch { avatar.textContent = agentName(id).slice(0, 1).toUpperCase(); }
+        button.append(avatar, el("span", "fp-agentname", agentName(id)));
+        button.addEventListener("click", () => {
+          shared.sel = { selected: id, manual: true, focus: shared.sel.focus };
+          paintShared();
+          if (isOpen() && store.active === "files") ensureExplorer();
+        });
+        switcher.append(button);
+      }
     }
-    function paintSections() {
-      for (const [agent, entry] of shared.sections) { entry.label.textContent = t("Files of {name}", { name: agentName(agent) }); paintSection(entry); }
+    function paintShared() {
+      paintSwitcher();
+      for (const [agent, entry] of shared.sections) entry.mount.hidden = agent !== shared.sel.selected;
+      renderTabs();
     }
-    // The page that owns the split says which agents have a pane (none: the split is over). Idempotent.
-    function setShared(agents, { panes = 0 } = {}) {
+    // The page that owns the split says which agents have a pane (none: the split is over) and which agent has the
+    // focus. Idempotent.
+    function setShared(agents, { panes = 0, focusAgent = "" } = {}) {
       if (IS_PANE_PAGE || !panelEl) return;
-      const list = [...(agents || [])];
+      const list = [...new Set(agents || [])];
       const was = shared.on;
       if (!list.length && !was) return;
       if (!list.length) {
         shared.on = false;
         shared.agents = [];
         shared.sections.clear();
+        shared.sel = { selected: "", manual: false, focus: "" };
+        switcher.hidden = true;
+        switcher.replaceChildren();
         document.documentElement.style.removeProperty("--chat-min");
         let open = false;
         try { open = storageLocal?.getItem(OPEN_KEY) === "1"; } catch { /* ignore */ }
         setOpen(open && !isNarrow(), { remember: false });
         main.render();
+        renderTabs();
         return;
       }
       shared.on = true;
@@ -850,8 +874,9 @@
       for (const id of [...shared.sections.keys()]) if (!list.includes(id)) shared.sections.delete(id);
       for (const id of list) if (!shared.sections.has(id)) shared.sections.set(id, buildSection(id));
       shared.agents = list;
-      filesBody.replaceChildren(...list.map((id) => shared.sections.get(id).section));
-      paintSections();
+      shared.sel = pickAgent(shared.sel, list, focusAgent);
+      filesBody.replaceChildren(switcher, ...list.map((id) => shared.sections.get(id).mount));
+      paintShared();
       if (!was) {
         let open = false;
         try { open = storageLocal?.getItem(SHARED_OPEN_KEY) === "1"; } catch { /* ignore */ }

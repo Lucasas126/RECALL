@@ -361,6 +361,7 @@
         for (const [id, node] of nodes) node.wrap.classList.toggle("focused", String(pane.id) === String(id));
         decorate();
         save();
+        syncFiles();
       }
 
       // Opens a chat as a new pane at the left or right end. The first drop turns the chat on screen into the first pane.
@@ -488,7 +489,8 @@
       }
       // the shared files panel follows the panes: one section per distinct agent, gone with the split
       function syncFiles() {
-        root.FilePanel?.setShared?.(visibleSplit() ? distinctAgents(split) : [], { panes: split.panes.length });
+        const focused = split.panes.find((p) => keyOfPane(p) === split.focus);
+        root.FilePanel?.setShared?.(visibleSplit() ? distinctAgents(split) : [], { panes: split.panes.length, focusAgent: focused?.agentId || "" });
         pushLayout();
       }
 
