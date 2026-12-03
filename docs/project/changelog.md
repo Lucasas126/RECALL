@@ -5,7 +5,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
-- Web: experimental **split view**. On a wide screen with a mouse (1100 px or more), drag a chat from the list to the left or right of the chat area to open it beside the current one; each pane is a full chat with its own composer. A click in the list replaces the focused pane, a button in each pane returns it to the list, separators resize, and the layout is remembered per user.
+- Web: experimental **split view**. On a wide screen with a mouse (1100 px or more), drag a chat from the list to the left or right of the chat area to open it beside the current one; each pane is a full chat with its own composer. A click in the list replaces the focused pane, a button at the right end of each pane header returns it to the list, one subscription usage bar sits under all the columns, separators resize, and the layout is remembered per user.
 
 ## 0.9.3 (2 December 2026)
 
