@@ -93,6 +93,8 @@
   const WEIGHTS = { label: 3, keywords: 2.2, where: 1.5, hint: 1, id: 0.4 };
   const K1 = 1.2;
   const B = 0.75;
+// A group entry edges out a single setting with the same hit; a tab is only a way to reach settings.
+const KIND_FACTOR = { field: 1, group: 1.25, tab: 0.7 };
 
   function buildIndex(docs) {
     const vocab = new Map();
@@ -130,7 +132,7 @@
   }
 
   // Ranked [{ doc, score, exact }]: documents matching more query tokens exactly or by prefix come first, then
-  // BM25 score; a fuzzy match can add to a score but never lifts a document above one that matches more tokens
+  // the number of query words found, then BM25 score; a fuzzy match can add to a score but never lifts a document above one that matches more tokens
   // without typos.
   function search(index, query, options = {}) {
     const limit = options.limit ?? 8;
@@ -154,15 +156,16 @@
         }
       }
       for (const [doc, hit] of best) {
-        const row = found.get(doc) ?? { score: 0, exact: 0 };
+        const row = found.get(doc) ?? { score: 0, exact: 0, matched: 0 };
         row.score += hit.value;
+        row.matched += 1;
         if (!hit.fuzzy) row.exact += 1;
         found.set(doc, row);
       }
     });
     return [...found]
-      .map(([doc, row]) => ({ doc: index.docs[doc], score: row.score, exact: row.exact }))
-      .sort((a, b) => b.exact - a.exact || b.score - a.score || String(a.doc.label).localeCompare(String(b.doc.label)))
+      .map(([doc, row]) => ({ doc: index.docs[doc], score: row.score * KIND_FACTOR[index.docs[doc].kind ?? "field"], exact: row.exact, matched: row.matched }))
+      .sort((a, b) => b.exact - a.exact || b.matched - a.matched || b.score - a.score || String(a.doc.label).localeCompare(String(b.doc.label)))
       .slice(0, limit);
   }
 

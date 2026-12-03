@@ -203,3 +203,79 @@ test("every settings input in index.html has keywords or is listed as intentiona
   assert.deepEqual(unknown, [], "keywords for an id that no longer exists in index.html");
   for (const key of Object.keys(KW).filter((k) => k.startsWith("group:"))) assert.ok(html.includes(`data-group="${key.slice(6)}"`), key);
 });
+
+// ---- realistic index: the real index.html, read with a small tag scanner (English texts, real ids and groups) ----
+function realDocs() {
+  const html = readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", "index.html"), "utf8");
+  const text = (id) => {
+    const m = html.match(new RegExp(`id="${id}"[^>]*>([^<]*)<`));
+    return m ? m[1].replace(/&amp;/g, "&").trim() : "";
+  };
+  const tabs = { "agent-panel-basic": "basic", "agent-panel-tools": "tools", "agent-panel-mcp": "mcp", "agent-panel-folders": "folders", "agent-panel-soul": "soul", "dream-form": "dream" };
+  const sections = { "settings-section-general": "general", "settings-section-models": "models", "settings-section-chats": "chats", "settings-section-telegram": "telegram", connections: "connections", "providers-section": "providers", "users-admin": "users" };
+  const docs = [];
+  let tab = "";
+  let group = "";
+  const start = html.indexOf('<div id="agent-editor"');
+  const scan = html.slice(start, html.indexOf('<section id="file-panel"')) + html.slice(html.indexOf('<dialog id="settings-dialog"'));
+  for (const m of scan.matchAll(/<(div|form|section|details|input|select|textarea)\b([^>]*)>/g)) {
+    const attrs = m[2];
+    const id = (attrs.match(/\bid="([^"]+)"/) ?? [])[1] ?? "";
+    if (m[1] === "details") {
+      const dg = (attrs.match(/data-group="([^"]+)"/) ?? [])[1];
+      if (!dg) continue;
+      const summary = scan.slice(m.index, m.index + 600).match(/<summary[^>]*><span id="([^"]+)">([^<]*)</);
+      group = summary[2].replace(/&amp;/g, "&");
+      docs.push({ key: `group:${dg}`, kind: "group", label: group, tab, group: "", hint: "", keywords: KW[`group:${dg}`] ?? "" });
+    } else if (["div", "form", "section"].includes(m[1])) {
+      const known = tabs[id] ?? sections[id];
+      if (known) {
+        tab = text(tabs[id] ? `agent-tab-${known}` : `settings-tab-${known}-text`) || known;
+        group = "";
+        docs.push({ key: tabs[id] ? `agent-tab-${known}` : `settings-tab-${known}`, kind: "tab", label: tab, tab: "", group: "", hint: "", keywords: KW[tabs[id] ? `agent-tab-${known}` : `settings-tab-${known}`] ?? "" });
+      }
+    } else if (id && !/type="(file|hidden)"/.test(attrs)) {
+      const label = text(`${id}-label`);
+      if (label) docs.push({ key: id, kind: "field", label, hint: text(`${id}-hint`), group, tab, keywords: KW[id] ?? "" });
+    }
+  }
+  return docs;
+}
+const REAL = realDocs();
+const AGENT = (d) => d.key.startsWith("agent-") || d.key.startsWith("dream-") || d.key.startsWith("group:agent-") || d.key.startsWith("group:dream-") || d.key === "soul-content";
+const topKeys = (query, docs, n = 5) => S.search(S.buildIndex(docs), query, { limit: n }).map((r) => r.doc.key);
+
+test("the real index has enough documents and the expected groups", () => {
+  assert.ok(REAL.length > 120, `${REAL.length}`);
+  assert.ok(REAL.some((d) => d.key === "group:agent-delegation" && d.label === "Delegation"));
+  assert.ok(REAL.some((d) => d.key === "agent-terminal-timeout" && d.group === "Terminal"));
+});
+
+test("a typo in a group title puts the group and its settings first", () => {
+  const agent = REAL.filter(AGENT);
+  const delegation = topKeys("delegtion", agent, 8);
+  assert.equal(delegation[0], "group:agent-delegation");
+  assert.ok(delegation.slice(0, 2).every((k) => /delegation/.test(k)), delegation.join());   // the group, then its settings
+  assert.ok(delegation.includes("agent-delegation-timeout"), delegation.join());   // "Time limit per task" is a Delegation setting, not an unrelated one
+  const terminal = topKeys("terminal timout", agent, 8);
+  assert.deepEqual(terminal.slice(0, 2), ["group:agent-terminal", "agent-terminal-timeout"]);
+});
+
+test("typos on setting names in the real index", () => {
+  const agent = REAL.filter(AGENT);
+  assert.equal(topKeys("notifcaciones", agent, 3)[0], "dream-notify");
+  assert.ok(topKeys("compactacion", agent, 5).slice(0, 5).every((k) => /compaction|agent-behavior/.test(k)), topKeys("compactacion", agent, 5).join());
+  const approvals = topKeys("aprobacoin", REAL.filter((d) => !AGENT(d)), 4);
+  assert.ok(approvals.slice(0, 3).includes("group:chats-approvals"), approvals.join());
+  assert.ok(approvals.every((k) => /approv|tab-chats|reviewer/.test(k)), approvals.join());
+  assert.equal(topKeys("thinkng", REAL.filter((d) => !AGENT(d)), 1)[0], "settings-thinking");
+});
+
+test("notifcaciones finds nothing in the settings dialog (the setting is only in the agent editor)", () => {
+  assert.deepEqual(topKeys("notifcaciones", REAL.filter((d) => !AGENT(d)), 3), []);
+});
+
+test("an exact word still outranks a fuzzy group-title match", () => {
+  const docs = [...REAL.filter(AGENT), { key: "x", kind: "field", label: "Delegtion helper", hint: "", group: "Other", tab: "Basic", keywords: "" }];
+  assert.equal(topKeys("delegtion", docs, 1)[0], "x");
+});
