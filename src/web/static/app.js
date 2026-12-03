@@ -1017,7 +1017,7 @@ function translateInterface() {
     ["settings-groups-collapse", "Collapse all"], ["settings-groups-expand", "Expand all"],
     ["settings-tab-general-text", "General"], ["settings-tab-models-text", "Models"],
     ["settings-tab-chats-text", "Chats & memory"], ["settings-tab-telegram-text", "Telegram"],
-    ["settings-tab-connections-text", "Connections"], ["settings-tab-providers-text", "Providers"], ["providers-title", "Providers"], ["openrouter-key-title", "OpenRouter"], ["openrouter-key-label", "API key"],
+    ["settings-tab-connections-text", "Connections (MCP)"], ["settings-tab-providers-text", "Providers"], ["providers-title", "Providers"], ["openrouter-key-title", "OpenRouter"], ["openrouter-key-label", "API key"],
     ["openrouter-key-save", "Save key"], ["openrouter-key-remove", "Remove key"],
     ["model-zdr-text", "ZDR only (OpenRouter)"],
     ["agent-label", "Agent"], ["chat-model-label", "Chat model"], ["chat-effort-text", "Reasoning effort"],
@@ -1074,7 +1074,7 @@ function translateInterface() {
     ["wizard-model-label", "Model (optional; the list needs the user's key or login)"], ["wizard-agent-create", "Create agent"],
     ["wizard-skip-agent", "Skip"], ["wizard-review-title", "Review"], ["wizard-close", "Close"],
     ["models-switch-profiles", "Profiles"], ["models-switch-platform", "Platform models"], ["platform-title", "Platform models"],
-    ["platform-note", "Models shared by every user. A change applies at once, to web and Telegram. Hover a row for who pays and which setting it is."],
+    ["platform-note", "Models shared by every user. A change applies at once."],
     ["users-note", "The maximum level is the highest permission level a user may give their agents. Only administrators change it, never their own. A level cannot go below the level of one of the user's agents."],
     ["agent-approval-rules-label", "Learned approvals"], ["agent-approval-rules-hint", "Saved when you choose Always for this agent on an approval card. Remove one to be asked again, or reset them all."],
     ["agent-approval-rules-empty", "No learned approvals."], ["agent-approval-rules-reset", "Reset to defaults"],
@@ -1156,7 +1156,7 @@ function translateInterface() {
     ["dream-col-chats", "Chats reviewed"], ["dream-col-duration", "Duration"], ["dream-col-tokens", "Tokens"],
     ["dream-sessions-empty", "No dream sessions yet."], ["dream-session-back", "← All sessions"],
     ["agent-mcp-note", "MCP servers act on each user's own account. Connect accounts in Settings > Connections."],
-    ["connections-title", "Connections"],
+    ["connections-title", "Connections (MCP)"],
     ["connections-note", "Connect your own account for each service your agents can use. Every user connects separately."],
     ["connections-browser-note", "Sign-in opens in a browser on the computer running RECALL."],
     ["claude-login-title", "Claude subscription"], ["claude-login-step-note", "Open the link, sign in to Claude, then paste the code it shows."],
@@ -3832,6 +3832,74 @@ async function requestSettingsClose() {
 $("settings-close").addEventListener("click", requestSettingsClose);
 $("settings-dialog").addEventListener("cancel", (event) => { event.preventDefault(); requestSettingsClose(); });
 $("settings-dialog").addEventListener("close", stopConnectionsPoll);
+
+// ---- settings search ----
+// One search box over the settings dialog and one over the agent editor (src/web/static/settings-search.js).
+// The index is rebuilt from the rendered, translated page whenever the box is focused.
+const SETTINGS_SEARCH_SECTIONS = ["general", "models", "chats", "telegram", "connections", "providers", "users"];
+const AGENT_SEARCH_PANELS = ["basic", "tools", "mcp", "folders", "soul", "dream"];
+
+function searchLabels() {
+  return {
+    placeholder: tr("Search settings"), empty: tr("No settings found"), clear: tr("Clear search"),
+    hint: tr("Press / or Ctrl+K to search, Esc to clear"),
+  };
+}
+
+function settingsSearchContainers() {
+  const containers = {};
+  for (const name of SETTINGS_SEARCH_SECTIONS) {
+    const tab = $(`settings-tab-${name}`);
+    const id = { connections: "connections", providers: "providers-section", users: "users-admin" }[name] ?? `settings-section-${name}`;
+    containers[id] = { title: $(`settings-tab-${name}-text`).textContent.trim(), tabKey: `settings-tab-${name}`, tabEl: tab, available: !tab.hidden, section: name };
+  }
+  return containers;
+}
+
+function agentSearchContainers() {
+  const containers = {};
+  for (const name of AGENT_SEARCH_PANELS) {
+    const tab = $(`agent-tab-${name}`);
+    containers[name === "dream" ? "dream-form" : `agent-panel-${name}`] = { title: tab.textContent.trim(), tabKey: `agent-tab-${name}`, tabEl: tab, available: !tab.hidden, section: name };
+  }
+  return containers;
+}
+
+function mountSearch(hostId, root, containers, transparent, reveal) {
+  const search = window.SettingsSearch;
+  return search.mount({
+    host: $(hostId), scope: hostId, labels: searchLabels,
+    collect: () => {
+      const known = containers();
+      return search.collectDocuments(root(), { containers: known, transparent, byId: (id) => document.getElementById(id) })
+        .map((entry) => ({ ...entry, section: known[entry.container]?.section }));
+    },
+    reveal,
+  });
+}
+
+const settingsSearch = mountSearch("settings-search", () => $("settings-dialog"), settingsSearchContainers, ["settings-form"], (entry) => {
+  const pressed = $(`settings-tab-${entry.section}`).getAttribute("aria-pressed") === "true";
+  if (!pressed) showSettingsSection(entry.section);
+});
+const agentSearch = mountSearch("agent-search", () => $("agent-editor"), agentSearchContainers, ["agent-form"], (entry) => {
+  if ($(`agent-tab-${entry.section}`).getAttribute("aria-pressed") !== "true") showAgentPanel(entry.section);
+});
+
+document.addEventListener("keydown", (event) => {
+  const slash = event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey;
+  const palette = (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "k";
+  if (!slash && !palette) return;
+  if (slash && window.SettingsSearch.isTyping(event.target)) return;
+  const box = $("settings-dialog").open ? settingsSearch
+    : (!document.querySelector("dialog[open]") && $("agent-editor").offsetParent !== null ? agentSearch : null);
+  if (!box) return;
+  event.preventDefault();
+  box.focus();
+});
+$("settings-dialog").addEventListener("close", () => settingsSearch.reset());
+$("settings-open").addEventListener("click", () => settingsSearch.reset());
+// ---- end settings search ----
 
 // ------------------------------------------------------------------ users (administrators only): maximum levels
 

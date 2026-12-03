@@ -159,14 +159,14 @@ main { position: relative; isolation: isolate; container: main / inline-size; di
 .settings-nav-icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .settings-nav button[data-section] { justify-content: flex-start; }
 .settings-nav button[data-section] .settings-tab-text { flex: 1; }
-.settings-nav-toggle { align-self: flex-end; width: 32px; height: 32px; padding: 0; display: grid; place-items: center; background: none; border-color: transparent; color: var(--muted); }
+.settings-nav .settings-nav-toggle { align-self: flex-end; width: 32px; height: 32px; padding: 0; display: flex; align-items: center; justify-content: center; background: none; border-color: transparent; color: var(--muted); }
 .settings-nav.collapsed .settings-nav-toggle { align-self: center; }
 .settings-nav.collapsed .settings-nav-toggle .icon { transform: rotate(180deg); }
 .settings-nav button { display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; background: none; border-color: transparent; }
 .settings-nav button[aria-pressed="true"] { background: var(--panel); border-color: var(--accent); }
 .settings-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
 .settings-dot[hidden] { display: none; }
-.settings-body { overflow-y: auto; min-height: 0; padding-right: 4px; scrollbar-gutter: stable; }
+.settings-body { overflow-y: auto; min-height: 0; padding: 0 10px 0 10px; scrollbar-gutter: stable; }
 .settings-section { display: flex; flex-direction: column; }
 .settings-section[hidden] { display: none; }
 .settings-section h3 { margin: 0 0 6px; font-size: 1.05em; }
@@ -1667,3 +1667,23 @@ select option { background: var(--panel); color: var(--text); }
 #chat-list li.chat-limit-bar { cursor: default; margin: 8px 0; padding: 8px 8px; flex-wrap: nowrap; gap: 6px; white-space: nowrap; }
 #chat-list li.chat-limit-bar button { padding: 3px 8px; }
 #chat-list li.chat-limit-bar:hover { background: none; }
+
+/* settings search box (settings dialog and agent editor) */
+.settings-search { position: relative; flex: none; max-width: 1100px; width: 100%; margin: 0 auto 10px; }
+.agent-main > .settings-search { position: sticky; top: 0; z-index: 3; margin: 0; padding-bottom: 4px; background: var(--bg); }
+.settings-search-box { position: relative; display: flex; align-items: center; }
+.settings-search-input { width: 100%; box-sizing: border-box; padding: 8px 36px 8px 12px; background: var(--raised); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius-sm); font: inherit; }
+.settings-search-input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+.settings-search-clear { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); min-width: 28px; min-height: 28px; }
+.settings-search-results { position: absolute; left: 0; right: 0; top: calc(100% + 2px); z-index: 20; margin: 0; padding: 4px; list-style: none; max-height: min(60vh, 420px); overflow-y: auto; background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); box-shadow: 0 8px 24px rgba(0, 0, 0, .35); }
+.settings-search-results[hidden] { display: none; }
+.settings-search-item { display: flex; flex-direction: column; gap: 1px; padding: 7px 10px; border-radius: var(--radius-sm); cursor: pointer; min-height: 36px; justify-content: center; }
+.settings-search-item[aria-selected="true"], .settings-search-item:hover { background: var(--accent-soft, var(--raised)); }
+.settings-search-label mark { background: transparent; color: var(--accent); font-weight: 700; text-decoration: underline; }
+.settings-search-path { font-size: .75rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-search-empty { padding: 10px; color: var(--muted); }
+.search-flash { animation: search-flash 1.5s ease-out; border-radius: var(--radius-sm); padding-left: 8px; padding-right: 8px; margin-left: -8px; margin-right: -8px; }
+@keyframes search-flash { 0%, 40% { box-shadow: inset 0 0 0 2px var(--accent); background: var(--accent-soft, transparent); } 100% { box-shadow: inset 0 0 0 2px transparent; } }
+@media (prefers-reduced-motion: reduce) { .search-flash { animation: none; outline: 2px solid var(--accent); outline-offset: -2px; } }
+@media (max-width: 800px) { .settings-search-results { max-height: 50vh; } }
+.settings-search-input::-webkit-search-cancel-button, .settings-search-input::-webkit-search-decoration { -webkit-appearance: none; appearance: none; display: none; }
