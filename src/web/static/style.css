@@ -1673,7 +1673,7 @@ html.split-on #split-view { display: flex; }
 #split-drop[hidden] { display: none; }
 .split-zone { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; padding: 16px; border: 2px dashed var(--line-strong); border-radius: var(--radius); color: var(--muted); font-weight: 600; pointer-events: none; transition: background var(--ease), border-color var(--ease), color var(--ease); }
 .split-zone.hot { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
-#chat-list li.in-pane .title { font-style: italic; }
+#chat-list li.in-pane .title { text-decoration: underline dotted; text-underline-offset: 3px; }
 #chat-list li.pane-focus::before { content: ""; position: absolute; left: -1px; top: -1px; bottom: -1px; width: 4px; background: var(--line-strong); border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
 #chat-list li[draggable="true"] { -webkit-user-drag: element; }
 @media (max-width: 1099px) { #split-view, #split-drop { display: none !important; } }

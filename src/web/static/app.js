@@ -1650,11 +1650,11 @@ function readLastChat(storage, userId) {
   } catch { return null; }
 }
 function writeLastChat(storage, userId, agentId, chatId) {
-  if (IS_PANE) return;   // the last chat is the one of the page that owns the layout
+  if (typeof IS_PANE !== "undefined" && IS_PANE) return;   // the last chat is the one of the page that owns the layout
   try { storage.setItem(LAST_CHAT_PREFIX + userId, JSON.stringify({ agentId, chatId })); } catch { /* private mode: the address bar still holds it */ }
 }
 function clearLastChat(storage, userId) {
-  if (IS_PANE) return;
+  if (typeof IS_PANE !== "undefined" && IS_PANE) return;
   try { storage.removeItem(LAST_CHAT_PREFIX + userId); } catch { /* nothing stored */ }
 }
 // ---- end last open chat
@@ -12793,7 +12793,7 @@ async function notifyBellPressed() {
 }
 
 async function notifyShow(event) {
-  if (IS_PANE) return;
+  if (typeof IS_PANE !== "undefined" && IS_PANE) return;
   if (!notifyShouldShow({
     kind: event.kind, bell: notifyActive(), supported: notifySupported(window), permission: notifyPermission(),
     hidden: document.hidden, focused: document.hasFocus(),
@@ -12845,7 +12845,7 @@ async function notifyPoll() {
 }
 // When the page goes away the marker restarts from the server's clock, so what finished while it was watched is not announced.
 function notifyAwayCheck() {
-  if (IS_PANE) return;
+  if (typeof IS_PANE !== "undefined" && IS_PANE) return;
   const away = notifyPageAway();
   if (away && !notify.away) notify.since = null;
   notify.away = away;
