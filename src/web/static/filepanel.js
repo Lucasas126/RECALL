@@ -922,8 +922,12 @@
     function paintSwitcher() {
       const list = shared.agents;
       switcher.hidden = list.length < 2;
+      panelEl?.classList.toggle("fp-multi", list.length > 1);   // the switcher row says "Files of X", so the explorer drops its own line
       switcher.replaceChildren();
       if (list.length < 2) return;
+      const label = el("span", "fp-agentlabel", t("Files of {name}", { name: agentName(shared.sel.selected) }));
+      label.setAttribute("aria-live", "polite");
+      switcher.append(label);
       for (const id of list) {
         const on = id === shared.sel.selected;
         const button = el("button", "fp-agenttab");
@@ -933,7 +937,8 @@
         button.tabIndex = on ? 0 : -1;
         button.dataset.agent = id;
         button.title = t("Files of {name}", { name: agentName(id) });
-        button.append(agentAvatar(id), el("span", "fp-agentname", agentName(id)));
+        button.setAttribute("aria-label", t("Files of {name}", { name: agentName(id) }));
+        button.append(agentAvatar(id));
         button.addEventListener("click", () => {
           shared.sel = { selected: id, manual: true, focus: shared.sel.focus };
           paintShared();
