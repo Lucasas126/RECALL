@@ -63,7 +63,7 @@ class UserPreferencesStorageTests(unittest.TestCase):
         self.assertEqual(prefs.model_dump(), {
             "show_thinking": True, "show_agent_avatar": True, "auto_fold_steps": True, "language": "en", "agent_id": None,
             "default_llm_model": None, "default_stt_model": None, "stt_language": None, "associative_max_matches": None, "associative_palace_slots": None, "disposable_retention_days": None,
-            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None,
+            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "date_order": None, "time_format": None,
         })
         self.assertEqual(prefs.model_fields_set, set())
         self.assertEqual(list(self.path.parent.iterdir()), [])
@@ -164,7 +164,7 @@ class UserPreferencesStorageTests(unittest.TestCase):
         self.assertEqual(self.store.get("user-one").model_dump(), {
             "show_thinking": False, "show_agent_avatar": True, "auto_fold_steps": True, "language": "es", "agent_id": "agent-b",
             "default_llm_model": None, "default_stt_model": None, "stt_language": None, "associative_max_matches": None, "associative_palace_slots": None, "disposable_retention_days": None,
-            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None,
+            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "date_order": None, "time_format": None,
         })
 
     def test_concurrent_process_updates_preserve_other_fields(self) -> None:
@@ -178,7 +178,7 @@ class UserPreferencesStorageTests(unittest.TestCase):
         self.assertEqual(self.store.get("user-one").model_dump(), {
             "show_thinking": False, "show_agent_avatar": True, "auto_fold_steps": True, "language": "es", "agent_id": "agent-b",
             "default_llm_model": None, "default_stt_model": None, "stt_language": None, "associative_max_matches": None, "associative_palace_slots": None, "disposable_retention_days": None,
-            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None,
+            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "date_order": None, "time_format": None,
         })
 
     def test_user_yaml_and_favorites_are_not_rewritten(self) -> None:
@@ -263,7 +263,7 @@ class UserPreferencesWebTests(unittest.TestCase):
             "show_thinking": True, "show_agent_avatar": True, "auto_fold_steps": True, "language": "es", "agent_id": "agent-a",
             "default_llm_model": "openai/gpt-4o-mini", "default_stt_model": "openai/whisper-large-v3-turbo", "stt_language": None,
             "associative_max_matches": None, "associative_palace_slots": None, "disposable_retention_days": None,
-            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "orchestrator_default": False,
+            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "date_order": None, "time_format": None, "orchestrator_default": False,
         })
         self.assertFalse(self.path.exists())
         self.factory.assert_not_called()
@@ -279,7 +279,7 @@ class UserPreferencesWebTests(unittest.TestCase):
             "show_thinking": False, "show_agent_avatar": True, "auto_fold_steps": True, "language": "en", "agent_id": "agent-b",
             "default_llm_model": "openai/gpt-4o-mini", "default_stt_model": "openai/whisper-large-v3-turbo", "stt_language": None,
             "associative_max_matches": None, "associative_palace_slots": None, "disposable_retention_days": None,
-            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "orchestrator_default": False,
+            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "date_order": None, "time_format": None, "orchestrator_default": False,
         })
         self.assertEqual(ChatService().get_preferences("user-one"), self.client.get(self.url).json())
 
@@ -291,7 +291,7 @@ class UserPreferencesWebTests(unittest.TestCase):
             "show_thinking": False, "show_agent_avatar": True, "auto_fold_steps": True, "language": "en", "agent_id": "agent-b",
             "default_llm_model": "openai/gpt-4o-mini", "default_stt_model": "openai/whisper-large-v3-turbo", "stt_language": None,
             "associative_max_matches": None, "associative_palace_slots": None, "disposable_retention_days": None,
-            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "orchestrator_default": False,
+            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "date_order": None, "time_format": None, "orchestrator_default": False,
         })
         self.client.patch(self.url, json={"agent_id": "agent-a"})
         response = self.client.patch(self.url, json={"agent_id": None})
@@ -341,7 +341,7 @@ class UserPreferencesWebTests(unittest.TestCase):
             "show_thinking": True, "show_agent_avatar": True, "auto_fold_steps": True, "language": "en", "agent_id": "agent-c",
             "default_llm_model": "openai/gpt-4o-mini", "default_stt_model": "openai/whisper-large-v3-turbo", "stt_language": None,
             "associative_max_matches": None, "associative_palace_slots": None, "disposable_retention_days": None,
-            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "orchestrator_default": False,
+            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "date_order": None, "time_format": None, "orchestrator_default": False,
         })
         self.client.patch(self.url, json={"language": "es"})
         login(self.client, "user-one")
@@ -349,7 +349,7 @@ class UserPreferencesWebTests(unittest.TestCase):
             "show_thinking": False, "show_agent_avatar": True, "auto_fold_steps": True, "language": "en", "agent_id": "agent-b",
             "default_llm_model": "openai/gpt-4o-mini", "default_stt_model": "openai/whisper-large-v3-turbo", "stt_language": None,
             "associative_max_matches": None, "associative_palace_slots": None, "disposable_retention_days": None,
-            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "orchestrator_default": False,
+            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "date_order": None, "time_format": None, "orchestrator_default": False,
         })
 
     def test_foreign_or_missing_agent_is_rejected_before_preferences_are_changed(self) -> None:
@@ -362,7 +362,7 @@ class UserPreferencesWebTests(unittest.TestCase):
                     "show_thinking": True, "show_agent_avatar": True, "auto_fold_steps": True, "language": "en", "agent_id": "agent-a",
                     "default_llm_model": "openai/gpt-4o-mini", "default_stt_model": "openai/whisper-large-v3-turbo", "stt_language": None,
             "associative_max_matches": None, "associative_palace_slots": None, "disposable_retention_days": None,
-            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "orchestrator_default": False,
+            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "date_order": None, "time_format": None, "orchestrator_default": False,
                 })
         self.users["user-one"].agents = ["agent-a"]
         def load_agent(user: str, agent: str) -> AgentConfig:

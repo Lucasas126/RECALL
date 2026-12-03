@@ -989,6 +989,11 @@ function translateInterface() {
     ["settings-approval-timeout-label", "Approval card expiry"],
     ["settings-approval-timeout-hint", "Minutes a card waits for your answer before it is denied. 0 means it never expires: the agent waits until you answer or stop it."],
     ["settings-language-label", "Language"], ["settings-theme-label", "Theme"],
+    ["settings-date-order-label", "Date order"], ["settings-time-format-label", "Time format"],
+    ["settings-date-order-hint", "How dates are written in the chat list and in message times. The year is left out for dates in the current year."],
+    ["settings-time-format-hint", "24 hours (15:30) or 12 hours (3:30 PM). Applied at once and synced across your devices."],
+    ["settings-date-order-dmy", "Day / month / year"], ["settings-date-order-mdy", "Month / day / year"], ["settings-date-order-ymd", "Year - month - day"],
+    ["settings-time-format-24h", "24 hours"], ["settings-time-format-12h", "12 hours (AM/PM)"],
     ["settings-approval-mode-manual", "Manual"], ["settings-approval-mode-normal", "Normal"], ["settings-approval-mode-smart", "Smart"], ["settings-approval-mode-unrestricted", "Unrestricted"],
     ["settings-language-hint", "Language of the application, here and in Telegram."],
     ["settings-theme-hint", "Applied at once and synced across your devices."],
@@ -3649,6 +3654,8 @@ function fillSettings() {
   $("settings-thinking").checked = state.preferences.show_thinking;
   $("settings-agent-avatar").checked = state.preferences.show_agent_avatar;
   $("settings-auto-fold").checked = state.preferences.auto_fold_steps !== false;
+  $("settings-date-order").value = state.preferences.date_order ?? "dmy";
+  $("settings-time-format").value = state.preferences.time_format ?? "24h";
   $("settings-language").value = state.preferences.language;
   const original = settingsOriginalValues();
   setNumberValue($("settings-assoc-max"), original.associative_max_matches);
@@ -3771,6 +3778,18 @@ $("settings-nav").addEventListener("click", (event) => {
 });
 for (const type of ["input", "change"]) $("settings-form").addEventListener(type, updateSettingsUi);
 $("settings-theme").addEventListener("change", (e) => applyTheme(e.target.value));
+// date and time style: applied at once and synced like the theme; the list and the open chat are redrawn with it
+for (const id of ["settings-date-order", "settings-time-format"]) {
+  $(id).addEventListener("change", () => applyTimeStyle({ date_order: $("settings-date-order").value, time_format: $("settings-time-format").value }));
+}
+function applyTimeStyle(changes) {
+  pushAppearance(changes);
+  refreshChats().catch(() => {});
+  for (const el of document.querySelectorAll("#messages .msg[data-iso]")) {
+    const text = formatMessageTime(el.dataset.iso, new Date(), timeStyle());
+    if (text) el.dataset.time = text;
+  }
+}
 // the character counter under the reviewer instructions (turns red over the limit)
 function reviewerPromptCountText(length, max, translate) {
   return translate("{count} / {max} characters", { count: length, max });
@@ -4907,7 +4926,7 @@ async function refreshChats() {
       if (chat.shared) agent.append(" ", sharedTag());
       const used = document.createElement("span");
       used.className = "chat-time";
-      used.textContent = formatChatTime(chat.updated);
+      used.textContent = formatChatTime(chat.updated, new Date(), timeStyle());
       const sub = document.createElement("div");
       sub.className = "chat-sub";
       sub.append(agent, used);
@@ -5024,15 +5043,19 @@ function highlightChat(agentId, chatId) {
 }
 
 // "HH:MM" for a chat used today, "YYYY-MM-DD HH:MM" otherwise (24 h, local time); "" for a missing or invalid time.
-function formatChatTime(iso, now = new Date()) {
+function formatChatTime(iso, now = new Date(), style = {}) {
   const when = new Date(iso);
   if (!iso || Number.isNaN(when.getTime())) return "";
   const two = (n) => String(n).padStart(2, "0");
-  const clock = `${two(when.getHours())}:${two(when.getMinutes())}`;
+  let clock = `${two(when.getHours())}:${two(when.getMinutes())}`;
+  if (style.time === "12h") clock = `${when.getHours() % 12 || 12}:${two(when.getMinutes())} ${when.getHours() < 12 ? "AM" : "PM"}`;
   const sameDay = when.getFullYear() === now.getFullYear() && when.getMonth() === now.getMonth() && when.getDate() === now.getDate();
   if (sameDay) return clock;
-  const day = `${two(when.getDate())}/${two(when.getMonth() + 1)}`;
-  return when.getFullYear() === now.getFullYear() ? `${day} ${clock}` : `${day}/${when.getFullYear()} ${clock}`;  // the year only when it is not this one
+  const parts = { d: two(when.getDate()), m: two(when.getMonth() + 1), y: String(when.getFullYear()) };
+  const order = style.order === "mdy" ? ["m", "d", "y"] : style.order === "ymd" ? ["y", "m", "d"] : ["d", "m", "y"];
+  const thisYear = when.getFullYear() === now.getFullYear();
+  const day = order.filter((key) => !(thisYear && key === "y")).map((key) => parts[key]).join(style.order === "ymd" ? "-" : "/");  // the year only when it is not this one
+  return `${day} ${clock}`;
 }
 
 // the date group a chat belongs to in the sidebar, from the day of its last activity (local time)
@@ -6575,8 +6598,8 @@ $("viewer-dialog").addEventListener("close", () => {
 
 // The time of a message shows on hover (CSS); on touch screens while a finger rests on it, and 1.2 s after.
 function setMessageTime(el, iso) {
-  const text = formatMessageTime(iso);
-  if (el && text) el.dataset.time = text;
+  const text = formatMessageTime(iso, new Date(), timeStyle());
+  if (el && text) { el.dataset.time = text; el.dataset.iso = iso; }
 }
 
 {
@@ -10845,11 +10868,16 @@ function pad(value) {
 }
 
 // "HH:MM" for a time of today, "YYYY-MM-DD HH:MM" for another day; "" without a valid time
-function formatMessageTime(iso, now = new Date()) {
+function formatMessageTime(iso, now = new Date(), style = {}) {
   if (!iso) return "";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
-  return formatChatTime(iso, now);  // same rule as the chat list: the time today, day/month this year, day/month/year before
+  return formatChatTime(iso, now, style);  // same rule as the chat list: the time today, day/month this year, day/month/year before
+}
+
+// the person's date order and 12/24 h choice (Settings > Appearance), for the chat list and message times
+function timeStyle() {
+  return { order: state.preferences?.date_order ?? "dmy", time: state.preferences?.time_format ?? "24h" };
 }
 
 // local "YYYY-MM-DD HH:MM", the format the /dream reply and the Telegram notification use
@@ -11787,6 +11815,12 @@ registerRow("settings-theme", {
   getDefault: () => prefDefault("theme"), describe: (value) => optionText("settings-theme", value),
   read: () => $("settings-theme").value, write: (value) => { $("settings-theme").value = value; applyTheme(value); },
 });
+for (const [id, key] of [["settings-date-order", "date_order"], ["settings-time-format", "time_format"]]) {
+  registerRow(id, {
+    getDefault: () => prefDefault(key), describe: (value) => optionText(id, value),
+    read: () => $(id).value, write: (value) => { $(id).value = value; applyTimeStyle({ date_order: $("settings-date-order").value, time_format: $("settings-time-format").value }); },
+  });
+}
 registerRow("settings-language", {
   getDefault: () => prefDefault("language"), describe: (value) => optionText("settings-language", value),
   read: () => $("settings-language").value || undefined, write: (value) => { $("settings-language").value = value; },

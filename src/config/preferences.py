@@ -65,6 +65,9 @@ class UserPreferences(BaseModel):
     theme: Literal["light", "dark"] | None = None
     accent: Literal["pink", "blue", "gold", "green", "violet", "cyan", "custom"] | None = None
     accent_color: Annotated[str, Field(strict=True, pattern=r"^#[0-9a-fA-F]{6}$")] | None = None
+    # how the web UI writes dates and times (chat list, message times); None follows the default (day/month/year, 24 h)
+    date_order: Literal["dmy", "mdy", "ymd"] | None = None
+    time_format: Literal["24h", "12h"] | None = None
 
     @field_validator("approval_review_prompt")
     @classmethod

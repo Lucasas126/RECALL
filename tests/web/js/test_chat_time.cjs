@@ -23,3 +23,14 @@ test("invalid time is empty", () => {
   assert.equal(format("nope"), "");
   assert.equal(format(null), "");
 });
+
+test("date order and 12 hour clock follow the style", () => {
+  const now = new Date(2026, 11, 3, 15, 0);
+  const day = new Date(2026, 10, 2, 15, 30).toISOString();
+  assert.equal(format(day, now, { order: "mdy" }), "11/02 15:30");
+  assert.equal(format(day, now, { order: "ymd" }), "11-02 15:30");
+  assert.equal(format(day, now, { time: "12h" }), "02/11 3:30 PM");
+  assert.equal(format(new Date(2026, 11, 3, 0, 5).toISOString(), now, { time: "12h" }), "12:05 AM");
+  assert.equal(format(new Date(2025, 0, 9, 9, 5).toISOString(), now, { order: "ymd" }), "2025-01-09 09:05");
+  assert.equal(format(new Date(2025, 0, 9, 9, 5).toISOString(), now, { order: "mdy", time: "12h" }), "01/09/2025 9:05 AM");
+});

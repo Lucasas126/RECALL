@@ -1595,6 +1595,8 @@ class ChatService:
                 "auto_fold_steps": True,
                 "language": "es" if user.language.split("-", 1)[0] == "es" else "en",
                 "theme": "system",
+                "date_order": "dmy",
+                "time_format": "24h",
                 "default_llm_model": user.models.chat,
                 "default_stt_model": user.models.stt,
                 "stt_language": user.models.stt_language or SPEECH_TO_TEXT.language,
