@@ -159,3 +159,14 @@ button.attachment-open:not(.icon-btn):not(.link):not(.primary) { min-height: 0; 
 .attachment-name.file-card, .pending-attachment.file-card { border-radius: var(--radius); padding: 8px 12px; font-size: 1em; gap: 10px; cursor: default; }
 .pending-attachment.file-card button { margin-left: 2px; color: var(--muted); font-size: 1.1em; }
 .pending-attachment.file-card button:hover { color: var(--text); }
+
+/* ---- split view: the owner page has one panel for all panes (a section per agent); a pane only has the button, and only
+   while it is the rightmost one */
+html.pane #file-panel { display: none !important; }
+html.pane #filepanel-toggle { display: none; }
+html.pane.pane-rightmost #filepanel-toggle { display: inline-grid; }
+.fp-agentsec { border-bottom: 1px solid var(--line); }
+.fp-agenthead { display: flex; align-items: center; gap: 6px; width: 100%; padding: 8px 12px; border: 0; border-radius: 0; background: var(--panel); color: var(--text); font-weight: 600; text-align: left; cursor: pointer; }
+.fp-agenthead:hover:not(:disabled) { background: var(--raised); }
+.fp-chevron { color: var(--muted); width: 1em; }
+.fp-agentbody[hidden] { display: none; }

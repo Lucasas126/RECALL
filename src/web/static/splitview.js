@@ -99,6 +99,34 @@
     return sizes.map((s, i) => (i === index ? left : i === index + 1 ? pair - left : s));
   }
 
+  // The agents that have an open pane, each once (two chats of one agent show one set of files), in the order of the panes.
+  function distinctAgents(split) {
+    const ids = [];
+    for (const pane of split.panes) if (!ids.includes(pane.agentId)) ids.push(pane.agentId);
+    return ids;
+  }
+
+  // Only the pane at the right end shows the files button: it opens the one panel that sits right of all columns.
+  const rightmostIndex = (split) => split.panes.length - 1;
+  const layoutMessage = (split, index, filesOpen) => ({
+    type: MESSAGE_TYPE, action: "layout", rightmost: index >= 0 && index === rightmostIndex(split), filesOpen: Boolean(filesOpen),
+  });
+
+  // What a pane may ask for the shared files panel; anything else is dropped. Cards carry plain strings only.
+  function filesRequest(data) {
+    if (!data || data.type !== MESSAGE_TYPE) return null;
+    if (data.action === "files-toggle") return { action: "toggle" };
+    if (data.action === "files-card") {
+      const card = data.card;
+      if (!card || typeof card.root !== "string" || typeof card.path !== "string" || typeof card.agent !== "string" || !card.agent) return null;
+      const clean = { root: card.root, path: card.path, agent: card.agent };
+      if (typeof card.name === "string") clean.name = card.name;
+      if (typeof card.kind === "string") clean.kind = card.kind;
+      return { action: data.live ? "receive" : "open", card: clean };
+    }
+    return null;
+  }
+
   function loadSplit(storage, userId) {
     try {
       const raw = JSON.parse(storage.getItem(STORE_PREFIX + userId));
@@ -123,6 +151,7 @@
     MIN_WINDOW_WIDTH, MIN_PANE_PX, SOFT_LIMIT, CHAT_MIME, MESSAGE_TYPE,
     paneKey, paneUrl, splitEligible, dropSide, equalSizes, normalizeSizes, emptyState, findPane,
     addPane, removePane, replaceFocused, paneChatChanged, resizeSizes, loadSplit, saveSplit,
+    distinctAgents, rightmostIndex, layoutMessage, filesRequest,
   };
 
   // ------------------------------------------------------------------ DOM
@@ -140,7 +169,17 @@
     // an action that only the owner can do (settings, agents): the owner runs it
     api.ownerAction = (name) => { toParent({ action: "owner", name }); };
 
+    // files: the panel is the owner's; a pane only shows its button while it is the rightmost one
+    api.filesToggle = () => toParent({ action: "files-toggle" });
+    api.filesCard = (card, live) => toParent({ action: "files-card", card, live: Boolean(live) });
+
     const initPane = () => {
+      root.addEventListener("message", (event) => {
+        if (event.origin !== root.location.origin || event.source !== root.parent || event.data?.type !== MESSAGE_TYPE || event.data.action !== "layout") return;
+        document.documentElement.classList.toggle("pane-rightmost", event.data.rightmost === true);
+        document.getElementById("filepanel-toggle")?.setAttribute("aria-expanded", String(event.data.filesOpen === true));
+      });
+      toParent({ action: "ready" });
       document.addEventListener("pointerdown", () => toParent({ action: "focus" }), true);
       document.addEventListener("focusin", () => toParent({ action: "focus" }));
       document.getElementById("pane-close")?.addEventListener("click", () => toParent({ action: "close" }));
@@ -305,6 +344,7 @@
         decorate();
         relabel();
         save();
+        syncFiles();
       }
 
       function nextPaneId() { return nextId++; }
@@ -350,6 +390,7 @@
         }
         render();
         focusPane(result.index);
+        syncFiles();
       }
 
       function closePane(index) {
@@ -436,6 +477,21 @@
         if (chat && typeof chat.agentId === "string" && typeof chat.chatId === "string") dropChat(chat.agentId, chat.chatId, side);
       });
 
+      // each pane learns whether it is the rightmost one (the only one with the files button) and whether the panel is open
+      function pushLayout(only) {
+        const open = Boolean(root.FilePanel?.isOpen?.());
+        split.panes.forEach((pane, i) => {
+          const node = nodes.get(pane.id);
+          if (!node || (only && node !== only)) return;
+          try { node.frame.contentWindow?.postMessage(layoutMessage(split, i, open), root.location.origin); } catch { /* frame not ready */ }
+        });
+      }
+      // the shared files panel follows the panes: one section per distinct agent, gone with the split
+      function syncFiles() {
+        root.FilePanel?.setShared?.(visibleSplit() ? distinctAgents(split) : [], { panes: split.panes.length });
+        pushLayout();
+      }
+
       // ---- messages from the panes (same origin, from one of our frames)
       root.addEventListener("message", async (event) => {
         if (event.origin !== root.location.origin || event.data?.type !== MESSAGE_TYPE) return;
@@ -444,7 +500,14 @@
         const index = split.panes.findIndex((p) => p.id === entry[0]);
         if (index < 0) return;
         const { action } = event.data;
-        if (action === "focus") {
+        const request = filesRequest(event.data);
+        if (action === "ready") pushLayout(entry[1]);
+        else if (request) {
+          if (!visibleSplit()) return;
+          if (request.action === "toggle") root.FilePanel?.toggleShared?.();
+          else if (request.action === "open") root.FilePanel?.openCard?.(request.card);
+          else root.FilePanel?.receiveCard?.(request.card);
+        } else if (action === "focus") {
           if (keyOfPane(split.panes[index]) !== split.focus) focusPane(index);
         } else if (action === "close") {
           closePane(index);
@@ -452,6 +515,7 @@
           split = paneChatChanged(split, index, event.data.agentId, event.data.chatId);
           decorate();
           save();
+          syncFiles();
         } else if (action === "owner") {
           if (event.data.name === "open-settings") $("settings-open").click();
           else if (event.data.name === "open-providers") { $("settings-open").click(); showSettingsSection("providers"); }
@@ -465,6 +529,7 @@
       fine.addEventListener?.("change", recheck);
 
       api.sync = sync;
+      api.pushLayout = () => pushLayout();
       api.decorate = decorate;
       api.relabel = relabel;
       // after login: bring back the panes of this user (only agents they still have)
@@ -486,6 +551,7 @@
         document.documentElement.classList.remove("split-on");
         view.hidden = true;
         chatView.style.display = "";
+        root.FilePanel?.setShared?.([], { panes: 0 });
       };
       api.state = () => split;
       relabel();

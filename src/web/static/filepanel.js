@@ -337,25 +337,209 @@
       t,
     });
     const panels = new Map();  // tab id -> { panel, tabButton, wrap, loaded, render }
-    const explorer = { agent: null, roots: [], root: null, path: "", entries: [], truncated: false, state: "idle", error: "", token: 0, sortBy: "name", desc: false };
-    try {
-      const saved = JSON.parse(storageLocal?.getItem(SORT_KEY) || "null");
-      if (saved && (saved.by === "name" || saved.by === "date")) { explorer.sortBy = saved.by; explorer.desc = Boolean(saved.desc); }
-    } catch { /* ignore */ }
+    // One explorer: the locations of one agent, a path in one of them and the sorted entries. The panel has one for the
+    // chat on screen; the shared panel of the split view has one per agent. `opts.agent()` and `opts.mount()` say whose
+    // files and where to draw them; `heading: false` leaves out the "Files of ..." line (the section header says it).
+    const ROOT_NAMES = { mind_palace: "Mind palace", conversations: "Conversations", agent: "Agent files", uploads: "Uploads", recall_docs: "RECALL docs" };
+    const AGENT_ROOTS = new Set(["mind_palace", "conversations", "agent"]);  // what belongs to one agent (uploads are the user's)
+    const nameOfRoot = (r) => (r.kind === "source" && ROOT_NAMES[r.id] ? t(ROOT_NAMES[r.id]) : r.label || r.id);
+    // The display name of an agent: sources such as the mind palace belong to one agent, so the panel says which.
+    const agentName = (id) => (typeof state !== "undefined" && state.user?.agents?.find((a) => a.id === id)?.name) || id || "";
+    const isLocked = isLockedRoot;
+    function createExplorer(opts) {
+      const explorer = { agent: null, roots: [], root: null, path: "", entries: [], truncated: false, state: "idle", error: "", token: 0, sortBy: "name", desc: false };
+      try {
+        const saved = JSON.parse(storageLocal?.getItem(SORT_KEY) || "null");
+        if (saved && (saved.by === "name" || saved.by === "date")) { explorer.sortBy = saved.by; explorer.desc = Boolean(saved.desc); }
+      } catch { /* ignore */ }
+      const rootLabel = (rootId) => { const r = explorer.roots.find((x) => x.id === rootId); return r ? nameOfRoot(r) : rootId || ""; };
+      function ensure() {
+        const agent = opts.agent();
+        if (!agent) return;
+        if (explorer.state === "idle" || (agent && explorer.agent !== agent)) loadRoots(agent);
+      }
+      async function loadRoots(agent) {
+        const token = ++explorer.token;
+        explorer.agent = agent;
+        explorer.state = "loading";
+        renderExplorer();
+        try {
+          const data = await client.roots(agent);
+          if (token !== explorer.token) return;
+          explorer.roots = data.roots || [];
+          const kept = explorer.root && explorer.roots.some((r) => r.id === explorer.root);
+          const saved = kept ? explorer.root : explorer.roots[0]?.id || null;
+          explorer.root = saved;
+          if (!kept) explorer.path = "";
+          if (!saved) { explorer.state = "ready"; explorer.entries = []; renderExplorer(); return; }
+          await loadList(explorer.root, explorer.path);
+        } catch (error) {
+          if (token !== explorer.token) return;
+          explorer.state = "error";
+          explorer.error = error.message;
+          renderExplorer();
+        }
+      }
+      async function loadList(rootId, path) {
+        const token = ++explorer.token;
+        explorer.root = rootId;
+        explorer.path = normalizePath(path);
+        explorer.state = "loading";
+        renderExplorer();
+        try {
+          const data = await client.list(explorer.agent, rootId, explorer.path);
+          if (token !== explorer.token) return;
+          explorer.rawEntries = data.entries;
+          explorer.entries = sortEntries(data.entries, explorer.sortBy, explorer.desc);
+          explorer.truncated = Boolean(data.truncated);
+          explorer.state = "ready";
+          refreshRootsQuietly();  // a backend that was just allowed loses its lock
+        } catch (error) {
+          if (token !== explorer.token) return;
+          explorer.state = "error";
+          explorer.error = error.code === "declined" ? t("Browsing was not allowed.") : error.message;
+          explorer.entries = [];
+        }
+        renderExplorer();
+      }
+      async function refreshRootsQuietly() {
+        try {
+          const data = await client.roots(explorer.agent);
+          const before = JSON.stringify(explorer.roots);
+          explorer.roots = data.roots || explorer.roots;
+          if (JSON.stringify(explorer.roots) !== before) renderExplorer();
+        } catch { /* the lock icon stays as it was */ }
+      }
+      function renderExplorer() {
+        const filesBody = opts.mount();
+        if (!filesBody) return;
+        const nodes = [];
+        const rootsBar = el("div", "fp-roots");
+        rootsBar.setAttribute("role", "toolbar");
+        rootsBar.setAttribute("aria-label", t("Locations"));
+        // locations that need approval (the lock) always come last; each group keeps the order the server gave
+        const ordered = orderRoots(explorer.roots);
+        for (const r of ordered) {
+          const button = el("button", "fp-root");
+          button.type = "button";
+          button.setAttribute("aria-pressed", String(r.id === explorer.root));
+          if (isLocked(r)) { button.dataset.locked = "1"; button.append(icon("lock")); button.title = t("Needs your approval"); }
+          button.append(el("span", "", nameOfRoot(r)));
+          button.addEventListener("click", () => loadList(r.id, ""));
+          rootsBar.append(button);
+        }
+        if (opts.heading !== false) nodes.unshift(el("p", "fp-agent", t("Files of {name}", { name: agentName(explorer.agent) })));
+        nodes.push(rootsBar);
+        if (explorer.root) {
+          const nav = el("nav", "fp-crumbs");
+          nav.setAttribute("aria-label", t("Path"));
+          breadcrumbs(rootLabel(explorer.root), explorer.path).forEach((crumb, index, all) => {
+            if (index) nav.append(el("span", "fp-sep", "/"));
+            const last = index === all.length - 1;
+            const button = el("button", "fp-crumb", crumb.label);
+            button.type = "button";
+            if (last) button.setAttribute("aria-current", "page");
+            else button.addEventListener("click", () => loadList(explorer.root, crumb.path));
+            nav.append(button);
+          });
+          nav.append(iconButton("refresh", t("Refresh"), () => loadList(explorer.root, explorer.path)));
+          nodes.push(nav);
+        }
+        if (explorer.root && explorer.state === "ready" && explorer.entries.length > 1) nodes.push(sortBar());
+        const list = el("div", "fp-list");
+        list.setAttribute("aria-busy", String(explorer.state === "loading"));
+        if (explorer.state === "loading") list.append(el("p", "fp-note", t("Loading…")));
+        else if (explorer.state === "error") {
+          const note = el("p", "fp-note fp-error", explorer.error);
+          note.setAttribute("role", "alert");
+          list.append(note);
+        } else if (!explorer.roots.length) list.append(el("p", "fp-note", t("No locations are available.")));
+        else {
+          const ul = el("ul", "fp-entries");
+          if (explorer.path) {
+            const li = el("li");
+            const up = el("button", "fp-entry");
+            up.type = "button";
+            up.append(icon("folder"), el("span", "fp-name", ".."), el("span", "fp-size"), el("span", "fp-date"));
+            up.addEventListener("click", () => loadList(explorer.root, parentPath(explorer.path)));
+            li.append(up);
+            ul.append(li);
+          }
+          for (const entry of explorer.entries) ul.append(entryRow(entry));
+          if (!explorer.entries.length) list.append(el("p", "fp-note", t("This folder is empty.")));
+          list.append(ul);
+          if (explorer.truncated) list.append(el("p", "fp-note", t("Only the first entries are shown.")));
+        }
+        nodes.push(list);
+        filesBody.replaceChildren(...nodes);
+      }
+      function sortBar() {
+        const bar = el("div", "fp-sortbar");
+        bar.setAttribute("role", "group");
+        bar.setAttribute("aria-label", t("Sort by"));
+        bar.append(el("span", "fp-sortlabel", t("Sort by")));
+        for (const [by, label] of [["name", t("Name")], ["date", t("Modified")]]) {
+          const active = explorer.sortBy === by;
+          const button = el("button", "fp-sort", label + (active ? (explorer.desc ? " \u2193" : " \u2191") : ""));
+          button.type = "button";
+          button.setAttribute("aria-pressed", String(active));
+          button.addEventListener("click", () => {
+            if (active) explorer.desc = !explorer.desc;
+            else { explorer.sortBy = by; explorer.desc = by === "date"; }  // dates start with the newest, names with A first
+            try { storageLocal?.setItem(SORT_KEY, JSON.stringify({ by: explorer.sortBy, desc: explorer.desc })); } catch { /* ignore */ }
+            explorer.entries = sortEntries(explorer.rawEntries, explorer.sortBy, explorer.desc);
+            renderExplorer();
+          });
+          bar.append(button);
+        }
+        return bar;
+      }
+      function entryRow(entry) {
+        const li = el("li");
+        const isDir = entry.type === "dir";
+        const binary = !isDir && guessKind(entry.name) === "binary";
+        const row = el("div", "fp-row");
+        const main = el("button", "fp-entry");
+        main.type = "button";
+        main.append(icon(isDir ? "folder" : "file"), el("span", "fp-name", entry.name),
+          el("span", "fp-size", isDir ? "" : formatSize(entry.size)), el("span", "fp-date", formatDate(entry.mtime)));
+        main.addEventListener("click", () => {
+          if (isDir) loadList(explorer.root, joinPath(explorer.path, entry.name));
+          else if (binary) download(explorer.root, joinPath(explorer.path, entry.name), explorer.agent);
+          else openCard({ root: explorer.root, path: joinPath(explorer.path, entry.name), name: entry.name, agent: explorer.agent });
+        });
+        row.append(main);
+        if (binary) {
+          const link = iconButton("download", t("Download {name}", { name: entry.name }));
+          link.addEventListener("click", () => download(explorer.root, joinPath(explorer.path, entry.name), explorer.agent));
+          row.append(link);
+        }
+        li.append(row);
+      return { state: explorer, ensure, render: renderExplorer };
+    }
     let panelEl = null, tabbar = null, tablist = null, body = null, toggle = null, filesPanel = null, filesBody = null;
+
+    const IS_PANE_PAGE = document.documentElement.classList.contains("pane");   // a split-view pane never owns a files panel
+    const SHARED_OPEN_KEY = "filePanelSharedOpen";
+    const PANE_MIN_PX = 280;
+    // The split view: the panel is shared by all panes, one section per agent that has a pane (see setShared)
+    const shared = { on: false, agents: [], sections: new Map(), panes: 0 };
+    const splitApi = () => (typeof globalThis !== "undefined" ? globalThis.SplitView : undefined);
 
     const isOpen = () => document.documentElement.classList.contains("filepanel-open");
     const isNarrow = () => window.matchMedia("(max-width: 800px)").matches;
 
     function setOpen(open, { remember = true } = {}) {
+      if (IS_PANE_PAGE) return;
       document.documentElement.classList.toggle("filepanel-open", open);
       if (panelEl) panelEl.hidden = !open;
       if (toggle) {
         toggle.setAttribute("aria-expanded", String(open));
         if (open) delete toggle.dataset.dot;
       }
-      if (remember) { try { storageLocal?.setItem(OPEN_KEY, open ? "1" : "0"); } catch { /* ignore */ } }
+      if (remember) { try { storageLocal?.setItem(shared.on ? SHARED_OPEN_KEY : OPEN_KEY, open ? "1" : "0"); } catch { /* ignore */ } }
       if (open) { ensureExplorer(); renderTabs(); }
+      splitApi()?.pushLayout?.();   // the files button of the rightmost pane shows whether the panel is open
     }
 
     // ---- width: a handle on the left edge, like the side panel's
@@ -363,7 +547,7 @@
     function widthMax() {
       const root = document.documentElement;
       const sidebar = root.classList.contains("panel-collapsed") ? 0 : (document.querySelector("#app > aside")?.getBoundingClientRect().width ?? 300);
-      const chatMin = parseInt(getComputedStyle(root).getPropertyValue("--chat-min"), 10) || 400;
+      const chatMin = shared.on ? PANE_MIN_PX * Math.max(1, shared.panes) : parseInt(getComputedStyle(root).getPropertyValue("--chat-min"), 10) || 400;
       return Math.max(WIDTH_MIN, Math.min(900, Math.round(window.innerWidth * 0.7), Math.round(window.innerWidth - sidebar - chatMin)));
     }
     function applyWidth(px) {
@@ -481,176 +665,69 @@
       });
     }
 
-    // ---- explorer
+    // ---- explorer of the chat on screen
+    const main = createExplorer({ agent: currentAgent, mount: () => (shared.on ? null : filesBody) });
     function ensureExplorer() {
-      const agent = currentAgent();
-      if (!agent) return;
-      if (explorer.state === "idle" || (agent && explorer.agent !== agent)) loadRoots(agent);
+      if (shared.on) { for (const section of shared.sections.values()) section.explorer.ensure(); return; }
+      main.ensure();
     }
-    async function loadRoots(agent) {
-      const token = ++explorer.token;
-      explorer.agent = agent;
-      explorer.state = "loading";
-      renderExplorer();
-      try {
-        const data = await client.roots(agent);
-        if (token !== explorer.token) return;
-        explorer.roots = data.roots || [];
-        const kept = explorer.root && explorer.roots.some((r) => r.id === explorer.root);
-        const saved = kept ? explorer.root : explorer.roots[0]?.id || null;
-        explorer.root = saved;
-        if (!kept) explorer.path = "";
-        if (!saved) { explorer.state = "ready"; explorer.entries = []; renderExplorer(); return; }
-        await loadList(explorer.root, explorer.path);
-      } catch (error) {
-        if (token !== explorer.token) return;
-        explorer.state = "error";
-        explorer.error = error.message;
-        renderExplorer();
-      }
-    }
-    async function loadList(rootId, path) {
-      const token = ++explorer.token;
-      explorer.root = rootId;
-      explorer.path = normalizePath(path);
-      explorer.state = "loading";
-      renderExplorer();
-      try {
-        const data = await client.list(explorer.agent, rootId, explorer.path);
-        if (token !== explorer.token) return;
-        explorer.rawEntries = data.entries;
-        explorer.entries = sortEntries(data.entries, explorer.sortBy, explorer.desc);
-        explorer.truncated = Boolean(data.truncated);
-        explorer.state = "ready";
-        refreshRootsQuietly();  // a backend that was just allowed loses its lock
-      } catch (error) {
-        if (token !== explorer.token) return;
-        explorer.state = "error";
-        explorer.error = error.code === "declined" ? t("Browsing was not allowed.") : error.message;
-        explorer.entries = [];
-      }
-      renderExplorer();
-    }
-    async function refreshRootsQuietly() {
-      try {
-        const data = await client.roots(explorer.agent);
-        const before = JSON.stringify(explorer.roots);
-        explorer.roots = data.roots || explorer.roots;
-        if (JSON.stringify(explorer.roots) !== before) renderExplorer();
-      } catch { /* the lock icon stays as it was */ }
-    }
-    const ROOT_NAMES = { mind_palace: "Mind palace", conversations: "Conversations", agent: "Agent files", uploads: "Uploads", recall_docs: "RECALL docs" };
-    const AGENT_ROOTS = new Set(["mind_palace", "conversations", "agent"]);  // what belongs to one agent (uploads are the user's)
-    const nameOfRoot = (r) => (r.kind === "source" && ROOT_NAMES[r.id] ? t(ROOT_NAMES[r.id]) : r.label || r.id);
-    const rootLabel = (rootId) => { const r = explorer.roots.find((x) => x.id === rootId); return r ? nameOfRoot(r) : rootId || ""; };
-    // The display name of an agent: sources such as the mind palace belong to one agent, so the panel says which.
-    const agentName = (id) => (typeof state !== "undefined" && state.user?.agents?.find((a) => a.id === id)?.name) || id || "";
-    const isLocked = isLockedRoot;
 
-    function renderExplorer() {
-      if (!filesBody) return;
-      const nodes = [];
-      const rootsBar = el("div", "fp-roots");
-      rootsBar.setAttribute("role", "toolbar");
-      rootsBar.setAttribute("aria-label", t("Locations"));
-      // locations that need approval (the lock) always come last; each group keeps the order the server gave
-      const ordered = orderRoots(explorer.roots);
-      for (const r of ordered) {
-        const button = el("button", "fp-root");
-        button.type = "button";
-        button.setAttribute("aria-pressed", String(r.id === explorer.root));
-        if (isLocked(r)) { button.dataset.locked = "1"; button.append(icon("lock")); button.title = t("Needs your approval"); }
-        button.append(el("span", "", nameOfRoot(r)));
-        button.addEventListener("click", () => loadList(r.id, ""));
-        rootsBar.append(button);
-      }
-      nodes.unshift(el("p", "fp-agent", t("Files of {name}", { name: agentName(explorer.agent) })));
-      nodes.push(rootsBar);
-      if (explorer.root) {
-        const nav = el("nav", "fp-crumbs");
-        nav.setAttribute("aria-label", t("Path"));
-        breadcrumbs(rootLabel(explorer.root), explorer.path).forEach((crumb, index, all) => {
-          if (index) nav.append(el("span", "fp-sep", "/"));
-          const last = index === all.length - 1;
-          const button = el("button", "fp-crumb", crumb.label);
-          button.type = "button";
-          if (last) button.setAttribute("aria-current", "page");
-          else button.addEventListener("click", () => loadList(explorer.root, crumb.path));
-          nav.append(button);
-        });
-        nav.append(iconButton("refresh", t("Refresh"), () => loadList(explorer.root, explorer.path)));
-        nodes.push(nav);
-      }
-      if (explorer.root && explorer.state === "ready" && explorer.entries.length > 1) nodes.push(sortBar());
-      const list = el("div", "fp-list");
-      list.setAttribute("aria-busy", String(explorer.state === "loading"));
-      if (explorer.state === "loading") list.append(el("p", "fp-note", t("Loading…")));
-      else if (explorer.state === "error") {
-        const note = el("p", "fp-note fp-error", explorer.error);
-        note.setAttribute("role", "alert");
-        list.append(note);
-      } else if (!explorer.roots.length) list.append(el("p", "fp-note", t("No locations are available.")));
-      else {
-        const ul = el("ul", "fp-entries");
-        if (explorer.path) {
-          const li = el("li");
-          const up = el("button", "fp-entry");
-          up.type = "button";
-          up.append(icon("folder"), el("span", "fp-name", ".."), el("span", "fp-size"), el("span", "fp-date"));
-          up.addEventListener("click", () => loadList(explorer.root, parentPath(explorer.path)));
-          li.append(up);
-          ul.append(li);
-        }
-        for (const entry of explorer.entries) ul.append(entryRow(entry));
-        if (!explorer.entries.length) list.append(el("p", "fp-note", t("This folder is empty.")));
-        list.append(ul);
-        if (explorer.truncated) list.append(el("p", "fp-note", t("Only the first entries are shown.")));
-      }
-      nodes.push(list);
-      filesBody.replaceChildren(...nodes);
+    // ---- the shared panel of the split view: one collapsible section per agent that has a pane, each with its own explorer
+    function buildSection(agent) {
+      const section = el("section", "fp-agentsec");
+      const head = el("button", "fp-agenthead");
+      head.type = "button";
+      const label = el("span", "fp-agentname");
+      const chevron = el("span", "fp-chevron", "\u25BE");
+      head.append(chevron, label);
+      const mount = el("div", "fp-agentbody");
+      const entry = { section, head, label, chevron, mount, collapsed: false, explorer: null };
+      entry.explorer = createExplorer({ agent: () => agent, mount: () => mount, heading: false });
+      head.addEventListener("click", () => { entry.collapsed = !entry.collapsed; paintSection(entry); });
+      section.append(head, mount);
+      return entry;
     }
-    function sortBar() {
-      const bar = el("div", "fp-sortbar");
-      bar.setAttribute("role", "group");
-      bar.setAttribute("aria-label", t("Sort by"));
-      bar.append(el("span", "fp-sortlabel", t("Sort by")));
-      for (const [by, label] of [["name", t("Name")], ["date", t("Modified")]]) {
-        const active = explorer.sortBy === by;
-        const button = el("button", "fp-sort", label + (active ? (explorer.desc ? " \u2193" : " \u2191") : ""));
-        button.type = "button";
-        button.setAttribute("aria-pressed", String(active));
-        button.addEventListener("click", () => {
-          if (active) explorer.desc = !explorer.desc;
-          else { explorer.sortBy = by; explorer.desc = by === "date"; }  // dates start with the newest, names with A first
-          try { storageLocal?.setItem(SORT_KEY, JSON.stringify({ by: explorer.sortBy, desc: explorer.desc })); } catch { /* ignore */ }
-          explorer.entries = sortEntries(explorer.rawEntries, explorer.sortBy, explorer.desc);
-          renderExplorer();
-        });
-        bar.append(button);
-      }
-      return bar;
+    function paintSection(entry) {
+      entry.head.setAttribute("aria-expanded", String(!entry.collapsed));
+      entry.mount.hidden = entry.collapsed;
+      entry.chevron.textContent = entry.collapsed ? "\u25B8" : "\u25BE";
     }
-    function entryRow(entry) {
-      const li = el("li");
-      const isDir = entry.type === "dir";
-      const binary = !isDir && guessKind(entry.name) === "binary";
-      const row = el("div", "fp-row");
-      const main = el("button", "fp-entry");
-      main.type = "button";
-      main.append(icon(isDir ? "folder" : "file"), el("span", "fp-name", entry.name),
-        el("span", "fp-size", isDir ? "" : formatSize(entry.size)), el("span", "fp-date", formatDate(entry.mtime)));
-      main.addEventListener("click", () => {
-        if (isDir) loadList(explorer.root, joinPath(explorer.path, entry.name));
-        else if (binary) download(explorer.root, joinPath(explorer.path, entry.name), explorer.agent);
-        else openCard({ root: explorer.root, path: joinPath(explorer.path, entry.name), name: entry.name, agent: explorer.agent });
-      });
-      row.append(main);
-      if (binary) {
-        const link = iconButton("download", t("Download {name}", { name: entry.name }));
-        link.addEventListener("click", () => download(explorer.root, joinPath(explorer.path, entry.name), explorer.agent));
-        row.append(link);
+    function paintSections() {
+      for (const [agent, entry] of shared.sections) { entry.label.textContent = t("Files of {name}", { name: agentName(agent) }); paintSection(entry); }
+    }
+    // The page that owns the split says which agents have a pane (none: the split is over). Idempotent.
+    function setShared(agents, { panes = 0 } = {}) {
+      if (IS_PANE_PAGE || !panelEl) return;
+      const list = [...(agents || [])];
+      const was = shared.on;
+      if (!list.length && !was) return;
+      if (!list.length) {
+        shared.on = false;
+        shared.agents = [];
+        shared.sections.clear();
+        document.documentElement.style.removeProperty("--chat-min");
+        let open = false;
+        try { open = storageLocal?.getItem(OPEN_KEY) === "1"; } catch { /* ignore */ }
+        setOpen(open && !isNarrow(), { remember: false });
+        main.render();
+        return;
       }
-      li.append(row);
+      shared.on = true;
+      shared.panes = panes;
+      document.documentElement.style.setProperty("--chat-min", `${PANE_MIN_PX * Math.max(1, panes)}px`);
+      for (const id of [...shared.sections.keys()]) if (!list.includes(id)) shared.sections.delete(id);
+      for (const id of list) if (!shared.sections.has(id)) shared.sections.set(id, buildSection(id));
+      shared.agents = list;
+      filesBody.replaceChildren(...list.map((id) => shared.sections.get(id).section));
+      paintSections();
+      if (!was) {
+        let open = false;
+        try { open = storageLocal?.getItem(SHARED_OPEN_KEY) === "1"; } catch { /* ignore */ }
+        setOpen(open && !isNarrow(), { remember: false });
+      } else if (isOpen()) { ensureExplorer(); applyWidth(currentWidth()); }
+      splitApi()?.pushLayout?.();
+    }
+    function toggleShared() { if (shared.on) setOpen(!isOpen()); }
       return li;
     }
     function download(rootId, path, agent) {
@@ -873,6 +950,7 @@
 
     // ---- opening documents
     function openCard(card, { focus = true } = {}) {
+      if (IS_PANE_PAGE) { splitApi()?.filesCard?.({ ...card, agent: card.agent || currentAgent() }, false); return null; }
       if (!isOpen()) setOpen(true);
       const { tab } = store.open({ ...card, agent: card.agent || currentAgent() }, { focus });
       if (!panels.has(tab.id) && focus) buildDocPanel(tab);
@@ -882,6 +960,7 @@
     }
     // A file card that arrives live from the agent: no focus change; a dot says there is something new.
     function receiveCard(card) {
+      if (IS_PANE_PAGE) { splitApi()?.filesCard?.({ ...card, agent: card.agent || currentAgent() }, true); return null; }
       const { tab, buttonDot } = store.receive({ ...card, agent: card.agent || currentAgent() }, { panelOpen: isOpen() });
       if (buttonDot && toggle) toggle.dataset.dot = "1";
       if (isOpen()) renderTabs();
@@ -919,6 +998,10 @@
 
     // ---- start-up
     function init() {
+      if (IS_PANE_PAGE) {   // the panel is the owner's: this page only asks for it
+        document.getElementById("filepanel-toggle")?.addEventListener("click", () => splitApi()?.filesToggle?.());
+        return;
+      }
       panelEl = document.getElementById("file-panel");
       if (!panelEl) return;
       tabbar = panelEl.querySelector(".fp-tabbar");
@@ -947,7 +1030,10 @@
     api.cardElement = cardElement;
     api.attachmentButton = attachmentButton;
     api.setOpen = setOpen;
-    api.sync = () => { if (isOpen()) ensureExplorer(); };
+    api.setShared = setShared;
+    api.toggleShared = toggleShared;
+    api.isOpen = () => isOpen();
+    api.sync = () => { if (!IS_PANE_PAGE && isOpen() && !shared.on) ensureExplorer(); };
     api.store = store;
     api.client = client;
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

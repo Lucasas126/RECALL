@@ -98,3 +98,36 @@ test("loadSplit survives garbage, duplicates and bad sizes", () => {
   assert.equal(r.focus, null);
   assert.ok(Math.abs(r.panes[0].size - 0.5) < 1e-9);
 });
+
+test("distinct agents: one entry per agent, in pane order", () => {
+  const split = { panes: [{ agentId: "a", chatId: "1" }, { agentId: "b", chatId: "1" }, { agentId: "a", chatId: "2" }], focus: null };
+  assert.deepEqual(sv.distinctAgents(split), ["a", "b"]);
+  assert.deepEqual(sv.distinctAgents(sv.emptyState()), []);
+});
+
+test("rightmost pane follows the order of the panes", () => {
+  let split = { panes: [{ agentId: "a", chatId: "1", size: 1 }], focus: "a/1" };
+  assert.equal(sv.layoutMessage(split, 0, false).rightmost, true);
+  split = sv.addPane(split, { agentId: "b", chatId: "1" }, "right").split;
+  assert.equal(sv.layoutMessage(split, 0, false).rightmost, false);
+  assert.equal(sv.layoutMessage(split, 1, true).rightmost, true);
+  assert.equal(sv.layoutMessage(split, 1, true).filesOpen, true);
+  split = sv.addPane(split, { agentId: "c", chatId: "1" }, "left").split;   // a new left pane changes nothing at the right
+  assert.equal(sv.layoutMessage(split, 2, false).rightmost, true);
+  split = sv.removePane(split, 2);
+  assert.equal(sv.layoutMessage(split, 1, false).rightmost, true);
+  assert.equal(sv.layoutMessage(split, 0, false).rightmost, false);
+  assert.equal(sv.layoutMessage(split, -1, false).rightmost, false);
+});
+
+test("files requests from a pane are validated", () => {
+  const T = sv.MESSAGE_TYPE;
+  assert.deepEqual(sv.filesRequest({ type: T, action: "files-toggle" }), { action: "toggle" });
+  assert.equal(sv.filesRequest({ type: "other", action: "files-toggle" }), null);
+  assert.equal(sv.filesRequest({ type: T, action: "focus" }), null);
+  assert.deepEqual(sv.filesRequest({ type: T, action: "files-card", card: { root: "mind_palace", path: "a.md", agent: "nova", name: "a.md", extra: 1 } }),
+    { action: "open", card: { root: "mind_palace", path: "a.md", agent: "nova", name: "a.md" } });
+  assert.equal(sv.filesRequest({ type: T, action: "files-card", live: true, card: { root: "r", path: "p", agent: "x" } }).action, "receive");
+  assert.equal(sv.filesRequest({ type: T, action: "files-card", card: { root: "r", path: "p" } }), null);
+  assert.equal(sv.filesRequest({ type: T, action: "files-card", card: { root: 1, path: "p", agent: "x" } }), null);
+});
