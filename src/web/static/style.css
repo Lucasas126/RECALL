@@ -325,6 +325,7 @@ main { position: relative; isolation: isolate; container: main / inline-size; di
 .msg.assistant { align-self: flex-start; width: 100%; max-width: 100%; padding: 2px 0 4px; border: 0; border-radius: 0; background: none; }
 .msg[data-time] { position: relative; }
 .msg[data-time]::after { content: attr(data-time); position: absolute; left: 2px; top: calc(100% + 9px); transform: translateY(-50%); font-size: .625rem; line-height: 1; color: var(--muted); opacity: 0; pointer-events: none; transition: opacity var(--ease); }
+.msg.assistant[data-time]::after { top: calc(100% - 3px); transform: none; }   /* no bubble to anchor it: tuck it right under its own text, not in the middle of the gap */
 .msg[data-time]:hover::after, .msg.time-shown::after { opacity: .8; }
 .msg-edit { position: absolute; right: -34px; top: 50%; transform: translateY(-50%); width: 28px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer; opacity: 0; transition: opacity var(--ease), color var(--ease); }
 .msg.user:hover > .msg-edit, .msg.user:focus-within > .msg-edit, .msg-edit:focus-visible { opacity: 1; }
@@ -1660,5 +1661,6 @@ select option { background: var(--panel); color: var(--text); }
 .mention-call-context pre { margin: 6px 0 0; white-space: pre-wrap; word-break: break-word; max-height: 240px; overflow: auto; font: 12px/1.4 var(--mono); }
 .mention-call-body { margin-top: 6px; white-space: pre-wrap; word-break: break-word; }
 
-#chat-list li.chat-limit-bar { cursor: default; margin: 8px 0; padding: 8px 12px; }
+#chat-list li.chat-limit-bar { cursor: default; margin: 8px 0; padding: 8px 8px; flex-wrap: nowrap; gap: 6px; white-space: nowrap; }
+#chat-list li.chat-limit-bar button { padding: 3px 8px; }
 #chat-list li.chat-limit-bar:hover { background: none; }

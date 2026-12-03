@@ -4984,7 +4984,7 @@ function chatLimitBar(shown, total, limit) {
   bar.className = "history-bar chat-limit-bar";
   bar.setAttribute("role", "presentation");
   const label = document.createElement("span");
-  label.textContent = tr("Showing {shown} of {total} chats", { shown, total });
+  label.textContent = tr("{shown} of {total} chats", { shown, total });
   const more = document.createElement("button");
   more.type = "button";
   more.textContent = tr("Load {count} more", { count: Math.min(CHAT_LIST_MORE, remaining) });
@@ -4993,7 +4993,7 @@ function chatLimitBar(shown, total, limit) {
   if (remaining > CHAT_LIST_MORE) {
     const all = document.createElement("button");
     all.type = "button";
-    all.textContent = tr("Load all ({total})", { total });
+    all.textContent = tr("All");
     all.addEventListener("click", () => setChatLimit(total));
     bar.append(all);
   }
