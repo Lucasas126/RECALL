@@ -1697,6 +1697,9 @@ select option { background: var(--panel); color: var(--text); }
 /* ---- split view (experimental): panes are iframes of this page; see splitview.js */
 #pane-close, #pane-grip { display: none; }
 html.pane #pane-grip { display: inline-grid; order: 98; cursor: grab; touch-action: none; }
+/* a pane is narrower than the phone breakpoint, so the desktop rule above does not reach it: the dot and the tint show only while the side list is hidden */
+html.pane:not(.panel-collapsed) .nav-toggle[data-attention]::after { display: none; }
+html.pane:not(.panel-collapsed) .nav-toggle[data-attention="approval"] { background: none; color: var(--muted); }
 html.pane #pane-grip.dragging { cursor: grabbing; color: var(--accent); }
 html.pane #pane-close { display: inline-grid; order: 99; }   /* just before the files button, which filepanel.css puts last (order 100) */
 html.pane #sidebar, html.pane #nav-scrim, html.pane:not(.pane-leftmost) .nav-toggle, html.pane #claude-usage, html.pane #update-banner, html.pane #notify-hint { display: none !important; }

@@ -195,6 +195,7 @@
         if (event.origin !== root.location.origin || event.source !== root.parent || event.data?.type !== MESSAGE_TYPE || event.data.action !== "layout") return;
         document.documentElement.classList.toggle("pane-rightmost", event.data.rightmost === true);
         document.documentElement.classList.toggle("pane-leftmost", event.data.leftmost === true);
+        document.documentElement.classList.toggle("panel-collapsed", event.data.panelCollapsed === true);   // the same rules as the single chat: the dot and the tint only while the list is hidden
         const toggle = document.querySelector("#chat-view .nav-toggle");
         if (toggle) {
           const label = tr(event.data.panelCollapsed ? "Show panel" : "Hide panel");
