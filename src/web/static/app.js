@@ -6428,6 +6428,38 @@ $("viewer-dialog").addEventListener("close", () => {
   if (viewerUrl) { URL.revokeObjectURL(viewerUrl); viewerUrl = null; }
 });
 
+// The time of a message shows on hover (CSS); on touch screens while a finger rests on it, and 1.2 s after.
+function setMessageTime(el, iso) {
+  const text = formatMessageTime(iso);
+  if (el && text) el.dataset.time = text;
+}
+
+{
+  const box = $("messages");
+  let shown = null, hideTimer = null, startX = 0, startY = 0;
+  const hide = (delay) => {
+    clearTimeout(hideTimer);
+    const el = shown;
+    hideTimer = setTimeout(() => { el?.classList.remove("time-shown"); if (shown === el) shown = null; }, delay);
+  };
+  box.addEventListener("touchstart", (event) => {
+    const el = event.target.closest?.(".msg[data-time]");
+    if (!el || !box.contains(el)) return;
+    clearTimeout(hideTimer);
+    shown?.classList.remove("time-shown");
+    shown = el;
+    el.classList.add("time-shown");
+    startX = event.touches[0]?.clientX ?? 0;
+    startY = event.touches[0]?.clientY ?? 0;
+  }, { passive: true });
+  box.addEventListener("touchmove", (event) => {
+    const touch = event.touches[0];
+    if (shown && touch && Math.hypot(touch.clientX - startX, touch.clientY - startY) > 10) hide(0);
+  }, { passive: true });
+  box.addEventListener("touchend", () => { if (shown) hide(1200); }, { passive: true });
+  box.addEventListener("touchcancel", () => { if (shown) hide(0); }, { passive: true });
+}
+
 // one listener for every picture and PDF in the messages (sent attachments, files from the agent, markdown images)
 $("messages").addEventListener("click", (event) => {
   const image = event.target.closest(VIEWER_IMAGE_SELECTOR);
@@ -6589,6 +6621,7 @@ function drawMessages(container, messages, { usage }) {
       ? replyAuthor(m.author_agent, m.author_name, state.user?.agents, state.agentId)
       : m.role === "user" ? userAuthor(false, null, m) : null;
     const view = addMessage(m.role, container, author);
+    setMessageTime(view.el, m.ts);
     if (m.role === "user" && m.index != null) setEditable(view.el, m.index);
     if (m.associative_skipped) view.memory({ state: "skipped" });
     else if (m.associative_matches != null) {
@@ -10612,6 +10645,7 @@ function handleEvent(raw, request) {
   }
   else if (event === "done") {
     reply.settleMemory();
+    setMessageTime(reply.el, payload?.ts || new Date().toISOString());
     request.done = true;
     if (state.preferences?.auto_fold_steps !== false) {
       // a reader not at the bottom keeps the groups in view open; the redraw from saved history just after keeps the same ones open
@@ -10661,6 +10695,15 @@ function dreamCurrent(session, token) {
 
 function pad(value) {
   return String(value).padStart(2, "0");
+}
+
+// "HH:MM" for a time of today, "YYYY-MM-DD HH:MM" for another day; "" without a valid time
+function formatMessageTime(iso, now = new Date()) {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const full = formatDate(iso);
+  return date.toDateString() === now.toDateString() ? full.slice(11) : full;
 }
 
 // local "YYYY-MM-DD HH:MM", the format the /dream reply and the Telegram notification use

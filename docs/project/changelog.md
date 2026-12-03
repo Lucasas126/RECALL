@@ -8,6 +8,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 - Web: new preference **Auto-fold reasoning and tool steps** (Settings > General > Appearance, on by default; turning it off is kept). Reasoning and
   tool steps are grouped in one collapsible block ("Reasoning and tools · N steps"). When a reply finishes, the block
   folds unless you are reading it (a block in view stays open; the others close without moving the text you read); chats you reopen show it folded.
+- Web: each message shows its time (`HH:MM`, or date and time for another day) when you hover it, or hold a finger on it on touch screens.
 - Web: the "jump to latest" button stays round on touch screens, and the associative memory pill keeps its compact size.
 
 ## 0.9.2 (2 December 2026)
