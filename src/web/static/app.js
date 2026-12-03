@@ -1018,6 +1018,7 @@ function translateInterface() {
     ["settings-group-reviewer", "Smart reviewer"], ["settings-group-routing", "Agent routing"], ["settings-group-services", "Services"],
     ["settings-group-users-add", "Add user"], ["settings-group-users-list", "Users"],
     ["settings-groups-collapse", "Collapse all"], ["settings-groups-expand", "Expand all"],
+    ["settings-groups-collapse-general", "Collapse all"], ["settings-groups-expand-general", "Expand all"], ["settings-groups-collapse-providers", "Collapse all"], ["settings-groups-expand-providers", "Expand all"], ["settings-groups-collapse-users", "Collapse all"], ["settings-groups-expand-users", "Expand all"],
     ["settings-tab-general-text", "General"], ["settings-tab-models-text", "Models"],
     ["settings-tab-chats-text", "Chats & memory"], ["settings-tab-telegram-text", "Telegram"],
     ["settings-tab-connections-text", "Connections (MCP)"], ["settings-tab-providers-text", "Providers"], ["providers-title", "Providers"], ["openrouter-key-title", "OpenRouter"], ["openrouter-key-label", "API key"],

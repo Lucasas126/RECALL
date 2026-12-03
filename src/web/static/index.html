@@ -851,6 +851,10 @@
       <div class="settings-body">
         <form id="settings-form" novalidate>
           <section id="settings-section-general" class="settings-section" aria-labelledby="settings-tab-general">
+            <div class="settings-groups-bar">
+              <button id="settings-groups-collapse-general" type="button" class="settings-groups-link" data-groups-action="collapse">Collapse all</button>
+              <button id="settings-groups-expand-general" type="button" class="settings-groups-link" data-groups-action="expand">Expand all</button>
+            </div>
             <details class="settings-group" data-group="general-appearance" open>
               <summary class="settings-group-title"><span id="settings-group-appearance">Appearance</span></summary>
               <div class="settings-group-body">
@@ -1237,6 +1241,10 @@
         </section>
         <section id="providers-section" class="connections settings-section" aria-labelledby="settings-tab-providers" hidden>
           <h3 id="providers-title">Providers</h3>
+            <div class="settings-groups-bar">
+              <button id="settings-groups-collapse-providers" type="button" class="settings-groups-link" data-groups-action="collapse">Collapse all</button>
+              <button id="settings-groups-expand-providers" type="button" class="settings-groups-link" data-groups-action="expand">Expand all</button>
+            </div>
           <details id="openrouter-key" class="avatar-block settings-group" data-group="providers-openrouter-key" open hidden>
             <summary class="settings-group-title"><span id="openrouter-key-title">OpenRouter</span></summary>
             <p id="openrouter-key-state" class="model-note" role="status"></p>
@@ -1280,6 +1288,10 @@
         </section>
         <section id="users-admin" class="connections settings-section" aria-labelledby="settings-tab-users" hidden>
           <h3 id="users-title">Users</h3>
+            <div class="settings-groups-bar">
+              <button id="settings-groups-collapse-users" type="button" class="settings-groups-link" data-groups-action="collapse">Collapse all</button>
+              <button id="settings-groups-expand-users" type="button" class="settings-groups-link" data-groups-action="expand">Expand all</button>
+            </div>
           <p id="users-note" class="model-note">The maximum level is the highest permission level a user may give their agents. Only administrators change it, never their own. A level cannot go below the level of one of the user's agents.</p>
           <details class="settings-group" data-group="users-add" open>
             <summary class="settings-group-title"><span id="settings-group-users-add">Add user</span></summary>
