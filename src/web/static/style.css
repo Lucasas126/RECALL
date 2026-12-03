@@ -323,6 +323,9 @@ main { position: relative; isolation: isolate; container: main / inline-size; di
 .queue-actions button:hover:not(:disabled), .queue-actions button:focus-visible { color: var(--text, inherit); background: var(--line); }
 .queue-steer .icon { width: 16px; height: 16px; }
 .msg.assistant { align-self: flex-start; width: 100%; max-width: 100%; padding: 2px 0 4px; border: 0; border-radius: 0; background: none; }
+.msg[data-time] { position: relative; }
+.msg[data-time]::after { content: attr(data-time); position: absolute; left: 2px; top: 100%; margin-top: 2px; font-size: .6875rem; line-height: 1; color: var(--muted); opacity: 0; pointer-events: none; transition: opacity var(--ease); }
+.msg[data-time]:hover::after, .msg.time-shown::after { opacity: .8; }
 .msg-edit { position: absolute; right: -34px; top: 50%; transform: translateY(-50%); width: 28px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer; opacity: 0; transition: opacity var(--ease), color var(--ease); }
 .msg.user:hover > .msg-edit, .msg.user:focus-within > .msg-edit, .msg-edit:focus-visible { opacity: 1; }
 .msg-edit:hover:not(:disabled) { color: var(--text); background: var(--raised); }
