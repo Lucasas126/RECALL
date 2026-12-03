@@ -147,6 +147,10 @@ class EditMessageWebTests(steering.SteeringFixture):
         history = self.client.get(f"/api/agents/agent-one/chats/{self.chat}").json()["messages"]
         self.assertEqual([m["content"] for m in history], ["First", "Answer: First", "Edited", "Answer: Edited"])
 
+    def test_reading_a_chat_reports_the_service_time(self) -> None:
+        response = self.client.get(f"/api/agents/agent-one/chats/{self.chat}")
+        self.assertRegex(response.headers["Server-Timing"], r"^chat;dur=\d+(\.\d+)?$")
+
     def test_invalid_edit_index_is_a_400_with_a_code(self) -> None:
         self.client.post(self.url, json={"content": "First"})
         response = self.client.post(self.url, json={"content": "x", "edit_index": 1})

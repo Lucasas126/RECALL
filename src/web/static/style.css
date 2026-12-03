@@ -1390,6 +1390,10 @@ html.resizing-sidebar #app { transition: none; }
   #messages-wrap.loading::before { animation: none; background-size: 100% 100%; opacity: .6; }
 }
 
+/* the chat being left while the next one loads (see beginSwitching in app.js) */
+#chat-view.switching #messages-wrap, #chat-view.switching #composer-row { opacity: .5; filter: grayscale(1); pointer-events: none; }
+#chat-view #messages-wrap, #chat-view #composer-row { transition: opacity .15s, filter .15s; }
+
 /* an empty chat: the agent's name large over its picture, faded; gone once the chat has anything else */
 .empty-hero { margin: auto; position: relative; display: grid; place-items: center; width: min(100%, 520px); aspect-ratio: 1; pointer-events: none; user-select: none; }
 .chat-view:has(> :not(.empty-hero, .history-bar)) > .empty-hero { display: none; }
