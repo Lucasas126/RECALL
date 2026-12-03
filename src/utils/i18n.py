@@ -712,6 +712,7 @@ _SPANISH = {
     "{server} does not need a sign-in.": "{server} no necesita iniciar sesión.",
     "The sign-in for {server} did not start: {error}": "El inicio de sesión de {server} no ha empezado: {error}",
     "Connections": "Conexiones",
+    "Connections (MCP)": "Conexiones (MCP)",
     "Connect your own account for each service your agents can use. Every user connects separately.": "Conecta tu propia cuenta de cada servicio que pueden usar tus agentes. Cada usuario se conecta por separado.",
     "Sign-in opens in a browser on the computer running RECALL.": "El inicio de sesión se abre en un naatlasdor del equipo donde se ejecuta RECALL.",
     "Providers": "Proveedores",
