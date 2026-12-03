@@ -5029,7 +5029,9 @@ function formatChatTime(iso, now = new Date()) {
   const two = (n) => String(n).padStart(2, "0");
   const clock = `${two(when.getHours())}:${two(when.getMinutes())}`;
   const sameDay = when.getFullYear() === now.getFullYear() && when.getMonth() === now.getMonth() && when.getDate() === now.getDate();
-  return sameDay ? clock : `${two(when.getDate())}/${two(when.getMonth() + 1)}/${when.getFullYear()} ${clock}`;
+  if (sameDay) return clock;
+  const day = `${two(when.getDate())}/${two(when.getMonth() + 1)}`;
+  return when.getFullYear() === now.getFullYear() ? `${day} ${clock}` : `${day}/${when.getFullYear()} ${clock}`;  // the year only when it is not this one
 }
 
 // the date group a chat belongs to in the sidebar, from the day of its last activity (local time)
@@ -10846,8 +10848,7 @@ function formatMessageTime(iso, now = new Date()) {
   if (!iso) return "";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
-  const full = formatDate(iso);
-  return date.toDateString() === now.toDateString() ? full.slice(11) : full;
+  return formatChatTime(iso, now);  // same rule as the chat list: the time today, day/month this year, day/month/year before
 }
 
 // local "YYYY-MM-DD HH:MM", the format the /dream reply and the Telegram notification use
