@@ -5,6 +5,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Web: the folded "approved" / "denied" notes of terminal approvals in the chat are much more compact (one small line of about 20 px instead of 44 px, thinner border, tight stacking); hovering one shows the full command.
 - Web: switching chats greys out and freezes the chat you are leaving until the new one is shown (only when the load takes
   longer than a blink). Each switch logs its timings (`window.__chatSwitchTimings`), and the chat route sends a `Server-Timing` header.
 - Web: the sidebar shows the 25 newest chats with "Load 10 more" / "Load all" buttons (`GET /api/chats?limit=N`, total in the `X-Total-Chats` header; chats needing attention are always included), and each chat row shows its last-use time.

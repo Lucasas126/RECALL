@@ -7120,9 +7120,9 @@ function approvalOutcomeLabel(kind) {
 }
 
 // One line for a settled card: "Approved: terminal [local] first 60 chars of the command".
-function approvalSummary(approval, kind) {
+function approvalSummary(approval, kind, max = 60) {
   const command = String(approval?.command ?? "").replace(/\s+/g, " ").trim();
-  const short = command.length > 60 ? `${command.slice(0, 60)}…` : command;
+  const short = command.length > max ? `${command.slice(0, max)}…` : command;
   const backend = approval?.backend ? ` [${approval.backend}]` : "";
   return `${approvalOutcomeLabel(kind)}: ${approval?.tool ?? ""}${backend} ${short}`.trim();
 }
@@ -8598,6 +8598,7 @@ function renderApproval(entry) {
   summary.hidden = active;
   if (!active) {
     summary.textContent = approvalSummary(entry.data, kind);
+    summary.title = approvalSummary(entry.data, kind, Infinity);  // the full command on hover
     // a settled card folds up once so long histories stay compact; the user can unfold it
     if (!entry.folded) {
       entry.folded = true;
