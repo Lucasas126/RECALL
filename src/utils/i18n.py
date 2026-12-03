@@ -351,6 +351,7 @@ _SPANISH = {
     "Drop files to attach them": "Suelta los archivos para adjuntarlos",
     "Return to side list": "Devolver a la lista lateral",
     "Resize panes": "Cambiar el tamaño de los paneles",
+    "Drag to reorder": "Arrastra para reordenar",
     "Drop here to open on the left": "Suelta aquí para abrir a la izquierda",
     "Drop here to open on the right": "Suelta aquí para abrir a la derecha",
     "Many chats open at once can slow this page down.": "Tener muchos chats abiertos a la vez puede ralentizar esta página.",

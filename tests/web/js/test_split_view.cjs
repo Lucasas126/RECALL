@@ -131,3 +131,30 @@ test("files requests from a pane are validated", () => {
   assert.equal(sv.filesRequest({ type: T, action: "files-card", card: { root: "r", path: "p" } }), null);
   assert.equal(sv.filesRequest({ type: T, action: "files-card", card: { root: 1, path: "p", agent: "x" } }), null);
 });
+
+test("movePane reorders panes and keeps their sizes", () => {
+  const split = { panes: [{ agentId: "a", chatId: "1", size: 0.5 }, { agentId: "b", chatId: "1", size: 0.3 }, { agentId: "c", chatId: "1", size: 0.2 }], focus: "a/1" };
+  const moved = sv.movePane(split, 0, 2);
+  assert.deepEqual(moved.panes.map((p) => p.agentId), ["b", "c", "a"]);
+  assert.deepEqual(moved.panes.map((p) => p.size), [0.3, 0.2, 0.5]);
+  assert.equal(moved.focus, "a/1");
+  assert.equal(sv.movePane(split, 1, 1), split);
+  assert.equal(sv.movePane(split, 0, 3), split);
+  assert.equal(sv.movePane(split, -1, 0), split);
+});
+
+test("reorderTarget counts the other panes whose centre is left of the pointer", () => {
+  const centers = [100, 300, 500];
+  assert.equal(sv.reorderTarget(centers, 0, 50), 0);
+  assert.equal(sv.reorderTarget(centers, 0, 350), 1);
+  assert.equal(sv.reorderTarget(centers, 0, 900), 2);
+  assert.equal(sv.reorderTarget(centers, 2, 50), 0);
+  assert.equal(sv.reorderTarget(centers, 1, 200), 1);
+});
+
+test("only the leftmost pane gets the side list button", () => {
+  const split = { panes: [{ agentId: "a", chatId: "1", size: 0.5 }, { agentId: "b", chatId: "1", size: 0.5 }], focus: "a/1" };
+  assert.equal(sv.layoutMessage(split, 0, false, true).leftmost, true);
+  assert.equal(sv.layoutMessage(split, 0, false, true).panelCollapsed, true);
+  assert.equal(sv.layoutMessage(split, 1, false, false).leftmost, false);
+});

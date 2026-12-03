@@ -1695,9 +1695,11 @@ select option { background: var(--panel); color: var(--text); }
 @media (max-width: 800px) { .settings-search-results { max-height: 50vh; } }
 .settings-search-input::-webkit-search-cancel-button, .settings-search-input::-webkit-search-decoration { -webkit-appearance: none; appearance: none; display: none; }
 /* ---- split view (experimental): panes are iframes of this page; see splitview.js */
-#pane-close { display: none; }
+#pane-close, #pane-grip { display: none; }
+html.pane #pane-grip { display: inline-grid; order: 98; cursor: grab; touch-action: none; }
+html.pane #pane-grip.dragging { cursor: grabbing; color: var(--accent); }
 html.pane #pane-close { display: inline-grid; order: 99; }   /* just before the files button, which filepanel.css puts last (order 100) */
-html.pane #sidebar, html.pane #nav-scrim, html.pane .nav-toggle, html.pane #claude-usage, html.pane #update-banner, html.pane #notify-hint { display: none !important; }
+html.pane #sidebar, html.pane #nav-scrim, html.pane:not(.pane-leftmost) .nav-toggle, html.pane #claude-usage, html.pane #update-banner, html.pane #notify-hint { display: none !important; }
 html.pane #app { grid-template-columns: minmax(0, 1fr) !important; }
 html.pane body { background: var(--bg); }
 #split-view { display: none; flex: 1; min-height: 0; flex-direction: column; }
@@ -1721,6 +1723,8 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 #split-drop { position: absolute; inset: 0; z-index: 60; display: flex; gap: 8px; padding: 8px; background: color-mix(in srgb, var(--bg) 55%, transparent); }
 #split-drop[hidden] { display: none; }
 .split-zone { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; padding: 16px; border: 2px dashed var(--line-strong); border-radius: var(--radius); color: var(--muted); font-weight: 600; pointer-events: none; transition: background var(--ease), border-color var(--ease), color var(--ease); }
+#split-drop.slim { justify-content: space-between; }
+#split-drop.slim .split-zone { flex: 0 0 var(--zone-w); }
 .split-zone.hot { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
 #chat-list li.in-pane .title { text-decoration: underline dotted; text-underline-offset: 3px; }
 #chat-list li.pane-focus::before { content: ""; position: absolute; left: -1px; top: -1px; bottom: -1px; width: 4px; background: var(--line-strong); border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
@@ -1740,6 +1744,7 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 @container main (max-width: 680px) {
   @media (pointer: coarse) {
     #input, #input-hint { min-height: 38px; padding-block: calc((38px - 1.5 * .9375rem) / 2); }
-    #composer.multiline { grid-template-columns: auto auto minmax(0, 1fr) auto auto; grid-template-areas: "pend pend pend pend pend" "input input input input input" "attach opts . mic send"; }
   }
+  /* a narrow chat (touch screen, split pane, wide file panel): once the text wraps it takes the whole width and the buttons drop to a row below */
+  #composer.multiline { grid-template-columns: auto auto minmax(0, 1fr) auto auto; grid-template-areas: "pend pend pend pend pend" "input input input input input" "attach opts . mic send"; }
 }

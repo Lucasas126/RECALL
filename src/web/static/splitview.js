@@ -81,6 +81,21 @@
     return { split: { panes, focus: paneKey(agentId, chatId) }, index, replaced: true };
   }
 
+  // Moves the pane at `from` to the place `to` (sizes travel with their panes).
+  function movePane(split, from, to) {
+    const n = split.panes.length;
+    if (from < 0 || from >= n || to < 0 || to >= n || from === to) return split;
+    const panes = split.panes.slice();
+    const [moved] = panes.splice(from, 1);
+    panes.splice(to, 0, moved);
+    return { ...split, panes };
+  }
+
+  // While a pane is dragged by its handle: where it belongs for a pointer at `x`, given the centres of all panes.
+  function reorderTarget(centers, from, x) {
+    return centers.reduce((count, center, i) => (i !== from && center < x ? count + 1 : count), 0);
+  }
+
   // A pane moved on to another chat by itself (new chat, task chat): follow it without reloading the frame.
   function paneChatChanged(split, index, agentId, chatId) {
     const pane = split.panes[index];
@@ -108,8 +123,10 @@
 
   // Only the pane at the right end shows the files button: it opens the one panel that sits right of all columns.
   const rightmostIndex = (split) => split.panes.length - 1;
-  const layoutMessage = (split, index, filesOpen) => ({
-    type: MESSAGE_TYPE, action: "layout", rightmost: index >= 0 && index === rightmostIndex(split), filesOpen: Boolean(filesOpen),
+  // The leftmost pane shows the button that hides or shows the side list (the owner's own header is not on screen).
+  const layoutMessage = (split, index, filesOpen, panelCollapsed) => ({
+    type: MESSAGE_TYPE, action: "layout", rightmost: index >= 0 && index === rightmostIndex(split), leftmost: index === 0,
+    filesOpen: Boolean(filesOpen), panelCollapsed: Boolean(panelCollapsed),
   });
 
   // What a pane may ask for the shared files panel; anything else is dropped. Cards carry plain strings only.
@@ -150,7 +167,7 @@
   const api = {
     MIN_WINDOW_WIDTH, MIN_PANE_PX, SOFT_LIMIT, CHAT_MIME, MESSAGE_TYPE,
     paneKey, paneUrl, splitEligible, dropSide, equalSizes, normalizeSizes, emptyState, findPane,
-    addPane, removePane, replaceFocused, paneChatChanged, resizeSizes, loadSplit, saveSplit,
+    addPane, removePane, movePane, reorderTarget, replaceFocused, paneChatChanged, resizeSizes, loadSplit, saveSplit,
     distinctAgents, rightmostIndex, layoutMessage, filesRequest,
   };
 
@@ -177,12 +194,40 @@
       root.addEventListener("message", (event) => {
         if (event.origin !== root.location.origin || event.source !== root.parent || event.data?.type !== MESSAGE_TYPE || event.data.action !== "layout") return;
         document.documentElement.classList.toggle("pane-rightmost", event.data.rightmost === true);
+        document.documentElement.classList.toggle("pane-leftmost", event.data.leftmost === true);
+        const toggle = document.querySelector("#chat-view .nav-toggle");
+        if (toggle) {
+          const label = tr(event.data.panelCollapsed ? "Show panel" : "Hide panel");
+          toggle.title = label;
+          toggle.setAttribute("aria-label", label);
+          toggle.setAttribute("aria-expanded", String(event.data.panelCollapsed !== true));
+        }
         document.getElementById("filepanel-toggle")?.setAttribute("aria-expanded", String(event.data.filesOpen === true));
       });
       toParent({ action: "ready" });
       document.addEventListener("pointerdown", () => toParent({ action: "focus" }), true);
       document.addEventListener("focusin", () => toParent({ action: "focus" }));
       document.getElementById("pane-close")?.addEventListener("click", () => toParent({ action: "close" }));
+      document.querySelector("#chat-view .nav-toggle")?.addEventListener("click", () => toParent({ action: "nav-toggle" }));
+      // the handle: dragging it reorders the panes (the owner moves them while the pointer is captured here)
+      const grip = document.getElementById("pane-grip");
+      if (grip) {
+        grip.addEventListener("pointerdown", (event) => {
+          if (event.button !== 0) return;
+          event.preventDefault();
+          grip.setPointerCapture(event.pointerId);
+          grip.classList.add("dragging");
+        });
+        grip.addEventListener("pointermove", (event) => { if (grip.classList.contains("dragging")) toParent({ action: "reorder-move", x: event.clientX }); });
+        const end = () => { if (!grip.classList.contains("dragging")) return; grip.classList.remove("dragging"); toParent({ action: "reorder-end" }); };
+        grip.addEventListener("pointerup", end);
+        grip.addEventListener("pointercancel", end);
+        grip.addEventListener("keydown", (event) => {
+          if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+          event.preventDefault();
+          toParent({ action: "reorder-step", delta: event.key === "ArrowLeft" ? -1 : 1 });
+        });
+      }
     };
 
     const initOwner = () => {
@@ -477,6 +522,10 @@
         setTimeout(() => {
           if (!dragging) return;
           drop.hidden = false;
+          // with two or more panes the new one gets 1/(n+1) of the width, so the zones show that share at each end
+          const n = split.panes.length;
+          drop.classList.toggle("slim", n >= 2);
+          drop.style.setProperty("--zone-w", `calc(100% / ${n + 1})`);
           relabel();
           const here = !split.panes.length && state.chatId && state.agentId ? { agentId: state.agentId, chatId: state.chatId } : null;
           if (here && !(here.agentId === chat.agentId && here.chatId === chat.chatId)) warmUp(here.agentId, here.chatId);
@@ -512,7 +561,7 @@
         split.panes.forEach((pane, i) => {
           const node = nodes.get(pane.id);
           if (!node || (only && node !== only)) return;
-          try { node.frame.contentWindow?.postMessage(layoutMessage(split, i, open), root.location.origin); } catch { /* frame not ready */ }
+          try { node.frame.contentWindow?.postMessage(layoutMessage(split, i, open, document.documentElement.classList.contains("panel-collapsed")), root.location.origin); } catch { /* frame not ready */ }
         });
       }
       // the shared files panel follows the panes: one section per distinct agent, gone with the split
@@ -541,6 +590,19 @@
           if (keyOfPane(split.panes[index]) !== split.focus) focusPane(index);
         } else if (action === "close") {
           closePane(index);
+        } else if (action === "nav-toggle") {
+          setPanel(!document.documentElement.classList.contains("panel-collapsed"));
+          pushLayout();
+        } else if (action === "reorder-move" && Number.isFinite(event.data.x)) {
+          const x = entry[1].frame.getBoundingClientRect().left + event.data.x;
+          const centers = split.panes.map((p) => { const r = nodes.get(p.id)?.wrap.getBoundingClientRect(); return r ? r.left + r.width / 2 : 0; });
+          const target = reorderTarget(centers, index, x);
+          if (target !== index) { setSplit(movePane(split, index, target)); render(); pushLayout(); }
+        } else if (action === "reorder-step" && (event.data.delta === 1 || event.data.delta === -1)) {
+          const target = index + event.data.delta;
+          if (target >= 0 && target < split.panes.length) { setSplit(movePane(split, index, target)); render(); pushLayout(); save(); }
+        } else if (action === "reorder-end") {
+          save();
         } else if (action === "chat" && typeof event.data.agentId === "string" && typeof event.data.chatId === "string") {
           split = paneChatChanged(split, index, event.data.agentId, event.data.chatId);
           decorate();

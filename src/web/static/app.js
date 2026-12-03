@@ -1827,6 +1827,7 @@ function writePanelCollapsed(storage, collapsed) {
 }
 const narrowScreen = window.matchMedia("(max-width: 800px)");
 function syncNavToggles() {
+  if (IS_PANE) return;   // a pane's button is labelled by the page that owns the layout
   const collapsed = document.documentElement.classList.contains("panel-collapsed");
   const open = document.body.classList.contains("nav-open");
   const label = narrowScreen.matches ? tr("Menu") : tr(collapsed ? "Show panel" : "Hide panel");
@@ -1847,6 +1848,7 @@ function setNav(open) {
 }
 for (const button of document.querySelectorAll(".nav-toggle")) {
   button.addEventListener("click", () => {
+    if (IS_PANE) return;   // splitview.js sends this click to the owner
     if (narrowScreen.matches) setNav(!document.body.classList.contains("nav-open"));
     else setPanel(!document.documentElement.classList.contains("panel-collapsed"));
   });
