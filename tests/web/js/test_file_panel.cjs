@@ -196,3 +196,42 @@ test("locations that need approval always come last, the rest keep the server or
   assert.deepEqual(fp.orderRoots(roots).map((r) => r.id), ["mind_palace", "backend:dev", "uploads", "backend:desktop", "backend:orion", "backend:atlas"]);
   assert.equal(fp.isLockedRoot({ kind: "source" }), false);
 });
+
+test("collapseCrumbs: keeps the first and the last crumbs and hides the middle", () => {
+  const crumbs = ["r", "a", "b", "c", "d", "e"].map((label) => ({ label, path: label }));
+  assert.deepEqual(fp.collapseCrumbs(crumbs.slice(0, 4), 4).map((c) => c.label), ["r", "a", "b", "c"]);
+  const out = fp.collapseCrumbs(crumbs, 4);
+  assert.equal(out.length, 4);
+  assert.equal(out[0].label, "r");
+  assert.equal(out[1].ellipsis, true);
+  assert.deepEqual(out[1].hidden.map((c) => c.label), ["a", "b", "c"]);
+  assert.deepEqual(out.slice(2).map((c) => c.label), ["d", "e"]);
+  assert.equal(fp.collapseCrumbs(crumbs, 1).length, 3);  // never fewer than three slots
+});
+
+test("sort choices: four options and the one in use is found", () => {
+  assert.equal(fp.SORT_CHOICES.length, 4);
+  assert.deepEqual(fp.SORT_CHOICES.filter((c) => fp.sameSort(c, "name", false)).map((c) => c.label), ["Name (A to Z)"]);
+  assert.deepEqual(fp.SORT_CHOICES.filter((c) => fp.sameSort(c, "date", true)).map((c) => c.label), ["Newest first"]);
+  assert.equal(fp.SORT_CHOICES.filter((c) => fp.sameSort(c, "date", undefined)).length, 1);
+});
+
+test("fileIconName: folders and file kinds", () => {
+  assert.equal(fp.fileIconName("x", true), "folder");
+  assert.equal(fp.fileIconName("notes.md"), "doc");
+  assert.equal(fp.fileIconName("main.py"), "code");
+  assert.equal(fp.fileIconName("a.png"), "image");
+  assert.equal(fp.fileIconName("a.csv"), "table");
+  assert.equal(fp.fileIconName("a.pdf"), "pdf");
+  assert.equal(fp.fileIconName("a.zip"), "archive");
+});
+
+test("pickAgent: follows the focus unless one was picked by hand since the focus changed", () => {
+  const agents = ["a", "b", "c"];
+  assert.deepEqual(fp.pickAgent(null, agents, "b"), { selected: "b", manual: false, focus: "b" });
+  assert.deepEqual(fp.pickAgent({ selected: "c", manual: true, focus: "b" }, agents, "b"), { selected: "c", manual: true, focus: "b" });
+  assert.deepEqual(fp.pickAgent({ selected: "c", manual: true, focus: "b" }, agents, "a"), { selected: "a", manual: false, focus: "a" });
+  assert.deepEqual(fp.pickAgent({ selected: "z", manual: true, focus: "b" }, agents, "b"), { selected: "b", manual: false, focus: "b" });
+  assert.deepEqual(fp.pickAgent(null, agents, "nope"), { selected: "a", manual: false, focus: "a" });
+  assert.deepEqual(fp.pickAgent(null, [], "a"), { selected: "", manual: false, focus: "" });
+});
