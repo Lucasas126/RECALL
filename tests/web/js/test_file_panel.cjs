@@ -285,3 +285,30 @@ test("history: tab stops count, and a closed tab is skipped", () => {
   assert.equal(fp.historyCan({ stops: h.stops, index: 1 }, 1, open), true);
   assert.equal(fp.historyCan({ stops: h.stops, index: 0 }, -1, open), false);
 });
+
+test("tab reorder: drop index counts the tab centres left of the pointer", () => {
+  assert.equal(fp.tabDropIndex([50, 150, 250], 10), 0);
+  assert.equal(fp.tabDropIndex([50, 150, 250], 100), 1);
+  assert.equal(fp.tabDropIndex([50, 150, 250], 400), 3);
+  assert.equal(fp.tabDropIndex([], 100), 0);
+});
+
+test("tab reorder: move keeps the active tab and the saved order", () => {
+  const storage = memory();
+  const store = fp.createTabStore(storage);
+  const a = store.open({ root: "uploads", path: "a.md", name: "a.md", agent: "example_agent" }).tab;
+  const b = store.open({ root: "uploads", path: "b.md", name: "b.md", agent: "example_agent" }).tab;
+  const c = store.open({ root: "uploads", path: "c.md", name: "c.md", agent: "example_agent" }).tab;
+  assert.equal(store.active, c.id);
+  assert.equal(store.move(c.id, 0), true);
+  assert.deepEqual(store.tabs.map((tab) => tab.name), ["c.md", "a.md", "b.md"]);
+  assert.equal(store.active, c.id);
+  assert.equal(store.move(a.id, 99), true);   // clamped to the end
+  assert.deepEqual(store.tabs.map((tab) => tab.name), ["c.md", "b.md", "a.md"]);
+  assert.equal(store.move(a.id, 2), false);   // already there
+  assert.equal(store.move("missing", 0), false);
+  const next = fp.createTabStore(storage);
+  next.load();
+  assert.deepEqual(next.tabs.map((tab) => tab.name), ["c.md", "b.md", "a.md"]);
+  assert.equal(b.name, "b.md");
+});

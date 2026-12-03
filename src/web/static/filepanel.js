@@ -184,6 +184,13 @@
   }
 
   // ---- the tab store: which documents are open and which tab is shown. "files" is the fixed explorer tab.
+  // Where a dragged tab lands: `centers` are the x centres of the other document tabs, left to right; the result is the
+// index among them (0 = before the first) for a pointer at `x`.
+function tabDropIndex(centers, x) {
+  let index = 0;
+  for (const center of centers) if (x > center) index += 1;
+  return index;
+}
   const TABS_KEY = "filePanelTabs";
   function createTabStore(storage) {
     let counter = 0;
@@ -228,6 +235,17 @@
         if (index < 0) return false;
         store.tabs.splice(index, 1);
         if (store.active === id) store.active = (store.tabs[index] || store.tabs[index - 1])?.id || "files";
+        store.save();
+        return true;
+      },
+      // move a document tab to a position among the document tabs (0 = first after "Files"); the active tab stays active
+      move(id, to) {
+        const from = store.tabs.findIndex((tab) => tab.id === id);
+        if (from < 0) return false;
+        const target = Math.max(0, Math.min(store.tabs.length - 1, to));
+        if (target === from) return false;
+        const [tab] = store.tabs.splice(from, 1);
+        store.tabs.splice(target, 0, tab);
         store.save();
         return true;
       },
@@ -340,7 +358,7 @@
 
   const api = {
     parseCsv, normalizePath, joinPath, parentPath, breadcrumbs, collapseCrumbs, SORT_CHOICES, sameSort, fileIconName, pickAgent, baseName, formatSize, formatDate, sortEntries, guessKind, orderRoots, isLockedRoot,
-    codeLanguageFor, extension, tabKey, HISTORY_CAP, historyNew, historyPush, historyStep, historyCan, sameStop, createTabStore, createFilesClient, FilesError, CSV_MAX_ROWS, TEXT_MAX_CHARS,
+    tabDropIndex, codeLanguageFor, extension, tabKey, HISTORY_CAP, historyNew, historyPush, historyStep, historyCan, sameStop, createTabStore, createFilesClient, FilesError, CSV_MAX_ROWS, TEXT_MAX_CHARS,
   };
 
   // ------------------------------------------------------------------ the panel (browser only)
@@ -806,6 +824,7 @@
         button.addEventListener("auxclick", (event) => { if (event.button === 1 && !item.fixed) { event.preventDefault(); closeTab(item.id); } });
         button.addEventListener("mousedown", (event) => { if (event.button === 1) event.preventDefault(); });
         wrap.append(button);
+        if (!item.fixed) wireTabDrag(wrap, item.id);
         if (!item.fixed) {
           const close = el("button", "fp-tabclose");
           close.type = "button";
@@ -822,6 +841,42 @@
       markSelected();
       tablist.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
       currentExplorer()?.syncNav();
+    }
+    // reorder document tabs by dragging them inside the strip ("Files" stays first); Ctrl+Shift+Left/Right moves the focused one
+    let tabDrag = null;
+    function wireTabDrag(wrap, id) {
+      wrap.draggable = true;
+      wrap.addEventListener("dragstart", (event) => {
+        tabDrag = id;
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("application/x-recall-fptab", id);
+        wrap.classList.add("fp-tab-dragging");
+      });
+      wrap.addEventListener("dragend", () => { tabDrag = null; tablist.querySelectorAll(".fp-tab-dragging, .fp-tab-before, .fp-tab-after").forEach((n) => n.classList.remove("fp-tab-dragging", "fp-tab-before", "fp-tab-after")); });
+    }
+    function dropSlot(event) {
+      const others = [...tablist.querySelectorAll(".fp-tabwrap:not(:first-child)")].filter((n) => !n.classList.contains("fp-tab-dragging"));
+      const centers = others.map((n) => { const r = n.getBoundingClientRect(); return r.left + r.width / 2; });
+      return { others, index: tabDropIndex(centers, event.clientX) };
+    }
+    function wireTabStrip() {
+      tablist.addEventListener("dragover", (event) => {
+        if (!tabDrag) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        const { others, index } = dropSlot(event);
+        tablist.querySelectorAll(".fp-tab-before, .fp-tab-after").forEach((n) => n.classList.remove("fp-tab-before", "fp-tab-after"));
+        if (index < others.length) others[index].classList.add("fp-tab-before");
+        else others[others.length - 1]?.classList.add("fp-tab-after");
+      });
+      tablist.addEventListener("drop", (event) => {
+        if (!tabDrag) return;
+        event.preventDefault();
+        const id = tabDrag;
+        tabDrag = null;
+        if (store.move(id, dropSlot(event).index)) renderTabs();
+        else tablist.querySelectorAll(".fp-tab-before, .fp-tab-after").forEach((n) => n.classList.remove("fp-tab-before", "fp-tab-after"));
+      });
     }
     function syncPanels() {
       filesPanel.hidden = store.active !== "files";
@@ -885,8 +940,19 @@
       renderTabs();
     }
     function wireTabKeys() {
+      wireTabStrip();
       tablist.addEventListener("keydown", (event) => {
         if (event.altKey) return;  // Alt+arrows are back and forward
+        if (event.ctrlKey && event.shiftKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+          const id = document.activeElement?.dataset?.tab;
+          const at = store.tabs.findIndex((tab) => tab.id === id);
+          if (at >= 0 && store.move(id, at + (event.key === "ArrowRight" ? 1 : -1))) {
+            event.preventDefault();
+            renderTabs();
+            tablist.querySelector(`[data-tab="${id}"]`)?.focus();
+          }
+          return;
+        }
         const ids = ["files", ...store.tabs.map((tab) => tab.id)];
         const at = ids.indexOf(document.activeElement?.dataset?.tab || store.active);
         let target = null;

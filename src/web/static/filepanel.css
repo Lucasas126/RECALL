@@ -219,3 +219,9 @@ button.fp-agenttab[aria-selected="true"]:not(.icon-btn):not(.link):not(.primary)
 .fp-tabwrap { border-radius: 8px 8px 0 0; border-right-color: transparent; }
 .fp-tab, button.fp-tab:not(.icon-btn):not(.link):not(.primary) { border-radius: 8px 8px 0 0; }
 .fp-tabclose { border-radius: 6px; }
+
+/* dragging a document tab: the dragged one fades, a bar shows where it lands */
+.fp-tab-dragging { opacity: .45; }
+.fp-tabwrap.fp-tab-before::before, .fp-tabwrap.fp-tab-after::after { content: ""; position: absolute; top: 6px; bottom: 0; width: 3px; border-radius: 2px; background: var(--accent); z-index: 2; }
+.fp-tabwrap.fp-tab-before::before { left: -2px; }
+.fp-tabwrap.fp-tab-after::after { right: -2px; }
