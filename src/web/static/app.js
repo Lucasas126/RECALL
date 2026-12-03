@@ -5212,13 +5212,14 @@ function renderChatHeader(chat) {
 function measureChatTitle() {
   const text = $("chat-title-text");
   if (!text) return;
-  text.classList.remove("scrolling");
-  if (typeof IS_PANE === "undefined" || !IS_PANE) return;
   const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const shift = hintShift(text.scrollWidth, text.clientWidth, reduced);
-  if (!shift) return;
+  // scrollWidth also counts the overflow while it slides, so the class stays put: removing it would restart the animation on every poll
+  const shift = typeof IS_PANE !== "undefined" && IS_PANE ? hintShift(text.scrollWidth, text.clientWidth, reduced) : 0;
+  if (!shift) { text.classList.remove("scrolling"); return; }
+  const duration = `${hintDuration(shift)}s`;
+  if (text.classList.contains("scrolling") && text.style.getPropertyValue("--hint-shift") === `${shift}px` && text.style.getPropertyValue("--hint-duration") === duration) return;
   text.style.setProperty("--hint-shift", `${shift}px`);
-  text.style.setProperty("--hint-duration", `${hintDuration(shift)}s`);
+  text.style.setProperty("--hint-duration", duration);
   text.classList.add("scrolling");
 }
 if (typeof ResizeObserver !== "undefined" && typeof document !== "undefined" && document.getElementById("chat-title-wrap")) {
