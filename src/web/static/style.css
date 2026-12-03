@@ -1653,7 +1653,7 @@ select option { background: var(--panel); color: var(--text); }
 
 /* ---- split view (experimental): panes are iframes of this page; see splitview.js */
 #pane-close { display: none; }
-html.pane #pane-close { display: inline-grid; order: 100; }   /* after the files button, which filepanel.css puts last (order 99) */
+html.pane #pane-close { display: inline-grid; order: 99; }   /* just before the files button, which filepanel.css puts last (order 100) */
 html.pane #sidebar, html.pane #nav-scrim, html.pane .nav-toggle, html.pane #claude-usage, html.pane #update-banner, html.pane #notify-hint { display: none !important; }
 html.pane #app { grid-template-columns: minmax(0, 1fr) !important; }
 html.pane body { background: var(--bg); }

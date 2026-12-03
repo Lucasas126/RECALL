@@ -25,7 +25,7 @@ html.resizing-filepanel iframe { pointer-events: none; }
 #filepanel-toggle[aria-expanded="true"] { color: var(--accent); }
 #filepanel-toggle[data-dot]::after, .fp-tab[data-dot]::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 #filepanel-toggle[data-dot]::after { position: absolute; top: 6px; right: 6px; }
-#model-bar > #filepanel-toggle { order: 99; }
+#model-bar > #filepanel-toggle { order: 100; }   /* the panel opens on the right: its button is the last header icon */
 
 /* ---- tab bar */
 .fp-tabbar { display: flex; align-items: stretch; gap: 2px; min-height: 38px; padding: 0 6px 0 4px; align-items: flex-end; border-bottom: 1px solid var(--line); background: var(--side); }
