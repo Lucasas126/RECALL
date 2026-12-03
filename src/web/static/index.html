@@ -888,6 +888,35 @@
                             </div>
                             <p class="setting-default model-note"></p>
                           </div>
+                          <div class="setting-row">
+                            <div class="setting-main">
+                              <label for="settings-date-order" id="settings-date-order-label">Date order</label>
+                              <p id="settings-date-order-hint" class="model-note">How dates are written in the chat list and in message times. The year is left out for dates in the current year.</p>
+                            </div>
+                            <div class="setting-control">
+                              <select id="settings-date-order">
+                                <option value="dmy" id="settings-date-order-dmy">Day / month / year</option>
+                                <option value="mdy" id="settings-date-order-mdy">Month / day / year</option>
+                                <option value="ymd" id="settings-date-order-ymd">Year - month - day</option>
+                              </select>
+                              <button type="button" class="icon-btn setting-reset">↺</button>
+                            </div>
+                            <p class="setting-default model-note"></p>
+                          </div>
+                          <div class="setting-row">
+                            <div class="setting-main">
+                              <label for="settings-time-format" id="settings-time-format-label">Time format</label>
+                              <p id="settings-time-format-hint" class="model-note">24 hours (15:30) or 12 hours (3:30 PM). Applied at once and synced across your devices.</p>
+                            </div>
+                            <div class="setting-control">
+                              <select id="settings-time-format">
+                                <option value="24h" id="settings-time-format-24h">24 hours</option>
+                                <option value="12h" id="settings-time-format-12h">12 hours (AM/PM)</option>
+                              </select>
+                              <button type="button" class="icon-btn setting-reset">↺</button>
+                            </div>
+                            <p class="setting-default model-note"></p>
+                          </div>
                           <div class="appearance" role="group" aria-labelledby="appearance-title">
                             <h3 id="appearance-title">Appearance</h3>
                             <p class="model-note">These apply immediately and need no Save; they are stored in this browser only.</p>

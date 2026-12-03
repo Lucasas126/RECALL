@@ -1595,6 +1595,8 @@ class ChatService:
                 "auto_fold_steps": True,
                 "language": "es" if user.language.split("-", 1)[0] == "es" else "en",
                 "theme": "system",
+                "date_order": "dmy",
+                "time_format": "24h",
                 "default_llm_model": user.models.chat,
                 "default_stt_model": user.models.stt,
                 "stt_language": user.models.stt_language or SPEECH_TO_TEXT.language,
@@ -1915,6 +1917,16 @@ class ChatService:
 
         Chats of a shared agent also say `shared: true` and their `space_id`.
         """
+        return self.list_all_chats_page(user_id, keep, include_hidden)[0]
+
+    def list_all_chats_page(
+        self, user_id: str, keep: Optional[str] = None, include_hidden: bool = False, limit: Optional[int] = None,
+    ) -> tuple[list[dict], int]:
+        """Like `list_all_chats`, cut to the `limit` newest chats; returns the list and the total of visible chats.
+
+        Chats that need attention (working, approvals pending, tasks or processes running, unread) and `keep` stay
+        in the list beyond the limit, so status dots and notifications keep working.
+        """
         chats = []
         self._user(user_id)
         for owner, space_id in self._owners_of(user_id):
@@ -1924,7 +1936,18 @@ class ChatService:
                     if space_id is not None:
                         labelled.update(shared=True, space_id=space_id)
                     chats.append(labelled)
-        return sorted(chats, key=lambda chat: chat["updated"], reverse=True)
+        chats.sort(key=lambda chat: chat["updated"], reverse=True)
+        total = len(chats)
+        if limit is None or total <= limit:
+            return chats, total
+
+        def needs_attention(chat: dict) -> bool:
+            return bool(
+                chat["id"] == keep or chat.get("active") or chat.get("pending_approvals") or chat.get("processes")
+                or chat.get("tasks") or chat.get("task_results") or chat.get("unread")
+            )
+
+        return [chat for index, chat in enumerate(chats) if index < limit or needs_attention(chat)], total
 
     # ------------------------------------------------------------------ telegram orchestrator
 

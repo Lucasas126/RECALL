@@ -115,7 +115,9 @@ aside .bar { display: flex; align-items: center; padding: 0 6px; }
 #chat-list .chat-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 #chat-list .title { overflow: hidden; text-overflow: ellipsis; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; font-size: .875rem; line-height: 1.35; color: var(--muted); }   /* a long title takes a second line; the agent name below always stays */
 #chat-list li:hover .title { color: var(--text); }
-#chat-list .chat-agent { flex-shrink: 0; font-size: var(--s-1); line-height: 1.3; font-weight: 600; letter-spacing: .02em; color: var(--accent); opacity: .9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#chat-list .chat-sub { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+#chat-list .chat-time { flex-shrink: 0; margin-left: auto; font-size: .625rem; line-height: 1.3; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+#chat-list .chat-agent { flex: 0 1 auto; min-width: 0; font-size: var(--s-1); line-height: 1.3; font-weight: 600; letter-spacing: .02em; color: var(--accent); opacity: .9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* the active row: a full-height accent bar on its left edge */
 #chat-list li.active { background: var(--raised); }
 #chat-list li.active .title { color: var(--text); font-weight: 560; }
@@ -321,6 +323,10 @@ main { position: relative; isolation: isolate; container: main / inline-size; di
 .queue-actions button:hover:not(:disabled), .queue-actions button:focus-visible { color: var(--text, inherit); background: var(--line); }
 .queue-steer .icon { width: 16px; height: 16px; }
 .msg.assistant { align-self: flex-start; width: 100%; max-width: 100%; padding: 2px 0 4px; border: 0; border-radius: 0; background: none; }
+.msg[data-time] { position: relative; }
+.msg[data-time]::after { content: attr(data-time); position: absolute; left: 2px; top: calc(100% + 9px); transform: translateY(-50%); font-size: .625rem; line-height: 1; color: var(--muted); opacity: 0; pointer-events: none; transition: opacity var(--ease); }
+.msg.assistant[data-time]::after { top: calc(100% - 3px); transform: none; }   /* no bubble to anchor it: tuck it right under its own text, not in the middle of the gap */
+.msg[data-time]:hover::after, .msg.time-shown::after { opacity: .8; }
 .msg-edit { position: absolute; right: -34px; top: 50%; transform: translateY(-50%); width: 28px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer; opacity: 0; transition: opacity var(--ease), color var(--ease); }
 .msg.user:hover > .msg-edit, .msg.user:focus-within > .msg-edit, .msg-edit:focus-visible { opacity: 1; }
 .msg-edit:hover:not(:disabled) { color: var(--text); background: var(--raised); }
@@ -778,7 +784,7 @@ details.thinking { border-left: 2px solid var(--line); padding-left: 10px; displ
 #new-chat-row #new-disposable-chat { flex: none; width: 40px; padding-inline: 0; color: var(--muted); }
 #new-chat-row .icon { width: 18px; height: 18px; }
 #new-chat-row[hidden] { display: none; }
-#chat-list .chat-actions { display: flex; flex-direction: column; align-items: center; flex-shrink: 0; }
+#chat-list .chat-actions { display: flex; flex-direction: column; align-items: center; flex-shrink: 0; gap: 5px; }
 #chat-list .chat-actions > button { min-height: 0; height: 18px; line-height: 1; }   /* the stacked rename and delete never make a row taller than its text: rows size to title (2 lines at most) plus agent name */
 #chat-list .chat-badge { margin-right: 6px; display: inline-grid; place-items: center; flex-shrink: 0; color: var(--warn); }
 #chat-list .chat-badge svg { width: 14px; height: 14px; }
@@ -1385,6 +1391,10 @@ html.resizing-sidebar #app { transition: none; }
   #messages-wrap.loading::before { animation: none; background-size: 100% 100%; opacity: .6; }
 }
 
+/* the chat being left while the next one loads (see beginSwitching in app.js) */
+#chat-view.switching #messages-wrap, #chat-view.switching #composer-row { opacity: .5; filter: grayscale(1); pointer-events: none; }
+#chat-view #messages-wrap, #chat-view #composer-row { transition: opacity .15s, filter .15s; }
+
 /* an empty chat: the agent's name large over its picture, faded; gone once the chat has anything else */
 .empty-hero { margin: auto; position: relative; display: grid; place-items: center; width: min(100%, 520px); aspect-ratio: 1; pointer-events: none; user-select: none; }
 .chat-view:has(> :not(.empty-hero, .history-bar)) > .empty-hero { display: none; }
@@ -1650,3 +1660,7 @@ select option { background: var(--panel); color: var(--text); }
 .mention-call-context > summary { cursor: pointer; }
 .mention-call-context pre { margin: 6px 0 0; white-space: pre-wrap; word-break: break-word; max-height: 240px; overflow: auto; font: 12px/1.4 var(--mono); }
 .mention-call-body { margin-top: 6px; white-space: pre-wrap; word-break: break-word; }
+
+#chat-list li.chat-limit-bar { cursor: default; margin: 8px 0; padding: 8px 8px; flex-wrap: nowrap; gap: 6px; white-space: nowrap; }
+#chat-list li.chat-limit-bar button { padding: 3px 8px; }
+#chat-list li.chat-limit-bar:hover { background: none; }

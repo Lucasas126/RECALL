@@ -714,8 +714,14 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
         service.delete_agent_avatar(owner, agent_id)
 
     @app.get("/api/chats")
-    def list_all_chats(keep: Optional[str] = None, include_hidden: bool = False, user_id: str = Depends(current_user)):
-        return service.list_all_chats(user_id, keep, include_hidden)
+    def list_all_chats(
+        response: Response, keep: Optional[str] = None, include_hidden: bool = False,
+        limit: Optional[int] = Query(None, ge=1), user_id: str = Depends(current_user),
+    ):
+        # Always a plain list. With `limit` it holds the newest chats plus those needing attention; the header has the total.
+        chats, total = service.list_all_chats_page(user_id, keep, include_hidden, limit)
+        response.headers["X-Total-Chats"] = str(total)
+        return chats
 
     @app.get("/api/agents/{agent_id}/chats")
     def list_chats(
@@ -746,10 +752,14 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
 
     @app.get("/api/agents/{agent_id}/chats/{chat_id}")
     def get_chat(
-        agent_id: str, chat_id: str, limit: Optional[int] = Query(None, ge=1, le=5000), before: Optional[int] = Query(None, ge=0),
-        owner: str = Depends(agent_owner),
+        response: Response, agent_id: str, chat_id: str, limit: Optional[int] = Query(None, ge=1, le=5000),
+        before: Optional[int] = Query(None, ge=0), owner: str = Depends(agent_owner),
     ):
-        return service.get_chat(owner, agent_id, chat_id, limit=limit, before=before)
+        started = time.perf_counter()
+        chat = service.get_chat(owner, agent_id, chat_id, limit=limit, before=before)
+        # the time spent in the chat service, for the browser's switch timings
+        response.headers["Server-Timing"] = f"chat;dur={(time.perf_counter() - started) * 1000:.1f}"
+        return chat
 
     @app.get("/api/agents/{agent_id}/chats/{chat_id}/models")
     def get_chat_models(agent_id: str, chat_id: str, owner: str = Depends(agent_owner)):

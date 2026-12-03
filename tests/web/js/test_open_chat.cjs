@@ -7,7 +7,8 @@ const vm = require("node:vm");
 // openChat and the preference helpers it uses, loaded without the DOM and with every collaborator stubbed
 const source = readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", "app.js"), "utf8");
 const grab = (name) => source.match(new RegExp(`(?:async )?function ${name}\\([\\s\\S]*?\\r?\\n\\}\\r?\\n`))[0];
-const LOADING_CONSTANTS = "const LOADING_DELAY_MS = 120; let loadingDepth = 0; let loadingTimer = null;\n";
+const LOADING_CONSTANTS = "const LOADING_DELAY_MS = 120; let loadingDepth = 0; let loadingTimer = null;\n"
+  + "const SWITCH_GREY_DELAY_MS = 60; let switchingDepth = 0; let switchingTimer = null; let switchClickAt = null; const SWITCH_TIMINGS_KEPT = 20;\n";
 
 function harness({ preferencesDelay = 0, chatDelay = 0, listed = true } = {}) {
   const log = [];
@@ -19,8 +20,12 @@ function harness({ preferencesDelay = 0, chatDelay = 0, listed = true } = {}) {
   };
   const context = vm.createContext({
     state, log, wait, setTimeout, clearTimeout,
-    bar,
-    $: (id) => (id === "messages-wrap" ? bar : { hidden: true, focus() { log.push("focus"); } }),
+    bar, performance, window: {}, console: { debug: () => {} },
+    view: {
+      classList: { add: (name) => log.push(`view+${name}`), remove: (name) => log.push(`view-${name}`) },
+      setAttribute: (name, value) => log.push(`view ${name}=${value}`), removeAttribute: (name) => log.push(`view -${name}`),
+    },
+    $: (id) => (id === "messages-wrap" ? bar : id === "chat-view" ? context.view : { hidden: true, focus() { log.push("focus"); } }),
     chatsUrl: (suffix = "") => `/api/agents/bot/chats${suffix}`,
     chatQuery: () => "?limit=25",
     api: async (url) => {
@@ -44,7 +49,7 @@ function harness({ preferencesDelay = 0, chatDelay = 0, listed = true } = {}) {
     renderChatHeader: () => {}, refreshChats: async () => log.push("refreshChats"), activateView: () => {}, showUsage: () => {},
   });
   vm.runInContext(
-    `${LOADING_CONSTANTS}${grab("beginLoading")}\n${grab("applyServerPreferences")}\n${grab("refreshPreferences")}\n${grab("openChat")}\n${grab("openChatNow")}\n`
+    `${LOADING_CONSTANTS}${grab("beginLoading")}\n${grab("beginSwitching")}\n${grab("createSwitchTimer")}\n${grab("applyServerPreferences")}\n${grab("refreshPreferences")}\n${grab("openChat")}\n${grab("openChatNow")}\n`
     + "this.openChat = openChat; this.refreshPreferences = refreshPreferences; this.beginLoading = beginLoading;",
     context,
   );
@@ -129,4 +134,46 @@ test("a switch that was overtaken (another session or a busy picker) draws nothi
   await pending;
   assert.ok(!log.includes("render"));
   assert.notEqual(state.chatId, "chat-1");
+});
+
+test("the chat being left greys out only when the load is slow, and never stays grey", async () => {
+  const fast = harness({ chatDelay: 5 });
+  await fast.context.openChat("chat-1");
+  assert.ok(!fast.log.includes("view+switching"), "an instant switch flashed");
+  const slow = harness({ chatDelay: 120 });
+  await slow.context.openChat("chat-1");
+  assert.ok(slow.log.includes("view+switching") && slow.log.includes("view ariaBusy=true".replace("ariaBusy", "aria-busy")));
+  assert.ok(slow.log.lastIndexOf("view-switching") > slow.log.indexOf("view+switching"));
+});
+
+test("a failed or overtaken switch clears the grey state", async () => {
+  const { context, log, state } = harness({ chatDelay: 100 });
+  const pending = context.openChat("chat-1");
+  await context.wait(80);
+  state.session = 2;
+  await pending;
+  assert.ok(log.includes("view-switching"));
+  const failing = harness({ chatDelay: 100 });
+  failing.context.api = async () => { await failing.context.wait(90); throw new Error("boom"); };
+  await failing.context.openChat("chat-1").catch(() => {});
+  assert.ok(failing.log.includes("view-switching"));
+});
+
+test("a rapid second click keeps the grey state until the last switch ends", async () => {
+  const { context, log } = harness({ chatDelay: 150 });
+  const first = context.openChat("chat-1");
+  await context.wait(80);
+  const second = context.openChat("chat-1");
+  await first;
+  assert.ok(!log.includes("view-switching"), "cleared while a switch was still pending");
+  await second;
+  assert.ok(log.includes("view-switching"));
+});
+
+test("each switch keeps its timings in window.__chatSwitchTimings", async () => {
+  const { context } = harness({ chatDelay: 5 });
+  await context.openChat("chat-1");
+  const [t] = context.window.__chatSwitchTimings;
+  assert.equal(t.chat, "chat-1");
+  assert.ok(t.render >= t.request && t.paint >= t.render);
 });

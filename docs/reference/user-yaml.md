@@ -224,6 +224,8 @@ notices/errors are implemented in both channels.
 - `auto_fold_steps`: a display preference, defaulting to `true`; a user who sets it to `false` keeps that. When `true`
   the web chat folds a finished live reply's reasoning and tool steps into one
   line; the reply text stays visible.
+- `date_order` (`dmy`, `mdy` or `ymd`) and `time_format` (`24h` or `12h`): how the web UI writes the last-use time of chats and the time
+  of messages. Unset follows the default: day/month/year and 24 h. The year is left out for dates in the current year.
 - `language`: `en` or `es` for RECALL-generated alerts/errors, not model replies
   or third-party error text. Without an override, Spanish user YAML language
   codes resolve to `es`; other codes resolve to `en`.

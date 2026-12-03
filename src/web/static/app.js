@@ -43,6 +43,8 @@ const state = {
   translations: null, toolGroupCatalog: [], levels: null, adminUsers: [],
   mcpServers: [], mcpTools: new Map(), connectionsPoll: null,
   showHiddenChats: false,
+  chatLimit: 25,  // how many chats the sidebar asks for; reset on logout
+  chatTotal: 0,
   showHiddenAgents: true,
   tab: "chats",
   agentConfigs: [], agentForm: { originalId: null, busy: false },
@@ -411,8 +413,9 @@ function sharedAgentNote(agent, translate, me = null) {
 }
 
 // Query string of the chat list request: the open chat is kept (an empty one is not pruned) and hidden chats are asked for.
-function chatListQuery(keepId, includeHidden) {
+function chatListQuery(keepId, includeHidden, limit = null) {
   const params = [];
+  if (limit) params.push(`limit=${limit}`);
   if (keepId) params.push(`keep=${encodeURIComponent(keepId)}`);
   if (includeHidden) params.push("include_hidden=true");
   return params.length ? `?${params.join("&")}` : "";
@@ -986,6 +989,11 @@ function translateInterface() {
     ["settings-approval-timeout-label", "Approval card expiry"],
     ["settings-approval-timeout-hint", "Minutes a card waits for your answer before it is denied. 0 means it never expires: the agent waits until you answer or stop it."],
     ["settings-language-label", "Language"], ["settings-theme-label", "Theme"],
+    ["settings-date-order-label", "Date order"], ["settings-time-format-label", "Time format"],
+    ["settings-date-order-hint", "How dates are written in the chat list and in message times. The year is left out for dates in the current year."],
+    ["settings-time-format-hint", "24 hours (15:30) or 12 hours (3:30 PM). Applied at once and synced across your devices."],
+    ["settings-date-order-dmy", "Day / month / year"], ["settings-date-order-mdy", "Month / day / year"], ["settings-date-order-ymd", "Year - month - day"],
+    ["settings-time-format-24h", "24 hours"], ["settings-time-format-12h", "12 hours (AM/PM)"],
     ["settings-approval-mode-manual", "Manual"], ["settings-approval-mode-normal", "Normal"], ["settings-approval-mode-smart", "Smart"], ["settings-approval-mode-unrestricted", "Unrestricted"],
     ["settings-language-hint", "Language of the application, here and in Telegram."],
     ["settings-theme-hint", "Applied at once and synced across your devices."],
@@ -1193,10 +1201,13 @@ function tokenPrice(value) {
 
 async function api(path, options = {}) {
   const session = state.session;
+  const { onResponse, timing, ...init } = options;  // timing(name, res): optional probe of the response stages (see createSwitchTimer)
   const res = await fetch(path, {
     headers: { "Content-Type": "application/json", "Accept-Language": state.preferences?.language ?? "en" },
-    ...options,
+    ...init,
   });
+  onResponse?.(res);
+  if (timing) timing("response", res);
   if (res.status === 401) {
     const error = tr("not logged in");
     if (session === state.session) showLogin();
@@ -1206,7 +1217,10 @@ async function api(path, options = {}) {
     const body = await res.json().catch(() => ({}));
     throw httpError(body, res.status);
   }
-  return res.status === 204 ? null : res.json();
+  if (res.status === 204) return null;
+  const body = await res.json();
+  if (timing) timing("json", res);
+  return body;
 }
 
 function formatApiError(detail) {
@@ -1713,6 +1727,7 @@ $("login-form").addEventListener("submit", async (e) => {
 
 $("logout").addEventListener("click", async () => {
   await api("/api/logout", { method: "POST" });
+  state.chatLimit = CHAT_LIST_LIMIT;
   await clearShellCaches();
   if (state.user) clearLastChat(localStorage, state.user.id);
   showLogin();
@@ -1815,7 +1830,8 @@ syncNavToggles();
 $("nav-scrim").addEventListener("click", () => setNav(false));
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") setNav(false); });
 // choosing a chat or agent, or starting a new one, closes the drawer
-$("sidebar").addEventListener("click", (e) => { if (e.target.closest("#chat-list li, #agent-list button, #new-chat, #new-disposable-chat")) setNav(false); });
+// the "load more" bar of the chat list keeps the panel open
+$("sidebar").addEventListener("click", (e) => { if (e.target.closest("#chat-list li, #agent-list button, #new-chat, #new-disposable-chat") && !e.target.closest(".chat-limit-bar")) setNav(false); });
 
 // ------------------------------------------------------------------ agents & chats
 
@@ -3638,6 +3654,8 @@ function fillSettings() {
   $("settings-thinking").checked = state.preferences.show_thinking;
   $("settings-agent-avatar").checked = state.preferences.show_agent_avatar;
   $("settings-auto-fold").checked = state.preferences.auto_fold_steps !== false;
+  $("settings-date-order").value = state.preferences.date_order ?? "dmy";
+  $("settings-time-format").value = state.preferences.time_format ?? "24h";
   $("settings-language").value = state.preferences.language;
   const original = settingsOriginalValues();
   setNumberValue($("settings-assoc-max"), original.associative_max_matches);
@@ -3760,6 +3778,18 @@ $("settings-nav").addEventListener("click", (event) => {
 });
 for (const type of ["input", "change"]) $("settings-form").addEventListener(type, updateSettingsUi);
 $("settings-theme").addEventListener("change", (e) => applyTheme(e.target.value));
+// date and time style: applied at once and synced like the theme; the list and the open chat are redrawn with it
+for (const id of ["settings-date-order", "settings-time-format"]) {
+  $(id).addEventListener("change", () => applyTimeStyle({ date_order: $("settings-date-order").value, time_format: $("settings-time-format").value }));
+}
+function applyTimeStyle(changes) {
+  pushAppearance(changes);
+  refreshChats().catch(() => {});
+  for (const el of document.querySelectorAll("#messages .msg[data-iso]")) {
+    const text = formatMessageTime(el.dataset.iso, new Date(), timeStyle());
+    if (text) el.dataset.time = text;
+  }
+}
 // the character counter under the reviewer instructions (turns red over the limit)
 function reviewerPromptCountText(length, max, translate) {
   return translate("{count} / {max} characters", { count: length, max });
@@ -4839,14 +4869,27 @@ function paintNavAttention(chats = state.navChats ?? []) {
   else delete chatsTab.dataset.attention;
 }
 
+// The chat list with the user's chosen limit; the server keeps chats needing attention beyond it and says the total.
+async function fetchChatList() {
+  let total = null;
+  const chats = await api(`/api/chats${chatListQuery(state.chatId, state.showHiddenChats, state.chatLimit)}`, {
+    onResponse: (res) => { total = Number(res.headers?.get("X-Total-Chats")); },
+  });
+  state.chatTotal = Number.isFinite(total) && total > 0 ? total : chats.length;
+  return chats;
+}
+
 async function refreshChats() {
   if (!state.user) return;
   const session = state.session;
-  const chats = await api(`/api/chats${chatListQuery(state.chatId, state.showHiddenChats)}`);
+  const chats = await fetchChatList();
   if (session !== state.session) return;
   notifyScan(chats);
   renderChatHeader(chats.find((chat) => chat.id === state.chatId && chat.agent_id === state.agentId) ?? state.chatInfo);
   paintNavAttention(chats);
+  // a row is being renamed: redrawing the list would destroy the input and drop the edit. Leave the list as it is;
+  // saveChatTitle refreshes it as soon as the edit ends (Enter, Escape or leaving the field).
+  if (document.querySelector("#chat-list .rename-input")) return;
   const list = $("chat-list");
   let section = null;
   list.replaceChildren(
@@ -4881,7 +4924,13 @@ async function refreshChats() {
       agent.className = "chat-agent";
       agent.textContent = chat.agent_name;
       if (chat.shared) agent.append(" ", sharedTag());
-      meta.append(title, agent);
+      const used = document.createElement("span");
+      used.className = "chat-time";
+      used.textContent = formatChatTime(chat.updated, new Date(), timeStyle());
+      const sub = document.createElement("div");
+      sub.className = "chat-sub";
+      sub.append(agent, used);
+      meta.append(title, sub);
       const del = document.createElement("button");
       del.className = "del";
       del.innerHTML = ICONS.trash;
@@ -4930,6 +4979,7 @@ async function refreshChats() {
       li.append(actions);
       li.addEventListener("click", async () => {
         if (state.modelBusy || state.settingsBusy) return;
+        switchClickAt = typeof performance !== "undefined" ? performance.now() : null;
         highlightChat(chat.agent_id, chat.id);  // at once: the list is redrawn only after the chat and a second request
         try {
           await openChatFromList(chat);
@@ -4942,6 +4992,37 @@ async function refreshChats() {
       return items;
     })
   );
+  const bar = chatLimitBar(chats.length, state.chatTotal, state.chatLimit);
+  if (bar) list.append(bar);
+}
+
+// The bar at the end of the sidebar list: how many chats show of all, and buttons to bring in more.
+function chatLimitBar(shown, total, limit) {
+  const remaining = total - shown;
+  if (!limit || remaining <= 0) return null;
+  const bar = document.createElement("li");
+  bar.className = "history-bar chat-limit-bar";
+  bar.setAttribute("role", "presentation");
+  const label = document.createElement("span");
+  label.textContent = tr("{shown} of {total} chats", { shown, total });
+  const more = document.createElement("button");
+  more.type = "button";
+  more.textContent = tr("Load {count} more", { count: Math.min(CHAT_LIST_MORE, remaining) });
+  more.addEventListener("click", () => setChatLimit(Math.max(limit, shown) + CHAT_LIST_MORE));
+  bar.append(label, more);
+  if (remaining > CHAT_LIST_MORE) {
+    const all = document.createElement("button");
+    all.type = "button";
+    all.textContent = tr("All");
+    all.addEventListener("click", () => setChatLimit(total));
+    bar.append(all);
+  }
+  return bar;
+}
+
+async function setChatLimit(limit) {
+  state.chatLimit = limit;
+  try { await refreshChats(); } catch { /* the next poll tries again */ }
 }
 
 // Marks one chat of the sidebar as the open one without redrawing the list (a click shows at once, before the chat loads).
@@ -4959,6 +5040,22 @@ function highlightChat(agentId, chatId) {
     }
   }
   return found;
+}
+
+// "HH:MM" for a chat used today, "YYYY-MM-DD HH:MM" otherwise (24 h, local time); "" for a missing or invalid time.
+function formatChatTime(iso, now = new Date(), style = {}) {
+  const when = new Date(iso);
+  if (!iso || Number.isNaN(when.getTime())) return "";
+  const two = (n) => String(n).padStart(2, "0");
+  let clock = `${two(when.getHours())}:${two(when.getMinutes())}`;
+  if (style.time === "12h") clock = `${when.getHours() % 12 || 12}:${two(when.getMinutes())} ${when.getHours() < 12 ? "AM" : "PM"}`;
+  const sameDay = when.getFullYear() === now.getFullYear() && when.getMonth() === now.getMonth() && when.getDate() === now.getDate();
+  if (sameDay) return clock;
+  const parts = { d: two(when.getDate()), m: two(when.getMonth() + 1), y: String(when.getFullYear()) };
+  const order = style.order === "mdy" ? ["m", "d", "y"] : style.order === "ymd" ? ["y", "m", "d"] : ["d", "m", "y"];
+  const thisYear = when.getFullYear() === now.getFullYear();
+  const day = order.filter((key) => !(thisYear && key === "y")).map((key) => parts[key]).join(style.order === "ymd" ? "-" : "/");  // the year only when it is not this one
+  return `${day} ${clock}`;
 }
 
 // the date group a chat belongs to in the sidebar, from the day of its last activity (local time)
@@ -5273,6 +5370,43 @@ async function setChatDisposable(disposable) {
 $("disposable-convert").addEventListener("click", () => setChatDisposable(false));
 $("chat-make-disposable").addEventListener("click", () => setChatDisposable(true));
 
+// Timings of the last chat switches (click -> request -> response -> JSON -> render -> paint), in ms, for `window.__chatSwitchTimings`
+// and one console.debug line per switch. Server-Timing carries the time the server spent in the chat service.
+let switchClickAt = null;
+const SWITCH_TIMINGS_KEPT = 20;
+function createSwitchTimer(chatId) {
+  const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+  const clickedAt = switchClickAt !== null && now() - switchClickAt < 2000 ? switchClickAt : now();
+  switchClickAt = null;
+  const t = { chat: chatId, click: 0 };
+  const at = (name) => { t[name] = Math.round((now() - clickedAt) * 10) / 10; };
+  return {
+    mark: at,
+    // the api() probe: response headers arrived, then the body was parsed
+    probe: (stage, res) => {
+      at(stage);
+      if (stage === "response") {
+        const m = /dur=([\d.]+)/.exec(res.headers?.get?.("Server-Timing") ?? "");
+        if (m) t.server = Number(m[1]);
+      }
+    },
+    // after the next paint: two animation frames
+    finish() {
+      const done = () => {
+        at("paint");
+        if (typeof window === "undefined") return;
+        const list = (window.__chatSwitchTimings ??= []);
+        list.push(t);
+        if (list.length > SWITCH_TIMINGS_KEPT) list.splice(0, list.length - SWITCH_TIMINGS_KEPT);
+        try { performance.measure(`chat-switch ${chatId}`, { start: clickedAt, end: now() }); } catch (err) { /* marks are best effort */ }
+        console.debug?.(`chat switch: request ${t.request}ms, server ${t.server ?? "?"}ms, response ${t.response}ms, json ${t.json}ms, render ${t.render}ms, paint ${t.paint}ms`);
+      };
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => requestAnimationFrame(done));
+      else done();
+    },
+  };
+}
+
 // A thin bar over the messages while a chat is opening or being created. It appears only after a short delay, so a
 // fast load never flickers; calls nest (a new chat opens its chat inside), and the bar goes when the last one ends.
 const LOADING_DELAY_MS = 120;
@@ -5294,12 +5428,42 @@ function beginLoading() {
   };
 }
 
+// The chat being left greys out and goes inert while the next one loads; only after a short delay, so an instant switch
+// does not flash. Calls nest like beginLoading (a rapid second click keeps it until the last switch ends).
+const SWITCH_GREY_DELAY_MS = 60;
+let switchingDepth = 0;
+let switchingTimer = null;
+function beginSwitching() {
+  switchingDepth += 1;
+  if (switchingDepth === 1) {
+    switchingTimer = setTimeout(() => {
+      switchingTimer = null;
+      const view = $("chat-view");
+      view.classList.add("switching");
+      view.setAttribute("aria-busy", "true");
+    }, SWITCH_GREY_DELAY_MS);
+  }
+  let ended = false;
+  return () => {
+    if (ended) return;
+    ended = true;
+    switchingDepth = Math.max(0, switchingDepth - 1);
+    if (switchingDepth > 0) return;
+    if (switchingTimer !== null) { clearTimeout(switchingTimer); switchingTimer = null; }
+    const view = $("chat-view");
+    view.classList.remove("switching");
+    view.removeAttribute("aria-busy");
+  };
+}
+
 async function openChat(chatId) {
   if (state.modelBusy) return;
   const endLoading = beginLoading();
+  const endSwitching = beginSwitching();
   try {
     await openChatNow(chatId);
   } finally {
+    endSwitching();
     endLoading();
   }
 }
@@ -5310,7 +5474,9 @@ async function openChatNow(chatId, { keepPosition = false } = {}) {
   const revision = ++state.chatModelRevision;
   // the chat carries its own models, and the preferences were read when the page loaded and again when a chat is created
   // or a setting saved, so a switch does not ask for them at all
-  const data = await api(chatsUrl(`/${chatId}${chatQuery()}`));
+  const timer = createSwitchTimer(chatId);
+  timer.mark("request");
+  const data = await api(chatsUrl(`/${chatId}${chatQuery()}`), { timing: timer.probe });
   if (session !== state.session || agentId !== state.agentId || revision !== state.chatModelRevision || state.modelBusy) return;
   state.chatId = chatId;
   state.chatInfo = data.chat;
@@ -5328,6 +5494,8 @@ async function openChatNow(chatId, { keepPosition = false } = {}) {
     // a reply started elsewhere (another tab, an earlier page load) is still running: replay it and follow it live
     if (data.chat.active) followReply(agentId, chatId);
   }
+  timer.mark("render");
+  timer.finish();
   renderContextRing();  // the ring always follows the chat on screen, also when its live view was reused above
   restoreQueueDraft();
   updateBusy();
@@ -6428,6 +6596,38 @@ $("viewer-dialog").addEventListener("close", () => {
   if (viewerUrl) { URL.revokeObjectURL(viewerUrl); viewerUrl = null; }
 });
 
+// The time of a message shows on hover (CSS); on touch screens while a finger rests on it, and 1.2 s after.
+function setMessageTime(el, iso) {
+  const text = formatMessageTime(iso, new Date(), timeStyle());
+  if (el && text) { el.dataset.time = text; el.dataset.iso = iso; }
+}
+
+{
+  const box = $("messages");
+  let shown = null, hideTimer = null, startX = 0, startY = 0;
+  const hide = (delay) => {
+    clearTimeout(hideTimer);
+    const el = shown;
+    hideTimer = setTimeout(() => { el?.classList.remove("time-shown"); if (shown === el) shown = null; }, delay);
+  };
+  box.addEventListener("touchstart", (event) => {
+    const el = event.target.closest?.(".msg[data-time]");
+    if (!el || !box.contains(el)) return;
+    clearTimeout(hideTimer);
+    shown?.classList.remove("time-shown");
+    shown = el;
+    el.classList.add("time-shown");
+    startX = event.touches[0]?.clientX ?? 0;
+    startY = event.touches[0]?.clientY ?? 0;
+  }, { passive: true });
+  box.addEventListener("touchmove", (event) => {
+    const touch = event.touches[0];
+    if (shown && touch && Math.hypot(touch.clientX - startX, touch.clientY - startY) > 10) hide(0);
+  }, { passive: true });
+  box.addEventListener("touchend", () => { if (shown) hide(1200); }, { passive: true });
+  box.addEventListener("touchcancel", () => { if (shown) hide(0); }, { passive: true });
+}
+
 // one listener for every picture and PDF in the messages (sent attachments, files from the agent, markdown images)
 $("messages").addEventListener("click", (event) => {
   const image = event.target.closest(VIEWER_IMAGE_SELECTOR);
@@ -6448,6 +6648,8 @@ $("messages").addEventListener("click", (event) => {
 // How many messages a chat opens with. The rest waits behind a bar at the top ("load earlier").
 const CHAT_PAGE = 25;
 const CHAT_MORE = 25;
+const CHAT_LIST_LIMIT = 25;  // chats the sidebar shows to start with
+const CHAT_LIST_MORE = 10;
 
 // `?limit=` for a chat request: ask for as many messages as the open view already shows (never fewer than a page).
 function chatQuery(limit = CHAT_PAGE) {
@@ -6589,6 +6791,7 @@ function drawMessages(container, messages, { usage }) {
       ? replyAuthor(m.author_agent, m.author_name, state.user?.agents, state.agentId)
       : m.role === "user" ? userAuthor(false, null, m) : null;
     const view = addMessage(m.role, container, author);
+    setMessageTime(view.el, m.ts);
     if (m.role === "user" && m.index != null) setEditable(view.el, m.index);
     if (m.associative_skipped) view.memory({ state: "skipped" });
     else if (m.associative_matches != null) {
@@ -10612,6 +10815,7 @@ function handleEvent(raw, request) {
   }
   else if (event === "done") {
     reply.settleMemory();
+    setMessageTime(reply.el, payload?.ts || new Date().toISOString());
     request.done = true;
     if (state.preferences?.auto_fold_steps !== false) {
       // a reader not at the bottom keeps the groups in view open; the redraw from saved history just after keeps the same ones open
@@ -10661,6 +10865,19 @@ function dreamCurrent(session, token) {
 
 function pad(value) {
   return String(value).padStart(2, "0");
+}
+
+// "HH:MM" for a time of today, "YYYY-MM-DD HH:MM" for another day; "" without a valid time
+function formatMessageTime(iso, now = new Date(), style = {}) {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return formatChatTime(iso, now, style);  // same rule as the chat list: the time today, day/month this year, day/month/year before
+}
+
+// the person's date order and 12/24 h choice (Settings > Appearance), for the chat list and message times
+function timeStyle() {
+  return { order: state.preferences?.date_order ?? "dmy", time: state.preferences?.time_format ?? "24h" };
 }
 
 // local "YYYY-MM-DD HH:MM", the format the /dream reply and the Telegram notification use
@@ -11598,6 +11815,12 @@ registerRow("settings-theme", {
   getDefault: () => prefDefault("theme"), describe: (value) => optionText("settings-theme", value),
   read: () => $("settings-theme").value, write: (value) => { $("settings-theme").value = value; applyTheme(value); },
 });
+for (const [id, key] of [["settings-date-order", "date_order"], ["settings-time-format", "time_format"]]) {
+  registerRow(id, {
+    getDefault: () => prefDefault(key), describe: (value) => optionText(id, value),
+    read: () => $(id).value, write: (value) => { $(id).value = value; applyTimeStyle({ date_order: $("settings-date-order").value, time_format: $("settings-time-format").value }); },
+  });
+}
 registerRow("settings-language", {
   getDefault: () => prefDefault("language"), describe: (value) => optionText("settings-language", value),
   read: () => $("settings-language").value || undefined, write: (value) => { $("settings-language").value = value; },
@@ -12817,7 +13040,7 @@ async function notifyPoll() {
   if (!state.user || !notifyActive() || !notifyPageAway()) return;
   notify.lastPoll = Date.now();
   try {
-    if (document.hidden) notifyScan(await api(`/api/chats${chatListQuery(state.chatId, state.showHiddenChats)}`));
+    if (document.hidden) notifyScan(await fetchChatList());
     const data = await api(`/api/automations/events${notify.since ? `?since=${encodeURIComponent(notify.since)}` : ""}`);
     notify.since = data.now;
     for (const item of data.events) notifyShow({ kind: "automation", id: item.automation_id, title: item.title });
