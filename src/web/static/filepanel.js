@@ -558,7 +558,7 @@
           nav.setAttribute("aria-label", t("Path"));
           const all = breadcrumbs("/", explorer.path);
           collapseCrumbs(all, 4).forEach((crumb, index, shown) => {
-            if (index) nav.append(el("span", "fp-sep", "/"));
+            if (index > 1) nav.append(el("span", "fp-sep", "/"));
             if (crumb.ellipsis) {
               const more = el("button", "fp-crumb fp-crumb-more", "\u2026");
               more.type = "button";
