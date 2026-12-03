@@ -7,6 +7,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 - Web: experimental **split view**. On a wide screen with a mouse (1100 px or more), drag a chat from the list to the left or right of the chat area to open it beside the current one; each pane is a full chat with its own composer. A click in the list replaces the focused pane, a button at the right end of each pane header returns it to the list, one subscription usage bar sits under all the columns, separators resize, and the layout is remembered per user. The files panel is one panel for the whole split, at the right of all columns: a switcher of the agents that have a pane (shown when there are several; it follows the focused pane) with one explorer at a time, and its button appears only in the rightmost pane.
 - Web: the file panel explorer has a one-row toolbar (location menu, collapsed path, refresh, sort menu), rows with file-type icons and a marked open file, and a tab strip with the close button at the right end.
+- Web: **split view opens a dropped chat faster**. The pane starts loading as soon as the drag begins (a hidden frame the drop adopts), so it is ready about 0.5 s sooner; a pane no longer asks for the update check, the chat list, the model profiles before its chat, or the default-agent write, and reads its chat as soon as the preferences arrive.
 
 ## 0.9.3 (2 December 2026)
 

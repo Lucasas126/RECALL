@@ -244,6 +244,25 @@
         frame.title = tr("Chat");
         return frame;
       }
+      // ---- warm frames: while a chat is dragged, its pane (and the chat on screen, for the first drop) already loads in
+      // hidden frames that sit in the row, so the drop adopts them instead of starting a load (a moved frame would reload)
+      const warm = new Map();              // pane key -> { wrap, frame }
+      function warmUp(agentId, chatId) {
+        const key = paneKey(agentId, chatId);
+        if (warm.has(key) || split.panes.some((p) => keyOfPane(p) === key)) return;
+        const wrap = document.createElement("div");
+        wrap.className = "split-pane warm";
+        const frame = makeFrame({ agentId, chatId });
+        wrap.append(frame);
+        row.append(wrap);
+        warm.set(key, { wrap, frame });
+        document.documentElement.classList.add("split-warm");
+      }
+      function cool() {
+        for (const { wrap } of warm.values()) wrap.remove();
+        warm.clear();
+        document.documentElement.classList.remove("split-warm");
+      }
       function relabel() {
         for (const { wrap } of nodes.values()) wrap.querySelector(".split-sep")?.setAttribute("aria-label", tr("Resize panes"));
         for (const sep of row.querySelectorAll(".split-sep")) sep.setAttribute("aria-label", tr("Resize panes"));
@@ -264,13 +283,15 @@
         split.panes.forEach((pane, i) => {
           let node = nodes.get(pane.id);
           if (!node) {
-            const wrap = document.createElement("div");
+            const ready = warm.get(keyOfPane(pane));
+            warm.delete(keyOfPane(pane));
+            const wrap = ready?.wrap ?? document.createElement("div");
             wrap.className = "split-pane";
             wrap.dataset.id = String(pane.id);
-            node = { wrap, frame: makeFrame(pane) };
-            wrap.append(node.frame);
+            node = { wrap, frame: ready?.frame ?? makeFrame(pane) };
+            if (!ready) wrap.append(node.frame);
             nodes.set(pane.id, node);
-            row.append(wrap);   // appended once; its place comes from `order`, so a frame is never moved (moving reloads it)
+            if (!ready) row.append(wrap);   // appended once (a warm frame is already in the row); its place comes from `order`, so a frame is never moved (moving reloads it)
           }
           node.wrap.style.order = String(i * 2);
           node.wrap.style.flex = `${pane.size} 1 0`;
@@ -444,7 +465,7 @@
 
       // ---- drag and drop: the overlay exists from the start of the drag, because frames swallow drag events
       let dragging = false;
-      const hideDrop = () => { dragging = false; drop.hidden = true; zoneLeft.classList.remove("hot"); zoneRight.classList.remove("hot"); };
+      const hideDrop = () => { dragging = false; cool(); drop.hidden = true; zoneLeft.classList.remove("hot"); zoneRight.classList.remove("hot"); };
       list.addEventListener("dragstart", (event) => {
         const li = event.target.closest?.("li");
         const chat = li && rowChat(li);
@@ -453,7 +474,14 @@
         event.dataTransfer.effectAllowed = "move";
         dragging = true;
         // showing the overlay inside dragstart can cancel the drag in some browsers
-        setTimeout(() => { if (dragging) { drop.hidden = false; relabel(); } }, 0);
+        setTimeout(() => {
+          if (!dragging) return;
+          drop.hidden = false;
+          relabel();
+          const here = !split.panes.length && state.chatId && state.agentId ? { agentId: state.agentId, chatId: state.chatId } : null;
+          if (here && !(here.agentId === chat.agentId && here.chatId === chat.chatId)) warmUp(here.agentId, here.chatId);
+          if (!(here && here.agentId === chat.agentId && here.chatId === chat.chatId)) warmUp(chat.agentId, chat.chatId);
+        }, 0);
       });
       list.addEventListener("dragend", hideDrop);
       const carries = (event) => [...(event.dataTransfer?.types ?? [])].includes(CHAT_MIME);
@@ -474,8 +502,8 @@
         const side = dropSide(event.clientX, drop.getBoundingClientRect());
         let chat = null;
         try { chat = JSON.parse(event.dataTransfer.getData(CHAT_MIME)); } catch { chat = null; }
-        hideDrop();
         if (chat && typeof chat.agentId === "string" && typeof chat.chatId === "string") dropChat(chat.agentId, chat.chatId, side);
+        hideDrop();   // after the drop took the warm frames it needs; the others go
       });
 
       // each pane learns whether it is the rightmost one (the only one with the files button) and whether the panel is open
@@ -545,6 +573,7 @@
       };
       // on logout the frames go, the saved layout stays for the next login
       api.reset = () => {
+        cool();
         for (const node of nodes.values()) node.wrap.remove();
         nodes.clear();
         mounted = false;
