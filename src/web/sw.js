@@ -15,6 +15,7 @@ const SHELL = [
   "/static/filepanel.js",
   "/static/app.js",
   "/static/appearance.js",
+  "/static/settings-search.js",
   "/static/vendor/marked.umd.js",
   "/static/vendor/purify.min.js",
   "/static/vendor/highlight.min.js",

@@ -185,6 +185,7 @@
             <button id="agent-tab-sessions" type="button" aria-pressed="false">Dream sessions</button>
           </nav>
         <div class="agent-main">
+        <div id="agent-search" class="settings-search"></div>
         <form id="agent-form" class="agent-form-body">
           <div id="agent-panel-basic" class="agent-panel">
             <details class="settings-group agent-group" data-group="agent-identity" open>
@@ -832,6 +833,7 @@
       <button id="settings-close" type="button" class="icon-btn" title="Close" aria-label="Close"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     </div>
     <p id="settings-note" class="model-note">Settings are shared with Telegram. Chats without a selected model use your current defaults.</p>
+    <div id="settings-search" class="settings-search"></div>
     <div class="settings-layout">
       <nav id="settings-nav" class="settings-nav" aria-label="Settings sections">
         <button id="settings-nav-toggle" type="button" class="settings-nav-toggle" aria-expanded="true" aria-controls="settings-nav" title="Collapse the list" aria-label="Collapse the list"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 6l-6 6 6 6"/></svg></button>
@@ -1486,6 +1488,7 @@
   <script src="/static/vendor/highlight.min.js"></script>
   <script src="/static/vendor/panzoom.min.js"></script>
   <script src="/static/filepanel.js"></script>
+  <script src="/static/settings-search.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>
