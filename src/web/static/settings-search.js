@@ -220,7 +220,6 @@
     "settings-default-agent": "assistant new chat initial predeterminado inicial asistente nuevo chat por defecto",
     "settings-stt-language": "speech voice audio dictation transcription microphone stt voz dictado transcripcion microfono habla idioma",
     "settings-avatar-free": "transparent png border circle crop round transparente borde circulo recorte redondo",
-    "settings-avatar-file": "upload picture photo profile image subir imagen foto perfil",
     "accent-hue": "colour color picker custom accent hue tono color acento personalizado",
     "accent-hex": "colour color hex code custom accent codigo color acento personalizado",
     // models
@@ -281,7 +280,6 @@
     "agent-hidden": "hide invisible list selector ocultar invisible lista selector oculto",
     "agent-prompt": "soul personality system prompt instructions persona personalidad instrucciones sistema alma",
     "agent-share-user": "invite collaborate access user id invitar colaborar acceso usuario",
-    "agent-avatar-file": "upload picture photo image subir imagen foto",
     "agent-avatar-free": "transparent png border circle crop transparente borde circulo recorte",
     "agent-level": "permission role privilege access max level permiso rol privilegio acceso nivel",
     // agent: model and behaviour
@@ -333,7 +331,7 @@
     "dream-max-minutes": "time limit duration deadline minutes tiempo limite duracion plazo minutos",
     "dream-tool-web": "internet tavily search online busqueda internet en linea",
     "dream-tool-folders": "directories read only files documents carpetas directorios solo lectura archivos documentos",
-    "group:dream-prompt": "instructions custom text dream guide instrucciones texto personalizado guia sueno",
+    "dream-prompt": "instructions custom text dream guide instrucciones texto personalizado guia sueno",
     "dream-notify": "notifications alerts push sound telegram message ping when finished notificaciones avisos sonido mensaje cuando termine notificar",
     "dream-delegate": "workers subagents long chats read parallel trabajadores subagentes chats largos leer paralelo",
     "dream-delegate-model": "worker llm cheap subagent model trabajador modelo barato subagente",
