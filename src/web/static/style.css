@@ -175,6 +175,7 @@ main { position: relative; isolation: isolate; container: main / inline-size; di
 .settings-actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex-wrap: wrap; }
 .settings-actions .model-note { margin-right: auto; }
 .settings-saved { color: var(--ok); font-size: .9em; }
+.settings-saved.failed { color: var(--danger); }
 
 /* One setting: label and help, the control, the default and a reset button (settings dialog and agent form) */
 .setting-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 14px; align-items: start; padding: 12px 0; border-top: 1px solid var(--line); }

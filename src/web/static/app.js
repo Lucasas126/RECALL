@@ -4656,15 +4656,26 @@ $("openrouter-levels-save").addEventListener("click", async () => {
     $("openrouter-levels-save").disabled = false;
   }
 });
+const usageShowTimers = {};
+function usageShowStatus(id, text, failed) {
+  const status = $(`${id}-status`);
+  status.textContent = text;
+  status.classList.toggle("failed", failed);
+  clearTimeout(usageShowTimers[id]);
+  if (text) usageShowTimers[id] = setTimeout(() => { status.textContent = ""; }, 3000);
+}
 for (const [id, key] of USAGE_SHOW_TOGGLES) {
   $(id).addEventListener("change", async () => {
     const box = $(id);
     box.disabled = true;
+    usageShowStatus(id, "", false);
     try {
       const preferences = await api("/api/preferences", { method: "PATCH", body: JSON.stringify({ [key]: box.checked }) });
       state.preferences = { ...state.preferences, [key]: preferences[key] };
-    } catch {
+      usageShowStatus(id, tr("Saved"), false);
+    } catch (err) {
       box.checked = !box.checked;
+      usageShowStatus(id, err.message, true);
     } finally {
       box.disabled = false;
     }
