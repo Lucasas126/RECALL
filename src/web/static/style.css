@@ -1653,6 +1653,8 @@ select option { background: var(--panel); color: var(--text); }
 #mic.starting .mic-wait { display: inline-block; order: -1; }
 @keyframes mic-spin { to { transform: rotate(360deg); } }
 .pending-attachment.with-player { flex: 0 1 auto; max-width: 100%; padding: 3px 6px 3px 4px; white-space: nowrap; }
+.pending-attachment .early-transcript { min-width: 12em; max-width: 100%; font: inherit; white-space: normal; resize: vertical; }
+.pending-attachment .early-transcript-status { white-space: normal; }
 .pending-attachment audio { flex: 0 1 120px; width: 120px; min-width: 0; height: 30px; }
 /* while waiting, a flat line between the spinner and the microphone: the level meter with no sound yet */
 #mic.starting::after { content: ""; order: 0; flex: 1 1 auto; height: 2px; border-radius: 1px; background: currentColor; opacity: .7; }

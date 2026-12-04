@@ -140,6 +140,22 @@ audio file and sent like any other audio, so it is transcribed first (see below)
 receives the `[AUDIO]` text, the same as a Telegram voice note. Browsers allow the microphone only
 on HTTPS or `localhost`; where it is unavailable the button stays disabled.
 
+**Transcribe voice notes as soon as I record them** (Settings > Models, under the voice language; off by default) sends
+a recording to speech-to-text as soon as you stop it, before you send the message. The recording waiting in the
+composer shows "Transcribing…" and then what was heard, in a box you can correct; the message is sent with that text.
+It is off by default because it spends your speech-to-text quota and sends the audio to the provider even if you remove
+the recording or never send the message. Removing the recording cancels the upload or forgets the result. When you send,
+the message names the early transcription: if it is still running the send waits for it; if it failed, expired (after 30
+minutes) or is unknown, the recording is transcribed on send as before, so nothing is lost. The original audio is saved
+with the turn either way. With the setting off, nothing changes.
+
+The web UI uses `POST /api/agents/<agent>/voice/transcriptions?format=<fmt>` (raw `application/octet-stream` body, at
+most 10 MB; returns `{id, status: "pending", text}` at once), `GET .../voice/transcriptions/<id>` (`pending`, `done` or
+`failed` plus `text`) and `DELETE .../voice/transcriptions/<id>`. A message attachment of kind `audio` may carry
+`transcript_id` and, optionally, `transcript` (the heard text as corrected). Results are kept in memory per person and
+agent (at most 8 per person, 30 minutes), never visible to anyone else, and are lost on a restart (the send then
+transcribes again).
+
 ## attachments in the web UI
 
 - **Paste:** Ctrl+V in the composer attaches a copied image or file (PDF, audio, video) like the

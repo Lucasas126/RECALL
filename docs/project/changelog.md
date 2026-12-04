@@ -10,6 +10,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## 0.10.0 (3 December 2026)
 
+- Web UI voice notes: new setting "Transcribe voice notes as soon as I record them" (off by default). When on, a recording is transcribed as soon as it stops and the heard text shows, editable, on the recording before sending; sending reuses it or falls back to transcribing on send. New `voice/transcriptions` endpoints and the `transcript_id`/`transcript` attachment fields.
 - Web (touch screens): the message box is tighter: 38 px buttons instead of 44 px, less padding, and once the text needs more than one line it takes the whole width with the buttons on a row under it, instead of a narrow column between them.
 - Web: the folded "approved" / "denied" notes of terminal approvals in the chat are much more compact (one small line of about 20 px instead of 44 px, thinner border, tight stacking); hovering one shows the full command.
 - Web: a search box at the top of the settings dialog and of the agent editor finds a setting by its name, description or related words in English or Spanish (for example "notifications", "oscuro", "context"). It ignores accents, tolerates typos and matches word beginnings. Press `/` or Ctrl+K to focus it, the arrow keys and Enter to pick a result (Esc clears). Picking one opens the right tab and group, scrolls to the setting and highlights it. It is computed in the browser (`settings-search.js`).

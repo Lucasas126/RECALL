@@ -65,6 +65,9 @@ class UserPreferences(BaseModel):
     show_agent_avatar: bool = Field(default=True, strict=True)
     # whether a finished reply folds its reasoning and tool steps into one line (web chat, live replies)
     auto_fold_steps: bool = Field(default=True, strict=True)
+    # web voice notes are sent to speech-to-text as soon as the recording stops, before the message is sent (spends
+    # provider quota and sends the audio even if the message is never sent, hence off by default)
+    early_voice_transcription: bool = Field(default=False, strict=True)
     language: Literal["en", "es"] = "en"
     agent_id: Annotated[str, Field(strict=True, pattern=r"^[A-Za-z0-9_-]{1,64}$")] | None = None
     default_llm_model: Annotated[str, Field(strict=True, min_length=1, max_length=256)] | None = None
