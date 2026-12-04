@@ -102,6 +102,10 @@ class UserPreferences(BaseModel):
     time_format: Literal["24h", "12h"] | None = None
     # colour thresholds of the OpenRouter credit bar in the usage meter; None follows the defaults (dollars: red below 5, orange below 20)
     openrouter_levels: OpenRouterLevels | None = None
+    # providers whose usage the web usage meter always shows (otherwise only while the chat model uses them)
+    usage_show_openrouter: bool = Field(default=False, strict=True)
+    usage_show_claude: bool = Field(default=False, strict=True)
+    usage_show_chatgpt: bool = Field(default=False, strict=True)
 
     @field_validator("approval_review_prompt")
     @classmethod

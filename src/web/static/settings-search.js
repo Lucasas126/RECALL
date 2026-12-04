@@ -241,8 +241,10 @@ const KIND_FACTOR = { field: 1, group: 1.25, tab: 0.7 };
     "settings-core-agent": "fallback unsure router default telegram agent respaldo agente por defecto dudoso enrutador",
     // providers and users
     "openrouter-key-input": "api key token credits billing clave credito saldo",
-    "openrouter-levels-mode": "openrouter usage colours colors credits dollars percent meter colores uso dolares porcentaje",
-    "openrouter-orange": "openrouter usage colours orange threshold credits naranja umbral",
+    "usage-show-openrouter": "always show usage meter dots openrouter credits siempre mostrar medidor uso",
+    "usage-show-claude": "always show usage meter dots claude subscription siempre mostrar medidor uso suscripcion",
+    "usage-show-chatgpt": "always show usage meter dots chatgpt subscription siempre mostrar medidor uso suscripcion",
+    "openrouter-orange": "openrouter usage colours colors orange threshold credits dollars percent balance meter naranja umbral colores saldo porcentaje",
     "openrouter-red": "openrouter usage colours red threshold credits rojo umbral",
     "claude-login-code": "anthropic oauth code paste login codigo pegar sesion",
     "wizard-id": "username login identifier account usuario identificador cuenta",

@@ -1755,3 +1755,24 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
   /* a narrow chat (touch screen, split pane, wide file panel): once the text wraps it takes the whole width and the buttons drop to a row below */
   #composer.multiline { grid-template-columns: auto auto minmax(0, 1fr) auto auto; grid-template-areas: "pend pend pend pend pend" "input input input input input" "attach opts . mic send"; }
 }
+
+/* usage meter settings (Settings > Providers) */
+.usage-show-row { padding: 8px 0; border-top: 0; }
+.usage-levels { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; margin-top: 4px; border-top: 1px solid var(--line); }
+.usage-levels-title { margin: 0; font-size: 1em; font-weight: 600; }
+.usage-levels-mode { display: inline-flex; align-self: flex-start; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); overflow: hidden; }
+.usage-levels-mode button { border: 0; border-radius: 0; background: transparent; }
+.usage-levels-mode button + button { border-left: 1px solid var(--line-strong); }
+.usage-levels-mode button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.usage-levels-fields { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.usage-levels-field { display: flex; flex-direction: column; gap: 3px; font-weight: 600; }
+.usage-levels-input { display: inline-flex; align-items: center; gap: 6px; font-weight: 400; }
+.usage-levels-input input { width: 6.5em; }
+.usage-levels-unit { color: var(--muted); min-width: 1ch; }
+.usage-levels-preview { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--shade); max-width: 24em; }
+.usage-levels-preview > span { display: block; height: 100%; }
+.usage-levels-preview > [data-band="crit"] { background: #d9534f; }
+.usage-levels-preview > [data-band="high"] { background: #e07a3f; }
+.usage-levels-preview > [data-band="ok"] { background: var(--ok); }
+.usage-levels .model-note, .usage-levels .error { margin: 0; }
+.usage-levels-actions { display: flex; gap: 8px; flex-wrap: wrap; }
