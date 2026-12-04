@@ -1735,8 +1735,10 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 #split-drop.slim { justify-content: space-between; }
 #split-drop.slim .split-zone { flex: 0 0 var(--zone-w); }
 .split-zone.hot { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
-#chat-list li.in-pane .title { text-decoration: underline dotted; text-underline-offset: 3px; }
-#chat-list li.pane-focus::before { content: ""; position: absolute; left: -1px; top: -1px; bottom: -1px; width: 4px; background: var(--line-strong); border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
+#chat-list li.in-pane { background: var(--accent-soft); }   /* a chat shown in a column: dimmed "selected" look, one per column */
+#chat-list li.in-pane .title { color: var(--text); }
+#chat-list li.in-pane::before { content: ""; position: absolute; left: -1px; top: -1px; bottom: -1px; width: 4px; background: color-mix(in srgb, var(--accent) 40%, transparent); border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
+#chat-list li.pane-focus::before { content: ""; position: absolute; left: -1px; top: -1px; bottom: -1px; width: 4px; background: var(--accent); border-radius: var(--radius-sm) 0 0 var(--radius-sm); }   /* the focused column: the full bar */
 #chat-list li[draggable="true"] { -webkit-user-drag: element; }
 @media (max-width: 1099px) { #split-view, #split-drop { display: none !important; } }
 
