@@ -290,7 +290,7 @@ class WorkerChatTests(base.AsyncFixture):
     def test_an_ordinary_chat_is_still_renamed_and_deleted_and_the_worker_chat_is_not_listed(self) -> None:
         chat = self.service.create_chat(USER, AGENT)["id"]
         self.assertEqual(self.service.rename_chat(USER, AGENT, chat, "Mine")["title"], "Mine")
-        listed = [item["id"] for item in self.service.list_chats(USER, AGENT, include_hidden=True)]
+        listed = [item["id"] for item in self.service.list_chats(USER, AGENT, chat, include_hidden=True)]
         self.assertIn(chat, listed)
         self.assertNotIn(self.worker, listed)
         self.service.delete_chat(USER, AGENT, chat)

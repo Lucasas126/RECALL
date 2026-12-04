@@ -83,11 +83,13 @@ class HiddenListingTests(steering.SteeringFixture):
         self.assertIn(mention, [c["id"] for c in self.service.list_all_chats("user-one", include_hidden=True)])
 
     def test_limited_listing_cuts_to_the_newest_but_keeps_unread_and_the_open_chat(self) -> None:
+        # each chat gets its message before the next is created: an empty chat is pruned at once, with no grace
         first = self.service.create_chat("user-one", "agent-one")["id"]
+        self.sources[A].append(first, "user", "hi")
         second = self.service.create_chat("user-one", "agent-two")["id"]
+        self.sources[B].append(second, "user", "hi")
         third = self.service.create_chat("user-one", "agent-two")["id"]
-        for source, chat in ((self.sources[A], first), (self.sources[B], second), (self.sources[B], third)):
-            source.append(chat, "user", "hi")
+        self.sources[B].append(third, "user", "hi")
         everything, total = self.service.list_all_chats_page("user-one", keep=third)
         self.assertEqual(total, len(everything))
         ids = [c["id"] for c in everything]

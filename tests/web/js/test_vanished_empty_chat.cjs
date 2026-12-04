@@ -54,3 +54,19 @@ test("reading the models of a vanished chat that has messages still fails", asyn
   const { context } = harness(gone, view(2, 1));
   await assert.rejects(context.refreshChatModels(1, 1), /unknown chat/);
 });
+
+test("a poll 404 on an empty open chat keeps the page; on a chat with messages it opens another", async () => {
+  for (const [total, leaves] of [[0, false], [3, true]]) {
+    const calls = [];
+    const state = { session: 1, agentId: "bot", chatId: "c1", view: view(total), user: { agents: [{ id: "bot" }] } };
+    const context = vm.createContext({
+      state, calls, chatGoneBusy: false, taskPollTimer: null, clearTimeout: () => {},
+      liveSyncClose: () => calls.push("close"), liveSync: {}, processPanel: {},
+      api: async () => { calls.push("me"); return { agents: [{ id: "bot" }] }; },
+      renderAgentOptions() {}, renderAgentsEmpty() {}, loadAgentConfigs: async () => {}, refreshChats: async () => {},
+    });
+    vm.runInContext(`${grab("vanishedEmptyChat")}\n${grab("chatGone")}\nthis.chatGone = chatGone;`, context);
+    await context.chatGone("bot", "c1", 1);
+    assert.equal(state.chatId === null, leaves);
+  }
+});

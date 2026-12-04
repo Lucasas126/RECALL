@@ -104,7 +104,7 @@ class SharedAgentMemberTests(SharedAgentFixture):
     def test_a_member_opens_chats_sends_and_reads(self) -> None:
         client = self._client_as("user-one")
         chat = client.post(f"/api/agents/{SHARED}/chats").json()["id"]
-        self.assertEqual(client.get(f"/api/agents/{SHARED}/chats").status_code, 200)
+        self.assertEqual(client.get(f"/api/agents/{SHARED}/chats?keep={chat}").status_code, 200)
         sent = client.post(f"/api/agents/{SHARED}/chats/{chat}/messages", json={"content": "hello"})
         self.assertEqual(sent.status_code, 200, sent.text)
         self.assertRegex(sent.text, r"Answer: .*hello")  # the stamped user text may carry a prefix
