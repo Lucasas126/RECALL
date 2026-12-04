@@ -158,3 +158,16 @@ test("only the leftmost pane gets the side list button", () => {
   assert.equal(sv.layoutMessage(split, 0, false, true).panelCollapsed, true);
   assert.equal(sv.layoutMessage(split, 1, false, false).leftmost, false);
 });
+
+test("reorderTarget is the slot the dragged pane lands in, and movePane puts it there", () => {
+  const centers = [100, 300, 500, 700];
+  for (let from = 0; from < 4; from++) {
+    for (const x of [0, 250, 450, 650, 2000]) {
+      const to = sv.reorderTarget(centers, from, x);
+      assert.ok(to >= 0 && to <= 3);
+      const split = { panes: [0, 1, 2, 3].map((i) => ({ agentId: "a", chatId: String(i), size: 1 })), focus: null };
+      assert.equal(sv.movePane(split, from, to).panes[to].chatId, String(from));
+    }
+  }
+  assert.equal(sv.reorderTarget([100, 300], 0, 300), 0);   // pointer exactly on a centre: no move yet
+});

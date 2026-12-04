@@ -218,6 +218,7 @@
           event.preventDefault();
           grip.setPointerCapture(event.pointerId);
           grip.classList.add("dragging");
+          toParent({ action: "reorder-start" });
         });
         grip.addEventListener("pointermove", (event) => { if (grip.classList.contains("dragging")) toParent({ action: "reorder-move", x: event.clientX }); });
         const end = () => { if (!grip.classList.contains("dragging")) return; grip.classList.remove("dragging"); toParent({ action: "reorder-end" }); };
@@ -318,6 +319,12 @@
         hintClose.title = tr("Dismiss");
         hintClose.setAttribute("aria-label", tr("Dismiss"));
         for (const frame of row.querySelectorAll("iframe")) frame.title = tr("Chat");
+      }
+
+      // while a pane is dragged by its handle: its slot (where it lands if dropped now) is highlighted, the others step back
+      function markSlot(id) {
+        row.classList.toggle("reordering", id !== null);
+        for (const [key, node] of nodes) node.wrap.classList.toggle("reorder-slot", id !== null && key === id);
       }
 
       function render() {
@@ -594,6 +601,8 @@
         } else if (action === "nav-toggle") {
           setPanel(!document.documentElement.classList.contains("panel-collapsed"));
           pushLayout();
+        } else if (action === "reorder-start") {
+          markSlot(entry[0]);
         } else if (action === "reorder-move" && Number.isFinite(event.data.x)) {
           const x = entry[1].frame.getBoundingClientRect().left + event.data.x;
           const centers = split.panes.map((p) => { const r = nodes.get(p.id)?.wrap.getBoundingClientRect(); return r ? r.left + r.width / 2 : 0; });
@@ -603,6 +612,7 @@
           const target = index + event.data.delta;
           if (target >= 0 && target < split.panes.length) { setSplit(movePane(split, index, target)); render(); pushLayout(); save(); }
         } else if (action === "reorder-end") {
+          markSlot(null);
           save();
         } else if (action === "chat" && typeof event.data.agentId === "string" && typeof event.data.chatId === "string") {
           split = paneChatChanged(split, index, event.data.agentId, event.data.chatId);
