@@ -10,6 +10,7 @@
   const STORE_PREFIX = "splitView:";
   const MIN_WINDOW_WIDTH = 1100;   // below this the sidebar and the single chat behave as always
   const MIN_PANE_PX = 280;
+  const DROP_EDGE_PX = 40;         // a chat dropped this close to the side of a pane (or between panes) opens a new pane there
   const SOFT_LIMIT = 4;            // more panes than this only get a hint about performance
   const CHAT_MIME = "application/x-recall-chat";
   const MESSAGE_TYPE = "recall-split";
@@ -31,6 +32,45 @@
     return clientX < rect.left + rect.width / 2 ? "left" : "right";
   }
 
+  // How many panes fit side by side at this width (never fewer than two: that is what the split is).
+  const maxPanes = (rowWidth) => Math.max(2, Math.floor(Number(rowWidth) / MIN_PANE_PX) || 0);
+
+  // What a chat dragged over the open panes would do at `clientX`. `rects` are the panes' {left, right} in order.
+  // replace: the pane at `index` takes the chat; insert: a new pane appears at `index` (before the pane that is there now);
+  // focus: the chat is already open in the pane at `index`, so that pane just takes the focus (no duplicates).
+  // The sides of a pane, the gaps between panes and the ends of the row insert, the rest of a pane replaces;
+  // `canInsert` false (no room for more panes) turns every insert into a replace of the nearest pane.
+  function dropZone(clientX, rects, { canInsert = true, openIndex = -1, edge = DROP_EDGE_PX } = {}) {
+    const n = rects.length;
+    if (!n) return { mode: "insert", index: 0 };
+    if (openIndex >= 0 && openIndex < n) return { mode: "focus", index: openIndex };
+    const insert = (index) => (canInsert ? { mode: "insert", index } : { mode: "replace", index: Math.min(index, n - 1) });
+    if (clientX < rects[0].left) return insert(0);
+    if (clientX > rects[n - 1].right) return insert(n);
+    for (let i = 0; i < n; i++) {
+      const { left, right } = rects[i];
+      if (clientX >= left && clientX <= right) {
+        const band = Math.min(edge, (right - left) / 4);
+        if (clientX - left < band) return insert(i);
+        if (right - clientX < band) return insert(i + 1);
+        return { mode: "replace", index: i };
+      }
+      if (i < n - 1 && clientX > right && clientX < rects[i + 1].left) {
+        return canInsert ? { mode: "insert", index: i + 1 } : { mode: "replace", index: clientX - right < rects[i + 1].left - clientX ? i : i + 1 };
+      }
+    }
+    return { mode: "replace", index: n - 1 };
+  }
+
+  // The x where a new pane at `index` will start: the middle of the gap before it (the row's edge at the ends).
+  function insertX(rects, index) {
+    const n = rects.length;
+    if (!n) return 0;
+    if (index <= 0) return rects[0].left;
+    if (index >= n) return rects[n - 1].right;
+    return (rects[index - 1].right + rects[index].left) / 2;
+  }
+
   function equalSizes(count) {
     return count > 0 ? Array.from({ length: count }, () => 1 / count) : [];
   }
@@ -48,16 +88,31 @@
     return split.panes.findIndex((pane) => pane.agentId === agentId && pane.chatId === chatId);
   }
 
-  // Adds a pane at the left or the right end; the others shrink to make room. A chat already open only takes the focus.
-  function addPane(split, pane, side) {
+  // Adds a pane at place `index` (0 = far left, count = far right); the others shrink to make room. A chat already open only takes the focus.
+  function insertPane(split, pane, index) {
     const existing = findPane(split, pane.agentId, pane.chatId);
     if (existing >= 0) return { split: { ...split, focus: paneKey(pane.agentId, pane.chatId) }, index: existing, added: false };
     const count = split.panes.length;
+    const at = Math.max(0, Math.min(count, index));
     const share = 1 / (count + 1);
     const scaled = split.panes.map((p) => ({ ...p, size: p.size * (1 - share) }));
     const fresh = { agentId: pane.agentId, chatId: pane.chatId, size: share };
-    const panes = side === "left" ? [fresh, ...scaled] : [...scaled, fresh];
-    return { split: { panes, focus: paneKey(pane.agentId, pane.chatId) }, index: side === "left" ? 0 : count, added: true };
+    const panes = [...scaled.slice(0, at), fresh, ...scaled.slice(at)];
+    return { split: { panes, focus: paneKey(pane.agentId, pane.chatId) }, index: at, added: true };
+  }
+
+  // Adds a pane at the left or the right end.
+  function addPane(split, pane, side) {
+    return insertPane(split, pane, side === "left" ? 0 : split.panes.length);
+  }
+
+  // The pane at `index` shows another chat and keeps its place and width. A chat already open elsewhere only takes the focus.
+  function replacePane(split, index, agentId, chatId) {
+    const existing = findPane(split, agentId, chatId);
+    if (existing >= 0) return { split: { ...split, focus: paneKey(agentId, chatId) }, index: existing, replaced: false };
+    if (index < 0 || index >= split.panes.length) return { split, index: -1, replaced: false };
+    const panes = split.panes.map((p, i) => (i === index ? { ...p, agentId, chatId } : p));
+    return { split: { panes, focus: paneKey(agentId, chatId) }, index, replaced: true };
   }
 
   function removePane(split, index) {
@@ -166,8 +221,8 @@
 
   const api = {
     MIN_WINDOW_WIDTH, MIN_PANE_PX, SOFT_LIMIT, CHAT_MIME, MESSAGE_TYPE,
-    paneKey, paneUrl, splitEligible, dropSide, equalSizes, normalizeSizes, emptyState, findPane,
-    addPane, removePane, movePane, reorderTarget, replaceFocused, paneChatChanged, resizeSizes, loadSplit, saveSplit,
+    paneKey, paneUrl, splitEligible, dropSide, dropZone, insertX, maxPanes, DROP_EDGE_PX, equalSizes, normalizeSizes, emptyState, findPane,
+    addPane, insertPane, replacePane, removePane, movePane, reorderTarget, replaceFocused, paneChatChanged, resizeSizes, loadSplit, saveSplit,
     distinctAgents, rightmostIndex, layoutMessage, filesRequest,
   };
 
@@ -276,7 +331,19 @@
       zoneLeft.className = "split-zone left";
       const zoneRight = document.createElement("div");
       zoneRight.className = "split-zone right";
-      drop.append(zoneLeft, zoneRight);
+      // with panes open the drop shows one hint at a time: a pane to replace (box + label) or the slot of a new pane (bar)
+      const replaceBox = document.createElement("div");
+      replaceBox.className = "split-replace";
+      replaceBox.hidden = true;
+      const replaceLabel = document.createElement("span");
+      replaceBox.append(replaceLabel);
+      const insertBar = document.createElement("div");
+      insertBar.className = "split-insert";
+      insertBar.hidden = true;
+      const dropNote = document.createElement("div");
+      dropNote.className = "split-drop-note";
+      dropNote.hidden = true;
+      drop.append(zoneLeft, zoneRight, replaceBox, insertBar, dropNote);
       main.append(view, drop);
 
       let restored = false;                // nothing is saved before the stored layout was read, or an early sync would erase it
@@ -315,6 +382,7 @@
         for (const sep of row.querySelectorAll(".split-sep")) sep.setAttribute("aria-label", tr("Resize panes"));
         zoneLeft.textContent = tr("Drop here to open on the left");
         zoneRight.textContent = tr("Drop here to open on the right");
+        dropNote.textContent = tr("Pane limit reached: drop a chat on a pane to replace it");
         hintText.textContent = tr("Many chats open at once can slow this page down.");
         hintClose.title = tr("Dismiss");
         hintClose.setAttribute("aria-label", tr("Dismiss"));
@@ -438,9 +506,60 @@
         syncFiles();
       }
 
+      // Where a dragged chat would land over the open panes (null while there are no panes: the two end zones apply).
+      function currentZone(event, chat) {
+        if (!split.panes.length) return null;
+        const rects = paneRects();
+        const room = split.panes.length < maxPanes(row.clientWidth);
+        return { zone: dropZone(event.clientX, rects, { canInsert: room, openIndex: chat ? findPane(split, chat.agentId, chat.chatId) : -1 }), rects, room };
+      }
+      function paneRects() {
+        return split.panes.map((pane) => {
+          const r = nodes.get(pane.id)?.wrap.getBoundingClientRect() ?? { left: 0, right: 0, top: 0, bottom: 0 };
+          return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+        });
+      }
+      // Shows exactly one hint (or none): the replace box, the insert bar, or the end zones when there are no panes.
+      function showHint(info) {
+        const box = drop.getBoundingClientRect();
+        replaceBox.hidden = true;
+        insertBar.hidden = true;
+        if (!info) return;
+        const { zone, rects, room } = info;
+        if (zone.mode === "insert") {
+          insertBar.hidden = false;
+          insertBar.style.left = `${insertX(rects, zone.index) - box.left}px`;
+          insertBar.style.top = `${rects[0].top - box.top}px`;
+          insertBar.style.height = `${rects[0].bottom - rects[0].top}px`;
+        } else {
+          const r = rects[zone.index];
+          replaceBox.hidden = false;
+          replaceBox.classList.toggle("existing", zone.mode === "focus");
+          replaceBox.style.left = `${r.left - box.left}px`;
+          replaceBox.style.top = `${r.top - box.top}px`;
+          replaceBox.style.width = `${r.right - r.left}px`;
+          replaceBox.style.height = `${r.bottom - r.top}px`;
+          replaceLabel.textContent = zone.mode === "focus" ? tr("Already open: show it") : tr("Replace");
+        }
+        dropNote.hidden = room;
+      }
+      const clearHint = () => { replaceBox.hidden = true; insertBar.hidden = true; };
+
       // Opens a chat as a new pane at the left or right end. The first drop turns the chat on screen into the first pane.
-      function dropChat(agentId, chatId, side) {
+      function dropChat(agentId, chatId, side, zone) {
         if (!eligible() || !state.user) return;
+        if (zone && split.panes.length) {   // over open panes: replace one, or insert at the exact place
+          const result = zone.mode === "insert" ? insertPane(split, { agentId, chatId }, zone.index) : replacePane(split, zone.index, agentId, chatId);
+          setSplit(result.split);
+          if (result.replaced) {
+            const pane = split.panes[result.index];
+            const node = nodes.get(pane.id);
+            if (node) { const frame = makeFrame(pane); node.frame.replaceWith(frame); node.frame = frame; }
+          }
+          sync();
+          if (result.added === false || result.replaced === false) focusPane(result.index);
+          return;
+        }
         if (!split.panes.length) {
           const here = state.chatId && state.agentId ? { agentId: state.agentId, chatId: state.chatId } : null;
           if (!here || (here.agentId === agentId && here.chatId === chatId)) return;   // nothing to put next to it
@@ -518,7 +637,8 @@
 
       // ---- drag and drop: the overlay exists from the start of the drag, because frames swallow drag events
       let dragging = false;
-      const hideDrop = () => { dragging = false; cool(); drop.hidden = true; zoneLeft.classList.remove("hot"); zoneRight.classList.remove("hot"); };
+      let dragged = null;                  // the chat being dragged, to know whether it is already open
+      const hideDrop = () => { dragging = false; dragged = null; cool(); drop.hidden = true; drop.classList.remove("live"); dropNote.hidden = true; clearHint(); zoneLeft.classList.remove("hot"); zoneRight.classList.remove("hot"); };
       list.addEventListener("dragstart", (event) => {
         const li = event.target.closest?.("li");
         const chat = li && rowChat(li);
@@ -526,6 +646,7 @@
         event.dataTransfer.setData(CHAT_MIME, JSON.stringify(chat));
         event.dataTransfer.effectAllowed = "move";
         dragging = true;
+        dragged = chat;
         // showing the overlay inside dragstart can cancel the drag in some browsers
         setTimeout(() => {
           if (!dragging) return;
@@ -533,6 +654,7 @@
           // with two or more panes the new one gets 1/(n+1) of the width, so the zones show that share at each end
           const n = split.panes.length;
           drop.classList.toggle("slim", n >= 2);
+          drop.classList.toggle("live", n >= 2);   // panes open: the hints replace the two end zones
           drop.style.setProperty("--zone-w", `calc(100% / ${n + 1})`);
           relabel();
           const here = !split.panes.length && state.chatId && state.agentId ? { agentId: state.agentId, chatId: state.chatId } : null;
@@ -546,20 +668,23 @@
         if (!carries(event)) return;
         event.preventDefault();
         event.dataTransfer.dropEffect = "move";
+        const info = currentZone(event, dragged);
+        if (info) { showHint(info); return; }
         const side = dropSide(event.clientX, drop.getBoundingClientRect());
         zoneLeft.classList.toggle("hot", side === "left");
         zoneRight.classList.toggle("hot", side === "right");
       });
       drop.addEventListener("dragleave", (event) => {
-        if (event.target === drop || !drop.contains(event.relatedTarget)) { zoneLeft.classList.remove("hot"); zoneRight.classList.remove("hot"); }
+        if (event.target === drop || !drop.contains(event.relatedTarget)) { zoneLeft.classList.remove("hot"); zoneRight.classList.remove("hot"); clearHint(); }
       });
       drop.addEventListener("drop", (event) => {
         if (!carries(event)) return;
         event.preventDefault();
         const side = dropSide(event.clientX, drop.getBoundingClientRect());
+        const info = currentZone(event, dragged);
         let chat = null;
         try { chat = JSON.parse(event.dataTransfer.getData(CHAT_MIME)); } catch { chat = null; }
-        if (chat && typeof chat.agentId === "string" && typeof chat.chatId === "string") dropChat(chat.agentId, chat.chatId, side);
+        if (chat && typeof chat.agentId === "string" && typeof chat.chatId === "string") dropChat(chat.agentId, chat.chatId, side, info?.zone);
         hideDrop();   // after the drop took the warm frames it needs; the others go
       });
 

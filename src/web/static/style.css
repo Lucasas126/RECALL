@@ -1743,6 +1743,15 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 #split-drop.slim { justify-content: space-between; }
 #split-drop.slim .split-zone { flex: 0 0 var(--zone-w); }
 .split-zone.hot { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
+/* chat dragged over open panes: one hint at a time, a pane to replace (outline + label) or the slot of a new pane (bar) */
+#split-drop.live { background: color-mix(in srgb, var(--bg) 25%, transparent); }
+#split-drop.live .split-zone { display: none; }
+.split-replace { position: absolute; z-index: 1; display: flex; align-items: center; justify-content: center; box-sizing: border-box; border: 3px solid var(--accent); border-radius: var(--radius-sm); background: var(--accent-soft); pointer-events: none; transition: left var(--ease), top var(--ease), width var(--ease), height var(--ease); }
+.split-replace[hidden], .split-insert[hidden], .split-drop-note[hidden] { display: none; }
+.split-replace span { padding: 6px 16px; border-radius: 999px; background: var(--accent); color: var(--bg); font-weight: 700; }
+.split-replace.existing { border-style: dashed; }
+.split-insert { position: absolute; z-index: 2; width: 8px; margin-left: -4px; border-radius: 4px; background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); pointer-events: none; transition: left var(--ease); }
+.split-drop-note { position: absolute; z-index: 3; left: 50%; bottom: 16px; transform: translateX(-50%); padding: 6px 14px; border-radius: 999px; background: var(--panel); border: 1px solid var(--warn-line); color: var(--text); font-size: var(--s-1); pointer-events: none; }
 #chat-list li.in-pane .title { text-decoration: underline dotted; text-underline-offset: 3px; }
 #chat-list li.pane-focus::before { content: ""; position: absolute; left: -1px; top: -1px; bottom: -1px; width: 4px; background: var(--line-strong); border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
 #chat-list li[draggable="true"] { -webkit-user-drag: element; }
