@@ -19,6 +19,7 @@ from src.agent.profile import AgentProfile, load_profile, system_prompt
 from src.agent.tool_groups import AUTOMATION_EXTRA_GROUPS, DISPOSABLE_BLOCKED_TOOLS, TOOL_GROUP_TOOLS
 
 AUTOMATION_EXTRA_TOOLS = tuple(name for group in AUTOMATION_EXTRA_GROUPS for name in TOOL_GROUP_TOOLS[group])
+from src.agent.tooling import coerce_arguments
 from src.agent.tools import TOOL_ORDER, build_tools, chat_folder_options
 from src.agent.toolsets.delegate import delegate_notice, worker_prompt
 from src.agent.toolsets.agents import agents_notice
@@ -1009,7 +1010,10 @@ class Agent:
                 result, failed = level_refusal(self.config.level, name, self._mcp_tool_names), True  # the level is a ceiling, even if a handler exists
             elif handler is None:
                 result, failed = f"error: unknown tool '{name}'", True
+            elif (coerced := coerce_arguments(getattr(handler, "tool_spec", None), args))[1]:
+                result, failed = coerced[1], True  # a list or object sent as text that is not valid JSON
             else:
+                args = coerced[0]  # lists sent as JSON text are parsed back
                 try:
                     result = handler(**args)
                 except GenerationCancelled:

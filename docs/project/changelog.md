@@ -6,6 +6,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 ## Unreleased
 
 - Web: the usage meter shows an **OpenRouter** section when the current model is an OpenRouter one and you have an OpenRouter key: a bar of the credits left ("$19.69 left of $45.00") and your spend today, this week and this month (`GET /api/openrouter/usage`, cached for a minute). The bar turns orange and red by remaining dollars (below 20 and 5) or by remaining percent (below 30 and 10); change the mode and the thresholds in Settings > Providers > OpenRouter.
+- Agents: a list sent by the model as text (for example `backends: "[\"dev\"]"` in `task_start`) is parsed back into a list before the tool runs; text that is not a valid list gets a clear error naming the parameter instead of a confusing failure inside the tool. Applies to every tool with list or object parameters.
 
 ## 0.10.0 (3 December 2026)
 
