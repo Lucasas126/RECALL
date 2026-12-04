@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import inspect
+import json
 import types as _types
 from typing import Annotated, Callable, Union, get_args, get_origin, get_type_hints
 
@@ -57,3 +58,36 @@ def tool(func: Callable) -> Callable:
     """Mark a function as a tool, attaching its generated OpenAI spec as ``.tool_spec``."""
     func.tool_spec = openai_spec(func)  # type: ignore[attr-defined]
     return func
+
+
+_STRUCTURED = {"array": list, "object": dict}
+
+
+def coerce_arguments(spec: dict | None, args: dict) -> tuple[dict, str | None]:
+    """Fix arguments a model sent as text although the spec asks for a list or an object.
+
+    Some models and providers serialise a list as a JSON string (`'["dev"]'`). A text that parses to the declared
+    type is replaced by the parsed value; any other mismatch returns a clear error naming the parameter, so the
+    model can correct it instead of reading a confusing failure from deep inside the tool.
+    Returns (arguments, error); the error is None when everything fits.
+    """
+    properties = ((spec or {}).get("function") or {}).get("parameters", {}).get("properties") or {}
+    if not isinstance(args, dict):
+        return args, None
+    fixed = dict(args)
+    for name, value in args.items():
+        expected = _STRUCTURED.get((properties.get(name) or {}).get("type"))
+        if expected is None or value is None or isinstance(value, expected):
+            continue
+        parsed = None
+        if isinstance(value, str):
+            try:
+                parsed = json.loads(value)
+            except ValueError:
+                parsed = None
+        if isinstance(parsed, expected):
+            fixed[name] = parsed
+            continue
+        example = '["a", "b"]' if expected is list else '{"key": "value"}'
+        return args, f"error: `{name}` must be a {'list' if expected is list else 'JSON object'}, e.g. {example}; got {type(value).__name__}."
+    return fixed, None

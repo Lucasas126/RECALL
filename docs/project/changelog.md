@@ -3,6 +3,10 @@
 The notes of each release are on the GitHub Releases page. This file groups what changed by topic, starting with 0.4.0, which
 sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases between 5 and 15 November.
 
+## Unreleased
+
+- Agents: a list sent by the model as text (for example `backends: "[\"dev\"]"` in `task_start`) is parsed back into a list before the tool runs; text that is not a valid list gets a clear error naming the parameter instead of a confusing failure inside the tool. Applies to every tool with list or object parameters.
+
 ## 0.10.0 (3 December 2026)
 
 - Web (touch screens): the message box is tighter: 38 px buttons instead of 44 px, less padding, and once the text needs more than one line it takes the whole width with the buttons on a row under it, instead of a narrow column between them.
