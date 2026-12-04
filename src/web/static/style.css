@@ -1604,6 +1604,7 @@ select option { background: var(--panel); color: var(--text); }
 .settings-group > .settings-group-title ~ :not(.settings-group-body) { margin-top: 6px; }
 .settings-group .appearance > h3#appearance-title { display: none; }
 .settings-group .appearance, .settings-group .avatar-block { border-top: 1px solid var(--line); }
+.settings-group.avatar-block { border-top: 0; }   /* a group already has its own bottom rule: no second line above the next one */
 .settings-groups-bar { display: flex; justify-content: flex-end; gap: 12px; margin: 0 0 6px; }
 .settings-groups-link { background: none; border: 0; padding: 4px 2px; color: var(--muted); font-size: .8em; text-decoration: underline; cursor: pointer; }
 .settings-groups-link:hover, .settings-groups-link:focus-visible { color: var(--accent); }
