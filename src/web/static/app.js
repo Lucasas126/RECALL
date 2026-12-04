@@ -367,7 +367,7 @@ function renderVersion() {
 // The sections of the user settings dialog and the preferences each one holds (`connections` has none).
 const SETTINGS_SECTIONS = {
   general: ["show_thinking", "show_agent_avatar", "auto_fold_steps", "language", "default_agent_id"],
-  models: ["stt_language"],
+  models: ["stt_language", "early_voice_transcription"],
   chats: ["associative_max_matches", "associative_palace_slots", "disposable_retention_days", "approval_mode", "approval_timeout_minutes", "approval_review_prompt"],
   telegram: ["orchestrator", "core_agent_id"],
   connections: [],
@@ -1013,6 +1013,8 @@ function translateInterface() {
     ["settings-stt-language-label", "Voice message language"],
     ["settings-stt-language-hint", "The language you speak in voice messages. Auto-detect can misread short clips."],
     ["settings-stt-language-auto", "Auto-detect"],
+    ["settings-voice-early-label", "Transcribe voice notes as soon as I record them"],
+    ["settings-voice-early-hint", "What was heard shows on the recording before you send it, so you can correct it. Uses your speech-to-text quota and sends the audio to the provider even if you never send the message."],
     ["settings-group-appearance", "Appearance"], ["settings-group-language", "Language"], ["settings-group-defaults", "Defaults"],
     ["settings-group-memory", "Memory"], ["settings-group-retention", "Disposable chats"], ["settings-group-approvals", "Approvals"],
     ["settings-group-reviewer", "Smart reviewer"], ["settings-group-routing", "Agent routing"], ["settings-group-services", "Services"],
@@ -3598,6 +3600,7 @@ function settingsOriginalValues() {
   return {
     show_thinking: saved.show_thinking, show_agent_avatar: saved.show_agent_avatar, auto_fold_steps: saved.auto_fold_steps !== false, language: saved.language,
     stt_language: saved.stt_language ?? null,
+    early_voice_transcription: saved.early_voice_transcription === true,
     associative_max_matches: saved.associative_max_matches ?? prefDefault("associative_max_matches"),
     associative_palace_slots: saved.associative_palace_slots ?? prefDefault("associative_palace_slots"),
     disposable_retention_days: saved.disposable_retention_days ?? prefDefault("disposable_retention_days"),
@@ -3618,6 +3621,7 @@ function settingsCurrentValues() {
   return {
     show_thinking: $("settings-thinking").checked, show_agent_avatar: $("settings-agent-avatar").checked, auto_fold_steps: $("settings-auto-fold").checked, language: $("settings-language").value,
     stt_language: $("settings-stt-language").value || null,
+    early_voice_transcription: $("settings-voice-early").checked,
     associative_max_matches: number("settings-assoc-max", "associative_max_matches"),
     associative_palace_slots: number("settings-assoc-palace", "associative_palace_slots"),
     disposable_retention_days: number("settings-disposable-days", "disposable_retention_days"),
@@ -3687,6 +3691,7 @@ function fillSettings() {
   $("settings-thinking").checked = state.preferences.show_thinking;
   $("settings-agent-avatar").checked = state.preferences.show_agent_avatar;
   $("settings-auto-fold").checked = state.preferences.auto_fold_steps !== false;
+  $("settings-voice-early").checked = state.preferences.early_voice_transcription === true;
   $("settings-date-order").value = state.preferences.date_order ?? "dmy";
   $("settings-time-format").value = state.preferences.time_format ?? "24h";
   $("settings-language").value = state.preferences.language;
@@ -11936,6 +11941,7 @@ setupNumberFields();
 checkboxRow("settings-thinking", () => prefDefault("show_thinking"));
 checkboxRow("settings-agent-avatar", () => prefDefault("show_agent_avatar"));
 checkboxRow("settings-auto-fold", () => prefDefault("auto_fold_steps"));
+checkboxRow("settings-voice-early", () => prefDefault("early_voice_transcription"));
 registerRow("settings-theme", {
   getDefault: () => prefDefault("theme"), describe: (value) => optionText("settings-theme", value),
   read: () => $("settings-theme").value, write: (value) => { $("settings-theme").value = value; applyTheme(value); },
