@@ -9,7 +9,7 @@ HTML = (STATIC / "index.html").read_text(encoding="utf-8")
 JS = (STATIC / "app.js").read_text(encoding="utf-8")
 CSS = (STATIC / "style.css").read_text(encoding="utf-8")
 
-SECTIONS = ("settings-section-general", "settings-section-chats", "settings-section-telegram", "connections", "providers-section", "users-admin")
+SECTIONS = ("settings-section-general", "settings-section-models", "settings-section-chats", "settings-section-telegram", "connections", "providers-section", "users-admin")
 
 
 def section(section_id: str) -> str:
@@ -18,13 +18,12 @@ def section(section_id: str) -> str:
 
 
 class SettingsGroupsMarkupTests(unittest.TestCase):
-    def test_every_section_but_models_has_groups(self) -> None:
+    def test_every_section_has_groups(self) -> None:
         for section_id in SECTIONS:
             with self.subTest(section=section_id):
                 text = section(section_id)
                 self.assertRegex(text, r'<details[^>]*class="[^"]*settings-group[^"]*"[^>]*data-group="[a-z-]+"')
                 self.assertIn('class="settings-group-title"', text)
-        self.assertNotIn("settings-group", section("settings-section-models"))
 
     def test_group_keys_are_unique(self) -> None:
         keys = re.findall(r'data-group="([^"]+)"', HTML)
@@ -47,6 +46,24 @@ class SettingsGroupsMarkupTests(unittest.TestCase):
 
     def test_collapse_all_lives_in_sections_with_many_groups(self) -> None:
         self.assertIn("data-groups-action", section("settings-section-chats"))
+
+    def test_every_tab_has_a_collapse_bar_with_translated_labels(self) -> None:
+        for name, section_id in (("general", "settings-section-general"), ("chats", "settings-section-chats"), ("telegram", "settings-section-telegram"),
+                                 ("connections", "connections"), ("models", "settings-section-models"), ("providers", "providers-section"), ("users", "users-admin")):
+            with self.subTest(tab=name):
+                text = HTML[HTML.index(f'id="{section_id}"'):]
+                suffix = "" if name == "chats" else f"-{name}"
+                for action in ("collapse", "expand"):
+                    self.assertEqual(HTML.count(f'id="settings-groups-{action}{suffix}"'), 1)
+                    self.assertIn(f'["settings-groups-{action}{suffix}", ', JS)
+                self.assertIn(f'id="settings-groups-collapse{suffix}"', text)
+
+    def test_models_groups_keep_the_profile_ids(self) -> None:
+        models = HTML[HTML.index('id="settings-section-models"'):HTML.index('id="settings-section-chats"')]
+        for key in ("models-profiles", "models-platform"):
+            self.assertIn(f'data-group="{key}"', models)
+        for element_id in ("settings-stt-language", "settings-profiles", "settings-profiles-editor", "settings-profiles-title", "platform-list", "platform-title"):
+            self.assertEqual(HTML.count(f'id="{element_id}"'), 1, element_id)
 
     def test_state_is_remembered_per_device(self) -> None:
         self.assertIn('"recall.settingsGroups"', JS)

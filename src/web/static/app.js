@@ -1021,6 +1021,7 @@ function translateInterface() {
     ["settings-group-users-add", "Add user"], ["settings-group-users-list", "Users"],
     ["settings-groups-collapse", "Collapse all"], ["settings-groups-expand", "Expand all"],
     ["settings-groups-collapse-general", "Collapse all"], ["settings-groups-expand-general", "Expand all"], ["settings-groups-collapse-providers", "Collapse all"], ["settings-groups-expand-providers", "Expand all"], ["settings-groups-collapse-users", "Collapse all"], ["settings-groups-expand-users", "Expand all"],
+    ["settings-groups-collapse-telegram", "Collapse all"], ["settings-groups-expand-telegram", "Expand all"], ["settings-groups-collapse-connections", "Collapse all"], ["settings-groups-expand-connections", "Expand all"], ["settings-groups-collapse-models", "Collapse all"], ["settings-groups-expand-models", "Expand all"],
     ["settings-tab-general-text", "General"], ["settings-tab-models-text", "Models"],
     ["settings-tab-chats-text", "Chats & memory"], ["settings-tab-telegram-text", "Telegram"],
     ["settings-tab-connections-text", "Connections (MCP)"], ["settings-tab-providers-text", "Providers"], ["providers-title", "Providers"], ["openrouter-key-title", "OpenRouter"], ["openrouter-key-label", "API key"],
@@ -12720,7 +12721,7 @@ function renderProfileSettings() {
   const rows = $("settings-profile-rows");
   // the voice language select belongs to the settings form: park it before the rows are rebuilt, then place it under the Transcription row
   const language = $("settings-stt-language-holder");
-  $("models-pane-profiles").append(language);
+  $("models-profiles-body").append(language);
   rows.replaceChildren();
   renderProfileSelects(draft);
   const profile = currentProfileDraft();
