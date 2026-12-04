@@ -162,7 +162,7 @@
         <div id="claude-usage" hidden role="group" aria-label="Subscription usage">
           <button id="claude-usage-toggle" type="button" aria-expanded="false" aria-controls="claude-usage-body" aria-haspopup="true" title="Subscription usage">
             <span id="usage-profile-label"></span>
-            <span id="claude-usage-dots" aria-hidden="true"><i class="usage-dot" data-window="session"></i><i class="usage-dot" data-window="week"></i></span>
+            <span id="claude-usage-dots" aria-hidden="true"><span id="usage-dots-subscriptions"><i class="usage-dot" data-window="session"></i><i class="usage-dot" data-window="week"></i></span><i id="usage-dots-separator" hidden></i><i id="usage-dot-openrouter" class="usage-dot" data-window="openrouter" hidden></i></span>
           </button>
           <div id="claude-usage-body" role="dialog" aria-label="Subscription usage" hidden>
             <section id="usage-profile-controls"></section>
@@ -1254,10 +1254,42 @@
             <button id="openrouter-key-save" type="button">Save key</button>
             <button id="openrouter-key-remove" type="button" hidden>Remove key</button>
             <p id="openrouter-key-error" class="error" role="alert"></p>
+            <div class="setting-row usage-show-row">
+              <div class="setting-main">
+                <label class="model-filter"><input id="usage-show-openrouter" type="checkbox"> <span id="usage-show-openrouter-label">Always show in the usage meter</span></label>
+                <p id="usage-show-openrouter-hint" class="model-note">Otherwise it only appears when the chat model uses this provider.</p>
+              </div>
+            </div>
+            <div id="openrouter-levels" class="usage-levels">
+              <h4 id="openrouter-levels-title" class="usage-levels-title">Usage colours</h4>
+              <div class="usage-levels-mode" role="group" aria-labelledby="openrouter-levels-title">
+                <button id="openrouter-levels-dollars" type="button" aria-pressed="true">By balance ($)</button>
+                <button id="openrouter-levels-percent" type="button" aria-pressed="false">By percent (%)</button>
+              </div>
+              <div class="usage-levels-fields">
+                <label class="usage-levels-field"><span id="openrouter-orange-label">Orange below</span>
+                  <span class="usage-levels-input"><input id="openrouter-orange" type="number" min="0" step="any" inputmode="decimal"><span id="openrouter-orange-unit" class="usage-levels-unit">$</span></span></label>
+                <label class="usage-levels-field"><span id="openrouter-red-label">Red below</span>
+                  <span class="usage-levels-input"><input id="openrouter-red" type="number" min="0" step="any" inputmode="decimal"><span id="openrouter-red-unit" class="usage-levels-unit">$</span></span></label>
+              </div>
+              <div id="openrouter-levels-preview" class="usage-levels-preview" aria-hidden="true"><span data-band="crit"></span><span data-band="high"></span><span data-band="ok"></span></div>
+              <p id="openrouter-levels-help" class="model-note"></p>
+              <p id="openrouter-levels-error" class="error" role="alert"></p>
+              <div class="usage-levels-actions">
+                <button id="openrouter-levels-restore" type="button">Restore defaults</button>
+                <button id="openrouter-levels-save" type="button" class="primary">Save</button>
+              </div>
+            </div>
           </details>
           <details id="claude-login" class="avatar-block settings-group" data-group="providers-claude-login" open hidden>
             <summary class="settings-group-title"><span id="claude-login-title">Claude subscription</span></summary>
             <p id="claude-login-state" class="model-note" role="status"></p>
+            <div class="setting-row usage-show-row">
+              <div class="setting-main">
+                <label class="model-filter"><input id="usage-show-claude" type="checkbox"> <span id="usage-show-claude-label">Always show in the usage meter</span></label>
+                <p id="usage-show-claude-hint" class="model-note">Otherwise it only appears when the chat model uses this provider.</p>
+              </div>
+            </div>
             <div id="claude-login-actions">
               <button id="claude-login-start" type="button">Sign in</button>
             </div>
@@ -1273,6 +1305,12 @@
           <details id="chatgpt-login" class="avatar-block settings-group" data-group="providers-chatgpt-login" open hidden>
             <summary class="settings-group-title"><span id="chatgpt-login-title">ChatGPT subscription</span></summary>
             <p id="chatgpt-login-state" class="model-note" role="status"></p>
+            <div class="setting-row usage-show-row">
+              <div class="setting-main">
+                <label class="model-filter"><input id="usage-show-chatgpt" type="checkbox"> <span id="usage-show-chatgpt-label">Always show in the usage meter</span></label>
+                <p id="usage-show-chatgpt-hint" class="model-note">Otherwise it only appears when the chat model uses this provider.</p>
+              </div>
+            </div>
             <div id="chatgpt-login-actions">
               <button id="chatgpt-login-start" type="button">Sign in</button>
               <button id="chatgpt-login-signout" type="button" hidden>Sign out</button>

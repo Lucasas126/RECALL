@@ -79,6 +79,7 @@ from src.providers.claude_subscription import signin as claude_signin
 from src.providers.claude_subscription.status import cli_status
 from src.providers.chatgpt_subscription import signin as chatgpt_signin
 from src.providers.chatgpt_subscription.usage import fetch_usage as chatgpt_fetch_usage
+from src.providers.openrouter_usage import fetch_usage as openrouter_fetch_usage
 from src.providers.chatgpt_subscription.status import login_status as chatgpt_login_status
 from src.providers.claude_subscription.usage import fetch_usage, reset_in
 from src.providers.provider import LLMProvider, get_provider
@@ -1597,6 +1598,7 @@ class ChatService:
                 "theme": "system",
                 "date_order": "dmy",
                 "time_format": "24h",
+                "openrouter_levels": {"mode": "dollars", "red_below": 5, "orange_below": 20, "percent": {"red_below": 10, "orange_below": 30}},
                 "default_llm_model": user.models.chat,
                 "default_stt_model": user.models.stt,
                 "stt_language": user.models.stt_language or SPEECH_TO_TEXT.language,
@@ -2177,12 +2179,16 @@ class ChatService:
         user = self._user(user_id)
         user_keys.save_user_key(user.id, key)
         self._availability.forget()
+        with self._usage_lock:
+            self._usage_cache.pop(("openrouter", user.id), None)
         return self.openrouter_key_status(user_id)
 
     def openrouter_key_remove(self, user_id: str) -> dict:
         user = self._user(user_id)
         user_keys.remove_user_key(user.id)
         self._availability.forget()
+        with self._usage_lock:
+            self._usage_cache.pop(("openrouter", user.id), None)
         return self.openrouter_key_status(user_id)
 
     def claude_login_status(self, user_id: str) -> dict:
@@ -2266,6 +2272,20 @@ class ChatService:
         result = chatgpt_fetch_usage(user.id)
         with self._usage_lock:
             self._usage_cache[key] = (monotonic(), result)
+        return result
+
+    def openrouter_usage(self, user_id: str) -> dict:
+        """Credits and spend of the user's OpenRouter key; cached for a minute (failures are not cached)."""
+        user = self._user(user_id)
+        key = ("openrouter", user.id)
+        with self._usage_lock:
+            hit = self._usage_cache.get(key)
+            if hit is not None and monotonic() - hit[0] < 60:
+                return hit[1]
+        result = openrouter_fetch_usage(get_secret(user.openrouter_settings().api_key))
+        if result.get("available"):
+            with self._usage_lock:
+                self._usage_cache[key] = (monotonic(), result)
         return result
 
     @staticmethod

@@ -226,6 +226,7 @@ notices/errors are implemented in both channels.
   line; the reply text stays visible.
 - `date_order` (`dmy`, `mdy` or `ymd`) and `time_format` (`24h` or `12h`): how the web UI writes the last-use time of chats and the time
   of messages. Unset follows the default: day/month/year and 24 h. The year is left out for dates in the current year.
+- `openrouter_levels` (`{mode, red_below, orange_below}`): when the OpenRouter credit bar of the web usage meter turns orange and red. `mode` is `dollars` (default; red below 5, orange below 20 dollars left) or `percent` (red below 10, orange below 30 percent left); a threshold left out follows the default of its mode. Stored in `preferences.json` and edited in Settings > Providers > OpenRouter.
 - `language`: `en` or `es` for RECALL-generated alerts/errors, not model replies
   or third-party error text. Without an override, Spanish user YAML language
   codes resolve to `es`; other codes resolve to `en`.

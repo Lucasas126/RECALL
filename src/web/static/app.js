@@ -1023,6 +1023,10 @@ function translateInterface() {
     ["settings-tab-chats-text", "Chats & memory"], ["settings-tab-telegram-text", "Telegram"],
     ["settings-tab-connections-text", "Connections (MCP)"], ["settings-tab-providers-text", "Providers"], ["providers-title", "Providers"], ["openrouter-key-title", "OpenRouter"], ["openrouter-key-label", "API key"],
     ["openrouter-key-save", "Save key"], ["openrouter-key-remove", "Remove key"],
+    ["openrouter-levels-title", "Usage colours"], ["openrouter-levels-dollars", "By balance ($)"], ["openrouter-levels-percent", "By percent (%)"],
+    ["openrouter-orange-label", "Orange below"], ["openrouter-red-label", "Red below"], ["openrouter-levels-save", "Save"], ["openrouter-levels-restore", "Restore defaults"],
+    ["usage-show-openrouter-label", "Always show in the usage meter"], ["usage-show-claude-label", "Always show in the usage meter"], ["usage-show-chatgpt-label", "Always show in the usage meter"],
+    ["usage-show-openrouter-hint", "Otherwise it only appears when the chat model uses this provider."], ["usage-show-claude-hint", "Otherwise it only appears when the chat model uses this provider."], ["usage-show-chatgpt-hint", "Otherwise it only appears when the chat model uses this provider."],
     ["model-zdr-text", "ZDR only (OpenRouter)"],
     ["agent-label", "Agent"], ["chat-model-label", "Chat model"], ["chat-effort-text", "Reasoning effort"],
     
@@ -3669,7 +3673,7 @@ function showSettingsSection(name) {
     $("connections").hidden = true;
     stopConnectionsPoll();
     if (users) loadUsersAdmin();
-    else { loadClaudeLogin(); loadChatGPTLogin(); loadOpenRouterKey(); }
+    else { fillOpenRouterLevels(); loadClaudeLogin(); loadChatGPTLogin(); loadOpenRouterKey(); }
     return;
   }
   $("settings-form").hidden = !view.connections.hidden;
@@ -4556,6 +4560,7 @@ function renderOpenRouterKey(report, error = "") {
   $("openrouter-key-state").textContent = !report.configured ? tr("No key set")
     : report.own ? tr("Your own key is set") : tr("A key shared through the server is in use");
   $("openrouter-key-remove").hidden = !report.own;
+  fillOpenRouterLevels();
 }
 async function loadOpenRouterKey(error = "") {
   const session = state.session;
@@ -4591,6 +4596,82 @@ $("openrouter-key-input").addEventListener("keydown", (event) => {
 });
 // ---- end OpenRouter key
 
+// ---- usage meter settings (Settings, Providers): colours of the OpenRouter bar and "always show" toggles
+const usageForm = { mode: "dollars" };
+const USAGE_SHOW_TOGGLES = [["usage-show-openrouter", "usage_show_openrouter"], ["usage-show-claude", "usage_show_claude"], ["usage-show-chatgpt", "usage_show_chatgpt"]];
+
+function paintUsageLevelsForm() {
+  const mode = usageForm.mode;
+  $("openrouter-levels-dollars").setAttribute("aria-pressed", String(mode === "dollars"));
+  $("openrouter-levels-percent").setAttribute("aria-pressed", String(mode === "percent"));
+  const unit = mode === "percent" ? "%" : "$";
+  $("openrouter-orange-unit").textContent = unit;
+  $("openrouter-red-unit").textContent = unit;
+  const orange = $("openrouter-orange").value.trim(), red = $("openrouter-red").value.trim();
+  const problem = openRouterLevelsProblem(mode, orange, red);
+  $("openrouter-levels-error").textContent = problem ? tr(problem) : "";
+  $("openrouter-levels-save").disabled = Boolean(problem);
+  const bands = openRouterBands(mode, Number(orange), Number(red));
+  const spans = $("openrouter-levels-preview").children;
+  spans[0].style.width = `${bands.crit}%`;
+  spans[1].style.width = `${bands.high}%`;
+  spans[2].style.width = `${bands.ok}%`;
+  const shown = (value) => (mode === "percent" ? `${value}%` : openRouterMoney(Number(value)));
+  $("openrouter-levels-help").textContent = problem ? "" : tr("Orange when what is left drops below {orange}, red below {red}.", { orange: shown(orange), red: shown(red) });
+}
+function fillOpenRouterLevels() {
+  const { mode, red, orange } = openRouterThresholds(state.preferences?.openrouter_levels);
+  usageForm.mode = mode;
+  $("openrouter-orange").value = orange;
+  $("openrouter-red").value = red;
+  paintUsageLevelsForm();
+  for (const [id, key] of USAGE_SHOW_TOGGLES) $(id).checked = Boolean(state.preferences?.[key]);
+}
+for (const mode of ["dollars", "percent"]) {
+  $(`openrouter-levels-${mode}`).addEventListener("click", () => {
+    if (usageForm.mode === mode) return;
+    usageForm.mode = mode;
+    $("openrouter-orange").value = OPENROUTER_LEVEL_DEFAULTS[mode][1];
+    $("openrouter-red").value = OPENROUTER_LEVEL_DEFAULTS[mode][0];
+    paintUsageLevelsForm();
+  });
+}
+for (const id of ["openrouter-orange", "openrouter-red"]) $(id).addEventListener("input", paintUsageLevelsForm);
+$("openrouter-levels-restore").addEventListener("click", () => {
+  $("openrouter-orange").value = OPENROUTER_LEVEL_DEFAULTS[usageForm.mode][1];
+  $("openrouter-red").value = OPENROUTER_LEVEL_DEFAULTS[usageForm.mode][0];
+  paintUsageLevelsForm();
+});
+$("openrouter-levels-save").addEventListener("click", async () => {
+  const levels = { mode: usageForm.mode, red_below: Number($("openrouter-red").value), orange_below: Number($("openrouter-orange").value) };
+  $("openrouter-levels-save").disabled = true;
+  try {
+    const preferences = await api("/api/preferences", { method: "PATCH", body: JSON.stringify({ openrouter_levels: levels }) });
+    state.preferences = { ...state.preferences, openrouter_levels: preferences.openrouter_levels };
+    renderUsage();
+    paintUsageLevelsForm();
+    $("openrouter-levels-help").textContent = tr("Saved");
+  } catch (err) {
+    $("openrouter-levels-error").textContent = err.message;
+    $("openrouter-levels-save").disabled = false;
+  }
+});
+for (const [id, key] of USAGE_SHOW_TOGGLES) {
+  $(id).addEventListener("change", async () => {
+    const box = $(id);
+    box.disabled = true;
+    try {
+      const preferences = await api("/api/preferences", { method: "PATCH", body: JSON.stringify({ [key]: box.checked }) });
+      state.preferences = { ...state.preferences, [key]: preferences[key] };
+    } catch {
+      box.checked = !box.checked;
+    } finally {
+      box.disabled = false;
+    }
+    renderUsage();
+  });
+}
+// ---- end usage meter settings
 // ---- Claude subscription sign-in (Settings, Connections)
 let claudeLoginBusy = false;
 function claudeLoginMessage(err) {
@@ -6388,7 +6469,7 @@ function endStopping() {
 function resetStreams() {
   state.session++;
   resetModelProfiles();
-  usageReports.claude_subscription = usageReports.chatgpt_subscription = null;
+  usageReports.claude_subscription = usageReports.chatgpt_subscription = openRouterReport = null;
   renderUsage();
   for (const request of state.requests) request.controller.abort();
   state.requests.clear();
@@ -12776,28 +12857,141 @@ function usageSummary(providers) {
   return out;
 }
 
-function visibleUsageReports(reports, provider) {
-  const selected = Object.hasOwn(reports, provider) ? [reports[provider]] : Object.values(reports);
-  return selected.flatMap(usageProviders);
+// ---- OpenRouter credits in the usage meter (shown only for an OpenRouter model, with data)
+const OPENROUTER_LEVEL_DEFAULTS = { dollars: [5, 20], percent: [10, 30] };
+
+// {mode, red, orange} from the saved preference, each threshold falling back to the default of its mode (pure)
+function openRouterThresholds(saved) {
+  const mode = saved?.mode === "percent" ? "percent" : "dollars";
+  const [red, orange] = OPENROUTER_LEVEL_DEFAULTS[mode];
+  const pick = (value, fallback) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : fallback);
+  return { mode, red: pick(saved?.red_below, red), orange: pick(saved?.orange_below, orange) };
 }
+
+// The bar's colour from what is LEFT: "crit" below the red threshold, "high" below the orange one, else "ok" (pure)
+function openRouterLevel(remainingDollars, remainingPercent, saved) {
+  const { mode, red, orange } = openRouterThresholds(saved);
+  const left = mode === "percent" ? remainingPercent : remainingDollars;
+  if (!Number.isFinite(left)) return "ok";
+  return left < red ? "crit" : left < orange ? "high" : "ok";
+}
+
+function openRouterMoney(value) {
+  return `$${(Math.round(value * 100) / 100).toFixed(2)}`;
+}
+
+// What the bar measures: the account credits, else the key's own limit; null when neither is known (pure)
+function openRouterBalance(report) {
+  if (Number.isFinite(report?.credits_remaining) && report.credits_total > 0) {
+    return { left: report.credits_remaining, total: report.credits_total, percent: report.remaining_percent };
+  }
+  if (Number.isFinite(report?.key_limit_remaining) && report.key_limit > 0) {
+    return { left: report.key_limit_remaining, total: report.key_limit, percent: Math.max(0, Math.min(100, report.key_limit_remaining / report.key_limit * 100)) };
+  }
+  return null;
+}
+
+// Why the thresholds cannot be saved (an English message key for `tr`), or "" when they are fine (pure; values are the raw field texts)
+function openRouterLevelsProblem(mode, orangeText, redText) {
+  if (orangeText === "" || redText === "") return "Enter both values.";
+  const orange = Number(orangeText), red = Number(redText);
+  if (!Number.isFinite(orange) || !Number.isFinite(red)) return "Enter both values.";
+  if (orange < 0 || red < 0) return "Values cannot be negative.";
+  if (mode === "percent" && (orange > 100 || red > 100)) return "A percentage cannot be above 100.";
+  if (mode === "dollars" && orange > 100000) return "That amount is too large.";
+  if (red > orange) return "Red cannot be above orange.";
+  return "";
+}
+
+// Widths (in %) of the red, orange and green bands of the preview bar: percent mode spans 0-100, dollar mode 0 to twice the orange value (pure)
+function openRouterBands(mode, orange, red) {
+  const top = mode === "percent" ? 100 : (orange > 0 ? orange * 2 : 1);
+  const clamp = (value) => Math.min(Math.max(Number.isFinite(value) ? value : 0, 0), top);
+  const redEnd = clamp(red), orangeEnd = Math.max(clamp(orange), redEnd);
+  const crit = redEnd / top * 100, high = (orangeEnd - redEnd) / top * 100;
+  return { crit, high, ok: 100 - crit - high };
+}
+
+// Which providers' usage shows: the one the chat model uses (or, for a model that is no subscription, every available
+// subscription) plus those the user switched on; only reports that carry data count (pure)
+function visibleUsageReports(reports, provider, always = {}) {
+  const keys = new Set(Object.hasOwn(reports, provider) ? [provider] : Object.keys(reports));
+  for (const key of Object.keys(reports)) if (always[key]) keys.add(key);
+  return Object.keys(reports).filter((key) => keys.has(key)).flatMap((key) => usageProviders(reports[key]));
+}
+
+// OpenRouter shows for an OpenRouter model or when switched on, and only with data (pure)
+function visibleOpenRouterReport(report, provider, always = false) {
+  return (provider === "openrouter" || always) && report?.available ? report : null;
+}
+
+// Which parts of the collapsed button show: the subscription dots, the OpenRouter dot, and the thin line between them (pure)
+function usageDotsVisibility(providers, openRouter) {
+  const subscriptions = providers.length > 0, router = Boolean(openRouter);
+  return { visible: subscriptions || router, subscriptions, openrouter: router, separator: subscriptions && router };
+}
+
+// Level and tooltip of the OpenRouter dot: the colour of its bar, "OpenRouter: $19.69 left" (pure)
+function openRouterDot(report, saved) {
+  const balance = openRouterBalance(report);
+  const level = balance ? openRouterLevel(balance.left, balance.percent, saved) : "ok";
+  const title = balance ? tr("OpenRouter: {left} left", { left: openRouterMoney(balance.left) }) : tr("OpenRouter");
+  return { level, title };
+}
+
+function openRouterSection(report, saved) {
+  const section = element("section", { className: "usage-provider usage-openrouter" });
+  section.append(element("div", { className: "usage-account", textContent: tr("OpenRouter") }));
+  const balance = openRouterBalance(report);
+  if (balance) {
+    const percent = Math.round(balance.percent);
+    const fill = element("span", {});
+    fill.style.width = `${percent}%`;
+    fill.dataset.level = openRouterLevel(balance.left, balance.percent, saved);
+    const text = tr("{left} left of {total}", { left: openRouterMoney(balance.left), total: openRouterMoney(balance.total) });
+    section.append(element("div", { className: "usage-row" },
+      element("div", { className: "usage-head" }, element("span", { textContent: text }), element("strong", { textContent: `${percent}%` })),
+      element("div", { className: "usage-bar" }, fill)));
+  }
+  const rows = [["Today", report.spend_day], ["This week", report.spend_week], ["This month", report.spend_month]];
+  for (const [label, value] of rows) {
+    if (Number.isFinite(value)) section.append(element("div", { className: "usage-spend" }, element("span", { textContent: tr(label) }), element("span", { textContent: openRouterMoney(value) })));
+  }
+  if (Number.isFinite(report.key_limit_remaining) && Number.isFinite(report.key_limit) && report.key_limit > 0 && openRouterBalance(report)?.total !== report.key_limit) {
+    section.append(element("div", { className: "usage-spend" }, element("span", { textContent: tr("Key limit left") }), element("span", { textContent: openRouterMoney(report.key_limit_remaining) })));
+  }
+  return section;
+}
+let openRouterReport = null;
+const usageAlways = () => ({ claude_subscription: state.preferences?.usage_show_claude === true, chatgpt_subscription: state.preferences?.usage_show_chatgpt === true });
 
 const usageReports = { claude_subscription: null, chatgpt_subscription: null };
 let usageRequest = 0;
 
 function renderUsage() {
   const box = $("claude-usage");
-  const providers = visibleUsageReports(usageReports, state.model?.provider);
+  const providers = visibleUsageReports(usageReports, state.model?.provider, usageAlways());
   box.hidden = !state.user;
-  $("claude-usage-dots").hidden = !providers.length;
   const body = $("usage-metrics");
   body.replaceChildren();
-  if (!providers.length) body.append(element("p", { className: "model-note", textContent: profileText("noUsage") }));
+  const openRouter = visibleOpenRouterReport(openRouterReport, state.model?.provider, state.preferences?.usage_show_openrouter === true);
+  const shown = usageDotsVisibility(providers, openRouter);
+  $("claude-usage-dots").hidden = !shown.visible;
+  $("usage-dots-subscriptions").hidden = !shown.subscriptions;
+  $("usage-dots-separator").hidden = !shown.separator;
+  $("usage-dot-openrouter").hidden = !shown.openrouter;
+  if (!providers.length && !openRouter) body.append(element("p", { className: "model-note", textContent: profileText("noUsage") }));
   for (const dot of box.querySelectorAll(".usage-dot")) { dot.dataset.level = ""; dot.title = ""; }
   for (const [key, entry] of Object.entries(usageSummary(providers))) {
     const dot = box.querySelector(`.usage-dot[data-window="${key}"]`);
     if (!dot) continue;
     dot.dataset.level = usageLevel(entry.percent);
     dot.title = `${tr(USAGE_LABELS[key] ?? key)}: ${Math.round(entry.percent)}% (${entry.names.filter(Boolean).join(", ")})`;
+  }
+  if (openRouter) {
+    const dot = openRouterDot(openRouter, state.preferences?.openrouter_levels);
+    $("usage-dot-openrouter").dataset.level = dot.level;
+    $("usage-dot-openrouter").title = dot.title;
   }
   for (const provider of providers) {
     const section = element("section", { className: "usage-provider" });
@@ -12816,6 +13010,7 @@ function renderUsage() {
     }
     body.append(section);
   }
+  if (openRouter) body.append(openRouterSection(openRouter, state.preferences?.openrouter_levels));
 }
 
 let usageTimer = null;
@@ -12824,6 +13019,14 @@ async function refreshSubscriptionUsage(attempt = 0) {
   if (!state.user || IS_PANE) return;   // the subscription usage is one block, kept by the page that owns the layout
   const request = ++usageRequest;
   const session = state.session;
+  api("/api/openrouter/usage").catch(() => null).then((report) => {
+    if (request !== usageRequest || session !== state.session) return;
+    openRouterReport = report;
+    renderUsage();
+    if (!report?.available && report?.reason !== "no_key" && attempt < USAGE_RETRIES) {
+      setTimeout(() => { if (request === usageRequest) refreshSubscriptionUsage(attempt + 1); }, USAGE_RETRY_MS);
+    }
+  });
   await Promise.allSettled(Object.entries({
     claude_subscription: "/api/claude/usage",
     chatgpt_subscription: "/api/chatgpt/usage",
