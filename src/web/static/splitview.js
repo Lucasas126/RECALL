@@ -10,7 +10,17 @@
   const STORE_PREFIX = "splitView:";
   const MIN_WINDOW_WIDTH = 1100;   // below this the sidebar and the single chat behave as always
   const MIN_PANE_PX = 280;
-  const DROP_EDGE_PX = 40;         // a chat dropped this close to the side of a pane (or between panes) opens a new pane there
+  // A chat dropped on a pane: the pane's width is split into insert zone / replace zone / insert zone, about 35% / 30% / 35%.
+  // An insert zone is at least DROP_EDGE_MIN_PX and at most DROP_EDGE_MAX_PX wide, and the replace zone in the middle never
+  // gets under DROP_REPLACE_MIN_PX (so a narrow pane keeps a usable middle; a 300px pane splits 105/90/105). The gaps between panes and the ends of the row insert as well; the insert zones
+  // of two neighbouring panes both mean the one slot between them.
+  const DROP_EDGE_SHARE = 0.35;
+  const DROP_EDGE_MIN_PX = 48;
+  const DROP_EDGE_MAX_PX = 240;
+  const DROP_REPLACE_MIN_PX = 90;
+  // Reordering by the handle: a neighbour is passed once the pointer is this far (share of its width) into it. After the swap
+  // the pointer sits far from the way back, which is what keeps the panes from flickering.
+  const REORDER_SHARE = 0.35;
   const SOFT_LIMIT = 4;            // more panes than this only get a hint about performance
   const CHAT_MIME = "application/x-recall-chat";
   const MESSAGE_TYPE = "recall-split";
@@ -40,7 +50,7 @@
   // focus: the chat is already open in the pane at `index`, so that pane just takes the focus (no duplicates).
   // The sides of a pane, the gaps between panes and the ends of the row insert, the rest of a pane replaces;
   // `canInsert` false (no room for more panes) turns every insert into a replace of the nearest pane.
-  function dropZone(clientX, rects, { canInsert = true, openIndex = -1, edge = DROP_EDGE_PX } = {}) {
+  function dropZone(clientX, rects, { canInsert = true, openIndex = -1 } = {}) {
     const n = rects.length;
     if (!n) return { mode: "insert", index: 0 };
     if (openIndex >= 0 && openIndex < n) return { mode: "focus", index: openIndex };
@@ -50,7 +60,7 @@
     for (let i = 0; i < n; i++) {
       const { left, right } = rects[i];
       if (clientX >= left && clientX <= right) {
-        const band = Math.min(edge, (right - left) / 4);
+        const band = Math.min(Math.min(Math.max(DROP_EDGE_SHARE * (right - left), DROP_EDGE_MIN_PX), DROP_EDGE_MAX_PX), Math.max(0, (right - left - DROP_REPLACE_MIN_PX) / 2));
         if (clientX - left < band) return insert(i);
         if (right - clientX < band) return insert(i + 1);
         return { mode: "replace", index: i };
@@ -146,9 +156,15 @@
     return { ...split, panes };
   }
 
-  // While a pane is dragged by its handle: where it belongs for a pointer at `x`, given the centres of all panes.
-  function reorderTarget(centers, from, x) {
-    return centers.reduce((count, center, i) => (i !== from && center < x ? count + 1 : count), 0);
+  // While a pane is dragged by its handle: where it belongs for a pointer at `x`, given the {left, right} of all panes.
+  // A pane on the right is passed once the pointer is REORDER_SHARE into it; one on the left stays passed until the pointer
+  // is back within REORDER_SHARE of its right edge. Counting the passed ones gives the slot.
+  function reorderTarget(rects, from, x) {
+    return rects.reduce((count, r, i) => {
+      if (i === from) return count;
+      const w = r.right - r.left;
+      return (i > from ? x > r.left + REORDER_SHARE * w : x >= r.right - REORDER_SHARE * w) ? count + 1 : count;
+    }, 0);
   }
 
   // A pane moved on to another chat by itself (new chat, task chat): follow it without reloading the frame.
@@ -221,7 +237,7 @@
 
   const api = {
     MIN_WINDOW_WIDTH, MIN_PANE_PX, SOFT_LIMIT, CHAT_MIME, MESSAGE_TYPE,
-    paneKey, paneUrl, splitEligible, dropSide, dropZone, insertX, maxPanes, DROP_EDGE_PX, equalSizes, normalizeSizes, emptyState, findPane,
+    paneKey, paneUrl, splitEligible, dropSide, dropZone, insertX, maxPanes, DROP_EDGE_SHARE, DROP_EDGE_MIN_PX, DROP_EDGE_MAX_PX, DROP_REPLACE_MIN_PX, REORDER_SHARE, equalSizes, normalizeSizes, emptyState, findPane,
     addPane, insertPane, replacePane, removePane, movePane, reorderTarget, replaceFocused, paneChatChanged, resizeSizes, loadSplit, saveSplit,
     distinctAgents, rightmostIndex, layoutMessage, filesRequest,
   };
@@ -730,8 +746,8 @@
           markSlot(entry[0]);
         } else if (action === "reorder-move" && Number.isFinite(event.data.x)) {
           const x = entry[1].frame.getBoundingClientRect().left + event.data.x;
-          const centers = split.panes.map((p) => { const r = nodes.get(p.id)?.wrap.getBoundingClientRect(); return r ? r.left + r.width / 2 : 0; });
-          const target = reorderTarget(centers, index, x);
+          const rects = split.panes.map((p) => { const r = nodes.get(p.id)?.wrap.getBoundingClientRect(); return r ? { left: r.left, right: r.right } : { left: 0, right: 0 }; });
+          const target = reorderTarget(rects, index, x);
           if (target !== index) { setSplit(movePane(split, index, target)); render(); pushLayout(); }
         } else if (action === "reorder-step" && (event.data.delta === 1 || event.data.delta === -1)) {
           const target = index + event.data.delta;
