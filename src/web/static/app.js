@@ -3346,6 +3346,9 @@ async function showAgentOrEmpty(session) {
 let chatGoneBusy = false;
 async function chatGone(agentId, chatId, session) {
   if (chatGoneBusy || session !== state.session || agentId !== state.agentId || chatId !== state.chatId) return;
+  // an empty chat the server pruned is not a failure: keep the page as it is (draft, recording, attachments); the
+  // send answers in a new chat (`chat_replaced`). Only a chat that had messages is really gone.
+  if (vanishedEmptyChat({ status: 404 }, state.view)) { liveSyncClose(); clearTimeout(taskPollTimer); return; }
   chatGoneBusy = true;
   try {
     liveSync.key = null;
