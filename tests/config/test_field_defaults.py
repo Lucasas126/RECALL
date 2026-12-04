@@ -59,6 +59,7 @@ class PreferencesDefaultsWebTests(unittest.TestCase):
         self.assertEqual((defaults["theme"], defaults["show_thinking"], defaults["core_agent_id"]), ("system", True, None))
         self.assertIs(defaults["show_agent_avatar"], True)
         self.assertIs(defaults["auto_fold_steps"], True)
+        self.assertIs(defaults["early_voice_transcription"], False)
         self.assertEqual((defaults["date_order"], defaults["time_format"]), ("dmy", "24h"))
         self.assertIn("default_agent_id", defaults)  # nullable: null means the first agent
         self.assertIsNone(defaults["default_agent_id"])

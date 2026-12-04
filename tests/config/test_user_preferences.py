@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 from src.config.models import AgentConfig, ProviderConfig, UserConfig
 from src.config.preferences import PreferencesError, UserPreferences, UserPreferencesStore
@@ -61,12 +62,19 @@ class UserPreferencesStorageTests(unittest.TestCase):
     def test_missing_preferences_do_not_create_files(self) -> None:
         prefs = self.store.get("user-one")
         self.assertEqual(prefs.model_dump(), {
-            "show_thinking": True, "show_agent_avatar": True, "auto_fold_steps": True, "language": "en", "agent_id": None,
+            "show_thinking": True, "show_agent_avatar": True, "auto_fold_steps": True, "early_voice_transcription": False, "language": "en", "agent_id": None,
             "default_llm_model": None, "default_stt_model": None, "stt_language": None, "associative_max_matches": None, "associative_palace_slots": None, "disposable_retention_days": None,
             "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "date_order": None, "time_format": None,
         })
         self.assertEqual(prefs.model_fields_set, set())
         self.assertEqual(list(self.path.parent.iterdir()), [])
+
+    def test_early_voice_transcription_defaults_off_and_is_strict(self) -> None:
+        self.assertIs(UserPreferences().early_voice_transcription, False)
+        with self.assertRaises(ValidationError):
+            UserPreferences(early_voice_transcription="yes")
+        self.store.update("user-one", UserPreferences(early_voice_transcription=True))
+        self.assertIs(self.store.get("user-one").early_voice_transcription, True)
 
     def test_auto_fold_steps_defaults_on_and_is_strict(self) -> None:
         self.assertIs(UserPreferences().auto_fold_steps, True)
@@ -162,7 +170,7 @@ class UserPreferencesStorageTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=3) as pool:
             list(pool.map(update, ("language", "show_thinking", "agent_id")))
         self.assertEqual(self.store.get("user-one").model_dump(), {
-            "show_thinking": False, "show_agent_avatar": True, "auto_fold_steps": True, "language": "es", "agent_id": "agent-b",
+            "show_thinking": False, "show_agent_avatar": True, "auto_fold_steps": True, "early_voice_transcription": False, "language": "es", "agent_id": "agent-b",
             "default_llm_model": None, "default_stt_model": None, "stt_language": None, "associative_max_matches": None, "associative_palace_slots": None, "disposable_retention_days": None,
             "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "date_order": None, "time_format": None,
         })
@@ -176,7 +184,7 @@ class UserPreferencesStorageTests(unittest.TestCase):
             for task in tasks:
                 task.result(timeout=60)
         self.assertEqual(self.store.get("user-one").model_dump(), {
-            "show_thinking": False, "show_agent_avatar": True, "auto_fold_steps": True, "language": "es", "agent_id": "agent-b",
+            "show_thinking": False, "show_agent_avatar": True, "auto_fold_steps": True, "early_voice_transcription": False, "language": "es", "agent_id": "agent-b",
             "default_llm_model": None, "default_stt_model": None, "stt_language": None, "associative_max_matches": None, "associative_palace_slots": None, "disposable_retention_days": None,
             "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "date_order": None, "time_format": None,
         })
@@ -260,7 +268,7 @@ class UserPreferencesWebTests(unittest.TestCase):
         response = self.client.get(self.url)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self._plain(response.json()), {
-            "show_thinking": True, "show_agent_avatar": True, "auto_fold_steps": True, "language": "es", "agent_id": "agent-a",
+            "show_thinking": True, "show_agent_avatar": True, "auto_fold_steps": True, "early_voice_transcription": False, "language": "es", "agent_id": "agent-a",
             "default_llm_model": "openai/gpt-4o-mini", "default_stt_model": "openai/whisper-large-v3-turbo", "stt_language": None,
             "associative_max_matches": None, "associative_palace_slots": None, "disposable_retention_days": None,
             "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "date_order": None, "time_format": None, "orchestrator_default": False,
@@ -276,7 +284,7 @@ class UserPreferencesWebTests(unittest.TestCase):
         self.assertEqual(telegram.get_preferences("user-one"), response.json())
         telegram.update_preferences("user-one", UserPreferences(show_thinking=False))
         self.assertEqual(self._plain(self.client.get(self.url).json()), {
-            "show_thinking": False, "show_agent_avatar": True, "auto_fold_steps": True, "language": "en", "agent_id": "agent-b",
+            "show_thinking": False, "show_agent_avatar": True, "auto_fold_steps": True, "early_voice_transcription": False, "language": "en", "agent_id": "agent-b",
             "default_llm_model": "openai/gpt-4o-mini", "default_stt_model": "openai/whisper-large-v3-turbo", "stt_language": None,
             "associative_max_matches": None, "associative_palace_slots": None, "disposable_retention_days": None,
             "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "date_order": None, "time_format": None, "orchestrator_default": False,
@@ -288,7 +296,7 @@ class UserPreferencesWebTests(unittest.TestCase):
         self.users["user-one"].language = "en-US"
         self.users["user-one"].agents.reverse()
         self.assertEqual(self._plain(self.client.get(self.url).json()), {
-            "show_thinking": False, "show_agent_avatar": True, "auto_fold_steps": True, "language": "en", "agent_id": "agent-b",
+            "show_thinking": False, "show_agent_avatar": True, "auto_fold_steps": True, "early_voice_transcription": False, "language": "en", "agent_id": "agent-b",
             "default_llm_model": "openai/gpt-4o-mini", "default_stt_model": "openai/whisper-large-v3-turbo", "stt_language": None,
             "associative_max_matches": None, "associative_palace_slots": None, "disposable_retention_days": None,
             "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "date_order": None, "time_format": None, "orchestrator_default": False,
@@ -338,7 +346,7 @@ class UserPreferencesWebTests(unittest.TestCase):
         self.client.patch(self.url, json={"language": "en", "show_thinking": False, "agent_id": "agent-b"})
         login(self.client, "user-two")
         self.assertEqual(self._plain(self.client.get(self.url).json()), {
-            "show_thinking": True, "show_agent_avatar": True, "auto_fold_steps": True, "language": "en", "agent_id": "agent-c",
+            "show_thinking": True, "show_agent_avatar": True, "auto_fold_steps": True, "early_voice_transcription": False, "language": "en", "agent_id": "agent-c",
             "default_llm_model": "openai/gpt-4o-mini", "default_stt_model": "openai/whisper-large-v3-turbo", "stt_language": None,
             "associative_max_matches": None, "associative_palace_slots": None, "disposable_retention_days": None,
             "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "date_order": None, "time_format": None, "orchestrator_default": False,
@@ -346,7 +354,7 @@ class UserPreferencesWebTests(unittest.TestCase):
         self.client.patch(self.url, json={"language": "es"})
         login(self.client, "user-one")
         self.assertEqual(self._plain(self.client.get(self.url).json()), {
-            "show_thinking": False, "show_agent_avatar": True, "auto_fold_steps": True, "language": "en", "agent_id": "agent-b",
+            "show_thinking": False, "show_agent_avatar": True, "auto_fold_steps": True, "early_voice_transcription": False, "language": "en", "agent_id": "agent-b",
             "default_llm_model": "openai/gpt-4o-mini", "default_stt_model": "openai/whisper-large-v3-turbo", "stt_language": None,
             "associative_max_matches": None, "associative_palace_slots": None, "disposable_retention_days": None,
             "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "date_order": None, "time_format": None, "orchestrator_default": False,
@@ -359,7 +367,7 @@ class UserPreferencesWebTests(unittest.TestCase):
                 response = self.client.patch(self.url, json={"agent_id": agent, "show_thinking": False})
                 self.assertEqual(response.status_code, 404)
                 self.assertEqual(self._plain(self.service.get_preferences("user-one")), {
-                    "show_thinking": True, "show_agent_avatar": True, "auto_fold_steps": True, "language": "en", "agent_id": "agent-a",
+                    "show_thinking": True, "show_agent_avatar": True, "auto_fold_steps": True, "early_voice_transcription": False, "language": "en", "agent_id": "agent-a",
                     "default_llm_model": "openai/gpt-4o-mini", "default_stt_model": "openai/whisper-large-v3-turbo", "stt_language": None,
             "associative_max_matches": None, "associative_palace_slots": None, "disposable_retention_days": None,
             "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "date_order": None, "time_format": None, "orchestrator_default": False,

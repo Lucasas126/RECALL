@@ -97,6 +97,7 @@ from src.service.agent_admin import AgentAdmin
 from src.service.agent_permissions import AgentPermissions
 from src.service.tasks import FINAL_STATES, TaskManager
 from src.terminal import reviewer
+from src.service.voice_transcripts import VoiceTranscripts, VoiceTranscriptsFull, audio_digest
 from src.service.mentions import MENTION_CONTEXT_CHARS, chat_excerpt, mention_chat_title, mention_prompt, find_mentions, strip_start_mention
 from src.agent.toolsets.processes import process_registry, process_wake_block, process_wake_frame
 from src.terminal.approvals import ApprovalBroker, ApprovalNotFound
@@ -342,6 +343,12 @@ class UnknownQueueItem(ServiceError):
     code = "unknown_queue_item"
 
 
+class UnknownVoiceTranscription(ServiceError):
+    """No such early voice transcription for this person: never started, expired, used or someone else's."""
+
+    code = "unknown_voice_transcription"
+
+
 class UnknownTask(ServiceError):
     code = "unknown_task"
 
@@ -405,10 +412,16 @@ class ChatAttachment(BaseModel):
     format: str = Field(min_length=1, max_length=16)
     data_url: str = Field(default="", max_length=30_000_000)
     upload: str = Field(default="", max_length=200)  # data files only: `<chat_id>/<file>` of an upload already stored
+    # recordings only: the early transcription started when the recording stopped (`POST .../voice/transcriptions`)
+    transcript_id: str = Field(default="", pattern=r"^(?:[A-Za-z0-9_-]{8,64})?$")
+    # recordings only, with `transcript_id`: the heard text as the person left it (they may correct it before sending)
+    transcript: str = Field(default="", max_length=100_000)
 
     @model_validator(mode="after")
     def _body_or_reference(self) -> "ChatAttachment":
         """A data file is a reference to a stored upload; every other kind carries its bytes as a data URL."""
+        if (self.transcript_id or self.transcript) and self.modality != "audio":
+            raise ValueError("only a recording can carry a transcription")
         if self.modality == "data":
             if self.data_url or not self.upload or data_extension(self.name) is None:
                 raise ValueError("a data file needs an upload reference and a data file name")
@@ -657,6 +670,8 @@ class ChatService:
         self._approvals = ApprovalBroker(TERMINAL.approval_timeout_seconds, self._approval_timeout_seconds)
         # speech-to-text of queued recordings started early, so sending the queue does not wait for it (see `_pre_transcribe`)
         self._early_transcripts = _EarlyTranscripts()
+        # web recordings transcribed as soon as they stop, before the message is sent (see `voice_transcription_start`)
+        self._voice_transcripts = VoiceTranscripts()
         self._origins = frozenset(origins)
         self._tasks = TaskManager(self, DATA_DIR, self._origins)  # subagent tasks launched by the `delegate` tools
         process_registry(DATA_DIR).subscribe_finish(self._wake_for_process)  # background terminal processes
@@ -905,6 +920,7 @@ class ChatService:
         self._tasks.shutdown()  # running subagent tasks end as cancelled (their partial work stays in the hidden chats)
         self._approvals.close()  # tools waiting for an approval are denied so their threads can end
         self._early_transcripts.close()
+        self._voice_transcripts.close()
         if self._cleanup_thread is not None:
             self._cleanup_thread.join(5)
             self._cleanup_thread = None
@@ -1593,6 +1609,7 @@ class ChatService:
                 "show_thinking": True,
                 "show_agent_avatar": True,
                 "auto_fold_steps": True,
+                "early_voice_transcription": False,
                 "language": "es" if user.language.split("-", 1)[0] == "es" else "en",
                 "theme": "system",
                 "date_order": "dmy",
@@ -2735,6 +2752,50 @@ class ChatService:
                    steer=False, subscribe=False)
         return {"status": "sent"}
 
+    # ------------------------------------------------------------------ voice notes transcribed as soon as they stop
+
+    def voice_transcription_start(self, owner: str, person: str, agent_id: str, data: bytes, audio_format: str) -> dict:
+        """Start speech-to-text of a web recording now and return `{id, status, text}` at once.
+
+        Only with the person's `early_voice_transcription` preference on. The result is kept in memory for this
+        person and agent (`VoiceTranscripts`) until the message that carries the recording names its id."""
+        self._owned_agent(owner, agent_id)
+        if not self._preferences.get(person).early_voice_transcription:
+            raise InputError("Transcribing voice notes as soon as they are recorded is turned off in your settings.",
+                             code="voice_early_off")
+        if not data:
+            raise InputError("the recording is empty")
+        model, language, zdr, api_key = self._speech_settings(owner, agent_id)
+        encoded = base64.b64encode(data).decode("ascii")
+
+        def work() -> str:
+            heard = OpenRouterProvider(api_key=api_key).transcribe(encoded, audio_format, model=model, language=language, zdr=zdr)
+            logger.info("early transcription of a %d-byte %s recording with %s: %d characters",
+                        len(data), audio_format, model, len(heard or ""))
+            return heard
+
+        try:
+            transcription_id = self._voice_transcripts.start(
+                (owner, person, agent_id), audio_digest(data), (model, language or "", zdr), work,
+            )
+        except VoiceTranscriptsFull as exc:
+            raise InputError("Too many voice notes are being transcribed; it will be done when you send.",
+                             code="voice_early_busy") from exc
+        return {"id": transcription_id, "status": "pending", "text": ""}
+
+    def voice_transcription_status(self, owner: str, person: str, agent_id: str, transcription_id: str) -> dict:
+        """`{id, status: pending|done|failed, text}` of one of this person's early transcriptions."""
+        self._owned_agent(owner, agent_id)
+        status = self._voice_transcripts.status((owner, person, agent_id), transcription_id)
+        if status is None:
+            raise UnknownVoiceTranscription("unknown voice transcription: {transcription_id}", transcription_id=transcription_id)
+        return status
+
+    def voice_transcription_discard(self, owner: str, person: str, agent_id: str, transcription_id: str) -> None:
+        """Forget an early transcription (its recording was removed); unknown ids are fine, there is nothing to keep."""
+        self._owned_agent(owner, agent_id)
+        self._voice_transcripts.discard((owner, person, agent_id), transcription_id)
+
     def queue_list(self, user_id: str, agent_id: str, chat_id: str) -> dict:
         """Return the persisted queue without any attachment data URLs."""
         conversations = self._queue_source(user_id, agent_id, chat_id)
@@ -3007,7 +3068,7 @@ class ChatService:
         text, attachments, notice = self._decompose_videos(user_id, agent_id, chat_id, text, attachments)
         transcripts: list[str] = []
         text, attachments = self._transcribe_audio(
-            user_id, agent_id, chat_id, text, attachments, transcripts,
+            user_id, agent_id, chat_id, text, attachments, transcripts, author=author,
         )
         if kept_recordings:  # the model keeps hearing them; the web UI shows the text under each player instead
             text = "\n\n".join(part for part in [text.strip(), *(
@@ -4009,18 +4070,12 @@ class ChatService:
         )
         return note
 
-    def _transcribe_audio(
-        self, user_id: str, agent_id: str, chat_id: str, text: str, attachments: list[dict],
-        transcripts_out: Optional[list] = None,
-    ) -> tuple[str, list[dict]]:
-        audio = [attachment for attachment in attachments if attachment["modality"] == "audio"]
-        if not audio:
-            return text, attachments
-        self._require_chat(self._conversations(user_id, agent_id), chat_id)
+    def _speech_settings(self, user_id: str, agent_id: str) -> tuple[str, str | None, bool, str]:
+        """`(model, language, zdr, api_key)` a recording of this agent is transcribed with, snapshot once per request
+        (a profile switch mid-request cannot reroute the audio). Raises when no OpenRouter speech-to-text is usable."""
         resolved = load_agent(user_id, agent_id)
         user = self._user(user_id)
         models = user_models(user, self._preferences)
-        # Snapshot once per request: a profile switch mid-request cannot reroute the audio.
         transcription_model = self._profiles_for(user).model_for("transcription") or models.stt
         language = models.stt_language or SPEECH_TO_TEXT.language  # user > settings.yaml > auto-detect
         if provider_of(transcription_model, resolved.provider_name) != OPENROUTER:
@@ -4029,7 +4084,19 @@ class ChatService:
         if not api_key:
             raise provider_settings.unavailable(
                 {"id": OPENROUTER, "reason": "no_api_key", "detail": resolved.openrouter.api_key})
+        return transcription_model, language, zdr_required(resolved.require_zdr, SPEECH_TO_TEXT.zdr), api_key
+
+    def _transcribe_audio(
+        self, user_id: str, agent_id: str, chat_id: str, text: str, attachments: list[dict],
+        transcripts_out: Optional[list] = None, *, author: str | None = None,
+    ) -> tuple[str, list[dict]]:
+        audio = [attachment for attachment in attachments if attachment["modality"] == "audio"]
+        if not audio:
+            return text, attachments
+        self._require_chat(self._conversations(user_id, agent_id), chat_id)
+        transcription_model, language, zdr, api_key = self._speech_settings(user_id, agent_id)
         transcriber = OpenRouterProvider(api_key=api_key)
+        voice_scope = (user_id, author or user_id, agent_id)
         transcripts = []
         remaining = []
         for attachment in attachments:
@@ -4040,9 +4107,12 @@ class ChatService:
                 encoded = attachment["data_url"].split(",", 1)[1]
             except IndexError as exc:
                 raise InputError("invalid audio data for '{name}'", name=attachment["name"]) from exc
-            zdr = zdr_required(resolved.require_zdr, SPEECH_TO_TEXT.zdr)
-            early_key = _EarlyTranscripts.key(user_id, encoded, transcription_model, language, zdr)
-            transcript = self._early_transcripts.take(early_key)  # heard while the message waited in the queue
+            transcript = self._early_voice_text(
+                voice_scope, attachment, encoded, (transcription_model, language or "", zdr),
+            )
+            if transcript is None:
+                early_key = _EarlyTranscripts.key(user_id, encoded, transcription_model, language, zdr)
+                transcript = self._early_transcripts.take(early_key)  # heard while the message waited in the queue
             if transcript is None:
                 transcript = transcriber.transcribe(
                     encoded,
@@ -4071,12 +4141,36 @@ class ChatService:
             )] if part)
         return text, remaining
 
+    def _early_voice_text(
+        self, scope: tuple[str, str, str], attachment: dict, encoded: str, settings: tuple[str, str, bool],
+    ) -> str | None:
+        """What was heard in a recording transcribed as soon as it stopped, or None to transcribe it now.
+
+        The text the person left on the recording wins (they may have corrected it); otherwise the early result is
+        used if it is this person's, for these very bytes and settings, waiting for it if it is still running."""
+        transcript_id = attachment.get("transcript_id") or ""
+        if not transcript_id:
+            return None
+        corrected = (attachment.get("transcript") or "").strip()
+        if corrected:
+            self._voice_transcripts.discard(scope, transcript_id)
+            return corrected
+        try:
+            digest = audio_digest(base64.b64decode(encoded, validate=True))
+        except (binascii.Error, ValueError):
+            digest = ""
+        heard = self._voice_transcripts.take(scope, transcript_id, digest, settings)
+        if heard is None:
+            logger.info("early transcription %s not usable for '%s': transcribing it now", transcript_id, attachment["name"])
+        return heard
+
     def _pre_transcribe(self, user_id: str, agent_id: str, chat_id: str, attachments: list[dict]) -> None:
         """Start speech-to-text of a queued message's recordings now, with the settings it would be sent with.
 
         Best effort: the result is only used if the same recording is sent with the same model, language and ZDR
         setting (`_EarlyTranscripts.key`); anything that fails here is simply done again when the turn is sent."""
-        audio = [a for a in attachments if a["modality"] == "audio"]
+        # a recording transcribed as soon as it stopped already has its own early transcription
+        audio = [a for a in attachments if a["modality"] == "audio" and not a.get("transcript_id")]
         if not audio:
             return
         try:
