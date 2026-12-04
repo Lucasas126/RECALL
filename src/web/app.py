@@ -30,6 +30,7 @@ from src.providers.mcp import McpBusy, McpError, McpNotConnected, UnknownMcpServ
 from src.service.chat import (
     AgentBusy,
     ChatAttachment,
+    UnknownVoiceTranscription,
     ChatService,
     ServiceError,
     UnknownAgent,
@@ -61,6 +62,7 @@ logger = get_logger("web")
 _STATIC = Path(__file__).parent / "static"
 _SESSION_KEY = "user_id"
 _SESSION_RENEWED_KEY = "renewed_at"
+VOICE_TRANSCRIPTION_MAX_BYTES = 10 * 1024 * 1024  # the web UI's own limit for one recording
 SESSION_MAX_AGE = 60 * 60 * 24 * 30  # a session lasts 30 days from the last renewal
 SESSION_RENEW_AFTER = 60 * 60 * 24  # an active session is re-signed at most once a day
 
@@ -422,6 +424,7 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
     @app.exception_handler(UnknownInvitation)
     @app.exception_handler(UnknownChat)
     @app.exception_handler(UnknownQueueItem)
+    @app.exception_handler(UnknownVoiceTranscription)
     @app.exception_handler(UnknownTask)
     @app.exception_handler(UnknownAutomation)
     @app.exception_handler(ApprovalNotFound)
@@ -940,6 +943,37 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
         finally:
             writer.close()
         return {"upload": f"{chat_id}/{path.name}", "name": name, "size": writer.size}
+
+    @app.post("/api/agents/{agent_id}/voice/transcriptions", status_code=202)
+    async def voice_transcription_start(
+        agent_id: str, request: Request, format: str = Query(min_length=1, max_length=16, pattern=r"^[a-z0-9]+$"),
+        user_id: str = Depends(current_user), owner: str = Depends(agent_owner),
+    ):
+        """Start speech-to-text of a recording sent as the raw body; the reply is `{id, status, text}` at once."""
+        if (request.headers.get("content-type") or "").split(";", 1)[0].strip().lower() != "application/octet-stream":
+            raise InputError("Send the file as application/octet-stream.", code="upload_content_type")
+        limit = VOICE_TRANSCRIPTION_MAX_BYTES
+        declared = request.headers.get("content-length", "")
+        if declared.isdigit() and int(declared) > limit:
+            raise UploadTooLarge("The file is larger than {limit} MiB.", limit=limit // (1024 * 1024))
+        data = bytearray()
+        async for chunk in request.stream():
+            data.extend(chunk)
+            if len(data) > limit:
+                raise UploadTooLarge("The file is larger than {limit} MiB.", limit=limit // (1024 * 1024))
+        return await run_in_threadpool(service.voice_transcription_start, owner, user_id, agent_id, bytes(data), format)
+
+    @app.get("/api/agents/{agent_id}/voice/transcriptions/{transcription_id}")
+    def voice_transcription_status(
+        agent_id: str, transcription_id: str, user_id: str = Depends(current_user), owner: str = Depends(agent_owner),
+    ):
+        return service.voice_transcription_status(owner, user_id, agent_id, transcription_id)
+
+    @app.delete("/api/agents/{agent_id}/voice/transcriptions/{transcription_id}", status_code=204)
+    def voice_transcription_discard(
+        agent_id: str, transcription_id: str, user_id: str = Depends(current_user), owner: str = Depends(agent_owner),
+    ):
+        service.voice_transcription_discard(owner, user_id, agent_id, transcription_id)
 
     @app.post("/api/agents/{agent_id}/chats/{chat_id}/stop", status_code=202)
     def stop_chat(agent_id: str, chat_id: str, owner: str = Depends(agent_owner)):
