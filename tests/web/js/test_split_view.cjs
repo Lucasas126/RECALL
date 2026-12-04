@@ -239,6 +239,13 @@ test("dropZone: a chat already open only focuses its pane; narrow panes keep a r
   assert.deepEqual(sv.dropZone(5, [], {}), { mode: "insert", index: 0 });
 });
 
+test("clampBarX keeps the insert bar inside the drop layer", () => {
+  assert.equal(sv.clampBarX(0, 1200, 8), 8);
+  assert.equal(sv.clampBarX(1200, 1200, 8), 1192);
+  assert.equal(sv.clampBarX(600, 1200, 8), 600);
+  assert.equal(sv.clampBarX(5, 10, 8), 5);
+});
+
 test("insertX and maxPanes", () => {
   assert.equal(sv.insertX(rects3, 0), 0);
   assert.equal(sv.insertX(rects3, 1), 304);

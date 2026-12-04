@@ -1737,7 +1737,7 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 .split-sep:hover::after, .split-sep:focus-visible::after, #split-view.resizing .split-sep::after { background: var(--accent); }
 #split-hint { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; padding: 6px 12px; background: var(--warn-bg); color: var(--text); border-bottom: 1px solid var(--warn-line); font-size: var(--s-1); }
 #split-hint[hidden] { display: none; }
-#split-drop { position: absolute; inset: 0; z-index: 60; display: flex; gap: 8px; padding: 8px; background: color-mix(in srgb, var(--bg) 55%, transparent); }
+#split-drop { position: absolute; inset: 0; z-index: 60; overflow: clip; display: flex; gap: 8px; padding: 8px; background: color-mix(in srgb, var(--bg) 55%, transparent); }
 #split-drop[hidden] { display: none; }
 .split-zone { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; padding: 16px; border: 2px dashed var(--line-strong); border-radius: var(--radius); color: var(--muted); font-weight: 600; pointer-events: none; transition: background var(--ease), border-color var(--ease), color var(--ease); }
 #split-drop.slim { justify-content: space-between; }
@@ -1750,7 +1750,7 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 .split-replace[hidden], .split-insert[hidden], .split-drop-note[hidden] { display: none; }
 .split-replace span { padding: 6px 16px; border-radius: 999px; background: var(--accent); color: var(--bg); font-weight: 700; }
 .split-replace.existing { border-style: dashed; }
-.split-insert { position: absolute; z-index: 2; width: 8px; margin-left: -4px; border-radius: 4px; background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); pointer-events: none; transition: left var(--ease); }
+.split-insert { position: absolute; z-index: 2; width: 8px; margin-left: -4px; border-radius: 4px; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); pointer-events: none; transition: left var(--ease); }
 .split-drop-note { position: absolute; z-index: 3; left: 50%; bottom: 16px; transform: translateX(-50%); padding: 6px 14px; border-radius: 999px; background: var(--panel); border: 1px solid var(--warn-line); color: var(--text); font-size: var(--s-1); pointer-events: none; }
 #chat-list li.in-pane .title { text-decoration: underline dotted; text-underline-offset: 3px; }
 #chat-list li.pane-focus::before { content: ""; position: absolute; left: -1px; top: -1px; bottom: -1px; width: 4px; background: var(--line-strong); border-radius: var(--radius-sm) 0 0 var(--radius-sm); }

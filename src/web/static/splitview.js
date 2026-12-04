@@ -81,6 +81,13 @@
     return (rects[index - 1].right + rects[index].left) / 2;
   }
 
+  // Centre of the insert bar kept inside [0, width], so the bar (and its glow) never reaches past the drop layer at either end.
+  function clampBarX(x, width, half) {
+    const h = Math.max(0, half || 0);
+    if (!(width > 2 * h)) return Math.max(0, width) / 2;
+    return Math.min(Math.max(x, h), width - h);
+  }
+
   function equalSizes(count) {
     return count > 0 ? Array.from({ length: count }, () => 1 / count) : [];
   }
@@ -237,7 +244,7 @@
 
   const api = {
     MIN_WINDOW_WIDTH, MIN_PANE_PX, SOFT_LIMIT, CHAT_MIME, MESSAGE_TYPE,
-    paneKey, paneUrl, splitEligible, dropSide, dropZone, insertX, maxPanes, DROP_EDGE_SHARE, DROP_EDGE_MIN_PX, DROP_EDGE_MAX_PX, DROP_REPLACE_MIN_PX, REORDER_SHARE, equalSizes, normalizeSizes, emptyState, findPane,
+    paneKey, paneUrl, splitEligible, dropSide, dropZone, insertX, clampBarX, maxPanes, DROP_EDGE_SHARE, DROP_EDGE_MIN_PX, DROP_EDGE_MAX_PX, DROP_REPLACE_MIN_PX, REORDER_SHARE, equalSizes, normalizeSizes, emptyState, findPane,
     addPane, insertPane, replacePane, removePane, movePane, reorderTarget, replaceFocused, paneChatChanged, resizeSizes, loadSplit, saveSplit,
     distinctAgents, rightmostIndex, layoutMessage, filesRequest,
   };
@@ -544,7 +551,7 @@
         const { zone, rects, room } = info;
         if (zone.mode === "insert") {
           insertBar.hidden = false;
-          insertBar.style.left = `${insertX(rects, zone.index) - box.left}px`;
+          insertBar.style.left = `${clampBarX(insertX(rects, zone.index) - box.left, box.width, 8)}px`;
           insertBar.style.top = `${rects[0].top - box.top}px`;
           insertBar.style.height = `${rects[0].bottom - rects[0].top}px`;
         } else {
