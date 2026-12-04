@@ -1525,7 +1525,7 @@ html.resizing-sidebar #app { transition: none; }
 .usage-profile-actions button { padding: 4px 8px; text-align: left; overflow-wrap: anywhere; }
 #usage-metrics { display: grid; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line-strong); }
 
-#settings-profiles { margin-top: 8px; padding: 12px 0; border-top: 1px solid var(--line); }
+#settings-profiles { margin-top: 0; padding: 0 0 12px; }
 #settings-profiles p { margin: 0 0 8px; }
 #settings-profiles-error:empty { display: none; }
 #settings-profiles-editor { border: 0; border-top: 1px solid var(--line); padding: 12px 0 0; margin: 14px 0 0; min-width: 0; }
