@@ -656,6 +656,7 @@ _SPANISH = {
     "Week (Sonnet)": "Semana (Sonnet)",
     "resets in {time}": "se reinicia en {time}",
     "{left} left of {total}": "Quedan {left} de {total}",
+    "OpenRouter: {left} left": "OpenRouter: quedan {left}",
     "This week": "Esta semana",
     "This month": "Este mes",
     "Key limit left": "Límite de la clave restante",

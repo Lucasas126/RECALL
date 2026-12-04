@@ -1256,7 +1256,10 @@ html.resizing-sidebar #app { transition: none; }
 #claude-usage-toggle { display: flex; min-height: 21px; min-width: 0; align-items: center; padding: 3px 8px; box-sizing: border-box; margin: 0; border: 0; border-radius: 5px; background: transparent; color: inherit; cursor: pointer; }
 @media (pointer: coarse) { #claude-usage-toggle { min-height: 0; padding: 3px 12px; margin: -6px 0; border-top: 6px solid transparent; border-bottom: 6px solid transparent; background-clip: padding-box; } }  /* touch: the same one-line height as the approval selector, with the tap area grown by invisible borders */
 #claude-usage-toggle:hover, #claude-usage-toggle[aria-expanded="true"] { background-color: var(--raised); color: var(--text); }
-#claude-usage-dots { display: flex; flex-direction: row; gap: 5px; }
+#claude-usage-dots { display: flex; flex-direction: row; align-items: center; gap: 5px; }
+#usage-dots-subscriptions { display: flex; gap: 5px; }
+#usage-dots-subscriptions[hidden], #usage-dots-separator[hidden], #usage-dot-openrouter[hidden] { display: none; }
+#usage-dots-separator { width: 0; margin: 0 2px; border-left: 1px solid var(--line); height: 11px; align-self: center; }
 .usage-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); opacity: .5; }
 .usage-dot[data-level="ok"] { background: var(--ok); opacity: 1; }
 .usage-dot[data-level="warn"] { background: #e0b341; opacity: 1; }

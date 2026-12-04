@@ -50,3 +50,22 @@ test("money has two decimals and the balance falls back to the key limit", () =>
   assert.deepEqual({ ...context.balance(keyOnly) }, { left: 2.5, total: 10, percent: 25 });
   assert.equal(context.balance({ credits_total: null, key_limit: null }), null);
 });
+
+test("the collapsed button shows the OpenRouter dot alone, the subscription dots alone, or both with a separator", () => {
+  const vm2 = require("node:vm");
+  const ctx = vm2.createContext({ tr: (text, values = {}) => text.replace(/\{(\w+)\}/g, (_, k) => values[k]) });
+  const src = [pick(/const OPENROUTER_LEVEL_DEFAULTS = [^\n]*\n/), pick(/function openRouterThresholds\([\s\S]*?\r?\n\}\r?\n/),
+    pick(/function openRouterLevel\([\s\S]*?\r?\n\}\r?\n/), pick(/function openRouterMoney\([\s\S]*?\r?\n\}\r?\n/),
+    pick(/function openRouterBalance\([\s\S]*?\r?\n\}\r?\n/), pick(/function usageDotsVisibility\([\s\S]*?\r?\n\}\r?\n/),
+    pick(/function openRouterDot\([\s\S]*?\r?\n\}\r?\n/)].join("\n");
+  vm2.runInContext(`${src}\nthis.vis = usageDotsVisibility; this.dot = openRouterDot;`, ctx);
+  const sub = [{ windows: [] }], router = { available: true };
+  assert.deepEqual({ ...ctx.vis([], router) }, { visible: true, subscriptions: false, openrouter: true, separator: false });
+  assert.deepEqual({ ...ctx.vis(sub, null) }, { visible: true, subscriptions: true, openrouter: false, separator: false });
+  assert.deepEqual({ ...ctx.vis(sub, router) }, { visible: true, subscriptions: true, openrouter: true, separator: true });
+  assert.equal(ctx.vis([], null).visible, false);
+  const report = { credits_total: 45, credits_remaining: 3.8, remaining_percent: 8.4 };
+  assert.deepEqual({ ...ctx.dot(report, null) }, { level: "crit", title: "OpenRouter: $3.80 left" });
+  assert.equal(ctx.dot({ ...report, credits_remaining: 30, remaining_percent: 66 }, null).level, "ok");
+  assert.equal(ctx.dot({ credits_total: null }, null).level, "ok");
+});

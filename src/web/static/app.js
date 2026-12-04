@@ -12849,6 +12849,20 @@ function openRouterBalance(report) {
   return null;
 }
 
+// Which parts of the collapsed button show: the subscription dots, the OpenRouter dot, and the thin line between them (pure)
+function usageDotsVisibility(providers, openRouter) {
+  const subscriptions = providers.length > 0, router = Boolean(openRouter);
+  return { visible: subscriptions || router, subscriptions, openrouter: router, separator: subscriptions && router };
+}
+
+// Level and tooltip of the OpenRouter dot: the colour of its bar, "OpenRouter: $19.69 left" (pure)
+function openRouterDot(report, saved) {
+  const balance = openRouterBalance(report);
+  const level = balance ? openRouterLevel(balance.left, balance.percent, saved) : "ok";
+  const title = balance ? tr("OpenRouter: {left} left", { left: openRouterMoney(balance.left) }) : tr("OpenRouter");
+  return { level, title };
+}
+
 function openRouterSection(report, saved) {
   const section = element("section", { className: "usage-provider usage-openrouter" });
   section.append(element("div", { className: "usage-account", textContent: tr("OpenRouter") }));
@@ -12881,10 +12895,14 @@ function renderUsage() {
   const box = $("claude-usage");
   const providers = visibleUsageReports(usageReports, state.model?.provider);
   box.hidden = !state.user;
-  $("claude-usage-dots").hidden = !providers.length;
   const body = $("usage-metrics");
   body.replaceChildren();
   const openRouter = visibleOpenRouterReport(openRouterReport, state.model?.provider);
+  const shown = usageDotsVisibility(providers, openRouter);
+  $("claude-usage-dots").hidden = !shown.visible;
+  $("usage-dots-subscriptions").hidden = !shown.subscriptions;
+  $("usage-dots-separator").hidden = !shown.separator;
+  $("usage-dot-openrouter").hidden = !shown.openrouter;
   if (!providers.length && !openRouter) body.append(element("p", { className: "model-note", textContent: profileText("noUsage") }));
   for (const dot of box.querySelectorAll(".usage-dot")) { dot.dataset.level = ""; dot.title = ""; }
   for (const [key, entry] of Object.entries(usageSummary(providers))) {
@@ -12892,6 +12910,11 @@ function renderUsage() {
     if (!dot) continue;
     dot.dataset.level = usageLevel(entry.percent);
     dot.title = `${tr(USAGE_LABELS[key] ?? key)}: ${Math.round(entry.percent)}% (${entry.names.filter(Boolean).join(", ")})`;
+  }
+  if (openRouter) {
+    const dot = openRouterDot(openRouter, state.preferences?.openrouter_levels);
+    $("usage-dot-openrouter").dataset.level = dot.level;
+    $("usage-dot-openrouter").title = dot.title;
   }
   for (const provider of providers) {
     const section = element("section", { className: "usage-provider" });
