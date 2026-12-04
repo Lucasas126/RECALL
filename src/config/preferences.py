@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 from typing import Annotated, Callable, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from src.config.models import APPROVAL_REVIEW_PROMPT_MAX, ApprovalMode
 from src.utils.files import atomic_write_text, exclusive_file_lock
@@ -17,6 +17,38 @@ ASSOCIATIVE_PALACE_SLOTS_BOUNDS = (0, 20)
 DISPOSABLE_RETENTION_DAYS_BOUNDS = (1, 365)
 # minutes an approval card waits before it is denied; 0 means it never expires (7 days at most otherwise)
 APPROVAL_TIMEOUT_MINUTES_BOUNDS = (0, 7 * 24 * 60)
+
+
+# colour thresholds of the OpenRouter credit bar: per mode, the (red below, orange below) defaults and the upper bound
+OPENROUTER_LEVEL_DEFAULTS = {"dollars": (5.0, 20.0), "percent": (10.0, 30.0)}
+OPENROUTER_LEVEL_MAX = {"dollars": 100000.0, "percent": 100.0}
+
+
+class OpenRouterLevels(BaseModel):
+    """When the OpenRouter credit bar turns orange and red: by remaining percent or by remaining dollars.
+
+    A threshold left out (None) follows the default of the chosen mode.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    mode: Literal["percent", "dollars"] = "dollars"
+    red_below: Annotated[float, Field(strict=True, ge=0, allow_inf_nan=False)] | None = None
+    orange_below: Annotated[float, Field(strict=True, ge=0, allow_inf_nan=False)] | None = None
+
+    @model_validator(mode="after")
+    def _thresholds_fit_the_mode(self) -> "OpenRouterLevels":
+        red, orange = self.resolved()
+        if orange > OPENROUTER_LEVEL_MAX[self.mode]:
+            raise ValueError(f"the thresholds of the {self.mode} mode go up to {OPENROUTER_LEVEL_MAX[self.mode]:g}")
+        if red > orange:
+            raise ValueError("the red threshold cannot be above the orange one")
+        return self
+
+    def resolved(self) -> tuple[float, float]:
+        """(red below, orange below) with the mode's defaults filled in."""
+        red, orange = OPENROUTER_LEVEL_DEFAULTS[self.mode]
+        return (red if self.red_below is None else self.red_below, orange if self.orange_below is None else self.orange_below)
 
 
 class PreferencesError(UserMessageError, RuntimeError):
@@ -68,6 +100,8 @@ class UserPreferences(BaseModel):
     # how the web UI writes dates and times (chat list, message times); None follows the default (day/month/year, 24 h)
     date_order: Literal["dmy", "mdy", "ymd"] | None = None
     time_format: Literal["24h", "12h"] | None = None
+    # colour thresholds of the OpenRouter credit bar in the usage meter; None follows the defaults (dollars: red below 5, orange below 20)
+    openrouter_levels: OpenRouterLevels | None = None
 
     @field_validator("approval_review_prompt")
     @classmethod

@@ -1037,6 +1037,10 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
     def claude_usage(user_id: str = Depends(current_user)):
         return service.claude_usage(user_id)
 
+    @app.get("/api/openrouter/usage")
+    def openrouter_usage(user_id: str = Depends(current_user)):
+        return service.openrouter_usage(user_id)
+
     @app.get("/api/chatgpt/usage")
     def chatgpt_usage(user_id: str = Depends(current_user)):
         return service.chatgpt_usage(user_id)

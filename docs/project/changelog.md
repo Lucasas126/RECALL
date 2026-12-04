@@ -3,6 +3,10 @@
 The notes of each release are on the GitHub Releases page. This file groups what changed by topic, starting with 0.4.0, which
 sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases between 5 and 15 November.
 
+## Unreleased
+
+- Web: the usage meter shows an **OpenRouter** section when the current model is an OpenRouter one and you have an OpenRouter key: a bar of the credits left ("$19.69 left of $45.00") and your spend today, this week and this month (`GET /api/openrouter/usage`, cached for a minute). The bar turns orange and red by remaining dollars (below 20 and 5) or by remaining percent (below 30 and 10); change the mode and the thresholds in Settings > Providers > OpenRouter.
+
 ## 0.10.0 (3 December 2026)
 
 - Web (touch screens): the message box is tighter: 38 px buttons instead of 44 px, less padding, and once the text needs more than one line it takes the whole width with the buttons on a row under it, instead of a narrow column between them.

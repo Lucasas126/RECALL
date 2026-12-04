@@ -1254,6 +1254,19 @@
             <button id="openrouter-key-save" type="button">Save key</button>
             <button id="openrouter-key-remove" type="button" hidden>Remove key</button>
             <p id="openrouter-key-error" class="error" role="alert"></p>
+            <h4 id="openrouter-levels-title" class="model-note">Usage colours</h4>
+            <p id="openrouter-levels-hint" class="model-note">The OpenRouter bar in the usage meter turns orange and then red when what is left drops below these values.</p>
+            <label for="openrouter-levels-mode" id="openrouter-levels-mode-label" class="model-note">Measure by</label>
+            <select id="openrouter-levels-mode">
+              <option value="dollars" id="openrouter-levels-mode-dollars">Remaining dollars</option>
+              <option value="percent" id="openrouter-levels-mode-percent">Remaining percent</option>
+            </select>
+            <label for="openrouter-orange" id="openrouter-orange-label" class="model-note">Orange below</label>
+            <input id="openrouter-orange" type="number" min="0" step="any" inputmode="decimal">
+            <label for="openrouter-red" id="openrouter-red-label" class="model-note">Red below</label>
+            <input id="openrouter-red" type="number" min="0" step="any" inputmode="decimal">
+            <button id="openrouter-levels-save" type="button">Save colours</button>
+            <p id="openrouter-levels-error" class="error" role="alert"></p>
           </details>
           <details id="claude-login" class="avatar-block settings-group" data-group="providers-claude-login" open hidden>
             <summary class="settings-group-title"><span id="claude-login-title">Claude subscription</span></summary>
