@@ -175,6 +175,7 @@ main { position: relative; isolation: isolate; container: main / inline-size; di
 .settings-actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex-wrap: wrap; }
 .settings-actions .model-note { margin-right: auto; }
 .settings-saved { color: var(--ok); font-size: .9em; }
+.settings-saved.failed { color: var(--danger); }
 
 /* One setting: label and help, the control, the default and a reset button (settings dialog and agent form) */
 .setting-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 14px; align-items: start; padding: 12px 0; border-top: 1px solid var(--line); }
@@ -1718,7 +1719,7 @@ html.split-on #split-view { display: flex; }
 /* while a chat is dragged its pane already loads, unseen: the frames sit over the row and the drop adopts them */
 html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
 .split-pane.warm { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
-#split-footer { position: relative; z-index: 2; flex: none; display: flex; align-items: center; justify-content: flex-end; padding: 2px var(--gutter) calc(2px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--bg); }
+#split-footer { position: relative; z-index: 2; flex: none; display: flex; align-items: center; justify-content: flex-end; padding: 2px 16px calc(2px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--bg); }   /* a fixed edge: --gutter centres the single-chat column and would grow with the window */
 #split-footer:not(:has(> :not([hidden]))) { display: none; }
 #split-footer #claude-usage { margin-left: 0; max-width: 100%; }
 .split-pane { position: relative; min-width: 0; display: flex; border: 2px solid transparent; border-radius: var(--radius-sm); }
@@ -1736,8 +1737,9 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 #split-drop.slim { justify-content: space-between; }
 #split-drop.slim .split-zone { flex: 0 0 var(--zone-w); }
 .split-zone.hot { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
-#chat-list li.in-pane .title { text-decoration: underline dotted; text-underline-offset: 3px; }
-#chat-list li.pane-focus::before { content: ""; position: absolute; left: -1px; top: -1px; bottom: -1px; width: 4px; background: var(--line-strong); border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
+/* a chat shown in a column: a dimmed accent bar on the left, one per column; the focused column has the full bar below */
+#chat-list li.in-pane::before { content: ""; position: absolute; left: -1px; top: -1px; bottom: -1px; width: 4px; background: color-mix(in srgb, var(--accent) 40%, transparent); border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
+#chat-list li.pane-focus::before { content: ""; position: absolute; left: -1px; top: -1px; bottom: -1px; width: 4px; background: var(--accent); border-radius: var(--radius-sm) 0 0 var(--radius-sm); }   /* the focused column: the full bar */
 #chat-list li[draggable="true"] { -webkit-user-drag: element; }
 @media (max-width: 1099px) { #split-view, #split-drop { display: none !important; } }
 
