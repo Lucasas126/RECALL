@@ -9739,6 +9739,26 @@ function isVoiceHold(milliseconds) {
 }
 // ---- end audio formats
 
+// ---- early transcription: a recording is transcribed as soon as it stops (setting `early_voice_transcription`)
+// What a pending recording adds to the message it is sent with: the id of its early transcription and the heard text as
+// the person left it. Without an id (off, still uploading, refused) nothing is added and the server transcribes on send,
+// as it always did; an id whose result failed, expired or is unknown falls back the same way on the server.
+function earlyTranscriptionFields(early) {
+  if (!early?.id || early.status === "failed") return {};
+  const text = early.status === "done" ? String(early.text ?? "").trim() : "";
+  return text ? { transcript_id: early.id, transcript: text } : { transcript_id: early.id };
+}
+// The attachment as the server receives it: no browser-only fields.
+function wireAttachment({ size, file, early, ...attachment }) {
+  return { ...attachment, ...earlyTranscriptionFields(early) };
+}
+// Polling the status: quick at first, then once every few seconds; it gives up after about three minutes.
+const EARLY_POLL_LIMIT = 80;
+function earlyPollDelay(attempt) {
+  return attempt < 10 ? 700 : attempt < 30 ? 1500 : 3000;
+}
+// ---- end early transcription
+
 function readAttachment(file) {
   if (attachmentModality(file) === "data") return Promise.resolve({
     modality: "data", name: file.name, mime_type: file.type || "application/octet-stream",
@@ -9780,12 +9800,14 @@ function renderPendingAttachments() {
       player.preload = "metadata";
       player.src = attachment.data_url;
       item.prepend(player);
+      if (attachment.early) item.append(earlyTranscriptionView(attachment));
     }
     const remove = document.createElement("button");
     remove.type = "button";
     remove.textContent = "×";
     remove.title = `Remove ${attachment.name}`;
     remove.addEventListener("click", () => {
+      cancelEarlyTranscription(attachment);
       state.attachments.splice(index, 1);
       renderPendingAttachments();
       updateSendButton();
@@ -9793,6 +9815,74 @@ function renderPendingAttachments() {
     item.append(remove);
     return item;
   }));
+}
+
+// What the early transcription of a pending recording heard: "Transcribing…", then the text in a box the person can
+// correct before sending (it is sent as what was heard), or a note that it will be transcribed on send.
+function earlyTranscriptionView(attachment) {
+  const early = attachment.early;
+  if (early.status === "done") {
+    const box = document.createElement("textarea");
+    box.className = "early-transcript";
+    box.rows = 2;
+    box.value = early.text;
+    box.title = tr("Heard text (edit before sending)");
+    box.setAttribute("aria-label", box.title);
+    box.addEventListener("input", () => { early.text = box.value; });
+    return box;
+  }
+  const note = document.createElement("span");
+  note.className = "early-transcript-status model-note";
+  note.textContent = early.status === "failed" ? tr("Could not transcribe yet: it will be transcribed when you send.") : tr("Transcribing…");
+  return note;
+}
+
+// Upload a finished recording for speech-to-text now and follow it until it is heard. Best effort: any failure only
+// marks it failed, and the message transcribes it on send as usual.
+async function startEarlyTranscription(attachment, file, agentId) {
+  const early = attachment.early = { status: "pending", id: null, text: "", controller: new AbortController(), agentId };
+  const settle = (status, text = "") => {
+    if (early.cancelled) return;
+    early.status = status;
+    early.text = text;
+    if (state.attachments.includes(attachment)) renderPendingAttachments();
+  };
+  try {
+    const url = `/api/agents/${agentId}/voice/transcriptions?format=${encodeURIComponent(attachment.format)}`;
+    const started = await api(url, {
+      method: "POST", body: file, signal: early.controller.signal,
+      headers: { "Content-Type": "application/octet-stream", "Accept-Language": state.preferences?.language ?? "en" },
+    });
+    if (early.cancelled) { discardEarlyTranscription(agentId, started.id); return; }
+    early.id = started.id;
+    for (let attempt = 0; attempt < EARLY_POLL_LIMIT; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, earlyPollDelay(attempt)));
+      if (early.cancelled || early.sent) return;
+      const status = await api(`/api/agents/${agentId}/voice/transcriptions/${encodeURIComponent(early.id)}`, { signal: early.controller.signal });
+      if (status.status !== "pending") { settle(status.status, status.text || ""); return; }
+    }
+    settle("pending");  // still running: the message waits for it on send
+  } catch (err) {
+    settle("failed");
+  }
+}
+
+function discardEarlyTranscription(agentId, id) {
+  if (id) fetch(`/api/agents/${agentId}/voice/transcriptions/${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => {});
+}
+
+// The recording was removed before sending: stop the upload or the polling and forget the result on the server.
+function cancelEarlyTranscription(attachment) {
+  const early = attachment.early;
+  if (!early || early.sent) return;
+  early.cancelled = true;
+  early.controller.abort();
+  discardEarlyTranscription(early.agentId, early.id);
+}
+
+// The message is on its way: polling stops and the server picks the result up (or transcribes again).
+function markEarlyTranscriptionsSent(attachments) {
+  for (const attachment of attachments) if (attachment.early) { attachment.early.sent = true; attachment.early.controller.abort(); }
 }
 
 $("attach").addEventListener("click", () => $("file-input").click());
@@ -9953,7 +10043,9 @@ async function voiceStart() {
       if (file.size > MAX_FILE_BYTES) throw new Error(tr("{name}: maximum size is 10 MB", { name: file.name }));
       const total = state.attachments.filter((item) => item.modality !== "data").reduce((sum, item) => sum + item.size, 0) + file.size;
       if (total > MAX_TOTAL_FILE_BYTES) throw new Error(tr("Attachments exceed the 25 MB total limit"));
-      state.attachments.push(await readAttachment(file));
+      const attachment = await readAttachment(file);
+      state.attachments.push(attachment);
+      if (state.preferences?.early_voice_transcription === true && state.agentId) void startEarlyTranscription(attachment, file, state.agentId);
       renderPendingAttachments();
       updateSendButton();
     } catch (err) {
@@ -10333,7 +10425,7 @@ async function enqueueMessage(content, attachments, draft) {
     const files = await uploadDataFiles(attachments, agentId, chatId);
     response = await queueAcceptance(queue, () => api(queueUrl(agentId, chatId), {
       method: "POST",
-      body: JSON.stringify({ content, attachments: files.map(({ size, file, ...attachment }) => attachment) }),
+      body: JSON.stringify({ content, attachments: files.map(wireAttachment) }),
     }));
   } catch (err) {
     if (!sameSession(queue)) return;
@@ -10384,6 +10476,7 @@ $("composer").addEventListener("submit", async (e) => {
   if (mode === "stop") { await stopReply(); return; }
   if (!content && !state.attachments.length) return;
   const attachments = state.attachments.splice(0);
+  markEarlyTranscriptionsSent(attachments);
   renderPendingAttachments();
   $("input").value = "";
   updateSendButton();
@@ -10731,7 +10824,7 @@ async function streamReply(content, attachments, request, editIndex = null, reco
       headers: { "Content-Type": "application/json", "Accept-Language": state.preferences?.language ?? "en" },
       body: JSON.stringify({
         content,
-        attachments: attachments.map(({ size, file, ...attachment }) => attachment),
+        attachments: attachments.map(wireAttachment),
         ...(editIndex == null ? {} : { edit_index: editIndex }),
         ...(editIndex == null || !recordings ? {} : { recordings, transcripts_in_text: transcriptsInText }),
         ...(editIndex == null || !drops.length ? {} : { drop_attachments: drops }),
