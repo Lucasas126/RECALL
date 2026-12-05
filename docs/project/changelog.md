@@ -5,8 +5,11 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+## 0.10.2 (5 December 2026)
+
 - Web: the usage meter shows an **OpenRouter** section when the current model is an OpenRouter one and you have an OpenRouter key: a bar of the credits left ("$19.69 left of $45.00") and your spend today, this week and this month (`GET /api/openrouter/usage`, cached for a minute). The bar turns orange and red by remaining dollars (below 20 and 5) or by remaining percent (below 30 and 10); change the mode and the thresholds in Settings > Providers > OpenRouter.
 - Agents: a list sent by the model as text (for example `backends: "[\"dev\"]"` in `task_start`) is parsed back into a list before the tool runs; text that is not a valid list gets a clear error naming the parameter instead of a confusing failure inside the tool. Applies to every tool with list or object parameters.
+- Web: split view: a chat dragged from the list onto an open pane **replaces** that pane's chat (the pane keeps its place and width; a chat that is already open only takes the focus), and on the outer third or so of a pane's width (35% each side, 48 to 240 px), between panes or at the ends of the row it opens a new pane at that exact place. While dragging, the pane to replace is outlined with a "Replace" label, or a bar marks the slot of the new pane; when no more panes fit, only replacing is offered. Reordering a pane by its handle also highlights where it lands, and a pane swaps with its neighbour once the pointer is 35% into it.
 
 ## 0.10.0 (3 December 2026)
 
