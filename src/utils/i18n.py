@@ -447,6 +447,8 @@ _SPANISH = {
     "Transcribes voice messages to text.": "Transcribe los mensajes de voz a texto.",
     "Voice message language": "Idioma de los mensajes de voz",
     "Transcribe voice notes as soon as I record them": "Transcribir las notas de voz en cuanto las grabo",
+    "Voice vocabulary and context": "Vocabulario y contexto de la voz",
+    "Words or a short description that help the speech-to-text model get your voice messages right, for example the topic, the language and unusual terms. It is sent with every transcription; some models ignore it.": "Palabras o una breve descripción que ayudan al modelo de voz a texto a acertar con tus mensajes de voz, por ejemplo el tema, el idioma y los términos poco comunes. Se envía con cada transcripción; algunos modelos la ignoran.",
     "What was heard shows on the recording before you send it, so you can correct it. Uses your speech-to-text quota and sends the audio to the provider even if you never send the message.": "Lo que se ha oído aparece en la grabación antes de enviarla, para que puedas corregirlo. Gasta tu cuota de transcripción y envía el audio al proveedor aunque nunca envíes el mensaje.",
     "Transcribing voice notes as soon as they are recorded is turned off in your settings.": "Transcribir las notas de voz en cuanto se graban está desactivado en tus ajustes.",
     "Too many voice notes are being transcribed; it will be done when you send.": "Se están transcribiendo demasiadas notas de voz; se hará al enviar.",

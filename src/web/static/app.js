@@ -367,14 +367,14 @@ function renderVersion() {
 // The sections of the user settings dialog and the preferences each one holds (`connections` has none).
 const SETTINGS_SECTIONS = {
   general: ["show_thinking", "show_agent_avatar", "auto_fold_steps", "language", "default_agent_id"],
-  models: ["stt_language", "early_voice_transcription"],
+  models: ["stt_language", "stt_prompt", "early_voice_transcription"],
   chats: ["associative_max_matches", "associative_palace_slots", "disposable_retention_days", "approval_mode", "approval_timeout_minutes", "approval_review_prompt"],
   telegram: ["orchestrator", "core_agent_id"],
   connections: [],
 };
 // Saving null for these means "follow the default"; the others always hold a value.
 const NULLABLE_PREFERENCES = new Set([
-  "stt_language", "associative_max_matches", "associative_palace_slots",
+  "stt_language", "stt_prompt", "associative_max_matches", "associative_palace_slots",
   "disposable_retention_days", "orchestrator", "core_agent_id", "default_agent_id", "approval_mode", "approval_timeout_minutes", "approval_review_prompt",
 ]);
 
@@ -1013,6 +1013,8 @@ function translateInterface() {
     ["settings-stt-language-label", "Voice message language"],
     ["settings-stt-language-hint", "The language you speak in voice messages. Auto-detect can misread short clips."],
     ["settings-stt-language-auto", "Auto-detect"],
+    ["settings-stt-prompt-label", "Voice vocabulary and context"],
+    ["settings-stt-prompt-hint", "Words or a short description that help the speech-to-text model get your voice messages right, for example the topic, the language and unusual terms. It is sent with every transcription; some models ignore it."],
     ["settings-voice-early-label", "Transcribe voice notes as soon as I record them"],
     ["settings-voice-early-hint", "What was heard shows on the recording before you send it, so you can correct it. Uses your speech-to-text quota and sends the audio to the provider even if you never send the message."],
     ["settings-group-appearance", "Appearance"], ["settings-group-language", "Language"], ["settings-group-defaults", "Defaults"],
@@ -3605,6 +3607,7 @@ function settingsOriginalValues() {
   return {
     show_thinking: saved.show_thinking, show_agent_avatar: saved.show_agent_avatar, auto_fold_steps: saved.auto_fold_steps !== false, language: saved.language,
     stt_language: saved.stt_language ?? null,
+    stt_prompt: saved.stt_prompt ?? prefDefault("stt_prompt") ?? "",
     early_voice_transcription: saved.early_voice_transcription === true,
     associative_max_matches: saved.associative_max_matches ?? prefDefault("associative_max_matches"),
     associative_palace_slots: saved.associative_palace_slots ?? prefDefault("associative_palace_slots"),
@@ -3626,6 +3629,7 @@ function settingsCurrentValues() {
   return {
     show_thinking: $("settings-thinking").checked, show_agent_avatar: $("settings-agent-avatar").checked, auto_fold_steps: $("settings-auto-fold").checked, language: $("settings-language").value,
     stt_language: $("settings-stt-language").value || null,
+    stt_prompt: $("settings-stt-prompt").value.trim(),
     early_voice_transcription: $("settings-voice-early").checked,
     associative_max_matches: number("settings-assoc-max", "associative_max_matches"),
     associative_palace_slots: number("settings-assoc-palace", "associative_palace_slots"),
@@ -3718,6 +3722,8 @@ function fillSettings() {
   defaultAgent.replaceChildren(new Option(tr("First agent in the list"), ""), ...selectableAgents(state.user?.agents, state.preferences.default_agent_id).map((a) => new Option(a.name, a.id)));
   defaultAgent.value = state.preferences.default_agent_id ?? "";
   fillSttLanguage(state.preferences.stt_language ?? null);
+  $("settings-stt-prompt").value = original.stt_prompt;
+  updateSttPromptCount();
   $("settings-theme").value = localStorage.getItem("theme") ?? "system";
   $("settings-avatar-error").textContent = "";
   renderUserAvatarField();
@@ -3845,6 +3851,15 @@ function updateReviewerPromptCount() {
   count.classList.toggle("over", length > max);
 }
 $("settings-reviewer-prompt").addEventListener("input", updateReviewerPromptCount);
+// the character counter under the voice vocabulary (turns red over the limit)
+function updateSttPromptCount() {
+  const max = state.preferences?.defaults?.stt_prompt?.max ?? 1000;
+  const length = $("settings-stt-prompt").value.length;
+  const count = $("settings-stt-prompt-count");
+  count.textContent = reviewerPromptCountText(length, max, tr);
+  count.classList.toggle("over", length > max);
+}
+$("settings-stt-prompt").addEventListener("input", updateSttPromptCount);
 // choosing Unrestricted as the default for new chats asks first; Cancel puts the previous choice back
 $("settings-approval-mode").addEventListener("change", async (event) => {
   const select = event.target;
@@ -12183,6 +12198,10 @@ registerRow("settings-language", {
 registerRow("settings-stt-language", {
   getDefault: () => prefDefault("stt_language") ?? null, describe: (value) => (value ? optionText("settings-stt-language", value) : tr("Auto-detect")),
   read: () => $("settings-stt-language").value || null, write: (value) => { fillSttLanguage(value); },
+});
+registerRow("settings-stt-prompt", {
+  getDefault: () => prefDefault("stt_prompt") ?? "", describe: (value) => (value ? String(value).slice(0, 80) : tr("none")),
+  read: () => $("settings-stt-prompt").value.trim(), write: (value) => { $("settings-stt-prompt").value = value ?? ""; updateSttPromptCount(); },
 });
 numberRow("settings-assoc-max", () => state.preferences?.defaults?.associative_max_matches, () => "");
 numberRow("settings-assoc-palace", () => state.preferences?.defaults?.associative_palace_slots, () => "");

@@ -1062,6 +1062,18 @@
                   </div>
                   <p class="setting-default model-note"></p>
                 </div>
+                <div class="setting-row wide">
+                  <div class="setting-main">
+                    <label for="settings-stt-prompt" id="settings-stt-prompt-label">Voice vocabulary and context</label>
+                    <p id="settings-stt-prompt-hint" class="model-note">Words or a short description that help the speech-to-text model get your voice messages right, for example the topic, the language and unusual terms. It is sent with every transcription; some models ignore it.</p>
+                  </div>
+                  <div class="setting-control">
+                    <textarea id="settings-stt-prompt" rows="4" maxlength="1000" spellcheck="false" placeholder="Technical conversation in Spanish about programming. Terms: merge, push, commit, branch."></textarea>
+                    <button type="button" class="icon-btn setting-reset">↺</button>
+                  </div>
+                  <p id="settings-stt-prompt-count" class="setting-count model-note" aria-live="polite"></p>
+                  <p class="setting-default model-note"></p>
+                </div>
                 <div class="setting-row">
                   <div class="setting-main">
                     <label class="model-filter"><input id="settings-voice-early" type="checkbox"> <span id="settings-voice-early-label">Transcribe voice notes as soon as I record them</span></label>

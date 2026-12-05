@@ -223,6 +223,7 @@ const KIND_FACTOR = { field: 1, group: 1.25, tab: 0.7 };
     "settings-default-agent": "assistant new chat initial predeterminado inicial asistente nuevo chat por defecto",
     "settings-voice-early": "voice note transcribe early record stop quota audio provider nota voz transcribir grabar cuota proveedor",
     "settings-stt-language": "speech voice audio dictation transcription microphone stt voz dictado transcripcion microfono habla idioma",
+    "settings-stt-prompt": "speech voice audio transcription vocabulary context terms words names jargon prompt hints stt voz transcripcion vocabulario contexto terminos palabras nombres jerga",
     "settings-avatar-free": "transparent png border circle crop round transparente borde circulo recorte redondo",
     "accent-hue": "colour color picker custom accent hue tono color acento personalizado",
     "accent-hex": "colour color hex code custom accent codigo color acento personalizado",
