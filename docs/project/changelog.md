@@ -20,6 +20,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 - Web: switching chats greys out and freezes the chat you are leaving until the new one is shown (only when the load takes
   longer than a blink). Each switch logs its timings (`window.__chatSwitchTimings`), and the chat route sends a `Server-Timing` header.
 - Web: the sidebar shows the 25 newest chats with "Load 10 more" / "Load all" buttons (`GET /api/chats?limit=N`, total in the `X-Total-Chats` header; chats needing attention are always included), and each chat row shows its last-use time.
+- Web: the sidebar follows your actions at once: a new chat's row appears, a deleted chat's row leaves and a finished reply stops "working" (and shows "ready" when it is not the open chat) before the server list is requested again; the request only reconciles.
 - Web: renaming a chat in the sidebar is no longer cut short when a reply or step finishes, and the rename and delete buttons sit a little further apart.
 - Web: new settings **Date order** (day/month/year, month/day/year or year-month-day) and **Time format** (24 h or 12 h) apply to the chat list and the message times, are synced across devices, and the year is left out for dates in the current year.
 - Web: each message shows its time (`HH:MM`, or date and time for another day) when you hover it, or hold a finger on it on touch screens.
