@@ -5085,6 +5085,13 @@ async function refreshChats() {
   if (session !== state.session) return;
   notifyScan(chats);
   renderChatHeader(chats.find((chat) => chat.id === state.chatId && chat.agent_id === state.agentId) ?? state.chatInfo);
+  renderChatList(chats);
+}
+
+// Draws the sidebar list from `chats` with no request: refreshChats feeds it the server's list, and the actions that
+// change the list (new chat, delete, a reply that ends) feed it the list they expect, so the row moves at once and the
+// next refresh only reconciles.
+function renderChatList(chats) {
   paintNavAttention(chats);
   // a row is being renamed: redrawing the list would destroy the input and drop the edit. Leave the list as it is;
   // saveChatTitle refreshes it as soon as the edit ends (Enter, Escape or leaving the field).
@@ -5435,6 +5442,8 @@ async function newChatNow({ disposable }) {
     }
     const agentId = state.agentId;
     if (session !== state.session || agentId !== preferences.agent_id) return false;
+    // the new row shows now, without waiting for the chat to open and the list to be requested again
+    addChatRow(chat, agentId);
     // creating a chat discards the previous empty one; stop requesting its state while opening the new one
     state.chatId = null;
     state.reasoningEffort = null;
@@ -5445,6 +5454,25 @@ async function newChatNow({ disposable }) {
     if (session === state.session) addMessage("assistant").error(err);
     return false;
   }
+}
+
+// Puts a chat the server just created at the top of the sidebar (it has no messages yet, so the empty ones before it go).
+function addChatRow(chat, agentId) {
+  const agent = state.user?.agents?.find((a) => a.id === agentId);
+  const row = {
+    turns: 0, title: "", unread: false, pending_approvals: 0, ...chat, agent_id: agentId, agent_name: agent?.name ?? agentId,
+    updated: chat.updated ?? new Date().toISOString(),
+  };
+  const kept = (state.navChats ?? []).filter((c) => c.turns > 0 || c.unread || c.pending_approvals > 0 || c.active);
+  renderChatList([row, ...kept]);
+}
+
+// A reply ended in this tab: the sidebar row leaves "working" (and, when the chat is not the open one, shows "ready") before
+// the list is requested again.
+function finishChatRow(agentId, chatId, unread) {
+  const chats = state.navChats ?? [];
+  if (!chats.some((c) => c.id === chatId && c.agent_id === agentId)) return;
+  renderChatList(chats.map((c) => (c.id === chatId && c.agent_id === agentId ? { ...c, active: false, unread: c.unread || unread } : c)));
 }
 
 function renderShowHiddenButton() {
@@ -5740,7 +5768,15 @@ async function deleteChat(chat) {
   });
   // the chat may have started replying (or the session changed) while the dialog was open
   if (!ok || session !== state.session || !stillIdle()) return;
-  await api(`/api/agents/${chat.agent_id}/chats/${chat.id}`, { method: "DELETE" });
+  // the row leaves the list now; the request and the reconciling refresh follow (a failed delete brings it back)
+  const listed = state.navChats ?? [];
+  renderChatList(listed.filter((c) => !(c.id === chat.id && c.agent_id === chat.agent_id)));
+  try {
+    await api(`/api/agents/${chat.agent_id}/chats/${chat.id}`, { method: "DELETE" });
+  } catch (err) {
+    if (session === state.session) refreshChats().catch(() => {});
+    throw err;
+  }
   const remembered = readLastChat(localStorage, state.user.id);
   if (remembered && remembered.chatId === chat.id) clearLastChat(localStorage, state.user.id);
   if (state.chatId === chat.id && state.agentId === chat.agent_id) {
@@ -5751,7 +5787,7 @@ async function deleteChat(chat) {
     renderMessages([]);
     setComposer(false);
   }
-  await refreshChats();
+  refreshChats().catch(() => {});
 }
 
 // ------------------------------------------------------------------ models
@@ -11043,6 +11079,8 @@ async function followReply(agentId, chatId, attempt = 0, { sendNow = null } = {}
   }
   updateBusy();
   try {
+    // the row stops working and, off the open chat, shows its unread dot now; the request below reconciles
+    finishChatRow(agentId, chatId, !request.errored && !isCurrent(request));
     await refreshChats();
     if (request.errored) return; // keep the error card visible
     if (afterFollow({ outcome, current: isCurrent(request), generating: false, active: false, attempt }) === "stop") return;
