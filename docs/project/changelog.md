@@ -5,6 +5,8 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Voice messages: new setting **Voice vocabulary and context** (web Settings > Models, up to 1000 characters; also `models.stt_prompt` in `user.yaml`). The text is sent as the `prompt` of every speech-to-text request, so domain words and names ("Technical conversation in Spanish about programming. Terms: merge, push, commit, branch.") are heard right. Models that do not support it ignore it; empty sends nothing; it is never logged.
+
 ## 0.10.2 (5 December 2026)
 
 - Web: the usage meter shows an **OpenRouter** section when the current model is an OpenRouter one and you have an OpenRouter key: a bar of the credits left ("$19.69 left of $45.00") and your spend today, this week and this month (`GET /api/openrouter/usage`, cached for a minute). The bar turns orange and red by remaining dollars (below 20 and 5) or by remaining percent (below 30 and 10); change the mode and the thresholds in Settings > Providers > OpenRouter.
