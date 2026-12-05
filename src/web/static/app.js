@@ -23,6 +23,7 @@ const ICONS = {
 // a split-view pane: an iframe of this page that shows one chat (see splitview.js); index.html sets the class before first paint
 const IS_PANE = document.documentElement.classList.contains("pane");
 
+const PAGE_ID = `p${Math.random().toString(36).slice(2, 12)}`; // one per loaded page (pane, tab): see chatListQuery
 const state = {
   versionInfo: null, user: null, agentId: null, chatId: null, busy: false, session: 0,
   requests: new Set(), latest: null, sendQueue: Promise.resolve(),
@@ -416,8 +417,11 @@ function sharedAgentNote(agent, translate, me = null) {
 }
 
 // Query string of the chat list request: the open chat is kept (an empty one is not pruned) and hidden chats are asked for.
-function chatListQuery(keepId, includeHidden, limit = null) {
+// `pageId` tells the server which page asks (split-view panes and tabs each have their own): it keeps the empty chat of
+// every page open for a while, and a page that moves to another chat releases the previous one.
+function chatListQuery(keepId, includeHidden, limit = null, pageId = null) {
   const params = [];
+  if (keepId && pageId) params.push(`page=${encodeURIComponent(pageId)}`);
   if (limit) params.push(`limit=${limit}`);
   if (keepId) params.push(`keep=${encodeURIComponent(keepId)}`);
   if (includeHidden) params.push("include_hidden=true");
@@ -5071,7 +5075,7 @@ function paintNavAttention(chats = state.navChats ?? []) {
 // The chat list with the user's chosen limit; the server keeps chats needing attention beyond it and says the total.
 async function fetchChatList() {
   let total = null;
-  const chats = await api(`/api/chats${chatListQuery(state.chatId, state.showHiddenChats, state.chatLimit)}`, {
+  const chats = await api(`/api/chats${chatListQuery(state.chatId, state.showHiddenChats, state.chatLimit, PAGE_ID)}`, {
     onResponse: (res) => { total = Number(res.headers?.get("X-Total-Chats")); },
   });
   state.chatTotal = Number.isFinite(total) && total > 0 ? total : chats.length;

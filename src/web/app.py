@@ -719,18 +719,20 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
     @app.get("/api/chats")
     def list_all_chats(
         response: Response, keep: Optional[str] = None, include_hidden: bool = False,
-        limit: Optional[int] = Query(None, ge=1), user_id: str = Depends(current_user),
+        limit: Optional[int] = Query(None, ge=1), page: Optional[str] = Query(None, max_length=64),
+        user_id: str = Depends(current_user),
     ):
         # Always a plain list. With `limit` it holds the newest chats plus those needing attention; the header has the total.
-        chats, total = service.list_all_chats_page(user_id, keep, include_hidden, limit)
+        chats, total = service.list_all_chats_page(user_id, keep, include_hidden, limit, page)
         response.headers["X-Total-Chats"] = str(total)
         return chats
 
     @app.get("/api/agents/{agent_id}/chats")
     def list_chats(
-        agent_id: str, keep: Optional[str] = None, include_hidden: bool = False, owner: str = Depends(agent_owner),
+        agent_id: str, keep: Optional[str] = None, include_hidden: bool = False, page: Optional[str] = Query(None, max_length=64),
+        owner: str = Depends(agent_owner),
     ):
-        return service.list_chats(owner, agent_id, keep, include_hidden)
+        return service.list_chats(owner, agent_id, keep, include_hidden, page)
 
     @app.post("/api/agents/{agent_id}/chats", status_code=201)
     def create_chat(

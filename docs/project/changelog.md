@@ -5,6 +5,8 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Web: fixed a new empty chat vanishing ("unknown chat") in a split-view pane, or in a second tab or device, while you recorded or typed a draft: each pane's chat list poll pruned the empty chat of the others. The server now remembers, for 2 minutes after each list request (renewed by every poll), the chat each page holds open (`page` and `keep` parameters of the chat list) and does not prune it; a page that opens another chat releases the previous one, and chats nobody polls for are still pruned. There is still no grace period by age.
+
 ## 0.10.2 (5 December 2026)
 
 - Web: the usage meter shows an **OpenRouter** section when the current model is an OpenRouter one and you have an OpenRouter key: a bar of the credits left ("$19.69 left of $45.00") and your spend today, this week and this month (`GET /api/openrouter/usage`, cached for a minute). The bar turns orange and red by remaining dollars (below 20 and 5) or by remaining percent (below 30 and 10); change the mode and the thresholds in Settings > Providers > OpenRouter.
