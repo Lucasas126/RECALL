@@ -53,6 +53,7 @@ def user_models(
     return user.models.model_copy(update={
         "chat": chat, "stt": saved.default_stt_model or user.models.stt,
         "stt_language": saved.stt_language or user.models.stt_language,
+        "stt_prompt": saved.stt_prompt or user.models.stt_prompt,
     })
 
 

@@ -181,9 +181,12 @@ class OpenRouterProvider(LLMProvider):
 
     def transcribe(
         self, audio_data: str, audio_format: str, *,
-        model: str, language: str | None = None, zdr: bool = False,
+        model: str, language: str | None = None, prompt: str | None = None, zdr: bool = False,
     ) -> str:
-        """Transcribe base64 audio through OpenRouter's dedicated STT endpoint."""
+        """Transcribe base64 audio through OpenRouter's dedicated STT endpoint.
+
+        `prompt` is optional context or vocabulary to guide the transcription (sent only when not blank; some models
+        ignore it). It is user text, but never logged here."""
         model = self.own_model(model)
         if not any(item.id == model for item in list_openrouter_transcription_models("", zdr=zdr)):
             raise RuntimeError(
@@ -197,6 +200,8 @@ class OpenRouterProvider(LLMProvider):
             payload["provider"] = {"zdr": True}
         if language:
             payload["language"] = language.split("-", 1)[0].lower()
+        if prompt and prompt.strip():
+            payload["prompt"] = prompt.strip()
         response = requests.post(
             "https://openrouter.ai/api/v1/audio/transcriptions",
             headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
