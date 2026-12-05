@@ -143,13 +143,29 @@ test("movePane reorders panes and keeps their sizes", () => {
   assert.equal(sv.movePane(split, -1, 0), split);
 });
 
-test("reorderTarget counts the other panes whose centre is left of the pointer", () => {
-  const centers = [100, 300, 500];
-  assert.equal(sv.reorderTarget(centers, 0, 50), 0);
-  assert.equal(sv.reorderTarget(centers, 0, 350), 1);
-  assert.equal(sv.reorderTarget(centers, 0, 900), 2);
-  assert.equal(sv.reorderTarget(centers, 2, 50), 0);
-  assert.equal(sv.reorderTarget(centers, 1, 200), 1);
+const reorderRects = [{ left: 0, right: 200 }, { left: 200, right: 400 }, { left: 400, right: 600 }];
+
+test("reorderTarget passes a neighbour once the pointer is 35% into it, and goes back only near its far edge", () => {
+  assert.equal(sv.reorderTarget(reorderRects, 0, 50), 0);
+  assert.equal(sv.reorderTarget(reorderRects, 0, 265), 0);   // 32% into pane 1
+  assert.equal(sv.reorderTarget(reorderRects, 0, 275), 1);   // 37% into pane 1
+  assert.equal(sv.reorderTarget(reorderRects, 0, 460), 1);   // 30% into pane 2: not passed
+  assert.equal(sv.reorderTarget(reorderRects, 0, 475), 2);   // 37% into pane 2: passed
+  assert.equal(sv.reorderTarget(reorderRects, 0, 590), 2);
+  assert.equal(sv.reorderTarget(reorderRects, 2, 590), 2);
+  assert.equal(sv.reorderTarget(reorderRects, 2, 450), 2);   // 25% into the pane on the left: not passed to its left yet
+  assert.equal(sv.reorderTarget(reorderRects, 2, 320), 1);   // more than 35% into pane 1 from its right edge: passed
+  assert.equal(sv.reorderTarget(reorderRects, 1, 100), 0);
+  assert.equal(sv.reorderTarget(reorderRects, 1, 300), 1);
+});
+
+test("reorderTarget does not flicker: after a swap the pointer is far from the swap-back point", () => {
+  // two panes of 200px; the pointer is 40% into the right one, so the left one moves to slot 1
+  assert.equal(sv.reorderTarget([{ left: 0, right: 200 }, { left: 200, right: 400 }], 0, 280), 1);
+  // after the swap the dragged pane sits in the right slot and the neighbour in the left one
+  assert.equal(sv.reorderTarget([{ left: 0, right: 200 }, { left: 200, right: 400 }], 1, 280), 1);   // stays
+  assert.equal(sv.reorderTarget([{ left: 0, right: 200 }, { left: 200, right: 400 }], 1, 135), 1);   // 32% in from the right: still stays
+  assert.equal(sv.reorderTarget([{ left: 0, right: 200 }, { left: 200, right: 400 }], 1, 120), 0);   // 40% in: back
 });
 
 test("only the leftmost pane gets the side list button", () => {
@@ -157,4 +173,105 @@ test("only the leftmost pane gets the side list button", () => {
   assert.equal(sv.layoutMessage(split, 0, false, true).leftmost, true);
   assert.equal(sv.layoutMessage(split, 0, false, true).panelCollapsed, true);
   assert.equal(sv.layoutMessage(split, 1, false, false).leftmost, false);
+});
+
+test("reorderTarget is the slot the dragged pane lands in, and movePane puts it there", () => {
+  const rects = [0, 1, 2, 3].map((i) => ({ left: i * 200, right: i * 200 + 200 }));
+  for (let from = 0; from < 4; from++) {
+    for (const x of [0, 250, 450, 650, 2000]) {
+      const to = sv.reorderTarget(rects, from, x);
+      assert.ok(to >= 0 && to <= 3);
+      const split = { panes: [0, 1, 2, 3].map((i) => ({ agentId: "a", chatId: String(i), size: 1 })), focus: null };
+      assert.equal(sv.movePane(split, from, to).panes[to].chatId, String(from));
+    }
+  }
+});
+
+// ---- chat dragged over open panes: replace or insert
+const rects3 = [{ left: 0, right: 300 }, { left: 308, right: 608 }, { left: 616, right: 916 }];
+
+test("dropZone: the body of a pane replaces it", () => {
+  assert.deepEqual(sv.dropZone(150, rects3), { mode: "replace", index: 0 });
+  assert.deepEqual(sv.dropZone(450, rects3), { mode: "replace", index: 1 });
+  assert.deepEqual(sv.dropZone(760, rects3), { mode: "replace", index: 2 });
+});
+
+test("dropZone: a pane splits about 35% insert / 30% replace / 35% insert", () => {
+  const one = [{ left: 0, right: 300 }, { left: 308, right: 608 }];
+  assert.deepEqual(sv.dropZone(100, one), { mode: "insert", index: 0 });    // 33% in
+  assert.deepEqual(sv.dropZone(110, one), { mode: "replace", index: 0 });
+  assert.deepEqual(sv.dropZone(190, one), { mode: "replace", index: 0 });
+  assert.deepEqual(sv.dropZone(200, one), { mode: "insert", index: 1 });    // 33% from the right edge
+  assert.deepEqual(sv.dropZone(400, one), { mode: "insert", index: 1 });    // the left side of pane 1 is the same slot
+});
+
+test("dropZone: insert zones are at least 48px and at most 240px; a narrow pane keeps a replace middle", () => {
+  const wide = [{ left: 0, right: 1200 }, { left: 1208, right: 2408 }];
+  assert.deepEqual(sv.dropZone(235, wide), { mode: "insert", index: 0 });
+  assert.deepEqual(sv.dropZone(245, wide), { mode: "replace", index: 0 });
+  const narrow = [{ left: 0, right: 200 }, { left: 208, right: 408 }];
+  assert.deepEqual(sv.dropZone(50, narrow), { mode: "insert", index: 0 });  // band 55: 35% of 200 is 70, capped by the 90px middle
+  assert.deepEqual(sv.dropZone(60, narrow), { mode: "replace", index: 0 });
+});
+
+test("dropZone: gaps, pane sides and the row's ends insert at the exact place", () => {
+  assert.deepEqual(sv.dropZone(304, rects3), { mode: "insert", index: 1 });
+  assert.deepEqual(sv.dropZone(612, rects3), { mode: "insert", index: 2 });
+  assert.deepEqual(sv.dropZone(310, rects3), { mode: "insert", index: 1 });    // right inside the left side of pane 1
+  assert.deepEqual(sv.dropZone(595, rects3), { mode: "insert", index: 2 });    // right side of pane 1
+  assert.deepEqual(sv.dropZone(5, rects3), { mode: "insert", index: 0 });
+  assert.deepEqual(sv.dropZone(912, rects3), { mode: "insert", index: 3 });
+  assert.deepEqual(sv.dropZone(-20, rects3), { mode: "insert", index: 0 });
+  assert.deepEqual(sv.dropZone(990, rects3), { mode: "insert", index: 3 });
+});
+
+test("dropZone: without room only replace zones are offered", () => {
+  const o = { canInsert: false };
+  assert.deepEqual(sv.dropZone(302, rects3, o), { mode: "replace", index: 0 });
+  assert.deepEqual(sv.dropZone(311, rects3, o), { mode: "replace", index: 1 });
+  assert.deepEqual(sv.dropZone(990, rects3, o), { mode: "replace", index: 2 });
+  assert.deepEqual(sv.dropZone(-5, rects3, o), { mode: "replace", index: 0 });
+});
+
+test("dropZone: a chat already open only focuses its pane; narrow panes keep a replace middle", () => {
+  assert.deepEqual(sv.dropZone(450, rects3, { openIndex: 2 }), { mode: "focus", index: 2 });
+  assert.deepEqual(sv.dropZone(30, [{ left: 0, right: 60 }]), { mode: "replace", index: 0 });
+  assert.deepEqual(sv.dropZone(5, [], {}), { mode: "insert", index: 0 });
+});
+
+test("clampBarX keeps the insert bar inside the drop layer", () => {
+  assert.equal(sv.clampBarX(0, 1200, 8), 8);
+  assert.equal(sv.clampBarX(1200, 1200, 8), 1192);
+  assert.equal(sv.clampBarX(600, 1200, 8), 600);
+  assert.equal(sv.clampBarX(5, 10, 8), 5);
+});
+
+test("insertX and maxPanes", () => {
+  assert.equal(sv.insertX(rects3, 0), 0);
+  assert.equal(sv.insertX(rects3, 1), 304);
+  assert.equal(sv.insertX(rects3, 3), 916);
+  assert.equal(sv.maxPanes(1000), 3);
+  assert.equal(sv.maxPanes(100), 2);
+});
+
+test("insertPane places the new pane in the middle; sizes keep summing to 1", () => {
+  const r = sv.insertPane(two(), { agentId: "a", chatId: "9" }, 1);
+  assert.deepEqual(r.split.panes.map((p) => p.chatId), ["1", "9", "2"]);
+  assert.ok(Math.abs(r.split.panes.reduce((t, p) => t + p.size, 0) - 1) < 1e-9);
+  assert.equal(r.index, 1);
+  assert.equal(r.split.focus, "a/9");
+  assert.equal(sv.insertPane(two(), { agentId: "a", chatId: "2" }, 0).added, false);
+});
+
+test("replacePane keeps place and width; an open chat only takes the focus", () => {
+  const s = sv.resizeSizes ? { ...two(), panes: two().panes.map((p, i) => ({ ...p, size: i ? 0.7 : 0.3 })) } : two();
+  const r = sv.replacePane(s, 1, "b", "7");
+  assert.equal(r.replaced, true);
+  assert.deepEqual(r.split.panes.map((p) => [p.agentId, p.chatId, p.size]), [["a", "1", 0.3], ["b", "7", 0.7]]);
+  assert.equal(r.split.focus, "b/7");
+  const same = sv.replacePane(s, 0, "a", "2");
+  assert.equal(same.replaced, false);
+  assert.equal(same.index, 1);
+  assert.deepEqual(same.split.panes, s.panes);
+  assert.equal(sv.replacePane(s, 5, "b", "7").index, -1);
 });

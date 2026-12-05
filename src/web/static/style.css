@@ -1726,17 +1726,33 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 .split-pane.focused { border-color: var(--line-strong); }
 .split-frame { flex: 1; min-width: 0; width: 100%; height: 100%; border: 0; background: var(--bg); border-radius: calc(var(--radius-sm) - 2px); }
 #split-view.resizing .split-frame { pointer-events: none; }   /* a frame would swallow the moves of the drag */
+/* reorder hint: the dragged pane's slot shows where it lands; the others dim a little and ignore the pointer */
+.split-pane::after { content: ""; position: absolute; inset: 0; z-index: 3; border-radius: var(--radius-sm); pointer-events: none; opacity: 0; transition: opacity var(--ease), background var(--ease); }
+#split-row.reordering .split-pane:not(.reorder-slot)::after { opacity: 1; background: color-mix(in srgb, var(--bg) 35%, transparent); }
+#split-row.reordering .split-pane.reorder-slot { border-color: var(--accent); border-style: dashed; }
+#split-row.reordering .split-pane.reorder-slot::after { opacity: 1; background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
+#split-row.reordering .split-frame { pointer-events: none; }
+#split-row.reordering .split-sep::after { background: var(--line); }
 .split-sep { flex: 0 0 8px; cursor: col-resize; position: relative; touch-action: none; }
 .split-sep::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: var(--line); border-radius: 1px; transition: background var(--ease); }
 .split-sep:hover::after, .split-sep:focus-visible::after, #split-view.resizing .split-sep::after { background: var(--accent); }
 #split-hint { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; padding: 6px 12px; background: var(--warn-bg); color: var(--text); border-bottom: 1px solid var(--warn-line); font-size: var(--s-1); }
 #split-hint[hidden] { display: none; }
-#split-drop { position: absolute; inset: 0; z-index: 60; display: flex; gap: 8px; padding: 8px; background: color-mix(in srgb, var(--bg) 55%, transparent); }
+#split-drop { position: absolute; inset: 0; z-index: 60; overflow: clip; display: flex; gap: 8px; padding: 8px; background: color-mix(in srgb, var(--bg) 55%, transparent); }
 #split-drop[hidden] { display: none; }
 .split-zone { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; padding: 16px; border: 2px dashed var(--line-strong); border-radius: var(--radius); color: var(--muted); font-weight: 600; pointer-events: none; transition: background var(--ease), border-color var(--ease), color var(--ease); }
 #split-drop.slim { justify-content: space-between; }
 #split-drop.slim .split-zone { flex: 0 0 var(--zone-w); }
 .split-zone.hot { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
+/* chat dragged over open panes: one hint at a time, a pane to replace (outline + label) or the slot of a new pane (bar) */
+#split-drop.live { background: color-mix(in srgb, var(--bg) 25%, transparent); }
+#split-drop.live .split-zone { display: none; }
+.split-replace { position: absolute; z-index: 1; display: flex; align-items: center; justify-content: center; box-sizing: border-box; border: 3px solid var(--accent); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--accent) 14%, transparent); pointer-events: none; transition: left var(--ease), top var(--ease), width var(--ease), height var(--ease); }
+.split-replace[hidden], .split-insert[hidden], .split-drop-note[hidden] { display: none; }
+.split-replace span { padding: 6px 16px; border-radius: 999px; background: var(--accent); color: var(--bg); font-weight: 700; }
+.split-replace.existing { border-style: dashed; }
+.split-insert { position: absolute; z-index: 2; width: 8px; margin-left: -4px; border-radius: 4px; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); pointer-events: none; transition: left var(--ease); }
+.split-drop-note { position: absolute; z-index: 3; left: 50%; bottom: 16px; transform: translateX(-50%); padding: 6px 14px; border-radius: 999px; background: var(--panel); border: 1px solid var(--warn-line); color: var(--text); font-size: var(--s-1); pointer-events: none; }
 /* a chat shown in a column: a dimmed accent bar on the left, one per column; the focused column has the full bar below */
 #chat-list li.in-pane::before { content: ""; position: absolute; left: -1px; top: -1px; bottom: -1px; width: 4px; background: color-mix(in srgb, var(--accent) 40%, transparent); border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
 #chat-list li.pane-focus::before { content: ""; position: absolute; left: -1px; top: -1px; bottom: -1px; width: 4px; background: var(--accent); border-radius: var(--radius-sm) 0 0 var(--radius-sm); }   /* the focused column: the full bar */
