@@ -3319,7 +3319,14 @@ function renderInvitations() {
   renderShareList();
 }
 
+let invitationsFlight = false;
 async function refreshInvitations() {
+  if (!state.user || invitationsFlight) return;  // one at a time: the next poll looks again
+  invitationsFlight = true;
+  try { await refreshInvitationsNow(); } finally { invitationsFlight = false; }
+}
+
+async function refreshInvitationsNow() {
   if (!state.user) return;
   const session = state.session;
   try {
@@ -5082,7 +5089,24 @@ async function fetchChatList() {
   return chats;
 }
 
-async function refreshChats() {
+// One list request at a time: a poll that finds one in flight shares it (a slow server must not pile requests up), and one
+// asked for while it runs gets a single follow-up so the change that triggered it is not missed.
+let chatListFlight = null;
+let chatListAgain = false;
+function refreshChats() {
+  if (!state.user) return Promise.resolve();
+  if (chatListFlight) {
+    chatListAgain = true;
+    return chatListFlight;
+  }
+  chatListFlight = refreshChatsNow().finally(() => {
+    chatListFlight = null;
+    if (chatListAgain) { chatListAgain = false; refreshChats().catch(() => {}); }
+  });
+  return chatListFlight;
+}
+
+async function refreshChatsNow() {
   if (!state.user) return;
   const session = state.session;
   const chats = await fetchChatList();
@@ -8192,7 +8216,7 @@ setInterval(() => { if (!document.hidden && !$("tasks-tray").hidden) renderTaskT
 
 // ---- background processes of the open chat: a collapsible line above the message box, each with Stop
 const PROCESS_POLL_MS = 3000;
-const processPanel = { timer: null, key: null, shown: "", ids: [] };
+const processPanel = { timer: null, key: null, shown: "", ids: [], busy: false, last: 0 };
 const WAKE_GRACE_MS = 60000;  // after a process ends, the server needs a moment to start its wake reply
 let expectWakeUntil = 0;
 
@@ -8225,7 +8249,7 @@ function renderProcesses(processes) {
         stop.disabled = false;
         addMessage("assistant").error(err);
       }
-      pollProcesses();
+      pollProcesses(true);
     });
     const time = element("span", { className: "process-time", textContent: processElapsed(process.started) });
     time.dataset.started = process.started;
@@ -8236,9 +8260,16 @@ function renderProcesses(processes) {
   }));
 }
 
-async function pollProcesses() {
+// One look at a time and a slow one while nothing runs: a slow server must not stack requests (a poll that finds one in
+// flight is dropped), and a chat with no process and no reply running changes rarely (a start there is followed by
+// `startProcessPolling` / the next reply). `force` skips the idle wait (a chat just opened, a tab that came back).
+const PROCESS_IDLE_POLL_MS = 12000;
+async function pollProcesses(force = false) {
   const { agentId, chatId, session } = state;
-  if (!state.user || !agentId || !chatId || document.hidden) return;
+  if (!state.user || !agentId || !chatId || document.hidden || processPanel.busy) return;
+  if (!force && !processPanel.ids.length && !isGenerating(agentId, chatId) && Date.now() - processPanel.last < PROCESS_IDLE_POLL_MS) return;
+  processPanel.busy = true;
+  processPanel.last = Date.now();
   try {
     const data = await api(`/api/agents/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(chatId)}/processes`);
     if (session === state.session && agentId === state.agentId && chatId === state.chatId) {
@@ -8252,7 +8283,7 @@ async function pollProcesses() {
   } catch (err) {
     // the panel is a convenience: a failed poll keeps the last list; a 404 means the chat is out of reach
     if (err?.status === 404) chatGone(agentId, chatId, session);
-  }
+  } finally { processPanel.busy = false; }
 }
 
 function startProcessPolling() {
@@ -8266,14 +8297,14 @@ function startProcessPolling() {
     $("processes").removeAttribute("open");
   }
   if (!key) return;
-  pollProcesses();
+  pollProcesses(true);
   if (!processPanel.timer) processPanel.timer = setInterval(pollProcesses, PROCESS_POLL_MS);
 }
 
 // A tab that was hidden has throttled timers: look again at once when it comes back.
 document.addEventListener("visibilitychange", () => {
   if (document.hidden || !state.user) return;
-  pollProcesses();
+  pollProcesses(true);
   ensureTaskPolling();
 });
 
@@ -13337,10 +13368,16 @@ document.addEventListener("keydown", (event) => {
 });
 
 // the chat list shows which chats are working, waiting for an approval or have an unread answer: keep it current
+// A split-view pane looks every PANE_LIST_EVERY-th tick (it only needs its own chat's title and dot; the page that owns
+// the layout draws the list): every pane polling at the full rate made N times the work for the same answer.
+const PANE_LIST_EVERY = 5;
+let chatListTick = 0;
 setInterval(() => {
+  chatListTick += 1;
+  if (IS_PANE && chatListTick % PANE_LIST_EVERY !== 0) return;
   if (document.hidden || !state.user || document.querySelector("#chat-list .rename-input") || !$("chat-title-input").hidden) return;
   refreshChats().catch(() => {});
-  refreshInvitations();
+  if (!IS_PANE) refreshInvitations();   // the invitations are the owner page's
 }, 4000);
 
 // Any open chat: what another member of a shared agent, or the same person on another device or tab, sends and the
