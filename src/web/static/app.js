@@ -7695,13 +7695,23 @@ function formatElapsed(seconds) {
   return `${Math.floor(total / 3600)}h ${two(Math.floor((total % 3600) / 60))}m`;
 }
 
-// Seconds a task ran: fixed once it ended, otherwise counted up from its start (the server value is the fallback).
+// Active seconds of a task (time awaiting approvals excluded, like its limit): fixed once it ended, otherwise counted
+// up from its start. `paused_s` are the finished waits, `waiting_since` the open one (the counter stands still), and
+// `pause_cap_s` the most that can be excluded; the server value is the fallback.
 function taskElapsed(record, nowMs) {
   if (!record) return null;
   if (!taskIsFinal(record.status) && record.started_at && Number.isFinite(Date.parse(record.started_at))) {
-    return Math.max(0, Math.round((nowMs - Date.parse(record.started_at)) / 1000));
+    const since = Date.parse(record.waiting_since);
+    let paused = (Number(record.paused_s) || 0) + (Number.isFinite(since) ? Math.max(0, (nowMs - since) / 1000) : 0);
+    if (Number(record.pause_cap_s) > 0) paused = Math.min(paused, Number(record.pause_cap_s));
+    return Math.max(0, Math.round((nowMs - Date.parse(record.started_at)) / 1000 - paused));
   }
   return typeof record.elapsed_s === "number" ? record.elapsed_s : null;
+}
+
+// The tray time of a row: the stopped counter says why it stands still.
+function taskTrayTime(row) {
+  return row.awaitingApproval ? `${row.elapsed} · ${tr(TASK_STATUS_LABELS.awaiting_approval)}` : row.elapsed;
 }
 
 function taskResultJson(action) {
@@ -7806,6 +7816,7 @@ function taskTrayRows(records, agentId, chatId, nowMs) {
       goal: String(task.goal || task.title || task.id).trim(),
       model: task.model || "",
       elapsed: formatElapsed(taskElapsed(task, nowMs)),
+      awaitingApproval: taskDisplayStatus(task).startsWith("awaiting_approval"),
       startedMs: Date.parse(task.started_at) || null,
       canOpenChat: Boolean(task.child?.chat_id),
     }));
@@ -8142,7 +8153,7 @@ function renderTaskTray() {
     for (const row of rows) {
       const item = box.querySelector(`[data-task-id="${CSS.escape(row.id)}"]`);
       if (!item) continue;
-      item.querySelector(".task-tray-time").textContent = row.elapsed;
+      item.querySelector(".task-tray-time").textContent = taskTrayTime(row);
       item.querySelector(".process-meta").textContent = row.model;  // the model is stored a moment after the task starts
       item.querySelector(".task-open").hidden = !row.canOpenChat;  // the worker chat appears a moment after the task starts
     }
@@ -8176,7 +8187,7 @@ function renderTaskTray() {
     });
     const open = button(tr("Open chat"), "secondary task-open", () => openTaskChat(row.id));
     open.hidden = !row.canOpenChat;
-    const time = element("span", { className: "process-time task-tray-time", textContent: row.elapsed });
+    const time = element("span", { className: "process-time task-tray-time", textContent: taskTrayTime(row) });
     const item = element("li", { className: "task-tray-row" },
       element("span", { className: "task-tray-title", textContent: row.title, title: row.goal }),
       element("span", { className: "process-meta", textContent: row.model }),
