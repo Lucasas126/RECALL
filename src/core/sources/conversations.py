@@ -919,7 +919,12 @@ class ConversationsSource(Source):
                 continue  # deleted meanwhile
             if empty:
                 with self._queue_lock(chat_id):
-                    if path.is_file() and not self._queue_path(chat_id).is_file() and _is_blank(path):
+                    # live task check: `create(task=...)` writes the mark before the transcript, so a scan taken in
+                    # between lists the file without the mark
+                    if (
+                        path.is_file() and not self._queue_path(chat_id).is_file()
+                        and not self._task_path(chat_id).is_file() and _is_blank(path)
+                    ):
                         self.delete_chat(chat_id)
                         removed.append(chat_id)
         return removed
