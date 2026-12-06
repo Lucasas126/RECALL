@@ -1062,6 +1062,18 @@
                   </div>
                   <p class="setting-default model-note"></p>
                 </div>
+                <div class="setting-row wide">
+                  <div class="setting-main">
+                    <label for="settings-stt-prompt" id="settings-stt-prompt-label">Voice vocabulary and context</label>
+                    <p id="settings-stt-prompt-hint" class="model-note">Helps the speech-to-text model get your voice messages right. The text is sent as free-text context (used by OpenAI and Whisper-type models) and also as a list of words, split at commas, semicolons and line breaks (used by models such as Mistral Voxtral and ElevenLabs Scribe). Models that support neither ignore it. A short comma-separated list of unusual words and names works best on every model.</p>
+                  </div>
+                  <div class="setting-control">
+                    <textarea id="settings-stt-prompt" rows="4" maxlength="1000" spellcheck="false" placeholder="Everyday conversation in English. Names and terms: Alice, Springfield, invoice."></textarea>
+                    <button type="button" class="icon-btn setting-reset">↺</button>
+                  </div>
+                  <p id="settings-stt-prompt-count" class="setting-count model-note" aria-live="polite"></p>
+                  <p class="setting-default model-note"></p>
+                </div>
                 <div class="setting-row">
                   <div class="setting-main">
                     <label class="model-filter"><input id="settings-voice-early" type="checkbox"> <span id="settings-voice-early-label">Transcribe voice notes as soon as I record them</span></label>

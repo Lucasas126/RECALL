@@ -250,7 +250,14 @@ The initial default is `openai/whisper-large-v3-turbo`.
 The spoken language is `models.stt_language` in `user.yaml` (a code such as `es` or `es-ES`; set it with
 `python -m src.admin user set --user U --set models.stt_language=es`, no restart). Precedence: the user's
 `models.stt_language`, then `speech_to_text.language` in `settings.yaml` (instance default), then the
-provider's auto-detection, which can misread short clips. When ZDR applies
+provider's auto-detection, which can misread short clips. To help with unusual words, set a vocabulary or context text
+(at most 1000 characters; web Settings > Models > **Voice vocabulary and context**, or `models.stt_prompt` in `user.yaml`):
+it is sent two ways with every transcription and is never logged: as free-text context (`prompt`, used by OpenAI and
+Whisper-type models) and as a list of words (`keyterms`, used by for example Mistral Voxtral and ElevenLabs Scribe; the
+list is the part after `Terms:`/`Términos:` if present, else the text split at commas, semicolons and line breaks).
+Models that support neither ignore it. A short comma-separated list of the unusual words and names works best on every
+model, for example `Terms: Alice, Springfield, invoice`. Empty means nothing is sent.
+When ZDR applies
 (`speech_to_text.zdr`, else the user's `require_zdr`) the model must have an
 active ZDR transcription endpoint and requests carry `provider: {"zdr": true}`;
 otherwise audio requests fail explicitly. Without ZDR the plain public

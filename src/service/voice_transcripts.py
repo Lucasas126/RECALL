@@ -21,8 +21,8 @@ from typing import Callable
 
 # who an entry belongs to: (data owner, the person who recorded it, agent)
 Scope = tuple[str, str, str]
-# what the transcription was made with: (model, language, zdr); a result is reused only for the same settings
-Settings = tuple[str, str, bool]
+# what the transcription was made with: (model, language, zdr, prompt); a result is reused only for the same settings
+Settings = tuple[str, str, bool, str]
 
 ID_PATTERN = r"^[A-Za-z0-9_-]{8,64}$"
 

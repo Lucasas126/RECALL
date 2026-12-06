@@ -15,6 +15,7 @@ from src.config.model_refs import (
 ReasoningEffort = Literal["minimal", "low", "medium", "high", "xhigh", "max"]
 # a chat's approval mode (docs/architecture/permissions.md)
 ApprovalMode = Literal["manual", "normal", "smart", "unrestricted"]
+STT_PROMPT_MAX = 1000  # characters of a user's speech-to-text vocabulary/context
 APPROVAL_REVIEW_PROMPT_MAX = 4000  # characters of a user's own reviewer instructions
 
 _ENV_NAME = r"^[A-Za-z_][A-Za-z0-9_]*$"
@@ -446,6 +447,13 @@ class ModelsConfig(BaseModel):
     # Spoken language for transcription (ISO-639-1, optionally with a region); None falls back to
     # `speech_to_text.language` in settings.yaml, then to the provider's auto-detection.
     stt_language: Optional[str] = Field(default=None, strict=True, pattern=r"^[a-z]{2}(?:-[A-Z]{2})?$")
+    # Vocabulary or context sent with every transcription to guide it (domain terms, names); blank means none.
+    stt_prompt: Optional[str] = Field(default=None, strict=True, max_length=STT_PROMPT_MAX)
+
+    @field_validator("stt_prompt")
+    @classmethod
+    def _blank_stt_prompt_is_none(cls, value: Optional[str]) -> Optional[str]:
+        return (value.strip() or None) if value is not None else None
 
     @field_validator("chat")
     @classmethod

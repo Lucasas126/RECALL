@@ -147,6 +147,28 @@ class UserModelDefaultsTests(models_tests.ModelFixture):
         self.assertEqual(self._transcription_language(None, "fr"), "fr")
         self.assertIsNone(self._transcription_language(None, None))
 
+    def test_stt_prompt_preference_round_trips_and_is_sent_with_every_transcription(self) -> None:
+        self.assertIsNone(self.service.get_preferences("user-one")["stt_prompt"])
+        vocabulary = "Technical talk about programming. Terms: merge, push, commit, branch."
+        body = self.service.update_preferences("user-one", UserPreferences(stt_prompt=vocabulary))
+        self.assertEqual(body["stt_prompt"], vocabulary)
+        self.assertEqual(self.service.get_preferences("user-one")["stt_prompt"], vocabulary)
+        self.assertEqual(self.service.get_preferences("user-one")["defaults"]["stt_prompt"]["max"], 1000)
+
+        def transcribe_prompt():
+            transcriber = Mock()
+            transcriber.transcribe.return_value = "Transcript"
+            attachment = {"modality": "audio", "name": "audio", "data_url": "data:audio/wav;base64,YQ==", "format": "wav"}
+            with patch("src.service.chat.load_agent", return_value=Mock(provider_name="openrouter", api_key="test")), \
+                    patch("src.service.chat.OpenRouterProvider", return_value=transcriber):
+                self.service._transcribe_audio("user-one", "agent-one", self.chat, "", [attachment])
+            return transcriber.transcribe.call_args.kwargs["prompt"]
+
+        self.assertEqual(transcribe_prompt(), vocabulary)
+        body = self.service.update_preferences("user-one", UserPreferences(stt_prompt=None))
+        self.assertIsNone(body["stt_prompt"])
+        self.assertIsNone(transcribe_prompt())
+
     def test_stt_language_rejects_invalid_values(self) -> None:
         self.assertEqual(ModelsConfig(stt_language="es-ES").stt_language, "es-ES")
         for value in ("ES", "spa", "es_ES", "es-es", "", 5):

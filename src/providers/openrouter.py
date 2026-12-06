@@ -1,4 +1,5 @@
 import os
+import re
 import requests
 import json
 from contextlib import closing
@@ -53,6 +54,45 @@ def _raise_openrouter_error(status_code, body) -> None:
     if detail and detail not in message:
         message = f"{message}: {detail}"
     raise RuntimeError(f"openrouter API error {status_code}: {message}")
+
+
+STT_KEYTERM_MAX_LENGTH = 100
+STT_KEYTERM_MAX_COUNT = 100
+# Models that handle free-text `prompt` only; sending `keyterms` to them is rejected, so it is never tried.
+_STT_PROMPT_ONLY_PREFIXES = ("openai/",)
+# Models OpenRouter rejected `keyterms` for (HTTP 400), learned at runtime: the catalog does not expose support.
+_STT_KEYTERMS_REJECTED: set[str] = set()
+
+
+def stt_keyterms(vocabulary: str | None) -> list[str]:
+    """Derive the `keyterms` word list from the free-text vocabulary.
+
+    Takes the part after the first `Terms:`/`Términos:` label when present (otherwise the whole text) and splits it
+    on commas, semicolons and newlines. Items are trimmed, de-duplicated (case-insensitive), and dropped when empty
+    or longer than 100 characters; at most 100 terms are returned."""
+    text = (vocabulary or "").strip()
+    if not text:
+        return []
+    label = re.search(r"\b(?:terms|t[eé]rminos)\s*:", text, re.IGNORECASE)
+    if label:
+        text = text[label.end():]
+    terms: list[str] = []
+    seen: set[str] = set()
+    for item in re.split(r"[,;\n]+", text):
+        term = item.strip().strip(".").strip()
+        key = term.casefold()
+        if not term or len(term) > STT_KEYTERM_MAX_LENGTH or key in seen:
+            continue
+        seen.add(key)
+        terms.append(term)
+        if len(terms) >= STT_KEYTERM_MAX_COUNT:
+            break
+    return terms
+
+
+def _rejects_keyterms(status_code, body) -> bool:
+    """True when OpenRouter answered 400 because the selected model cannot use `keyterms`."""
+    return status_code == 400 and "keyterms" in str(body).lower()
 
 
 def _reasoning_payload(effort, tokens) -> dict:
@@ -181,9 +221,13 @@ class OpenRouterProvider(LLMProvider):
 
     def transcribe(
         self, audio_data: str, audio_format: str, *,
-        model: str, language: str | None = None, zdr: bool = False,
+        model: str, language: str | None = None, prompt: str | None = None, zdr: bool = False,
     ) -> str:
-        """Transcribe base64 audio through OpenRouter's dedicated STT endpoint."""
+        """Transcribe base64 audio through OpenRouter's dedicated STT endpoint.
+
+        `prompt` is optional context or vocabulary to guide the transcription (sent only when not blank; some models
+        ignore it). The same text also yields `keyterms` (see `stt_keyterms`) for models that use word lists; a model
+        that rejects them is retried once without and remembered. It is user text, but never logged here."""
         model = self.own_model(model)
         if not any(item.id == model for item in list_openrouter_transcription_models("", zdr=zdr)):
             raise RuntimeError(
@@ -197,12 +241,26 @@ class OpenRouterProvider(LLMProvider):
             payload["provider"] = {"zdr": True}
         if language:
             payload["language"] = language.split("-", 1)[0].lower()
-        response = requests.post(
-            "https://openrouter.ai/api/v1/audio/transcriptions",
-            headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
-            json=payload,
-            timeout=120,
-        )
+        if prompt and prompt.strip():
+            payload["prompt"] = prompt.strip()
+            keyterms = stt_keyterms(prompt)
+            if keyterms and model not in _STT_KEYTERMS_REJECTED and not model.startswith(_STT_PROMPT_ONLY_PREFIXES):
+                payload["keyterms"] = keyterms
+
+        def send() -> requests.Response:
+            return requests.post(
+                "https://openrouter.ai/api/v1/audio/transcriptions",
+                headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
+                json=payload,
+                timeout=120,
+            )
+
+        response = send()
+        if not response.ok and "keyterms" in payload and _rejects_keyterms(response.status_code, response.text):
+            _STT_KEYTERMS_REJECTED.add(model)
+            logger.info("model %s does not accept keyterms; retrying without them", model)
+            del payload["keyterms"]
+            response = send()
         if not response.ok:
             _raise_openrouter_error(response.status_code, response.text)
         text = response.json().get("text")
