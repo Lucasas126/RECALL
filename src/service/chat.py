@@ -40,7 +40,7 @@ from src.config.model_refs import (
     is_claude_subscription, is_subscription, model_name, split_reference, provider_of,
 )
 from src.config.models import (
-    APPROVAL_REVIEW_PROMPT_MAX, AgentConfig, ApprovalMode, DreamConfig, FolderConfig, ModelsConfig, ReasoningEffort, ResolvedAgent, UserConfig,
+    APPROVAL_REVIEW_PROMPT_MAX, STT_PROMPT_MAX, AgentConfig, ApprovalMode, DreamConfig, FolderConfig, ModelsConfig, ReasoningEffort, ResolvedAgent, UserConfig,
 )
 from src.agent.tool_groups import DEFAULT_TOOL_GROUPS, TOOL_GROUP_CATALOG
 from src.config.preferences import (
@@ -483,9 +483,9 @@ class _EarlyTranscripts:
         self._pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="early-stt")
 
     @staticmethod
-    def key(user_id: str, encoded: str, model: str, language: str | None, zdr: bool) -> str:
+    def key(user_id: str, encoded: str, model: str, language: str | None, zdr: bool, prompt: str | None = None) -> str:
         digest = hashlib.sha256(encoded.encode("ascii", "ignore")).hexdigest()
-        return "\0".join((user_id, digest, model, language or "", "zdr" if zdr else ""))
+        return "\0".join((user_id, digest, model, language or "", "zdr" if zdr else "", prompt or ""))
 
     def start(self, key: str, work: Callable[[], str]) -> None:
         now = monotonic()
@@ -1624,6 +1624,7 @@ class ChatService:
                 "default_llm_model": user.models.chat,
                 "default_stt_model": user.models.stt,
                 "stt_language": user.models.stt_language or SPEECH_TO_TEXT.language,
+                "stt_prompt": {"default": user.models.stt_prompt or "", "max": STT_PROMPT_MAX},
                 "associative_max_matches": {
                     "default": ASSOC.top_n,
                     "min": ASSOCIATIVE_MAX_MATCHES_BOUNDS[0], "max": ASSOCIATIVE_MAX_MATCHES_BOUNDS[1],
@@ -2826,18 +2827,19 @@ class ChatService:
                              code="voice_early_off")
         if not data:
             raise InputError("the recording is empty")
-        model, language, zdr, api_key = self._speech_settings(owner, agent_id)
+        model, language, zdr, api_key, prompt = self._speech_settings(owner, agent_id)
         encoded = base64.b64encode(data).decode("ascii")
 
         def work() -> str:
-            heard = OpenRouterProvider(api_key=api_key).transcribe(encoded, audio_format, model=model, language=language, zdr=zdr)
+            heard = OpenRouterProvider(api_key=api_key).transcribe(
+                encoded, audio_format, model=model, language=language, prompt=prompt, zdr=zdr)
             logger.info("early transcription of a %d-byte %s recording with %s: %d characters",
                         len(data), audio_format, model, len(heard or ""))
             return heard
 
         try:
             transcription_id = self._voice_transcripts.start(
-                (owner, person, agent_id), audio_digest(data), (model, language or "", zdr), work,
+                (owner, person, agent_id), audio_digest(data), (model, language or "", zdr, prompt or ""), work,
             )
         except VoiceTranscriptsFull as exc:
             raise InputError("Too many voice notes are being transcribed; it will be done when you send.",
@@ -4131,21 +4133,22 @@ class ChatService:
         )
         return note
 
-    def _speech_settings(self, user_id: str, agent_id: str) -> tuple[str, str | None, bool, str]:
-        """`(model, language, zdr, api_key)` a recording of this agent is transcribed with, snapshot once per request
+    def _speech_settings(self, user_id: str, agent_id: str) -> tuple[str, str | None, bool, str, str | None]:
+        """`(model, language, zdr, api_key, prompt)` a recording of this agent is transcribed with, snapshot once per request
         (a profile switch mid-request cannot reroute the audio). Raises when no OpenRouter speech-to-text is usable."""
         resolved = load_agent(user_id, agent_id)
         user = self._user(user_id)
         models = user_models(user, self._preferences)
         transcription_model = self._profiles_for(user).model_for("transcription") or models.stt
         language = models.stt_language or SPEECH_TO_TEXT.language  # user > settings.yaml > auto-detect
+        prompt = models.stt_prompt  # the user's vocabulary/context, sent with every transcription; None = not sent
         if provider_of(transcription_model, resolved.provider_name) != OPENROUTER:
             raise InputError("audio messages require an OpenRouter speech-to-text model")
         api_key = resolved.api_key if resolved.provider_name == OPENROUTER else get_secret(resolved.openrouter.api_key).strip()
         if not api_key:
             raise provider_settings.unavailable(
                 {"id": OPENROUTER, "reason": "no_api_key", "detail": resolved.openrouter.api_key})
-        return transcription_model, language, zdr_required(resolved.require_zdr, SPEECH_TO_TEXT.zdr), api_key
+        return transcription_model, language, zdr_required(resolved.require_zdr, SPEECH_TO_TEXT.zdr), api_key, prompt
 
     def _transcribe_audio(
         self, user_id: str, agent_id: str, chat_id: str, text: str, attachments: list[dict],
@@ -4155,7 +4158,7 @@ class ChatService:
         if not audio:
             return text, attachments
         self._require_chat(self._conversations(user_id, agent_id), chat_id)
-        transcription_model, language, zdr, api_key = self._speech_settings(user_id, agent_id)
+        transcription_model, language, zdr, api_key, prompt = self._speech_settings(user_id, agent_id)
         transcriber = OpenRouterProvider(api_key=api_key)
         voice_scope = (user_id, author or user_id, agent_id)
         transcripts = []
@@ -4169,10 +4172,10 @@ class ChatService:
             except IndexError as exc:
                 raise InputError("invalid audio data for '{name}'", name=attachment["name"]) from exc
             transcript = self._early_voice_text(
-                voice_scope, attachment, encoded, (transcription_model, language or "", zdr),
+                voice_scope, attachment, encoded, (transcription_model, language or "", zdr, prompt or ""),
             )
             if transcript is None:
-                early_key = _EarlyTranscripts.key(user_id, encoded, transcription_model, language, zdr)
+                early_key = _EarlyTranscripts.key(user_id, encoded, transcription_model, language, zdr, prompt)
                 transcript = self._early_transcripts.take(early_key)  # heard while the message waited in the queue
             if transcript is None:
                 transcript = transcriber.transcribe(
@@ -4180,6 +4183,7 @@ class ChatService:
                     attachment["format"],
                     model=transcription_model,
                     language=language,
+                    prompt=prompt,
                     zdr=zdr,
                 )
             logger.info(
@@ -4203,7 +4207,7 @@ class ChatService:
         return text, remaining
 
     def _early_voice_text(
-        self, scope: tuple[str, str, str], attachment: dict, encoded: str, settings: tuple[str, str, bool],
+        self, scope: tuple[str, str, str], attachment: dict, encoded: str, settings: tuple[str, str, bool, str],
     ) -> str | None:
         """What was heard in a recording transcribed as soon as it stopped, or None to transcribe it now.
 
@@ -4240,6 +4244,7 @@ class ChatService:
             models = user_models(user, self._preferences)
             model = self._profiles_for(user).model_for("transcription") or models.stt
             language = models.stt_language or SPEECH_TO_TEXT.language
+            prompt = models.stt_prompt
             if provider_of(model, resolved.provider_name) != OPENROUTER:
                 return
             api_key = resolved.api_key if resolved.provider_name == OPENROUTER else get_secret(resolved.openrouter.api_key).strip()
@@ -4254,9 +4259,9 @@ class ChatService:
             if not encoded:
                 continue
             self._early_transcripts.start(
-                _EarlyTranscripts.key(user_id, encoded, model, language, zdr),
+                _EarlyTranscripts.key(user_id, encoded, model, language, zdr, prompt),
                 lambda encoded=encoded, fmt=attachment["format"]: OpenRouterProvider(api_key=api_key).transcribe(
-                    encoded, fmt, model=model, language=language, zdr=zdr),
+                    encoded, fmt, model=model, language=language, prompt=prompt, zdr=zdr),
             )
 
     @staticmethod

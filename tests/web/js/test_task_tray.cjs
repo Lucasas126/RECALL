@@ -42,3 +42,12 @@ test("nothing to show without records", () => {
   assert.deepEqual(plain(context.taskTrayRows([], "a", "c", NOW)), []);
   assert.deepEqual(plain(context.taskTrayRows(new Map().values(), "a", "c", NOW)), []);
 });
+
+test("a row awaiting approval stands still and is flagged", () => {
+  const waiting = { paused_s: 20, waiting_since: "2026-11-05T10:04:30+01:00", awaiting_approval: 1, pause_cap_s: 600 };
+  const [row] = plain(context.taskTrayRows([task(1, "running", waiting)], "a", "c", NOW));
+  assert.equal(row.awaitingApproval, true);
+  assert.equal(row.elapsed, "3m 10s");
+  const [later] = plain(context.taskTrayRows([task(1, "running", waiting)], "a", "c", NOW + 60000));
+  assert.equal(later.elapsed, "3m 10s");
+});

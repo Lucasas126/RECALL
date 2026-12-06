@@ -129,11 +129,44 @@ def _seconds_between(start: str | None, end: str | None) -> int | None:
         return None
 
 
+def _paused_seconds(record: dict, end: datetime) -> float:
+    """Seconds a task spent awaiting approvals up to `end` (finished waits plus the open one), capped like its timeout."""
+    paused = float(record.get("paused_s") or 0)
+    try:
+        if record.get("paused_since"):
+            paused += max(0.0, (end - datetime.fromisoformat(record["paused_since"])).total_seconds())
+    except ValueError:
+        pass
+    timeout = int((record.get("limits") or {}).get("timeout_s") or 0)
+    return min(paused, MAX_PAUSE_FACTOR * timeout) if timeout else paused
+
+
+def active_seconds_of(record: dict, now: datetime | None = None) -> float | None:
+    """Seconds a task has worked (until it ended, or `now`): wall-clock time minus its approval waits; None if unknown."""
+    try:
+        end = datetime.fromisoformat(record["ended_at"]) if record.get("ended_at") else (now or datetime.now().astimezone())
+        return max(0.0, (end - datetime.fromisoformat(record["started_at"])).total_seconds() - _paused_seconds(record, end))
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _close_wait(record: dict) -> None:
+    """The task ends: the wait still open (if any) becomes finished time, so the final elapsed time stays right."""
+    if record.get("paused_since"):
+        try:
+            record["paused_s"] = round(float(record.get("paused_s") or 0) + max(0.0, (
+                datetime.fromisoformat(record.get("ended_at") or _now()) - datetime.fromisoformat(record["paused_since"])).total_seconds()), 1)
+        except ValueError:
+            pass
+        record["paused_since"] = None
+
+
 def wake_block(record: dict) -> str:
     """One task's block of a wake turn."""
     usage = record.get("usage") or {}
     tokens = (usage.get("in") or 0) + (usage.get("out") or 0)
-    seconds = _seconds_between(record.get("started_at"), record.get("ended_at"))
+    active = active_seconds_of(record)
+    seconds = round(active) if active is not None else None  # the time awaiting approvals is not counted
     facts = [record["status"].replace("_", " ")] + ([record["reason"]] if record.get("reason") else [])
     facts += [f"{seconds} s"] if seconds is not None else []
     facts += [f"{tokens / 1000:.0f}k tokens" if tokens >= 1000 else f"{tokens} tokens"]
@@ -450,6 +483,11 @@ class _LiveTask:
                 if self.waits == 0:
                     self.paused += monotonic() - self.wait_since
 
+    def pause_state(self) -> tuple[int, float]:
+        """(approvals awaited now, seconds of finished waits): what is mirrored into the task record."""
+        with self.guard:
+            return self.waits, self.paused
+
     def active_seconds(self) -> float:
         """Wall-clock seconds this run has been working: elapsed time minus the time awaiting approvals."""
         with self.guard:
@@ -541,9 +579,14 @@ class TaskManager:
                 live = self._live.get((user_id, task.task_id))
             if live is not None:
                 live.approval_wait(on)
-                count = live.waits
+                count, paused = live.pause_state()
+
+                def mirror(r: dict) -> None:
+                    r.update(awaiting_approval=count, approval_channel=channel, paused_s=round(paused, 1))
+                    r["paused_since"] = (r.get("paused_since") or _now()) if count else None  # start of the open wait
+
                 try:  # mirrored so the OTHER process can say "awaiting approval (answer it in <channel>)"; never relayed (decision 6)
-                    self.store.update(user_id, task.task_id, lambda r: r.update(awaiting_approval=count, approval_channel=channel))
+                    self.store.update(user_id, task.task_id, mirror)
                 except Exception:
                     logger.warning("could not mirror the approval state of task %s", task.task_id, exc_info=True)
 
@@ -1206,6 +1249,7 @@ class TaskManager:
             record["result"] = {"text": capped, "truncated": truncated} if text else None
             record["error"] = {"code": reason, "message": error} if error else None
             record["awaiting_approval"] = 0
+            _close_wait(record)
             if live.closeout_used:
                 record["closeout"] = {"attempts": live.closeout_used, "ok": live.closeout_ok}
             else:
@@ -1559,6 +1603,7 @@ class TaskManager:
             if probe.acquire():
                 probe.release()
                 record.update(status="failed", reason="owner_lost", ended_at=_now())
+                _close_wait(record)
                 record["error"] = {"code": "owner_lost", "message": "the process that ran this task ended"}
                 self.store.save(record)
                 self._emit(
@@ -1794,7 +1839,7 @@ class TaskManager:
             def change(rec: dict) -> bool | None:
                 if rec["status"] not in ("done", "timed_out", "failed") or rec.get("followups", 0) >= limits.max_followups:
                     return False
-                rec.update(status="running", reason=None, error=None, ended_at=None, started_at=_now())
+                rec.update(status="running", reason=None, error=None, ended_at=None, started_at=_now(), paused_s=0, paused_since=None)
                 rec["followups"] = rec.get("followups", 0) + 1
                 rec["limits"] = {"timeout_s": timeout_s, "max_tokens": limits.max_tokens}
                 rec["owner"] = {"pid": os.getpid(), "channel": "wait"}
@@ -2007,13 +2052,8 @@ class TaskManager:
         text = result.get("text") or ""
         usage = record.get("usage") or {}
         started, ended = record.get("started_at"), record.get("ended_at")
-        elapsed = None
-        try:
-            if started:
-                end = datetime.fromisoformat(ended) if ended else datetime.now().astimezone()
-                elapsed = max(0, int((end - datetime.fromisoformat(started)).total_seconds()))
-        except ValueError:
-            elapsed = None
+        active = active_seconds_of(record) if started else None
+        elapsed = int(active) if active is not None else None  # active time
         target = record.get("target") or {}
         awaiting, elsewhere, activity = 0, None, None
         if record.get("status") not in FINAL_STATES:
@@ -2034,6 +2074,8 @@ class TaskManager:
             },
             "status": record.get("status"), "reason": record.get("reason"), "model": record.get("model"),
             "started_at": started, "ended_at": ended, "elapsed_s": elapsed,
+            "paused_s": float(record.get("paused_s") or 0), "waiting_since": record.get("paused_since"),
+            "pause_cap_s": MAX_PAUSE_FACTOR * int((record.get("limits") or {}).get("timeout_s") or 0) or None,
             "usage": {"in": usage.get("in") or 0, "out": usage.get("out") or 0},
             "parent": dict(record.get("parent") or {}),
             "child": {"agent_id": (record.get("child") or {}).get("agent_id"), "chat_id": (record.get("child") or {}).get("chat_id")},

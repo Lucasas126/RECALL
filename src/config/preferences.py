@@ -6,7 +6,7 @@ from typing import Annotated, Callable, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from src.config.models import APPROVAL_REVIEW_PROMPT_MAX, ApprovalMode
+from src.config.models import APPROVAL_REVIEW_PROMPT_MAX, STT_PROMPT_MAX, ApprovalMode
 from src.utils.files import atomic_write_text, exclusive_file_lock
 from src.utils.i18n import UserMessageError
 
@@ -74,6 +74,8 @@ class UserPreferences(BaseModel):
     default_stt_model: Annotated[str, Field(strict=True, min_length=1, max_length=256)] | None = None
     # spoken language for voice transcription ("es", "es-ES"); None follows user.yaml `models.stt_language`, then settings.yaml
     stt_language: Annotated[str, Field(strict=True, pattern=r"^[a-z]{2}(?:-[A-Z]{2})?$")] | None = None
+    # vocabulary or context sent as `prompt` with every transcription; None (or blank) follows user.yaml `models.stt_prompt`
+    stt_prompt: Annotated[str, Field(strict=True, max_length=STT_PROMPT_MAX)] | None = None
     # most associative-memory fragments injected per turn; None follows settings.yaml `associative_memory.top_n`
     associative_max_matches: Annotated[int, Field(strict=True, ge=ASSOCIATIVE_MAX_MATCHES_BOUNDS[0], le=ASSOCIATIVE_MAX_MATCHES_BOUNDS[1])] | None = None
     # of those, how many are reserved for the agent's mind palace; None follows settings.yaml `associative_memory.palace_slots`
@@ -110,7 +112,7 @@ class UserPreferences(BaseModel):
     usage_show_claude: bool = Field(default=False, strict=True)
     usage_show_chatgpt: bool = Field(default=False, strict=True)
 
-    @field_validator("approval_review_prompt")
+    @field_validator("approval_review_prompt", "stt_prompt")
     @classmethod
     def _blank_prompt_is_none(cls, value: str | None) -> str | None:
         return (value.strip() or None) if value is not None else None
