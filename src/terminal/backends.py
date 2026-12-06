@@ -8,6 +8,7 @@ import shlex
 import shutil
 import signal
 import subprocess
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -93,6 +94,21 @@ def kill_tree(proc: subprocess.Popen) -> None:
         pass
 
 
+def _feed_stdin(stdin, data: bytes | None) -> None:
+    """Write all of `data` to the pipe, then always close it (a broken pipe just ends the writing)."""
+    try:
+        if data:
+            stdin.write(data)
+            stdin.flush()
+    except (OSError, ValueError):
+        pass  # the process ended or was killed before reading everything
+    finally:
+        try:
+            stdin.close()
+        except (OSError, ValueError):
+            pass
+
+
 def run_process(argv: list[str], *, cwd: str | None, env: dict[str, str], timeout: float,
                 stdin: bytes | str | None, cancellation: CancellationToken | None = None) -> Result:
     """Run `argv` (never through a local shell) with a hard timeout that kills the whole process tree.
@@ -114,7 +130,11 @@ def run_process(argv: list[str], *, cwd: str | None, env: dict[str, str], timeou
         run = current_run()
         cancellation = run.cancellation if run is not None else None
     deadline = time.monotonic() + timeout
-    pending: bytes | None = data  # handed to communicate() once; later slices only wait
+    # the input is written from its own thread: a slow reader (ssh still connecting) must not stop the rest of it from
+    # being written, nor stdin from being closed, whatever the size of the payload
+    stdin_pipe, proc.stdin = proc.stdin, None  # the thread owns the pipe: communicate() must not touch it
+    feeder = threading.Thread(target=_feed_stdin, args=(stdin_pipe, data), daemon=True)
+    feeder.start()
     timed_out = cancelled = False
     while True:
         remaining = deadline - time.monotonic()
@@ -126,10 +146,10 @@ def run_process(argv: list[str], *, cwd: str | None, env: dict[str, str], timeou
             kill_tree(proc)
             break
         try:
-            out, err = proc.communicate(pending, timeout=min(_CANCEL_POLL_SECONDS, remaining))
+            out, err = proc.communicate(None, timeout=min(_CANCEL_POLL_SECONDS, remaining))
             break
         except subprocess.TimeoutExpired:
-            pending = None
+            pass
     if cancelled or timed_out:
         try:
             out, err = proc.communicate(timeout=5)
