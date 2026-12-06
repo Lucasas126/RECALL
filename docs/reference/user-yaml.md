@@ -165,7 +165,7 @@ no restart is needed. Clear it with `user set --user U --set models.stt_language
 ## models.stt_prompt
 
 `models.stt_prompt` (optional, at most 1000 characters) is vocabulary or context sent as the `prompt` field with every
-transcription, for example `Technical conversation about programming. Terms: merge, push, commit, branch.` It helps
+transcription, for example `Everyday conversation in English. Names and terms: Alice, Springfield, invoice.` It helps
 the speech-to-text model with domain words and names; models that do not support it ignore it. Blank or unset means the
 field is not sent. The user's own **Voice vocabulary and context** setting (web Settings > Models) overrides this key.
 Read on every transcription, no restart. The text is never written to the log. Clear it with
