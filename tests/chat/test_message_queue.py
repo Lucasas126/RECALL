@@ -318,3 +318,89 @@ class MessageQueueTests(SteeringFixture):
         for item_id in ids:
             self.source.queue_remove(self.chat, item_id)
         self.assertFalse(self.source.has_queue(self.chat))
+
+
+class ReplacedChatRaceTests(SteeringFixture):
+    """An empty chat is protected from the empty-chat prune while a message is being sent to it."""
+
+    @property
+    def key(self) -> tuple[str, str, str]:
+        return "user-one", "agent-one", self.chat
+
+    @property
+    def source(self) -> ConversationsSource:
+        return self.sources[self.key[:2]]
+
+    def _recording(self, name: str = "note.webm") -> dict:
+        return MessageQueueTests._recording(self, name)
+
+    def _speech(self, transcriber: Mock):
+        return MessageQueueTests._speech(self, transcriber)
+
+    def _slow_recording_send(self, chat_id: str, *, prune_during: bool = True):
+        """Send a recording whose transcription is slow; a chat list runs while it is being heard."""
+        transcriber = Mock()
+        heard, go = threading.Event(), threading.Event()
+
+        def transcribe(*args, **kwargs):
+            heard.set()
+            go.wait(3)
+            return "What I said"
+        transcriber.transcribe.side_effect = transcribe
+        load, provider = self._speech(transcriber)
+        result: dict = {}
+
+        def run():
+            try:
+                with load, provider:
+                    result["events"] = list(self.service.send(*self.key[:2], chat_id, "", attachments=[self._recording()]))
+            except Exception as error:  # reported by the test
+                result["error"] = error
+
+        thread = threading.Thread(target=run)
+        thread.start()
+        self.assertTrue(heard.wait(3))
+        if prune_during:
+            self.service.list_chats(*self.key[:2])  # the page polls the chat list
+        go.set()
+        thread.join(5)
+        return result
+
+    def test_a_chat_is_not_pruned_while_its_recording_is_transcribed(self) -> None:
+        chat = self.service.create_chat(*self.key[:2])["id"]
+        result = self._slow_recording_send(chat)
+        self.assertNotIn("error", result)
+        self._finish_workers()
+        self.assertTrue(self.source.exists_chat(chat))
+        self.assertIn("What I said", str([t["content"] for t in self.source.load(chat) if t["role"] == "user"][-1]))
+
+    def test_send_in_new_chat_holds_the_chat_from_its_creation(self) -> None:
+        chat, events = self.service.send_in_new_chat(*self.key[:2], "hello")
+        list(events)
+        self._finish_workers()
+        self.assertTrue(self.source.exists_chat(chat["id"]))
+        self.assertEqual(self.service._slot(*self.key[:2]).sending, {})
+
+    def test_send_in_new_chat_tries_again_when_the_new_chat_is_lost(self) -> None:
+        real, calls = self.service.send, []
+
+        def flaky(user, agent, chat_id, *args, **kwargs):
+            calls.append(chat_id)
+            if len(calls) < 3:
+                self.source.delete_chat(chat_id)  # pruned before the message was queued
+            return real(user, agent, chat_id, *args, **kwargs)
+
+        with patch.object(self.service, "send", side_effect=flaky):
+            chat, events = self.service.send_in_new_chat(*self.key[:2], "hello")
+        list(events)
+        self._finish_workers()
+        self.assertEqual(len(set(calls)), 3)
+        self.assertEqual(chat["id"], calls[-1])
+        self.assertEqual(self.service._slot(*self.key[:2]).sending, {})
+
+    def test_send_in_new_chat_gives_up_with_the_error(self) -> None:
+        with patch.object(self.service, "send", side_effect=UnknownChat("unknown chat: {chat_id}", chat_id="x")) as send:
+            with self.assertRaises(UnknownChat):
+                self.service.send_in_new_chat(*self.key[:2], "hello")
+        self.assertEqual(send.call_count, 3)
+        self.assertEqual(self.service._slot(*self.key[:2]).sending, {})
