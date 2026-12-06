@@ -1014,7 +1014,7 @@ function translateInterface() {
     ["settings-stt-language-hint", "The language you speak in voice messages. Auto-detect can misread short clips."],
     ["settings-stt-language-auto", "Auto-detect"],
     ["settings-stt-prompt-label", "Voice vocabulary and context"],
-    ["settings-stt-prompt-hint", "Words or a short description that help the speech-to-text model get your voice messages right, for example the topic, the language and unusual terms. It is sent with every transcription; some models ignore it."],
+    ["settings-stt-prompt-hint", "Helps the speech-to-text model get your voice messages right. The text is sent as free-text context (used by OpenAI and Whisper-type models) and also as a list of words, split at commas, semicolons and line breaks (used by models such as Mistral Voxtral and ElevenLabs Scribe). Models that support neither ignore it. A short comma-separated list of unusual words and names works best on every model."],
     ["settings-voice-early-label", "Transcribe voice notes as soon as I record them"],
     ["settings-voice-early-hint", "What was heard shows on the recording before you send it, so you can correct it. Uses your speech-to-text quota and sends the audio to the provider even if you never send the message."],
     ["settings-group-appearance", "Appearance"], ["settings-group-language", "Language"], ["settings-group-defaults", "Defaults"],

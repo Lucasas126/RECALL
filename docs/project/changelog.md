@@ -5,7 +5,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
-- Voice messages: new setting **Voice vocabulary and context** (web Settings > Models, up to 1000 characters; also `models.stt_prompt` in `user.yaml`). The text is sent as the `prompt` of every speech-to-text request, so domain words and names ("Everyday conversation in English. Names and terms: Alice, Springfield, invoice.") are heard right. Models that do not support it ignore it; empty sends nothing; it is never logged.
+- Voice messages: new setting **Voice vocabulary and context** (web Settings > Models, up to 1000 characters; also `models.stt_prompt` in `user.yaml`). The text is sent with every speech-to-text request as free-text context (`prompt`, used by OpenAI and Whisper-type models) and as a word list (`keyterms`, used by for example Mistral Voxtral and ElevenLabs Scribe), so names and domain words ("Terms: Alice, Springfield, invoice") are heard right. Models that support neither ignore it; a model that rejects keyterms is retried without them; empty sends nothing; it is never logged. A short comma-separated list works best.
 
 ## 0.10.2 (5 December 2026)
 

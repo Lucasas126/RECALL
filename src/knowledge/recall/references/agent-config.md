@@ -131,7 +131,7 @@ Enabling a server for an agent is one of three steps (catalog, user connection, 
 | `provider` | main provider: `name` (`openrouter` or `ollama`) and `api_key` (NAME of the env var) |
 | `embeddings_provider` | optional; falls back to `provider` |
 | `agents` | the user's agent ids |
-| `models` | defaults `chat`, `stt`, `embeddings`; `stt_language` (spoken language, e.g. `es`), `stt_prompt` (vocabulary for transcription, max 1000) |
+| `models` | defaults `chat`, `stt`, `embeddings`; `stt_language` (spoken language, e.g. `es`), `stt_prompt` (vocabulary, max 1000; sent as `prompt` and `keyterms`) |
 | `openrouter`, `ollama`, `claude_subscription`, `chatgpt_subscription` | provider options |
 | `terminal_backends` | named machines agents may use |
 | `approval_rules` | user layer of approval rules (`{default, rules}`) |
