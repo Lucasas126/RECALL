@@ -49,6 +49,16 @@ class CloseoutTests(base.SubagentFixture):
         allowance = self.manager._closeout_allowance(live)
         self.assertGreaterEqual(allowance, 2 * 200_000 + self.manager.closeout_tokens)  # room for a commit and a summary
 
+    def test_the_allowance_is_the_base_plus_three_times_the_last_context(self) -> None:
+        live = _LiveTask("u", "bbbbbbbbbbbb", "a", "c", LIMITS, 60, Mock())
+        live.last_call_in = 50_000
+        self.assertEqual(self.manager._closeout_allowance(live), self.manager.closeout_tokens + 3 * 50_000)
+
+    def test_the_allowance_is_the_base_alone_before_any_model_call(self) -> None:
+        live = _LiveTask("u", "bbbbbbbbbbbb", "a", "c", LIMITS, 60, Mock())
+        self.assertEqual(live.last_call_in, 0)
+        self.assertEqual(self.manager._closeout_allowance(live), self.manager.closeout_tokens)
+
     def test_a_second_attempt_runs_when_the_first_gives_no_answer(self) -> None:
         self.child_behavior = "slow"
         self.closeout_plan = ["silent", "answer"]

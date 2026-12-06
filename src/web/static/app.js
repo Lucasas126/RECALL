@@ -1216,6 +1216,9 @@ function tokenPrice(value) {
   return value == null ? "unavailable" : `from ${tokenPriceFormat.format(value)}`;
 }
 
+// A background poll gives up after this long: a hung request would otherwise hold its one-at-a-time flag, and stop the polling, for good.
+const POLL_TIMEOUT_MS = 15000;
+
 async function api(path, options = {}) {
   const session = state.session;
   const { onResponse, timing, ...init } = options;  // timing(name, res): optional probe of the response stages (see createSwitchTimer)
@@ -3332,7 +3335,7 @@ async function refreshInvitationsNow() {
   if (!state.user) return;
   const session = state.session;
   try {
-    const data = await api("/api/invitations");
+    const data = await api("/api/invitations", { signal: AbortSignal.timeout(POLL_TIMEOUT_MS) });
     if (session !== state.session) return;
     const before = shareSignature(state.invitations, state.agentForm.originalId);
     state.invitations = data;
@@ -5105,6 +5108,7 @@ async function fetchChatList() {
   let total = null;
   const chats = await api(`/api/chats${chatListQuery(state.chatId, state.showHiddenChats, state.chatLimit, PAGE_ID)}`, {
     onResponse: (res) => { total = Number(res.headers?.get("X-Total-Chats")); },
+    signal: AbortSignal.timeout(POLL_TIMEOUT_MS),
   });
   state.chatTotal = Number.isFinite(total) && total > 0 ? total : chats.length;
   return chats;
@@ -8303,7 +8307,7 @@ async function pollProcesses(force = false) {
   processPanel.busy = true;
   processPanel.last = Date.now();
   try {
-    const data = await api(`/api/agents/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(chatId)}/processes`);
+    const data = await api(`/api/agents/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(chatId)}/processes`, { signal: AbortSignal.timeout(POLL_TIMEOUT_MS) });
     if (session === state.session && agentId === state.agentId && chatId === state.chatId) {
       renderProcesses(data.processes);
       const ids = data.processes.map((p) => p.id);

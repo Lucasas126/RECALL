@@ -120,6 +120,14 @@ class PruneEmptyTests(unittest.TestCase):
         self.assertEqual(self.source.chats(), [young])
         self.assertEqual(self.source.prune_empty(), [young])  # no grace: removed as before
 
+    def test_a_task_chat_whose_mark_appeared_after_the_scan_is_not_pruned(self) -> None:
+        chat = self.source.create()
+        scan = self.source.listing()  # the transcript is listed, the task mark is not there yet
+        self.assertNotIn(chat, scan.task)
+        self.source._task_path(chat).write_text("{}\n", encoding="utf-8")
+        self.assertEqual(self.source.prune_empty(scan=scan), [])
+        self.assertTrue((self.root / f"{chat}.jsonl").is_file())
+
     def test_a_chat_deleted_while_listing_is_skipped(self) -> None:
         chat = self.source.create()
         real = os.stat

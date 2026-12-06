@@ -150,6 +150,15 @@ the ISO time a disposable chat will be deleted (last activity plus the user's
 (created by the Telegram bot; stored in a `<chat_id>.origin.json` sidecar). The Telegram bot only
 resumes chats whose origin is `telegram`; the API always creates `web` chats.
 
+## Chat list parameters
+
+`GET /api/chats` and `GET /api/agents/<agent_id>/chats` take these optional query parameters:
+
+- `keep=<chat_id>`: the chat the page has open. The list never prunes it as an empty chat. Naming it also holds it for **120 seconds** (a lease the next list request renews), even without `page`; the lease is held per `page` id, or, without one, per kept chat.
+- `page=<id>` (up to 64 characters): who is asking (a split-view pane, a browser tab, a device). A page holds one chat at a time: naming another `keep` releases the previous one, and chats that no page names any more are pruned again once their lease lapses. This lets several pages list at once without one deleting the empty chat another is showing.
+- `include_hidden=true`: also lists hidden chats.
+- `limit=<n>` (only `GET /api/chats`): summarise only the `n` newest chats plus those needing attention and `keep`; the total is in the `X-Total-Chats` header.
+
 ## Hidden chats
 
 A chat can be hidden (a `<chat_id>.hidden.json` sidecar): chat summaries carry `"hidden": bool`. The chat an @mention opens with the
