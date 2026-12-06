@@ -142,6 +142,7 @@ _TASK_CHAT_NO_RENAME = "this is an internal task chat: it cannot be renamed (use
 _TASK_CHAT_NO_MODE = "this is an internal task chat: it follows the approval mode of the chat that launched it"
 _TASK_CHAT_NO_DELETE = "this is an internal task chat: it cannot be deleted (it goes away with its task; use an @mention for a chat that stays)"
 _EMPTY_CHAT_GRACE_SECONDS = 0  # no grace: an empty chat is pruned at once; a page that loses its empty chat keeps the draft and sends in a new one
+_OPEN_CHAT_LEASE_SECONDS = 120  # a chat named as `keep` by a list request counts as open in some page for this long (each poll renews it)
 _REWIND_WAIT_SECONDS = 30  # how long an edit waits for a cancelled reply to stop
 _NAMING_TITLE_CHARS = 35
 _NAMING_PROMPT = (
@@ -612,6 +613,8 @@ class _AgentSlot:
         self.workers: dict[str, threading.Thread] = {}
         # chat id -> timer of an open edit of a queued message: the queue waits for it (see `queue_hold`)
         self.queue_holds: dict[str, threading.Timer] = {}
+        # page id -> (chat id, monotonic expiry): the chat each page (split-view pane, tab, device) polls with as `keep`
+        self.open_leases: dict[str, tuple[str, float]] = {}
 
     @property
     def worker(self) -> threading.Thread | None:
@@ -1897,7 +1900,9 @@ class ChatService:
 
     # ------------------------------------------------------------------ chats
 
-    def list_chats(self, user_id: str, agent_id: str, keep: Optional[str] = None, include_hidden: bool = False) -> list[dict]:
+    def list_chats(
+        self, user_id: str, agent_id: str, keep: Optional[str] = None, include_hidden: bool = False, page: Optional[str] = None,
+    ) -> list[dict]:
         """Chat summaries, most recently active first; unused empty chats (except `keep`) are removed.
 
         Hidden chats (the ones an @mention opened) are left out unless `include_hidden`; each summary says `hidden`."""
@@ -1905,7 +1910,7 @@ class ChatService:
         slot = self._slot(user_id, agent_id)
         self._remove_expired(user_id, agent_id)
         with slot.state:
-            conversations.prune_empty(self._kept_chats(slot, keep), grace=_EMPTY_CHAT_GRACE_SECONDS)
+            conversations.prune_empty(self._kept_chats(slot, keep, page), grace=_EMPTY_CHAT_GRACE_SECONDS)
         days = self._retention_days(user_id)
         hidden = conversations.hidden_chats()
         with slot.state:
@@ -1940,6 +1945,7 @@ class ChatService:
 
     def list_all_chats_page(
         self, user_id: str, keep: Optional[str] = None, include_hidden: bool = False, limit: Optional[int] = None,
+        page: Optional[str] = None,
     ) -> tuple[list[dict], int]:
         """Like `list_all_chats`, cut to the `limit` newest chats; returns the list and the total of visible chats.
 
@@ -1950,7 +1956,7 @@ class ChatService:
         self._user(user_id)
         for owner, space_id in self._owners_of(user_id):
             for agent in self._own_agents(owner, space_id):
-                for chat in self.list_chats(owner, agent["id"], keep, include_hidden):
+                for chat in self.list_chats(owner, agent["id"], keep, include_hidden, page):
                     labelled = {**chat, "agent_id": agent["id"], "agent_name": agent["name"]}
                     if space_id is not None:
                         labelled.update(shared=True, space_id=space_id)
@@ -2705,6 +2711,7 @@ class ChatService:
                 except (FileNotFoundError, ValueError) as e:
                     raise UnknownChat("unknown chat: {chat_id}", chat_id=chat_id) from e
                 slot.agents.pop(chat_id, None)
+                slot.open_leases = {holder: lease for holder, lease in slot.open_leases.items() if lease[0] != chat_id}
         self._approvals.forget_chat(user_id, agent_id, chat_id)
         self.changes.publish(user_id, agent_id, chat_id, "deleted")
         try:
@@ -5037,11 +5044,18 @@ class ChatService:
     # ------------------------------------------------------------------ internals
 
     @staticmethod
-    def _kept_chats(slot: _AgentSlot, keep: str | None = None) -> set[str]:
-        kept = set(slot.pending) | set(slot.active)
+    def _kept_chats(slot: _AgentSlot, keep: str | None = None, page: str | None = None) -> set[str]:
+        """Chats a prune must spare: busy ones, `keep` and every chat another page still holds open (lease).
+
+        Several pages (split-view panes, tabs, devices) list at once, each naming only its own open chat; without the
+        lease one page's list would delete the empty chat another page is showing. A page (`page` id, else the chat
+        itself) holds one chat at a time: naming another releases the previous one. Call with `slot.state` held."""
+        now = monotonic()
+        for holder in [holder for holder, (_, expiry) in slot.open_leases.items() if expiry <= now]:
+            del slot.open_leases[holder]
         if keep is not None:
-            kept.add(keep)
-        return kept
+            slot.open_leases[page or f"chat:{keep}"] = (keep, now + _OPEN_CHAT_LEASE_SECONDS)
+        return set(slot.pending) | set(slot.active) | {chat_id for chat_id, _ in slot.open_leases.values()}
 
     @staticmethod
     def _chat_busy(slot: _AgentSlot, chat_id: str) -> bool:

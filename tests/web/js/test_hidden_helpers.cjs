@@ -49,6 +49,9 @@ test("the chat list query keeps the open chat and asks for hidden chats only whe
   assert.equal(api.chatListQuery("c 1", false), "?keep=c%201");
   assert.equal(api.chatListQuery(null, true), "?include_hidden=true");
   assert.equal(api.chatListQuery("c1", true), "?keep=c1&include_hidden=true");
+  // a page id rides along only with a kept chat: the server keeps each page's empty chat open
+  assert.equal(api.chatListQuery("c1", false, null, "p9"), "?page=p9&keep=c1");
+  assert.equal(api.chatListQuery(null, false, null, "p9"), "");
 });
 
 test("the hidden button is remembered per key, with its own default, and survives broken storage", () => {
