@@ -5,6 +5,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Subagents: a worker that hits its time or token cap after a long run now gets to write its closeout summary. Each closeout attempt may use `closeout_tokens` plus three times the latest context size; before, every model call resent a context larger than the fixed 20 000 tokens, so the attempt was cut on its first call and the summary was lost.
 - Web: fixed a new empty chat vanishing ("unknown chat") in a split-view pane, or in a second tab or device, while you recorded or typed a draft: each pane's chat list poll pruned the empty chat of the others. The server now remembers, for 2 minutes after each list request (renewed by every poll), the chat each page holds open (`page` and `keep` parameters of the chat list) and does not prune it; a page that opens another chat releases the previous one, and chats nobody polls for are still pruned. There is still no grace period by age.
 
 ## 0.10.2 (5 December 2026)
