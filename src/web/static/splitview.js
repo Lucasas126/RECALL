@@ -242,11 +242,21 @@
     } catch { /* private mode: the split just is not remembered */ }
   }
 
+  // The marks of one sidebar row. While the columns show, the page's own chat sits hidden behind them, so its row must not
+  // keep the "active" look (null: leave the class as it is); once they are gone, the row of the page's chat gets it back.
+  function rowMarks(split, key, { mounted, showing, wasShowing, current }) {
+    return {
+      inPane: Boolean(mounted) && split.panes.some((p) => paneKey(p.agentId, p.chatId) === key),
+      focus: Boolean(mounted) && key === split.focus,
+      active: showing ? false : wasShowing ? key === current : null,
+    };
+  }
+
   const api = {
     MIN_WINDOW_WIDTH, MIN_PANE_PX, SOFT_LIMIT, CHAT_MIME, MESSAGE_TYPE,
     paneKey, paneUrl, splitEligible, dropSide, dropZone, insertX, clampBarX, maxPanes, DROP_EDGE_SHARE, DROP_EDGE_MIN_PX, DROP_EDGE_MAX_PX, DROP_REPLACE_MIN_PX, REORDER_SHARE, equalSizes, normalizeSizes, emptyState, findPane,
     addPane, insertPane, replacePane, removePane, movePane, reorderTarget, replaceFocused, paneChatChanged, resizeSizes, loadSplit, saveSplit,
-    distinctAgents, rightmostIndex, layoutMessage, filesRequest,
+    rowMarks, distinctAgents, rightmostIndex, layoutMessage, filesRequest,
   };
 
   // ------------------------------------------------------------------ DOM
@@ -618,7 +628,10 @@
           const left = split.panes[0];
           split = emptyState();
           sync();
-          if (left) openSingle(left.agentId, left.chatId);   // the last chat goes back to the normal view
+          if (left) {
+            highlightChat(left.agentId, left.chatId);   // at once: the open chat takes the row's mark while it loads
+            openSingle(left.agentId, left.chatId);   // the last chat goes back to the normal view
+          }
           return;
         }
         sync();
@@ -629,15 +642,23 @@
         const del = li.querySelector(".del");
         return del ? { agentId: del.dataset.agent, chatId: del.dataset.chat } : null;
       }
+      // While the columns show, the page's own chat (hidden behind them) must not wear the "active" mark: the column marks say
+      // which chats are open. When the columns go, the mark comes back to the page's chat.
+      let activeHidden = false;
       function decorate() {
         const canDrag = eligible();
+        const showing = visibleSplit();
+        const wasShowing = activeHidden;
+        activeHidden = showing;
         for (const li of list.children) {
           const chat = rowChat(li);
           if (!chat) continue;
           const key = paneKey(chat.agentId, chat.chatId);
           li.draggable = canDrag;
-          li.classList.toggle("in-pane", mounted && split.panes.some((p) => keyOfPane(p) === key));
-          li.classList.toggle("pane-focus", mounted && key === split.focus);
+          const marks = rowMarks(split, key, { mounted, showing, wasShowing, current: paneKey(state.agentId, state.chatId) });
+          li.classList.toggle("in-pane", marks.inPane);
+          li.classList.toggle("pane-focus", marks.focus);
+          if (marks.active !== null) li.classList.toggle("active", marks.active);
         }
       }
       const visibleSplit = () => mounted && !view.hidden;
