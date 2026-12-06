@@ -44,6 +44,7 @@ from src.providers.catalog import CatalogUnavailable
 from src.providers.ollama import is_ollama_cloud
 from src.providers.telegram_notify import parse_allowed_users
 from src.service.chat import ChatEvent, ChatService, RouteDecision, ServiceError, UnknownChat
+from src.service.tasks import active_seconds_of
 from src.utils.logger import get_logger
 from src.terminal.approvals import ApprovalForbidden
 from src.utils.i18n import InputError, UserMessageError, error_message, message
@@ -2077,11 +2078,10 @@ def _task_manager(state: TelegramBotState):
 
 
 def _task_elapsed(record: dict) -> str:
-    try:
-        end = datetime.fromisoformat(record["ended_at"]) if record.get("ended_at") else datetime.now().astimezone()
-        seconds = max(0, round((end - datetime.fromisoformat(record["started_at"])).total_seconds()))
-    except (KeyError, TypeError, ValueError):
+    active = active_seconds_of(record)  # the time awaiting approvals is not counted, as in the web
+    if active is None:
         return "?"
+    seconds = round(active)
     return f"{seconds}s" if seconds < 90 else f"{seconds // 60}m" if seconds < 5400 else f"{seconds // 3600}h"
 
 

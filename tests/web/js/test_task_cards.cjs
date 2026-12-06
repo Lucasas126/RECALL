@@ -40,6 +40,19 @@ test("a running task counts up from its start, a finished one is fixed", () => {
   assert.equal(context.taskElapsed(null, now), null);
 });
 
+test("the counter excludes approval waits and stands still while one is open", () => {
+  const base = { status: "running", started_at: "2026-11-05T10:00:00+01:00", elapsed_s: 3, pause_cap_s: 200 };
+  const at = (seconds) => Date.parse("2026-11-05T10:00:00+01:00") + seconds * 1000;
+  assert.equal(context.taskElapsed({ ...base, paused_s: 30 }, at(100)), 70);
+  const waiting = { ...base, paused_s: 10, waiting_since: "2026-11-05T10:01:00+01:00", awaiting_approval: 1 };
+  assert.equal(context.taskElapsed(waiting, at(100)), 50);
+  assert.equal(context.taskElapsed(waiting, at(150)), 50, "stands still while the wait is open");
+  assert.equal(context.taskElapsed(waiting, at(400)), 200, "runs again once the waits pass the cap");
+  assert.equal(context.taskElapsed({ ...base, paused_s: 450 }, at(500)), 300);
+  assert.equal(context.taskElapsed({ ...base, paused_s: 450, pause_cap_s: 0 }, at(500)), 50);
+  assert.equal(context.taskElapsed({ ...base, status: "done", elapsed_s: 75, paused_s: 45 }, at(999)), 75);
+});
+
 test("the task id comes from the stored step result", () => {
   assert.equal(context.isTaskStartAction(started), true);
   assert.equal(context.isTaskStartAction({ name: "task_list" }), false);
