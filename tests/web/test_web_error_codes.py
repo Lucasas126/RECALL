@@ -136,8 +136,12 @@ class PrunedChatWebTests(unittest.TestCase):
 
     def _send(self, send, **body):
         created = {"id": "new-chat", "title": None}
+
+        def in_new_chat(user_id, agent_id, text, **kwargs):
+            return created, send(user_id, agent_id, "new-chat", text, **kwargs)
+
         with patch.object(self.service, "send", side_effect=send), \
-                patch.object(self.service, "create_chat", return_value=created) as create:
+                patch.object(self.service, "send_in_new_chat", side_effect=in_new_chat) as create:
             response = self.client.post(
                 "/api/agents/agent-a/chats/20261116-092536-5fd221/messages", json={"content": "hello", **body},
             )
@@ -161,6 +165,16 @@ class PrunedChatWebTests(unittest.TestCase):
         self.assertEqual(calls, ["20261116-092536-5fd221", "new-chat"])
         create.assert_called_once()
 
+    def test_a_replacement_that_is_lost_too_ends_in_a_clear_error(self) -> None:
+        from src.service.chat import UnknownChat
+
+        def send(*args, **kwargs):
+            raise UnknownChat("unknown chat: {chat_id}", chat_id="gone")
+
+        response, _ = self._send(send)
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.json()["code"], "unknown_chat")
+
     def test_an_edit_of_a_missing_chat_is_still_an_error(self) -> None:
         from src.service.chat import UnknownChat
 
@@ -179,7 +193,7 @@ class PrunedChatWebTests(unittest.TestCase):
 
         for chat_id in ("nonexistent", "..%2Fescape"):
             with self.subTest(chat_id=chat_id), patch.object(self.service, "send", side_effect=send), \
-                    patch.object(self.service, "create_chat") as create:
+                    patch.object(self.service, "send_in_new_chat") as create:
                 response = self.client.post(f"/api/agents/agent-a/chats/{chat_id}/messages", json={"content": "hi"})
                 self.assertEqual(response.status_code, 404)
                 create.assert_not_called()

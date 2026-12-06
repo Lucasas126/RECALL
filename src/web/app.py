@@ -911,11 +911,10 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
             # an empty chat can be pruned before its first message (another tab, the phone, a listing):
             # answer in a fresh one and tell the page which chat it is now
             logger.warning("web chat %s/%s/%s no longer exists; answering in a new chat", owner, agent_id, chat_id)
-            replaced = service.create_chat(owner, agent_id)
-            chat_id = replaced["id"]
-            events = service.send(
-                owner, agent_id, chat_id, body.content, stream=True, attachments=attachments, channel="web", **author,
+            replaced, events = service.send_in_new_chat(
+                owner, agent_id, body.content, stream=True, attachments=attachments, channel="web", **author,
             )
+            chat_id = replaced["id"]
 
         stream = _event_stream(events, language, owner, agent_id, chat_id)
         if replaced is not None:
