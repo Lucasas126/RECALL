@@ -8,6 +8,7 @@ const vm = require("node:vm");
 const source = readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", "app.js"), "utf8");
 const grab = (name) => source.match(new RegExp(`(?:async )?function ${name}\\([\\s\\S]*?\\r?\\n\\}\\r?\\n`))[0];
 
+const prunedBlock = source.match(/const prunedChats = new Set\(\);\r?\nfunction chatPruned[\s\S]*?\r?\n\}\r?\n/)[0];
 const view = (total, users = 0) => ({ history: { total }, querySelector: () => (users ? {} : null) });
 const gone = Object.assign(new Error("unknown chat"), { code: "unknown_chat", status: 404 });
 
@@ -60,12 +61,12 @@ test("a poll 404 on an empty open chat keeps the page; on a chat with messages i
     const calls = [];
     const state = { session: 1, agentId: "bot", chatId: "c1", view: view(total), user: { agents: [{ id: "bot" }] } };
     const context = vm.createContext({
-      state, calls, chatGoneBusy: false, taskPollTimer: null, clearTimeout: () => {},
+      state, calls, chatKey: (a, c) => `${a}/${c}`, chatGoneBusy: false, taskPollTimer: null, clearTimeout: () => {},
       liveSyncClose: () => calls.push("close"), liveSync: {}, processPanel: {},
       api: async () => { calls.push("me"); return { agents: [{ id: "bot" }] }; },
       renderAgentOptions() {}, renderAgentsEmpty() {}, loadAgentConfigs: async () => {}, refreshChats: async () => {},
     });
-    vm.runInContext(`${grab("vanishedEmptyChat")}\n${grab("chatGone")}\nthis.chatGone = chatGone;`, context);
+    vm.runInContext(`${prunedBlock}\n${grab("vanishedEmptyChat")}\n${grab("chatGone")}\nthis.chatGone = chatGone;`, context);
     await context.chatGone("bot", "c1", 1);
     assert.equal(state.chatId === null, leaves);
   }

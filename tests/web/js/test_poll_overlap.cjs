@@ -15,7 +15,7 @@ function load(extra = {}) {
   const context = vm.createContext({
     state: { user: { id: "u" }, session: 1, agentId: "a", chatId: "c" },
     document: { hidden: false },
-    processPanel: { ids: [], busy: false, last: 0 },
+    processPanel: { ids: [], busy: false, last: 0 }, chatPruned: () => false,
     api: () => { calls.api += 1; return new Promise((resolve) => gates.push(() => resolve({ processes: [] }))); },
     isGenerating: () => false,
     renderProcesses() {}, finishedProcessIds: () => [], ensureTaskPolling() {}, chatGone() {},
