@@ -67,7 +67,7 @@ function pickerHarness() {
     fetch: () => new Promise(() => {}),
     navigator: { language: "en", mediaDevices: undefined },
     Option: class { constructor(text = "", value = "") { Object.assign(this, element(), { textContent: text, value }); } },
-    Intl,
+    Intl, AbortSignal,
   });
   context.window = context;
   context.SettingsSearch = { mount: () => ({ reset() {}, focus() {} }), collectDocuments: () => [], isTyping: () => false };   // the search box has its own test
