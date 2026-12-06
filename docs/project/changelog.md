@@ -5,6 +5,8 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+## 0.10.3 (6 December 2026)
+
 - Web: the sidebar follows your actions at once: a new chat's row appears, a deleted chat's row leaves and a finished reply stops "working" (and shows "ready" when it is not the open chat) before the server list is requested again; the request only reconciles.
 - Web: faster chat list. With `limit` only the requested page of chats is summarised (before, every chat was read and summarised and then cut), the sidebar, invitations and process panel polls run one request at a time, and split-view panes no longer poll the chat list and invitations (the page that owns them does). The slow housekeeping of the list (process recovery after a restart) now runs at most every 30 seconds per agent instead of on every list.
 - Web: a chat that the page keeps open and that was pruned as empty is no longer polled over and over: the polling stops once the server says it is gone.
