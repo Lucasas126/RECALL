@@ -325,6 +325,15 @@ class ApprovalBroker:
             return [dict(p.payload) for p in self._pending.values()
                     if p.user_id == user_id and p.agent_id == agent_id and p.chat_id == chat_id]
 
+    def pending_counts(self, user_id: str, agent_id: str) -> dict[str, int]:
+        """Approvals waiting per chat of this agent, in one pass (a chat list needs it for every chat)."""
+        counts: dict[str, int] = {}
+        with self._lock:
+            for p in self._pending.values():
+                if p.user_id == user_id and p.agent_id == agent_id:
+                    counts[p.chat_id] = counts.get(p.chat_id, 0) + 1
+        return counts
+
     def pending_for_task(self, user_id: str, task_id: str) -> int:
         """How many approvals a subagent task is waiting on right now."""
         with self._lock:

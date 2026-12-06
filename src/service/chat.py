@@ -142,6 +142,7 @@ _TASK_CHAT_NO_RENAME = "this is an internal task chat: it cannot be renamed (use
 _TASK_CHAT_NO_MODE = "this is an internal task chat: it follows the approval mode of the chat that launched it"
 _TASK_CHAT_NO_DELETE = "this is an internal task chat: it cannot be deleted (it goes away with its task; use an @mention for a chat that stays)"
 _EMPTY_CHAT_GRACE_SECONDS = 0  # no grace: an empty chat is pruned at once; a page that loses its empty chat keeps the draft and sends in a new one
+_MAINTENANCE_SECONDS = 30  # least time between two runs of the chat list's housekeeping (expiry, process recovery)
 _OPEN_CHAT_LEASE_SECONDS = 120  # a chat named as `keep` by a list request counts as open in some page for this long (each poll renews it)
 _REWIND_WAIT_SECONDS = 30  # how long an edit waits for a cancelled reply to stop
 _NAMING_TITLE_CHARS = 35
@@ -615,6 +616,7 @@ class _AgentSlot:
         self.queue_holds: dict[str, threading.Timer] = {}
         # page id -> (chat id, monotonic expiry): the chat each page (split-view pane, tab, device) polls with as `keep`
         self.open_leases: dict[str, tuple[str, float]] = {}
+        self.maintained = float("-inf")  # monotonic time of the last `ChatService._maintain`
 
     @property
     def worker(self) -> threading.Thread | None:
@@ -1906,35 +1908,65 @@ class ChatService:
         """Chat summaries, most recently active first; unused empty chats (except `keep`) are removed.
 
         Hidden chats (the ones an @mention opened) are left out unless `include_hidden`; each summary says `hidden`."""
+        return self.list_chats_page(user_id, agent_id, keep, include_hidden, page)[0]
+
+    def list_chats_page(
+        self, user_id: str, agent_id: str, keep: Optional[str] = None, include_hidden: bool = False, page: Optional[str] = None,
+        limit: Optional[int] = None,
+    ) -> tuple[list[dict], int]:
+        """Like `list_chats`, but with a `limit` only the `limit` newest chats are summarised, plus the ones that need
+        attention (working, approvals pending, tasks or processes running, unread) and `keep`; also returns how many
+        chats the list would hold without the limit. A summary reads files, so a long history is never summarised whole."""
         conversations = self._conversations(user_id, agent_id)
         slot = self._slot(user_id, agent_id)
-        self._remove_expired(user_id, agent_id)
+        self._maintain(user_id, agent_id, slot)
+        scan = conversations.listing()
         with slot.state:
-            conversations.prune_empty(self._kept_chats(slot, keep, page), grace=_EMPTY_CHAT_GRACE_SECONDS)
+            pruned = conversations.prune_empty(self._kept_chats(slot, keep, page), grace=_EMPTY_CHAT_GRACE_SECONDS, scan=scan)
+            for chat_id in pruned:
+                scan.files.pop(chat_id, None)
+            busy = {chat_id for chat_id in scan.files if self._chat_busy(slot, chat_id)}
         days = self._retention_days(user_id)
-        hidden = conversations.hidden_chats()
-        with slot.state:
-            busy = {chat_id for chat_id in conversations.chats() if self._chat_busy(slot, chat_id)}
-        registry = process_registry(DATA_DIR)
-        registry.recover(user_id)
         running: dict[str, int] = {}
-        for record in registry.list(user_id):
+        for record in process_registry(DATA_DIR).list(user_id):
             if record["state"] == "running" and record.get("agent") == agent_id and record.get("chat_id"):
                 running[record["chat_id"]] = running.get(record["chat_id"], 0) + 1
         delegated = self._tasks.parent_activity(user_id, agent_id)  # subagent tasks per parent chat, read once
-        summaries = [
-            {
-                **conversations.summary(chat_id, days), "active": chat_id in busy,
+        approvals = self._approvals.pending_counts(user_id, agent_id)
+        shown = scan.visible(include_hidden=include_hidden)
+        if limit is None:
+            chosen = shown
+        else:
+            attention = busy | set(running) | set(delegated) | set(approvals) | scan.unread
+            if keep is not None:
+                attention.add(keep)
+            chosen = [c for i, c in enumerate(shown) if i < limit or c in attention]
+        summaries = []
+        for chat_id in chosen:
+            try:
+                summary = conversations.summary(chat_id, days)
+            except FileNotFoundError:
+                continue  # deleted between the scan and the read
+            summaries.append({
+                **summary, "active": chat_id in busy,
                 "processes": running.get(chat_id, 0),  # background processes still running for this chat
                 "tasks": delegated.get(chat_id, {}).get("running", 0),  # subagent tasks it launched that are still running
                 "task_results": delegated.get(chat_id, {}).get("arriving", 0),  # finished tasks whose result is on its way to it
-                "pending_approvals": len(self._approvals.pending(user_id, agent_id, chat_id)),  # tools waiting for a go-ahead
-                "unread": conversations.has_unread(chat_id),  # a reply finished that nobody has opened (kept on the server)
-            }
-            for chat_id in conversations.chats()
-            if include_hidden or chat_id not in hidden
-        ]
-        return sorted(summaries, key=lambda s: s["updated"], reverse=True)
+                "pending_approvals": approvals.get(chat_id, 0),  # tools waiting for a go-ahead
+                "unread": chat_id in scan.unread,  # a reply finished that nobody has opened (kept on the server)
+            })
+        return sorted(summaries, key=lambda s: s["updated"], reverse=True), len(shown)
+
+    def _maintain(self, user_id: str, agent_id: str, slot: "_AgentSlot") -> None:
+        """Slow housekeeping a chat list used to run on every poll: expired disposable chats (retention is in days)
+        and the processes a restart left `running` (nothing else changes that). At most once per interval per agent."""
+        now = monotonic()
+        with slot.state:
+            if now - slot.maintained < _MAINTENANCE_SECONDS:
+                return
+            slot.maintained = now
+        self._remove_expired(user_id, agent_id)
+        process_registry(DATA_DIR).recover(user_id)
 
     def list_all_chats(self, user_id: str, keep: Optional[str] = None, include_hidden: bool = False) -> list[dict]:
         """Chat summaries across the person's agents and their spaces' agents, each labelled with its agent.
@@ -1953,17 +1985,19 @@ class ChatService:
         in the list beyond the limit, so status dots and notifications keep working.
         """
         chats = []
+        total = 0
         self._user(user_id)
         for owner, space_id in self._owners_of(user_id):
             for agent in self._own_agents(owner, space_id):
-                for chat in self.list_chats(owner, agent["id"], keep, include_hidden, page):
+                found, count = self.list_chats_page(owner, agent["id"], keep, include_hidden, page, limit)
+                total += count
+                for chat in found:
                     labelled = {**chat, "agent_id": agent["id"], "agent_name": agent["name"]}
                     if space_id is not None:
                         labelled.update(shared=True, space_id=space_id)
                     chats.append(labelled)
         chats.sort(key=lambda chat: chat["updated"], reverse=True)
-        total = len(chats)
-        if limit is None or total <= limit:
+        if limit is None or len(chats) <= limit:
             return chats, total
 
         def needs_attention(chat: dict) -> bool:
