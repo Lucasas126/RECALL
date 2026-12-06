@@ -143,7 +143,8 @@ stopped and ends `timed_out`; a user stopping the parent's reply cancels the tas
 
 **Closeout.** When a task hits the wall clock or the token cap, or its worker ends without any final text, the worker is not dropped at once: its reply is cancelled and
 it gets up to two *closeout* turns in the same chat (`subagents.closeout_attempts`), each limited to 60 seconds (`closeout_seconds`, approval waits do not extend it) and
-to 20 000 more tokens (`closeout_tokens`). The message says the budget is over and asks it to do only the final steps (commit what is done, leave files and repository
+to 20 000 more tokens (`closeout_tokens`) plus room to resend its context three times (each model call sends the whole context again, so a long
+run is not cut on its first closeout call). The message says the budget is over and asks it to do only the final steps (commit what is done, leave files and repository
 consistent) and write a summary: what was done, what is left, the state of the files. The first attempt that yields a final answer ends the closeout. The status keeps
 its name (`timed_out`, reason `timeout` or `token_limit`) and the result is the closeout summary, or the partial text when there is none; the task record, the tools
 (`closeout: {attempts, ok}`) and the wake block (*closeout summary included*) say it. A worker that ended without an answer and gives one on a retry ends `done`; if both
