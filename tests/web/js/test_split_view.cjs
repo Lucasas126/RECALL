@@ -275,3 +275,16 @@ test("replacePane keeps place and width; an open chat only takes the focus", () 
   assert.deepEqual(same.split.panes, s.panes);
   assert.equal(sv.replacePane(s, 5, "b", "7").index, -1);
 });
+
+test("sidebar marks: the hidden single chat loses 'active' while columns show and gets it back when they close", () => {
+  const s = two();   // panes a/1 and a/2
+  const base = { mounted: true, showing: true, wasShowing: false, current: "a/1" };
+  assert.deepEqual(sv.rowMarks(s, "a/1", base), { inPane: true, focus: false, active: false });
+  assert.deepEqual(sv.rowMarks(s, "a/3", base), { inPane: false, focus: false, active: false });
+  // closed: nothing is in a pane, the page's chat is marked active again
+  const closed = { mounted: false, showing: false, wasShowing: true, current: "a/1" };
+  assert.deepEqual(sv.rowMarks(sv.emptyState(), "a/1", closed), { inPane: false, focus: false, active: true });
+  assert.equal(sv.rowMarks(sv.emptyState(), "a/2", closed).active, false);
+  // a normal single-chat redraw is left to the list
+  assert.equal(sv.rowMarks(sv.emptyState(), "a/1", { ...closed, wasShowing: false }).active, null);
+});
