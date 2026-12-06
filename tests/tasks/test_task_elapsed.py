@@ -58,6 +58,34 @@ class ElapsedViewTests(base.AsyncFixture):
         self.assertEqual((record["paused_s"], record["paused_since"]), (25.0, None))
 
 
+class OtherSurfacesTests(unittest.TestCase):
+    """The wake block and the Telegram /tasks line show the same active time as `elapsed_s`."""
+
+    def record(self, **fields) -> dict:
+        return {
+            "id": "abcdef012345", "title": "t", "status": "done", "reason": None, "started_at": iso(0), "ended_at": iso(120),
+            "limits": {"timeout_s": 100}, "usage": {"in": 1, "out": 1}, **fields,
+        }
+
+    def test_wake_block_excludes_approval_waits(self) -> None:
+        from src.service.tasks import wake_block
+        self.assertIn(", 120 s,", wake_block(self.record()))
+        self.assertIn(", 75 s,", wake_block(self.record(paused_s=45)))
+        self.assertIn(", 120 s,", wake_block({k: v for k, v in self.record().items() if k != "limits"}), "no limit: no cap")
+
+    def test_telegram_line_excludes_approval_waits(self) -> None:
+        from src.telegram.bot import _task_elapsed
+        self.assertEqual(_task_elapsed(self.record(ended_at=iso(80), paused_s=30)), "50s")
+        self.assertEqual(_task_elapsed(self.record(ended_at=iso(1000), paused_s=950)), "13m", "waits are capped like the limit")
+        self.assertEqual(_task_elapsed({"id": "x"}), "?")
+
+    def test_active_seconds_of_an_open_wait(self) -> None:
+        from src.service.tasks import active_seconds_of
+        record = self.record(status="running", ended_at=None, paused_since=iso(60))
+        self.assertEqual(active_seconds_of(record, START + timedelta(seconds=100)), 60)
+        self.assertIsNone(active_seconds_of({}))
+
+
 class ElapsedPersistenceTests(base.AsyncFixture):
     def setUp(self) -> None:
         super().setUp()

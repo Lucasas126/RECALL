@@ -140,6 +140,15 @@ def _paused_seconds(record: dict, end: datetime) -> float:
     return min(paused, MAX_PAUSE_FACTOR * timeout) if timeout else paused
 
 
+def active_seconds_of(record: dict, now: datetime | None = None) -> float | None:
+    """Seconds a task has worked (until it ended, or `now`): wall-clock time minus its approval waits; None if unknown."""
+    try:
+        end = datetime.fromisoformat(record["ended_at"]) if record.get("ended_at") else (now or datetime.now().astimezone())
+        return max(0.0, (end - datetime.fromisoformat(record["started_at"])).total_seconds() - _paused_seconds(record, end))
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 def _close_wait(record: dict) -> None:
     """The task ends: the wait still open (if any) becomes finished time, so the final elapsed time stays right."""
     if record.get("paused_since"):
@@ -155,7 +164,8 @@ def wake_block(record: dict) -> str:
     """One task's block of a wake turn."""
     usage = record.get("usage") or {}
     tokens = (usage.get("in") or 0) + (usage.get("out") or 0)
-    seconds = _seconds_between(record.get("started_at"), record.get("ended_at"))
+    active = active_seconds_of(record)
+    seconds = round(active) if active is not None else None  # the time awaiting approvals is not counted
     facts = [record["status"].replace("_", " ")] + ([record["reason"]] if record.get("reason") else [])
     facts += [f"{seconds} s"] if seconds is not None else []
     facts += [f"{tokens / 1000:.0f}k tokens" if tokens >= 1000 else f"{tokens} tokens"]
@@ -2031,13 +2041,8 @@ class TaskManager:
         text = result.get("text") or ""
         usage = record.get("usage") or {}
         started, ended = record.get("started_at"), record.get("ended_at")
-        elapsed = None
-        try:
-            if started:
-                end = datetime.fromisoformat(ended) if ended else datetime.now().astimezone()
-                elapsed = max(0, int((end - datetime.fromisoformat(started)).total_seconds() - _paused_seconds(record, end)))  # active time
-        except ValueError:
-            elapsed = None
+        active = active_seconds_of(record) if started else None
+        elapsed = int(active) if active is not None else None  # active time
         target = record.get("target") or {}
         awaiting, elsewhere, activity = 0, None, None
         if record.get("status") not in FINAL_STATES:
