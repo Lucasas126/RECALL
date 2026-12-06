@@ -3362,11 +3362,17 @@ async function showAgentOrEmpty(session) {
 // A poll of the open chat answered 404: the agent or chat is no longer reachable (left, unshared, deleted). Stop the polls
 // for it and open a reachable agent or the empty state; no error is shown.
 let chatGoneBusy = false;
+// Empty chats the server pruned while a page still showed them: their pollers (summary, queue, events, processes)
+// stop for good, so a page that keeps its draft does not call a 404 every few seconds. The ids are never reused.
+const prunedChats = new Set();
+function chatPruned(agentId, chatId) {
+  return prunedChats.has(chatKey(agentId, chatId));
+}
 async function chatGone(agentId, chatId, session) {
   if (chatGoneBusy || session !== state.session || agentId !== state.agentId || chatId !== state.chatId) return;
   // an empty chat the server pruned is not a failure: keep the page as it is (draft, recording, attachments); the
   // send answers in a new chat (`chat_replaced`). Only a chat that had messages is really gone.
-  if (vanishedEmptyChat({ status: 404 }, state.view)) { liveSyncClose(); clearTimeout(taskPollTimer); return; }
+  if (vanishedEmptyChat({ status: 404 }, state.view)) { prunedChats.add(chatKey(agentId, chatId)); liveSyncClose(); clearTimeout(taskPollTimer); return; }
   chatGoneBusy = true;
   try {
     liveSync.key = null;
@@ -8266,7 +8272,7 @@ function renderProcesses(processes) {
 const PROCESS_IDLE_POLL_MS = 12000;
 async function pollProcesses(force = false) {
   const { agentId, chatId, session } = state;
-  if (!state.user || !agentId || !chatId || document.hidden || processPanel.busy) return;
+  if (!state.user || !agentId || !chatId || document.hidden || processPanel.busy || chatPruned(agentId, chatId)) return;
   if (!force && !processPanel.ids.length && !isGenerating(agentId, chatId) && Date.now() - processPanel.last < PROCESS_IDLE_POLL_MS) return;
   processPanel.busy = true;
   processPanel.last = Date.now();
@@ -10539,7 +10545,7 @@ async function finishQueueEdit(queue, save) {
 }
 
 async function refreshMessageQueue(queue = messageQueueForOpenChat()) {
-  if (!queue || !queueIsOpen(queue)) return;
+  if (!queue || !queueIsOpen(queue) || chatPruned(queue.agentId, queue.chatId)) return;
   const revision = ++queue.revision;
   try {
     const response = await api(queueUrl(queue.agentId, queue.chatId));
@@ -13404,7 +13410,7 @@ function liveSyncClose() {
 // Keeps the stream matching the open chat: one while the tab is visible, none otherwise.
 function liveSyncStream() {
   // every open chat: other members of a shared agent, or the same person on another device or tab
-  const key = state.user && state.chatId && !document.hidden ? chatKey(state.agentId, state.chatId) : null;
+  const key = state.user && state.chatId && !document.hidden && !chatPruned(state.agentId, state.chatId) ? chatKey(state.agentId, state.chatId) : null;
   if (liveSync.sourceKey !== key) liveSyncClose();
   if (!key || liveSync.source || Date.now() < liveSync.retryAt || typeof EventSource === "undefined") return;
   const agentId = state.agentId;
@@ -13436,6 +13442,7 @@ function rememberLiveSummary(agentId, chatId, chat) {
 
 async function liveSyncCheck(pushed = false) {
   if (document.hidden || !state.user || !state.chatId || state.modelBusy || liveSync.busy) return;
+  if (chatPruned(state.agentId, state.chatId)) return;
   const agentId = state.agentId;
   const chatId = state.chatId;
   if (!pushed && Date.now() - liveSync.last < liveSyncDelay(Boolean(liveSync.source))) return;
