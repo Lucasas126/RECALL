@@ -10,7 +10,7 @@ import threading
 from collections import deque
 from collections.abc import Collection
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FutureTimeout
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -2369,57 +2369,34 @@ class ChatService:
         except Exception:
             logger.warning("could not remove task chat %s/%s/%s", user_id, agent_id, chat_id, exc_info=True)
 
-    def create_chat(
-        self, user_id: str, agent_id: str, *, disposable: bool = False, origin: str = "web", _hold: bool = False,
-    ) -> dict:
+    def create_chat(self, user_id: str, agent_id: str, *, disposable: bool = False, origin: str = "web") -> dict:
         """Create a chat, discarding any other unused empty ones so they never pile up.
 
         A disposable chat is not learned from (no Dream review, no indexing), cannot change the agent's
         persistent state and is deleted after the user's retention period of inactivity.
         `origin` records where the chat belongs (`web` or `telegram`).
         """
+        slot = self._slot(user_id, agent_id)
+        with slot.state:
+            return self._create_locked(user_id, agent_id, slot, disposable, origin)
+
+    def _create_locked(self, user_id: str, agent_id: str, slot: _AgentSlot, disposable: bool, origin: str) -> dict:
+        """The body of `create_chat`; call with `slot.state` held."""
         conversations = self._conversations(user_id, agent_id)
-        slot = self._slot(user_id, agent_id)
-        with slot.state:
-            conversations.prune_empty(self._kept_chats(slot), grace=_EMPTY_CHAT_GRACE_SECONDS)
-            chat_id = conversations.create(disposable=disposable, origin=origin)
-            if _hold:  # taken before the lock is released, so no listing can prune the chat before the caller holds it
-                slot.sending[chat_id] = slot.sending.get(chat_id, 0) + 1
-            return conversations.summary(chat_id, self._retention_days(user_id))
+        conversations.prune_empty(self._kept_chats(slot), grace=_EMPTY_CHAT_GRACE_SECONDS)
+        return conversations.summary(conversations.create(disposable=disposable, origin=origin), self._retention_days(user_id))
 
-    def send_in_new_chat(self, user_id: str, agent_id: str, text: str, **send: Any) -> tuple[dict, Iterator[ChatEvent]]:
-        """Create a chat and send the message in it; returns the chat's summary and the reply events.
-
-        For a message whose chat vanished (an empty chat pruned before its first message). The new chat is protected
-        from the empty-chat prune until the message is queued. If it is still lost (UnknownChat), a new one is tried,
-        up to `_NEW_CHAT_ATTEMPTS` times in all; then the error is raised."""
-        slot = self._slot(user_id, agent_id)
-        for attempt in range(_NEW_CHAT_ATTEMPTS):
-            chat = self.create_chat(user_id, agent_id, _hold=True)
-            try:
-                return chat, self.send(user_id, agent_id, chat["id"], text, **send)
-            except UnknownChat:
-                if attempt == _NEW_CHAT_ATTEMPTS - 1:
-                    raise
-                logger.warning("new chat %s/%s/%s was lost before its message was queued; trying again", user_id, agent_id, chat["id"])
-            finally:
-                with slot.state:
-                    if slot.sending[chat["id"]] > 1:
-                        slot.sending[chat["id"]] -= 1
-                    else:
-                        del slot.sending[chat["id"]]
-        raise AssertionError("unreachable")
-
+    @staticmethod
     @contextmanager
-    def sending(self, user_id: str, agent_id: str, chat_id: str) -> Iterator[None]:
-        """Protect a chat from the empty-chat prune while a message is being sent to it.
+    def _held(slot: _AgentSlot, chat_id: str, *, locked: bool = False) -> Iterator[None]:
+        """Keep `chat_id` out of the empty-chat prune (`slot.sending`) for the block; holds nest.
 
-        A send converts its attachments (a recording is transcribed) before the message is queued, and until then the
-        chat is still empty: a chat list in that window would delete it. `send` holds this itself; a caller that creates
-        the chat just to send to it holds it around both steps."""
-        slot = self._slot(user_id, agent_id)
-        with slot.state:
+        `locked`: the caller already holds `slot.state` (it is not reentrant), so entering does not take it."""
+        if locked:
             slot.sending[chat_id] = slot.sending.get(chat_id, 0) + 1
+        else:
+            with slot.state:
+                slot.sending[chat_id] = slot.sending.get(chat_id, 0) + 1
         try:
             yield
         finally:
@@ -2428,6 +2405,35 @@ class ChatService:
                     slot.sending[chat_id] -= 1
                 else:
                     del slot.sending[chat_id]
+
+    def send_in_new_chat(self, user_id: str, agent_id: str, text: str, **send: Any) -> tuple[dict, Iterator[ChatEvent]]:
+        """Create a chat and send the message in it; returns the chat's summary and the reply events.
+
+        For a message whose chat vanished (an empty chat pruned before its first message). The new chat is protected
+        from the empty-chat prune from the moment it exists until the message is queued. If it is still lost
+        (UnknownChat), a new one is tried, up to `_NEW_CHAT_ATTEMPTS` times in all; then the error is raised."""
+        slot = self._slot(user_id, agent_id)
+        for attempt in range(_NEW_CHAT_ATTEMPTS):
+            with ExitStack() as hold:
+                with slot.state:  # created and held under one lock: no listing can prune it in between
+                    chat = self._create_locked(user_id, agent_id, slot, False, "web")
+                    hold.enter_context(self._held(slot, chat["id"], locked=True))
+                try:
+                    return chat, self.send(user_id, agent_id, chat["id"], text, **send)
+                except UnknownChat:
+                    if attempt == _NEW_CHAT_ATTEMPTS - 1:
+                        raise
+                    logger.warning("new chat %s/%s/%s was lost before its message was queued; trying again", user_id, agent_id, chat["id"])
+        raise AssertionError("unreachable")
+
+    @contextmanager
+    def sending(self, user_id: str, agent_id: str, chat_id: str) -> Iterator[None]:
+        """Protect a chat from the empty-chat prune while a message is being sent to it.
+
+        A send converts its attachments (a recording is transcribed) before the message is queued, and until then the
+        chat is still empty: a chat list in that window would delete it. `send` holds this itself."""
+        with self._held(self._slot(user_id, agent_id), chat_id):
+            yield
 
     def set_chat_disposable(self, user_id: str, agent_id: str, chat_id: str, disposable: bool) -> dict:
         """Convert a chat to disposable or back to normal, in place; refused while a reply is running or queued.
