@@ -5,12 +5,12 @@ from __future__ import annotations
 import unittest
 from dataclasses import replace
 from time import monotonic
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tests.tasks import test_subagents as base
 from tests.tasks.test_subagents import LIMITS
 
-from src.service.tasks import wake_block
+from src.service.tasks import _LiveTask, wake_block
 
 
 class CloseoutTests(base.SubagentFixture):
@@ -36,6 +36,18 @@ class CloseoutTests(base.SubagentFixture):
         self.assertIn("CLOSEOUT summary 1", result["result"])
         self.assertIn("token budget", self.closeouts[0])
         self.assertEqual(result["tokens"], 135)  # the closeout tokens are counted too
+
+    def test_a_closeout_allowance_covers_the_context_it_resends(self) -> None:
+        # Every closeout call resends the worker's whole context. A fixed allowance smaller than that context cut
+        # the attempt on its first call, before the worker wrote its summary.
+        live = _LiveTask("u", "aaaaaaaaaaaa", "a", "c", LIMITS, 60, Mock())
+        self.manager._live[("u", "aaaaaaaaaaaa")] = live
+        self.addCleanup(self.manager._live.pop, ("u", "aaaaaaaaaaaa"), None)
+        with patch.object(self.manager.store, "update"):
+            self.manager.usage_hook("u", "aaaaaaaaaaaa")(200_000, 300)  # the latest call sent a 200k-token context
+        self.assertEqual(live.last_call_in, 200_000)
+        allowance = self.manager._closeout_allowance(live)
+        self.assertGreaterEqual(allowance, 2 * 200_000 + self.manager.closeout_tokens)  # room for a commit and a summary
 
     def test_a_second_attempt_runs_when_the_first_gives_no_answer(self) -> None:
         self.child_behavior = "slow"

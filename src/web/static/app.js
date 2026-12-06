@@ -3321,7 +3321,14 @@ function renderInvitations() {
   renderShareList();
 }
 
+let invitationsFlight = false;
 async function refreshInvitations() {
+  if (!state.user || invitationsFlight) return;  // one at a time: the next poll looks again
+  invitationsFlight = true;
+  try { await refreshInvitationsNow(); } finally { invitationsFlight = false; }
+}
+
+async function refreshInvitationsNow() {
   if (!state.user) return;
   const session = state.session;
   try {
@@ -3357,11 +3364,17 @@ async function showAgentOrEmpty(session) {
 // A poll of the open chat answered 404: the agent or chat is no longer reachable (left, unshared, deleted). Stop the polls
 // for it and open a reachable agent or the empty state; no error is shown.
 let chatGoneBusy = false;
+// Empty chats the server pruned while a page still showed them: their pollers (summary, queue, events, processes)
+// stop for good, so a page that keeps its draft does not call a 404 every few seconds. The ids are never reused.
+const prunedChats = new Set();
+function chatPruned(agentId, chatId) {
+  return prunedChats.has(chatKey(agentId, chatId));
+}
 async function chatGone(agentId, chatId, session) {
   if (chatGoneBusy || session !== state.session || agentId !== state.agentId || chatId !== state.chatId) return;
   // an empty chat the server pruned is not a failure: keep the page as it is (draft, recording, attachments); the
   // send answers in a new chat (`chat_replaced`). Only a chat that had messages is really gone.
-  if (vanishedEmptyChat({ status: 404 }, state.view)) { liveSyncClose(); clearTimeout(taskPollTimer); return; }
+  if (vanishedEmptyChat({ status: 404 }, state.view)) { prunedChats.add(chatKey(agentId, chatId)); liveSyncClose(); clearTimeout(taskPollTimer); return; }
   chatGoneBusy = true;
   try {
     liveSync.key = null;
@@ -5097,7 +5110,24 @@ async function fetchChatList() {
   return chats;
 }
 
-async function refreshChats() {
+// One list request at a time: a poll that finds one in flight shares it (a slow server must not pile requests up), and one
+// asked for while it runs gets a single follow-up so the change that triggered it is not missed.
+let chatListFlight = null;
+let chatListAgain = false;
+function refreshChats() {
+  if (!state.user) return Promise.resolve();
+  if (chatListFlight) {
+    chatListAgain = true;
+    return chatListFlight;
+  }
+  chatListFlight = refreshChatsNow().finally(() => {
+    chatListFlight = null;
+    if (chatListAgain) { chatListAgain = false; refreshChats().catch(() => {}); }
+  });
+  return chatListFlight;
+}
+
+async function refreshChatsNow() {
   if (!state.user) return;
   const session = state.session;
   const chats = await fetchChatList();
@@ -8218,7 +8248,7 @@ setInterval(() => { if (!document.hidden && !$("tasks-tray").hidden) renderTaskT
 
 // ---- background processes of the open chat: a collapsible line above the message box, each with Stop
 const PROCESS_POLL_MS = 3000;
-const processPanel = { timer: null, key: null, shown: "", ids: [] };
+const processPanel = { timer: null, key: null, shown: "", ids: [], busy: false, last: 0 };
 const WAKE_GRACE_MS = 60000;  // after a process ends, the server needs a moment to start its wake reply
 let expectWakeUntil = 0;
 
@@ -8251,7 +8281,7 @@ function renderProcesses(processes) {
         stop.disabled = false;
         addMessage("assistant").error(err);
       }
-      pollProcesses();
+      pollProcesses(true);
     });
     const time = element("span", { className: "process-time", textContent: processElapsed(process.started) });
     time.dataset.started = process.started;
@@ -8262,9 +8292,16 @@ function renderProcesses(processes) {
   }));
 }
 
-async function pollProcesses() {
+// One look at a time and a slow one while nothing runs: a slow server must not stack requests (a poll that finds one in
+// flight is dropped), and a chat with no process and no reply running changes rarely (a start there is followed by
+// `startProcessPolling` / the next reply). `force` skips the idle wait (a chat just opened, a tab that came back).
+const PROCESS_IDLE_POLL_MS = 12000;
+async function pollProcesses(force = false) {
   const { agentId, chatId, session } = state;
-  if (!state.user || !agentId || !chatId || document.hidden) return;
+  if (!state.user || !agentId || !chatId || document.hidden || processPanel.busy || chatPruned(agentId, chatId)) return;
+  if (!force && !processPanel.ids.length && !isGenerating(agentId, chatId) && Date.now() - processPanel.last < PROCESS_IDLE_POLL_MS) return;
+  processPanel.busy = true;
+  processPanel.last = Date.now();
   try {
     const data = await api(`/api/agents/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(chatId)}/processes`);
     if (session === state.session && agentId === state.agentId && chatId === state.chatId) {
@@ -8278,7 +8315,7 @@ async function pollProcesses() {
   } catch (err) {
     // the panel is a convenience: a failed poll keeps the last list; a 404 means the chat is out of reach
     if (err?.status === 404) chatGone(agentId, chatId, session);
-  }
+  } finally { processPanel.busy = false; }
 }
 
 function startProcessPolling() {
@@ -8292,14 +8329,14 @@ function startProcessPolling() {
     $("processes").removeAttribute("open");
   }
   if (!key) return;
-  pollProcesses();
+  pollProcesses(true);
   if (!processPanel.timer) processPanel.timer = setInterval(pollProcesses, PROCESS_POLL_MS);
 }
 
 // A tab that was hidden has throttled timers: look again at once when it comes back.
 document.addEventListener("visibilitychange", () => {
   if (document.hidden || !state.user) return;
-  pollProcesses();
+  pollProcesses(true);
   ensureTaskPolling();
 });
 
@@ -10534,7 +10571,7 @@ async function finishQueueEdit(queue, save) {
 }
 
 async function refreshMessageQueue(queue = messageQueueForOpenChat()) {
-  if (!queue || !queueIsOpen(queue)) return;
+  if (!queue || !queueIsOpen(queue) || chatPruned(queue.agentId, queue.chatId)) return;
   const revision = ++queue.revision;
   try {
     const response = await api(queueUrl(queue.agentId, queue.chatId));
@@ -13367,10 +13404,16 @@ document.addEventListener("keydown", (event) => {
 });
 
 // the chat list shows which chats are working, waiting for an approval or have an unread answer: keep it current
+// A split-view pane looks every PANE_LIST_EVERY-th tick (it only needs its own chat's title and dot; the page that owns
+// the layout draws the list): every pane polling at the full rate made N times the work for the same answer.
+const PANE_LIST_EVERY = 5;
+let chatListTick = 0;
 setInterval(() => {
+  chatListTick += 1;
+  if (IS_PANE && chatListTick % PANE_LIST_EVERY !== 0) return;
   if (document.hidden || !state.user || document.querySelector("#chat-list .rename-input") || !$("chat-title-input").hidden) return;
   refreshChats().catch(() => {});
-  refreshInvitations();
+  if (!IS_PANE) refreshInvitations();   // the invitations are the owner page's
 }, 4000);
 
 // Any open chat: what another member of a shared agent, or the same person on another device or tab, sends and the
@@ -13397,7 +13440,7 @@ function liveSyncClose() {
 // Keeps the stream matching the open chat: one while the tab is visible, none otherwise.
 function liveSyncStream() {
   // every open chat: other members of a shared agent, or the same person on another device or tab
-  const key = state.user && state.chatId && !document.hidden ? chatKey(state.agentId, state.chatId) : null;
+  const key = state.user && state.chatId && !document.hidden && !chatPruned(state.agentId, state.chatId) ? chatKey(state.agentId, state.chatId) : null;
   if (liveSync.sourceKey !== key) liveSyncClose();
   if (!key || liveSync.source || Date.now() < liveSync.retryAt || typeof EventSource === "undefined") return;
   const agentId = state.agentId;
@@ -13429,6 +13472,7 @@ function rememberLiveSummary(agentId, chatId, chat) {
 
 async function liveSyncCheck(pushed = false) {
   if (document.hidden || !state.user || !state.chatId || state.modelBusy || liveSync.busy) return;
+  if (chatPruned(state.agentId, state.chatId)) return;
   const agentId = state.agentId;
   const chatId = state.chatId;
   if (!pushed && Date.now() - liveSync.last < liveSyncDelay(Boolean(liveSync.source))) return;

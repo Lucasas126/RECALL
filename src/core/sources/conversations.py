@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import re
 import secrets
 import threading
 import time
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -73,6 +75,28 @@ class ChatApprovalMode(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     mode: ApprovalMode
+
+
+# A chat that is only whitespace is a few bytes long; `prune_empty` reads only the files this small
+_BLANK_MAX_BYTES = 4096
+
+
+@dataclass
+class ChatListing:
+    """One pass over the conversations folder: every transcript's (mtime, size) and which chats carry which marker.
+
+    Listing the chats used to cost several scans plus one path check per chat and marker; with this, the chats the
+    caller will not show cost one directory entry each."""
+
+    files: dict[str, tuple[float, int]] = field(default_factory=dict)
+    task: set[str] = field(default_factory=set)
+    hidden: set[str] = field(default_factory=set)
+    unread: set[str] = field(default_factory=set)
+
+    def visible(self, *, include_hidden: bool = False) -> list[str]:
+        """Chat ids a list shows (never task chats), newest transcript first."""
+        ids = (c for c in self.files if c not in self.task and (include_hidden or c not in self.hidden))
+        return sorted(ids, key=lambda c: (self.files[c][0], c), reverse=True)
 
 
 # `ConversationsSource._transcript_facts`: per transcript path, its (mtime_ns, size) and what `summary` read from it
@@ -843,7 +867,38 @@ class ConversationsSource(Source):
         hidden = set() if include_internal else self.task_chats()
         return sorted(p.stem for p in self.root.iterdir() if p.suffix == ".jsonl" and p.stem not in hidden)
 
-    def prune_empty(self, keep: str | Collection[str] | None = None, *, grace: float = 0) -> list[str]:
+    def listing(self) -> ChatListing:
+        """Scan the folder once (see `ChatListing`). A file that vanishes during the scan is left out."""
+        out = ChatListing()
+        markers = {_TASK_SUFFIX: out.task, _HIDDEN_SUFFIX: out.hidden, _UNREAD_SUFFIX: out.unread}
+        with os.scandir(self.root) as entries:
+            for entry in entries:
+                name = entry.name
+                if name.endswith(".jsonl"):
+                    chat_id = name[: -len(".jsonl")]
+                    if not _CHAT_ID_RE.match(chat_id):
+                        continue
+                    try:
+                        info = entry.stat()
+                    except FileNotFoundError:
+                        continue
+                    out.files[chat_id] = (info.st_mtime, info.st_size)
+                    continue
+                for suffix, ids in markers.items():
+                    if name.endswith(suffix):
+                        chat_id = name[: -len(suffix)]
+                        if _CHAT_ID_RE.match(chat_id):
+                            ids.add(chat_id)
+                        break
+        # a marker without its transcript is a leftover, not a chat
+        out.task &= out.files.keys()
+        out.hidden &= out.files.keys()
+        out.unread &= out.files.keys()
+        return out
+
+    def prune_empty(
+        self, keep: str | Collection[str] | None = None, *, grace: float = 0, scan: ChatListing | None = None,
+    ) -> list[str]:
         """Delete unused chats except the given chat id(s) and task chats (which start empty); return the removed ids.
 
         An empty chat younger than `grace` seconds is spared: a page that has just created it may not have named it
@@ -852,20 +907,21 @@ class ConversationsSource(Source):
         removed = []
         now = time.time()
         kept = {keep} if isinstance(keep, str) else set(keep or ())
-        for path in self.root.iterdir():
-            if path.suffix != ".jsonl" or path.stem in kept or self._task_path(path.stem).is_file():
+        scan = scan or self.listing()
+        for chat_id, (mtime, size) in scan.files.items():
+            # only a tiny file can be blank: the rest is never opened (a long list used to read the head of every chat)
+            if chat_id in kept or chat_id in scan.task or size > _BLANK_MAX_BYTES or (grace and now - mtime < grace):
                 continue
+            path = self._path(chat_id)
             try:
-                if grace and now - path.stat().st_mtime < grace:
-                    continue
                 empty = _is_blank(path)
             except FileNotFoundError:
                 continue  # deleted meanwhile
             if empty:
-                with self._queue_lock(path.stem):
-                    if path.is_file() and not self._queue_path(path.stem).is_file() and _is_blank(path):
-                        self.delete_chat(path.stem)
-                        removed.append(path.stem)
+                with self._queue_lock(chat_id):
+                    if path.is_file() and not self._queue_path(chat_id).is_file() and _is_blank(path):
+                        self.delete_chat(chat_id)
+                        removed.append(chat_id)
         return removed
 
     def latest(self) -> str | None:

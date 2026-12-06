@@ -63,6 +63,7 @@ _CHILD_ORIGIN = "task"
 _WATCH_GRACE_SECONDS = 5.0  # how long the watchdog waits for a stopped worker before it ends the task itself
 CLOSEOUT_TRIGGERS = ("timeout", "token_limit")  # stop reasons after which the worker gets a closeout turn (so does an empty result)
 CLOSEOUT_MARK = "[RECALL closeout, not written by the user]"
+CLOSEOUT_CONTEXT_CALLS = 3  # model calls at the latest context size one closeout attempt may make on top of `closeout_tokens`
 
 
 MAX_APPROVALS_PER_RUN = 20  # approval requests a worker may make in one run; more are denied
@@ -456,6 +457,7 @@ class _LiveTask:
     closeout_open: bool = False  # a closeout generation is in flight and may still be cut
     closeout_cut: bool = False  # the current attempt hit its time or token cap
     closeout_limit: int = 0  # tokens (in + out) at which the current attempt is cut
+    last_call_in: int = 0  # input tokens of the latest model call: the context every closeout call sends again
     closeout_text: list[str] = field(default_factory=list)  # text streamed by the current attempt
 
     def approval_gate(self) -> str | None:
@@ -1157,7 +1159,7 @@ class TaskManager:
                 live.closeout_used = attempt
                 live.closeout_started = monotonic()
                 live.closeout_open, live.closeout_cut = True, False
-                live.closeout_limit = live.tokens_in + live.tokens_out + self.closeout_tokens
+                live.closeout_limit = live.tokens_in + live.tokens_out + self._closeout_allowance(live)
                 live.closeout_text = []
             text = self._closeout_message(trigger, attempt)
             try:
@@ -1193,6 +1195,14 @@ class TaskManager:
             if live.stop_reason != expected:
                 return ""
         return ""
+
+    def _closeout_allowance(self, live: _LiveTask) -> int:
+        """Tokens one closeout attempt may use: `closeout_tokens` plus room to resend the worker's context.
+
+        Every model call resends the whole context, so a fixed allowance smaller than that context cut the attempt on
+        its first call, before it wrote a word. It gets a few calls (a commit, then the final message) at the latest
+        context size; the attempt's wall clock still bounds it."""
+        return self.closeout_tokens + CLOSEOUT_CONTEXT_CALLS * live.last_call_in
 
     def _closeout_message(self, trigger: str, attempt: int) -> str:
         step = f"closeout attempt {attempt} of {self.closeout_attempts}; you have {self.closeout_seconds} seconds"
@@ -1292,6 +1302,7 @@ class TaskManager:
         def record(tokens_in: int, tokens_out: int) -> None:
             live.tokens_in += tokens_in
             live.tokens_out += tokens_out
+            live.last_call_in = tokens_in
             usage = {"in": live.base_in + live.tokens_in, "out": live.base_out + live.tokens_out}
 
             def change(r: dict) -> None:
