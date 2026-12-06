@@ -5,6 +5,7 @@ import json
 import contextlib
 import os
 import shlex
+import threading
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -305,9 +306,15 @@ class SshBackendTests(unittest.TestCase):
             def __init__(self, argv, **kwargs):
                 captured["argv"], captured["kwargs"] = argv, kwargs
                 self.returncode = returncode
+                self.stdin = io.BytesIO()
+                self.stdin.close = lambda: None  # keep the written bytes readable after the feeder thread closes it
+                captured["pipe"] = self.stdin
 
             def communicate(self, data=None, timeout=None):
-                captured["stdin"] = data
+                for feeder in threading.enumerate():  # the input is written by a thread: wait for it
+                    if getattr(feeder, "_target", None) is not None and feeder._target.__name__ == "_feed_stdin":
+                        feeder.join(5)
+                captured["stdin"] = captured["pipe"].getvalue()
                 return b"out", b""
 
         return captured, patch.object(backends_module.subprocess, "Popen", FakeProc)
