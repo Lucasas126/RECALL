@@ -182,6 +182,9 @@ _EXPLAIN_TURNS = 6
 _EXPLAIN_TURN_CHARS = 600
 _LANGUAGE_NAMES = {"en": "English", "es": "Spanish"}
 _UPLOADS_CLEANUP_SECONDS = 24 * 3600  # how often saved attachments past their retention are removed
+_AGENT_IDLE_SECONDS = 30 * 60  # a cached chat agent unused this long is dropped (rebuilt from the transcript when needed)
+_AGENT_CACHE_MAX = 20  # cached chat agents kept per process at most; the least recently used idle ones go first
+_AGENT_SWEEP_SECONDS = 60  # how often the cache of chat agents is swept
 _CLEANUP_INTERVAL_SECONDS = 3600  # how often the scheduler removes expired disposable chats
 
 AgentFactory = Callable[[str, str, Optional[str]], Agent]
@@ -608,6 +611,8 @@ class _AgentSlot:
         self.agents: dict[str, Agent] = {}
         # chat id -> fingerprint of the config files (and secrets) the cached agent was built from
         self.fingerprints: dict[str, str] = {}
+        # chat id -> monotonic time the cached agent was last handed out (for the idle sweep, see `sweep_agents`)
+        self.used: dict[str, float] = {}
         self.lock = threading.Lock()
         self.state = threading.Lock()
         self.pending: dict[str, deque[_MessageRun]] = {}
@@ -1101,12 +1106,19 @@ class ChatService:
 
             def loop() -> None:
                 next_uploads = 0.0  # the first pass runs at start-up, then daily
+                next_cleanup = 0.0
                 while True:
-                    self.cleanup_disposable_chats()
+                    if monotonic() >= next_cleanup:
+                        self.cleanup_disposable_chats()
+                        next_cleanup = monotonic() + _CLEANUP_INTERVAL_SECONDS
                     if monotonic() >= next_uploads:
                         self.cleanup_uploads()
                         next_uploads = monotonic() + _UPLOADS_CLEANUP_SECONDS
-                    if self._cleanup_stop.wait(_CLEANUP_INTERVAL_SECONDS):
+                    try:
+                        self.sweep_agents()
+                    except Exception:
+                        logger.exception("sweeping cached chat agents failed")
+                    if self._cleanup_stop.wait(min(_AGENT_SWEEP_SECONDS, _CLEANUP_INTERVAL_SECONDS)):
                         return
 
             self._cleanup_thread = threading.Thread(target=loop, daemon=True, name="disposable-cleanup")
@@ -4518,6 +4530,7 @@ class ChatService:
                 agent = self._agent_factory(user_id, agent_id, run.chat_id)
                 slot.agents[run.chat_id] = agent
                 slot.fingerprints[run.chat_id] = fingerprint
+            slot.used[run.chat_id] = monotonic()
         if stale is not None:
             yield ChatEvent(
                 "notice", generation_id=run.generation_id,
@@ -5163,6 +5176,54 @@ class ChatService:
         if keep is not None:
             slot.open_leases[page or f"chat:{keep}"] = (keep, now + _OPEN_CHAT_LEASE_SECONDS)
         return set(slot.pending) | set(slot.active) | set(slot.sending) | {chat_id for chat_id, _ in slot.open_leases.values()}
+
+    def sweep_agents(self, *, now: float | None = None) -> int:
+        """Drop cached chat agents that are idle: unused for `_AGENT_IDLE_SECONDS`, then the least recently used beyond
+        `_AGENT_CACHE_MAX` across every agent. A chat with a reply running or queued keeps its agent. A dropped agent is
+        rebuilt from the transcript on its next message, as after a restart. Returns how many were dropped."""
+        now = monotonic() if now is None else now
+        with self._slots_guard:
+            slots = list(self._slots.values())
+        idle: list[tuple[float, _AgentSlot, str]] = []
+        kept = 0
+        dropped = 0
+        for slot in slots:
+            with slot.state:
+                for stale in [chat for chat in slot.used if chat not in slot.agents]:  # dropped elsewhere (delete, rewind)
+                    slot.used.pop(stale, None)
+                for chat_id in list(slot.agents):
+                    if self._chat_busy(slot, chat_id):
+                        kept += 1
+                        continue
+                    used = slot.used.get(chat_id, now)
+                    if now - used >= _AGENT_IDLE_SECONDS:
+                        self._drop_agent(slot, chat_id)
+                        dropped += 1
+                    else:
+                        idle.append((used, slot, chat_id))
+        excess = kept + len(idle) - _AGENT_CACHE_MAX
+        for _, slot, chat_id in sorted(idle, key=lambda item: item[0])[:max(0, excess)]:
+            with slot.state:
+                if chat_id in slot.agents and not self._chat_busy(slot, chat_id):
+                    self._drop_agent(slot, chat_id)
+                    dropped += 1
+        if dropped:
+            logger.debug("dropped %d idle cached chat agent(s)", dropped)
+        return dropped
+
+    @staticmethod
+    def _drop_agent(slot: _AgentSlot, chat_id: str) -> None:
+        """Forget a chat's cached agent (the caller holds `slot.state`)."""
+        slot.agents.pop(chat_id, None)
+        slot.fingerprints.pop(chat_id, None)
+        slot.used.pop(chat_id, None)
+
+    def release_chat_agent(self, user_id: str, agent_id: str, chat_id: str) -> None:
+        """Drop the cached agent of a chat that will not talk again soon (a finished task); kept while it is busy."""
+        slot = self._slot(user_id, agent_id)
+        with slot.state:
+            if not self._chat_busy(slot, chat_id):
+                self._drop_agent(slot, chat_id)
 
     @staticmethod
     def _chat_busy(slot: _AgentSlot, chat_id: str) -> bool:

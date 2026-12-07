@@ -1284,6 +1284,10 @@ class TaskManager:
             live.done.set()
         with self._guard:
             self._live.pop((live.user_id, live.task_id), None)
+        try:  # the worker's context (whole tool outputs) is not needed any more; a follow-up rebuilds it from the chat
+            self._service.release_chat_agent(live.user_id, live.agent_id, live.chat_id)
+        except Exception:
+            logger.debug("could not release the agent of task chat %s", live.chat_id, exc_info=True)
         parent_agent = live.parent_agent or live.agent_id
         if won and won[0]["wake"].get("state") == "pending" and self.serves(live.user_id, parent_agent, live.parent_chat):
             self._schedule_wake(live.user_id, parent_agent, live.parent_chat)  # else the process of the chat's origin claims it
