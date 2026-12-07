@@ -187,7 +187,7 @@ class ServiceTests(SteeringFixture):
         self.assertEqual(TestClient(create_app(self.service)).get(self.url).status_code, 401)
         other_chat = self.service.create_chat("user-one", "agent-one")["id"]
         self.assertEqual(self.client.get(f"/api/agents/agent-one/chats/{other_chat}/media/{self.ref}").status_code, 404)
-        for name in ("..%2F..%2Fconversations%2F" + self.chat + ".jsonl", "x.wav", ".."):
+        for name in ("..%2F..%2Fconversations%2F" + self.chat + ".jsonl", "x.wav", "%2E%2E"):
             self.assertEqual(self.client.get(f"/api/agents/agent-one/chats/{self.chat}/media/{name}").status_code, 404)
 
     def test_a_chat_with_media_is_listed_and_read_with_references(self) -> None:
