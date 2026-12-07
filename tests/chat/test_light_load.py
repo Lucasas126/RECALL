@@ -17,7 +17,10 @@ class LightLoadTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.source = ConversationsSource(Path(directory.name))
         self.chat = self.source.create()
-        self.source.append(self.chat, "user", "hello", media=[{"name": "voice.webm", "modality": "audio", "mime_type": "audio/webm", "data_url": AUDIO}])
+        # a turn as older versions stored it: the recording inline (new turns keep a reference to the chat's media folder)
+        with open(self.source._path(self.chat), "a", encoding="utf-8") as handle:
+            handle.write(json.dumps({"role": "user", "content": "hello", "ts": "2026-01-01T10:00:00+00:00", "media": [
+                {"name": "voice.webm", "modality": "audio", "mime_type": "audio/webm", "data_url": AUDIO}]}) + "\n")
         self.source.append(self.chat, "assistant", "first answer")
         self.source.append(self.chat, "user", "again")
         self.source.append(self.chat, "assistant", "second answer")
