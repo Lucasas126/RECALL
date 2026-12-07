@@ -112,6 +112,7 @@ from src.utils.media import VideoDecomposition, decompose_video
 from src.utils.pdf import extract_pdf_text, run_tesseract
 from src.utils.avatars import USER_KEY, Avatar, AvatarStore, normalise_avatar
 from src.utils.data_files import data_extension, summarise
+from src.utils.chat_media import mime_for
 from src.utils.uploads import UploadStore, UploadWriter
 from src.utils.i18n import InputError, UserMessageError, error_message, message
 from src.web.auth import verify_password
@@ -3190,8 +3191,9 @@ class ChatService:
             else:  # a recording lives on the turn as `media` with what was heard: the edit keeps both
                 kept_recordings = [m for m in old_media if m.get("modality") == "audio" and m.get("transcript")]
             # a PDF reaches the model as its page text, which the edited text no longer carries: extract it again
-            documents = [
-                {**m, "format": "pdf"} for m in old_media if m.get("modality") == "document" and m.get("data_url")
+            documents = [  # stored by reference (or inline, in an older transcript): the bytes come back from the media folder
+                {**{k: v for k, v in m.items() if k != "ref"}, "data_url": self._media_data_url(conversations, chat_id, m), "format": "pdf"}
+                for m in old_media if m.get("modality") == "document" and (m.get("data_url") or m.get("ref"))
             ]
             attachments = stored + documents + attachments
             media = old_media + new_media
@@ -4056,6 +4058,23 @@ class ChatService:
         if data_extension(name) is None:
             raise InputError("This file type is not supported as a data file.", code="upload_type")
         return self._uploads.writer(user_id, chat_id, name, max_bytes=UPLOADS.max_data_file_mib * 1024 * 1024)
+
+    @staticmethod
+    def _media_data_url(conversations: ConversationsSource, chat_id: str, entry: dict) -> str:
+        """The file of a turn's `media` entry as a data URL, whichever shape the transcript stored it in."""
+        try:
+            return conversations.media.data_url(chat_id, entry)
+        except FileNotFoundError as exc:
+            raise InputError("the file '{name}' of that message is no longer stored", name=entry.get("name", "")) from exc
+
+    def chat_media(self, user_id: str, agent_id: str, chat_id: str, ref: str) -> tuple[Path, str]:
+        """The file and content type of one media reference of one of the user's chats (UnknownChat when there is none)."""
+        conversations = self._conversations(user_id, agent_id)
+        self._require_chat(conversations, chat_id)
+        try:
+            return conversations.media.path(chat_id, ref), mime_for(ref)
+        except FileNotFoundError as exc:
+            raise UnknownChat("unknown chat: {chat_id}", chat_id=chat_id) from exc
 
     @staticmethod
     def _attachment_bytes(attachment: dict) -> bytes:
