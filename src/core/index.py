@@ -52,8 +52,6 @@ _KEY_PREFIX = "idx-"  # one folder per embeddings identity inside an agent's ind
 # file sources: only prose is embedded; `.jsonl` is indexed as conversations only
 _TEXT_EXTS = {"md", "txt"}
 _IDLE_CHECK_SECONDS = 60.0
-# an index nobody queried or wrote for this long gives its Chroma client back (reopened on the next use)
-INDEX_IDLE_RELEASE_SECONDS = 300.0
 _UPSERT_BATCH = 1000
 # hybrid search: candidates taken from each ranking, and the reciprocal rank fusion constant
 _HYBRID_CANDIDATES = 50
@@ -132,7 +130,6 @@ class _Store:
         self._client = None
         self._collection = None
         self._seen_generation: int | None = None
-        self.last_used = time.monotonic()
         self.identity: IndexIdentity | None = None
         self._write_guard = threading.Lock()
         path.mkdir(parents=True, exist_ok=True)
@@ -180,7 +177,6 @@ class _Store:
             finally:
                 self._depth -= 1
                 if self._depth == 0:
-                    self.last_used = time.monotonic()
                     lock, self._file_lock = self._file_lock, None
                     lock.__exit__(None, None, None)
 
@@ -429,10 +425,8 @@ class _Store:
                 if job is not None:
                     job()
                     self.last_error = None
-                else:  # idle: rescan the user folders when their interval passed, give back an unused client
-                    if self.last_index is not None:
-                        self.last_index.reconcile_folders_if_due()
-                    self.release_if_idle(INDEX_IDLE_RELEASE_SECONDS)
+                elif self.last_index is not None:  # idle: rescan the user folders when their interval passed
+                    self.last_index.reconcile_folders_if_due()
             except Exception as exc:  # a failed job is logged and retried by a later reconcile
                 self.last_error = f"{type(exc).__name__}: {exc}"
                 logger.exception("index job %s failed in %s", key, self.path)
@@ -443,22 +437,6 @@ class _Store:
 
     def is_open(self) -> bool:
         return self._client is not None
-
-    def release_if_idle(self, idle_seconds: float) -> bool:
-        """Drop the Chroma client (and its native caches) when unused for `idle_seconds`; `session` reopens it."""
-        if not self._guard.acquire(blocking=False):
-            return False
-        try:
-            if self._client is None or self._depth or time.monotonic() - self.last_used < idle_seconds:
-                return False
-            _drop_chroma_system(self._identifier)
-            self._client = self._collection = None
-            self.identity = None
-            self._seen_generation = None
-            logger.debug("released the idle index client of %s", self.path)
-            return True
-        finally:
-            self._guard.release()
 
     def close(self) -> None:
         with self.jobs_changed:
