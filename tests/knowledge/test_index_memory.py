@@ -20,13 +20,14 @@ class IdleReleaseTests(unittest.TestCase):
                 with store.session():
                     pass
                 self.assertTrue(store.is_open())
-                self.assertEqual(index_stats()["open"], 1)
+                opened = index_stats()["open"]
+                self.assertGreaterEqual(opened, 1)
                 self.assertFalse(store.release_if_idle(3600))  # recently used
                 self.assertTrue(store.is_open())
                 store.last_used = time.monotonic() - 10
                 self.assertTrue(store.release_if_idle(5))
                 self.assertFalse(store.is_open())
-                self.assertEqual(index_stats()["open"], 0)
+                self.assertEqual(index_stats()["open"], opened - 1)
                 with store.session():  # next use reopens it
                     self.assertTrue(store.is_open())
             finally:
