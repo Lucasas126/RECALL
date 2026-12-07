@@ -162,6 +162,12 @@ transcribes again).
   paperclip, with the same type and size limits (10 MB per file, 25 MB in total). Pasted
   screenshots are named `pasted-<date>-<time>.png`. If the clipboard also holds text, only the
   text is pasted.
+- **Long pasted text becomes a file:** a plain text you paste into the composer that is longer than
+  5000 characters or 50 lines (whichever is reached first) is attached as `pasted-<date>-<time>.txt`
+  instead of filling the message. It is a data file like any other `.txt`: it is uploaded and the agent
+  gets its path, the text does not enter the model's context. **Ctrl+Shift+V** (Cmd+Shift+V on a Mac)
+  pastes the text as it is. Both limits are in **Settings > General > Pasting** (0 turns a limit off, both
+  at 0 turns the feature off). With no chat open the text pastes normally.
 - **Preview:** images show as thumbnails, audio with a player and video with controls inside the
   message. The original audio and video are stored in the turn (`media`) and survive a reload;
   they take disk space in the chat file and are not indexed for memory search.

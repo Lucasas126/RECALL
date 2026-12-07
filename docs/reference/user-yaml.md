@@ -242,6 +242,10 @@ notices/errors are implemented in both channels.
 - `language`: `en` or `es` for RECALL-generated alerts/errors, not model replies
   or third-party error text. Without an override, Spanish user YAML language
   codes resolve to `es`; other codes resolve to `en`.
+- `paste_as_file_chars`, `paste_as_file_lines`: integer 0-1000000 and 0-100000. A text pasted into the web
+  composer with more characters or lines than this is attached as a `pasted-<date>-<time>.txt` file instead of
+  pasted (Ctrl+Shift+V always pastes the text). Absent or `null` means 5000 characters and 50 lines; `0` turns
+  that limit off. `GET /api/preferences` returns `null` until set. Edited in the web **Settings** dialog.
 - `disposable_retention_days`: integer 1-365, days of inactivity after which a
   [disposable chat](../user-guide/memory.md#disposable-chats) is deleted. Absent or
   `null` means 30; `GET /api/preferences` returns `null` until it is set. Edited in the
@@ -322,6 +326,7 @@ holds what each setting follows when nothing is saved, for the Settings dialog's
 | `associative_max_matches` | `{default, min, max}`: `associative_memory.top_n` from `settings.yaml`, bounds 1-20 |
 | `associative_palace_slots` | `{default, min, max}`: `associative_memory.palace_slots` from `settings.yaml`, bounds 0-20 |
 | `disposable_retention_days` | `{default, min, max}`: 30, bounds 1-365 |
+| `paste_as_file_chars`, `paste_as_file_lines` | `{default, min, max}`: 5000 (0-1000000) and 50 (0-100000) |
 | `orchestrator` | `orchestrator.enabled` from `settings.yaml` |
 | `show_thinking`, `show_agent_avatar`, `theme` | `true`, `true`, `"system"` (browser only) |
 | `default_agent_id` | `null` (the first agent) |
@@ -331,7 +336,7 @@ holds what each setting follows when nothing is saved, for the Settings dialog's
 | `default_llm_model`, `default_stt_model` | `models.chat` and `models.stt` of `user.yaml` |
 | `agents` | `[{id, name}]` of the user's agents, for the core-agent choice |
 
-Resetting a setting means saving `null` for it (`associative_max_matches`, `associative_palace_slots`, `disposable_retention_days`, `orchestrator`,
+Resetting a setting means saving `null` for it (`associative_max_matches`, `associative_palace_slots`, `disposable_retention_days`, `paste_as_file_chars`, `paste_as_file_lines`, `orchestrator`,
 `default_agent_id`, `core_agent_id`, `default_llm_model`, `default_stt_model`): the value is stored as absent and keeps following the default. `show_thinking`
 and `language` always hold a value, so their reset saves the default value.
 
