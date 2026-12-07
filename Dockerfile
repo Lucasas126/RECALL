@@ -50,6 +50,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/app/.venv/bin:/opt/claude/bin:$PATH" \
     RECALL_WEB_HOST=0.0.0.0 \
+    MALLOC_ARENA_MAX=2 \
     RECALL_BUILD=$RECALL_BUILD
 
 # System programs RECALL shells out to:

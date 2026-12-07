@@ -5,6 +5,8 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Memory: the web process no longer grows by hundreds of MB over hours. It caps glibc malloc arenas at 2 (`MALLOC_ARENA_MAX`, also set in the Docker image), and an agent's index gives its Chroma client back after 5 idle minutes (reopened on the next search). At debug level it logs RSS, threads and open index stores every minute.
+
 ## 0.10.3 (6 December 2026)
 
 - Web: the sidebar follows your actions at once: a new chat's row appears, a deleted chat's row leaves and a finished reply stops "working" (and shows "ready" when it is not the open chat) before the server list is requested again; the request only reconciles.

@@ -48,6 +48,7 @@ from src.service.chat import (
 from src.utils.avatars import (
     MAX_UPLOAD_BYTES, AvatarStorageError, ImageTooLarge, InvalidImage, UnsupportedImageType, check_content_type,
 )
+from src.utils.memory import start_reporter as start_memory_reporter
 from src.utils.logger import get_logger
 from src.terminal.approvals import ApprovalForbidden, ApprovalNotFound
 from src.utils.uploads import UploadTooLarge
@@ -358,6 +359,7 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         if dream_scheduler:
             service.start_dream_scheduler()
+        start_memory_reporter()
         yield
         service.close()
 

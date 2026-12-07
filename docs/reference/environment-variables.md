@@ -14,6 +14,7 @@ environment and, for the normal entry points, from the ignored `.env` file. Exce
 | `OLLAMA_HOST` | Ollama address when `ollama.host` is not set (default `http://localhost:11434`) |
 | `GOOGLE_OAUTH_CREDENTIALS` | path of the Google OAuth client JSON for the Google Calendar MCP server |
 | `RECALL_WEB_HOST` | overrides `web.host`; read from the process environment, not from `.env` (Docker sets `0.0.0.0`) |
+| `MALLOC_ARENA_MAX` | glibc malloc arenas; the web process sets 2 itself when unset (the Docker image sets it too). Chroma and sqlite allocate from many threads and the default (8 per core) fragments memory until the process is killed for lack of RAM |
 | `RECALL_PUBLIC_URL` | overrides `web.public_url` (links in Telegram dream notifications); process environment only |
 | `RECALL_TELEGRAM_CHAT_IDLE_MINUTES` | overrides `telegram.chat_idle_minutes`: any positive number of minutes, fractions allowed (e.g. `1` to test the idle flow); process environment only |
 | `RECALL_TERMINAL_ALLOW_LOCAL` | `true`/`false` (also `1`/`0`, `yes`/`no`, `on`/`off`): overrides `terminal.allow_local`, the switch that accepts `type: local` terminal backends (commands run on this host); process environment only. An empty value keeps the yaml setting; a value that is not a boolean stops the start-up |
