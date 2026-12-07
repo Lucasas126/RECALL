@@ -5,6 +5,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Memory: reading a chat to build an agent's context, compact it, name it, review it in a dream or answer an @mention no longer parses the stored attachments (voice notes, pictures and videos kept as data URLs); checking that a chat exists no longer reads it; editing a message reads only that message; a task's final answer reads only the worker's answers. A chat file is read line by line instead of as one string.
 - Web: the agent kept in memory for each chat is now released after 30 minutes without use, and at most 20 are kept (the least recently used idle ones go first); a subagent task's worker agent is released as soon as the task ends. A released chat rebuilds its agent from the transcript on its next message, as after a restart. Before, every chat used since the start kept its agent, with whole tool outputs in its context, until the process restarted.
 - Memory: the web process no longer grows by hundreds of MB over hours. It caps glibc malloc arenas at 2 (`MALLOC_ARENA_MAX`, also set in the Docker image). At debug level it logs RSS, threads and open index stores every minute.
 

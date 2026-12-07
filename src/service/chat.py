@@ -2186,7 +2186,7 @@ class ChatService:
     def chat_summary(self, user_id: str, agent_id: str, chat_id: str) -> dict:
         """The summary (title, turns, last activity) of one chat."""
         conversations = self._conversations(user_id, agent_id)
-        self._load(conversations, chat_id)
+        self._require_chat(conversations, chat_id)  # existence only: never parse a whole transcript to check it
         return self._with_link(user_id, conversations, chat_id, conversations.summary(chat_id, self._retention_days(user_id)))
 
     def _with_link(self, user_id: str, conversations, chat_id: str, summary: dict) -> dict:
@@ -2203,7 +2203,7 @@ class ChatService:
     def set_chat_hidden(self, user_id: str, agent_id: str, chat_id: str, hidden: bool) -> dict:
         """Show a hidden chat in the chat lists (or hide it again); the link to the chat it answers stays."""
         conversations = self._conversations(user_id, agent_id)
-        self._load(conversations, chat_id)
+        self._require_chat(conversations, chat_id)  # existence only: never parse a whole transcript to check it
         if conversations.is_task_chat(chat_id):
             raise InputError("a task chat is internal and cannot be shown in the chat lists")
         try:
@@ -2454,7 +2454,7 @@ class ChatService:
         index pick it up again from the start. The cached agent is dropped so its tools and prompt are rebuilt.
         """
         conversations = self._conversations(user_id, agent_id)
-        self._load(conversations, chat_id)
+        self._require_chat(conversations, chat_id)  # existence only: never parse a whole transcript to check it
         if conversations.is_task_chat(chat_id):
             raise InputError("a task chat is internal and cannot be converted to a normal chat")
         slot = self._slot(user_id, agent_id)
@@ -2668,7 +2668,7 @@ class ChatService:
         Allowed while the chat is replying: the running turn reads the mode again at its next approval decision.
         """
         conversations = self._conversations(user_id, agent_id)
-        self._load(conversations, chat_id)
+        self._require_chat(conversations, chat_id)  # existence only: never parse a whole transcript to check it
         self._refuse_task_chat(conversations, chat_id, _TASK_CHAT_NO_MODE)
         try:  # one small atomic file: safe while the chat replies, the run reads it again at its next decision
             conversations.set_approval_mode(chat_id, mode)
@@ -2711,7 +2711,7 @@ class ChatService:
     ) -> dict:
         """Persist or clear a chat's reasoning effort override, leaving other chats untouched."""
         conversations = self._conversations(user_id, agent_id)
-        self._load(conversations, chat_id)
+        self._require_chat(conversations, chat_id)  # existence only: never parse a whole transcript to check it
         if effort is not None:
             supported = self.get_chat_models(user_id, agent_id, chat_id)["reasoning_effort"]["supported"]
             if supported is None:
@@ -2740,7 +2740,7 @@ class ChatService:
         never ZDR.
         """
         conversations = self._conversations(user_id, agent_id)
-        self._load(conversations, chat_id)
+        self._require_chat(conversations, chat_id)  # existence only: never parse a whole transcript to check it
         user = self._user(user_id)
         main = user.provider.name
         if model_id is not None:
@@ -3370,7 +3370,7 @@ class ChatService:
         except Exception as exc:  # the reply failed: nothing to copy but the failure
             logger.warning("mention reply %s/%s/%s failed: %s", user_id, target_id, target_chat, exc)
         try:
-            turns = self._conversations(user_id, target_id).load(target_chat)
+            turns = self._conversations(user_id, target_id).load(target_chat, light=True)
             reply = next((t for t in reversed(turns) if t.get("role") == "assistant"), None)
             last_user = max((i for i, t in enumerate(turns) if t.get("role") == "user"), default=-1)
             if reply is None or turns.index(reply) < last_user:
@@ -3995,12 +3995,16 @@ class ChatService:
 
     def _edit_target(self, conversations: ConversationsSource, chat_id: str, index: int) -> dict:
         """The user turn at a stored index, or an InputError when it is not an editable message."""
-        turns = self._load(conversations, chat_id)
-        if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(turns):
+        self._require_chat(conversations, chat_id)
+        try:
+            turn = conversations.turn(chat_id, index)  # that one line only: the rest of the chat is not parsed
+        except (FileNotFoundError, ValueError) as e:
+            raise UnknownChat("unknown chat: {chat_id}", chat_id=chat_id) from e
+        if turn is None:
             raise InputError("that message does not exist in this chat", code="invalid_edit_target")
-        if turns[index].get("role") != "user":
+        if turn.get("role") != "user":
             raise InputError("only your own messages can be edited", code="invalid_edit_target")
-        return turns[index]
+        return turn
 
     @staticmethod
     def _stored_attachments(content: object) -> list[dict]:
@@ -4604,7 +4608,7 @@ class ChatService:
         conversations = self._conversations(user_id, agent_id)
         if conversations.generated_title(chat_id) is not None:
             return
-        turns = [t for t in self._load(conversations, chat_id) if t.get("role") in ("user", "assistant")]
+        turns = [t for t in self._load(conversations, chat_id, light=True) if t.get("role") in ("user", "assistant")]
         if len(turns) < CHAT_NAMING.min_messages:
             return
         messages = [
@@ -5281,9 +5285,9 @@ class ChatService:
             raise UnknownChat("unknown chat: {chat_id}", chat_id=chat_id)
 
     @staticmethod
-    def _load(conversations: ConversationsSource, chat_id: str) -> list[dict]:
+    def _load(conversations: ConversationsSource, chat_id: str, *, light: bool = False) -> list[dict]:
         try:
-            return conversations.load(chat_id)
+            return conversations.load(chat_id, light=light)
         except (FileNotFoundError, ValueError) as e:
             raise UnknownChat("unknown chat: {chat_id}", chat_id=chat_id) from e
 

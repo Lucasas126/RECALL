@@ -1232,10 +1232,10 @@ class TaskManager:
     def _final_answer(self, live: _LiveTask) -> str:
         """The worker's last completed assistant message, read from its hidden chat."""
         try:
-            turns = self._service._conversations(live.user_id, live.agent_id).load(live.chat_id)
+            turns = self._service._conversations(live.user_id, live.agent_id).last_assistant(live.chat_id, live.turn_floor)
         except Exception:
             return ""
-        return _last_answer(turns[live.turn_floor:])  # only this run's turns: a follow-up must not return the old answer
+        return _last_answer(turns)  # only this run's turns: a follow-up must not return the old answer
 
     def _finish(self, live: _LiveTask, status: str, *, reason: str | None = None, error: str | None = None, text: str = "") -> None:
         """End the task once: a final record is never rewritten, so whichever of the driver and the watchdog is first wins."""
