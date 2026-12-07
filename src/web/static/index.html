@@ -973,6 +973,35 @@
                           </div>
               </div>
             </details>
+            <details class="settings-group" data-group="general-pasting" open>
+              <summary class="settings-group-title"><span id="settings-group-pasting">Pasting</span></summary>
+              <div class="settings-group-body">
+                          <div class="setting-row">
+                            <div class="setting-main">
+                              <label for="settings-paste-chars" id="settings-paste-chars-label">Attach long pasted text above (characters)</label>
+                              <p id="settings-paste-chars-hint" class="model-note">A text you paste into the message box that is longer than this becomes a text file attachment instead of filling the message; the agent gets the file, not the text in its context. 0 turns this limit off. Ctrl+Shift+V (Cmd+Shift+V) always pastes plain text.</p>
+                            </div>
+                            <div class="setting-control">
+                              <input id="settings-paste-chars" type="text" inputmode="numeric" autocomplete="off" data-number data-unit="chars">
+                              <button type="button" class="icon-btn setting-reset">↺</button>
+                            </div>
+                            <p class="setting-default model-note"></p>
+                            <p class="setting-error error" role="alert"></p>
+                          </div>
+                          <div class="setting-row">
+                            <div class="setting-main">
+                              <label for="settings-paste-lines" id="settings-paste-lines-label">Attach long pasted text above (lines)</label>
+                              <p id="settings-paste-lines-hint" class="model-note">Same, counted in lines. The first limit reached applies; with both at 0, pasted text is never turned into a file.</p>
+                            </div>
+                            <div class="setting-control">
+                              <input id="settings-paste-lines" type="text" inputmode="numeric" autocomplete="off" data-number data-unit="lines">
+                              <button type="button" class="icon-btn setting-reset">↺</button>
+                            </div>
+                            <p class="setting-default model-note"></p>
+                            <p class="setting-error error" role="alert"></p>
+                          </div>
+              </div>
+            </details>
             <details class="settings-group" data-group="general-language" open>
               <summary class="settings-group-title"><span id="settings-group-language">Language</span></summary>
               <div class="settings-group-body">

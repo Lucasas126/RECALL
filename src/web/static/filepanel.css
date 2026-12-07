@@ -188,6 +188,9 @@ button.attachment-open:not(.icon-btn):not(.link):not(.primary) { min-height: 0; 
 /* Both header buttons push to the right with an auto margin; side by side they would split the free space and drift apart. */
 #chat-make-disposable:not([hidden]) + #filepanel-toggle { margin-left: 0; }
 .attachment-name.file-card, .pending-attachment.file-card { border-radius: var(--radius); padding: 8px 12px; font-size: 1em; gap: 10px; cursor: default; }
+a.attachment-name.file-card { color: var(--text); text-decoration: none; cursor: pointer; }
+a.attachment-name.file-card:hover { border-color: var(--accent); }
+.attachment-name.file-card .attachment-open { flex-shrink: 0; }
 .pending-attachment.file-card button { margin-left: 2px; color: var(--muted); font-size: 1.1em; }
 .pending-attachment.file-card button:hover { color: var(--text); }
 

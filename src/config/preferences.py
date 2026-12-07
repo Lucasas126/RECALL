@@ -19,6 +19,13 @@ DISPOSABLE_RETENTION_DAYS_BOUNDS = (1, 365)
 APPROVAL_TIMEOUT_MINUTES_BOUNDS = (0, 7 * 24 * 60)
 
 
+# a long pasted text becomes a file attachment once it passes either threshold (web composer); 0 turns that threshold off
+PASTE_AS_FILE_CHARS_BOUNDS = (0, 1_000_000)
+PASTE_AS_FILE_LINES_BOUNDS = (0, 100_000)
+DEFAULT_PASTE_AS_FILE_CHARS = 5000
+DEFAULT_PASTE_AS_FILE_LINES = 50
+
+
 # colour thresholds of the OpenRouter credit bar: per mode, the (red below, orange below) defaults and the upper bound
 OPENROUTER_LEVEL_DEFAULTS = {"dollars": (5.0, 20.0), "percent": (10.0, 30.0)}
 OPENROUTER_LEVEL_MAX = {"dollars": 100000.0, "percent": 100.0}
@@ -65,6 +72,10 @@ class UserPreferences(BaseModel):
     show_agent_avatar: bool = Field(default=True, strict=True)
     # whether a finished reply folds its reasoning and tool steps into one line (web chat, live replies)
     auto_fold_steps: bool = Field(default=True, strict=True)
+    # a text pasted in the web composer longer than this many characters (or lines) is attached as a text file instead;
+    # None means the default (5000 characters, 50 lines), 0 turns that threshold off
+    paste_as_file_chars: Annotated[int, Field(strict=True, ge=PASTE_AS_FILE_CHARS_BOUNDS[0], le=PASTE_AS_FILE_CHARS_BOUNDS[1])] | None = None
+    paste_as_file_lines: Annotated[int, Field(strict=True, ge=PASTE_AS_FILE_LINES_BOUNDS[0], le=PASTE_AS_FILE_LINES_BOUNDS[1])] | None = None
     # web voice notes are sent to speech-to-text as soon as the recording stops, before the message is sent (spends
     # provider quota and sends the audio even if the message is never sent, hence off by default)
     early_voice_transcription: bool = Field(default=False, strict=True)

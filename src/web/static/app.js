@@ -367,7 +367,7 @@ function renderVersion() {
 // ---- settings helpers (pure: no DOM, no state; tested without a browser)
 // The sections of the user settings dialog and the preferences each one holds (`connections` has none).
 const SETTINGS_SECTIONS = {
-  general: ["show_thinking", "show_agent_avatar", "auto_fold_steps", "language", "default_agent_id"],
+  general: ["show_thinking", "show_agent_avatar", "auto_fold_steps", "paste_as_file_chars", "paste_as_file_lines", "language", "default_agent_id"],
   models: ["stt_language", "stt_prompt", "early_voice_transcription"],
   chats: ["associative_max_matches", "associative_palace_slots", "disposable_retention_days", "approval_mode", "approval_timeout_minutes", "approval_review_prompt"],
   telegram: ["orchestrator", "core_agent_id"],
@@ -375,7 +375,7 @@ const SETTINGS_SECTIONS = {
 };
 // Saving null for these means "follow the default"; the others always hold a value.
 const NULLABLE_PREFERENCES = new Set([
-  "stt_language", "stt_prompt", "associative_max_matches", "associative_palace_slots",
+  "stt_language", "stt_prompt", "associative_max_matches", "associative_palace_slots", "paste_as_file_chars", "paste_as_file_lines",
   "disposable_retention_days", "orchestrator", "core_agent_id", "default_agent_id", "approval_mode", "approval_timeout_minutes", "approval_review_prompt",
 ]);
 
@@ -701,6 +701,7 @@ function unitLabel(unit) {
     case "steps": return tr("steps");
     case "tokens": return tr("tokens");
     case "chars": return tr("characters");
+    case "lines": return tr("lines");
     case "minutes": return tr("minutes");
     case "seconds": return tr("seconds");
     case "messages": return tr("messages");
@@ -974,6 +975,11 @@ function translateInterface() {
     ["settings-thinking-hint", "Shows the model's reasoning above its replies in the chat."],
     ["settings-agent-avatar-label", "Show the agent's picture in replies"],
     ["settings-auto-fold-label", "Auto-fold reasoning and tool steps"],
+    ["settings-group-pasting", "Pasting"],
+    ["settings-paste-chars-label", "Attach long pasted text above (characters)"],
+    ["settings-paste-chars-hint", "A text you paste into the message box that is longer than this becomes a text file attachment instead of filling the message; the agent gets the file, not the text in its context. 0 turns this limit off. Ctrl+Shift+V (Cmd+Shift+V) always pastes plain text."],
+    ["settings-paste-lines-label", "Attach long pasted text above (lines)"],
+    ["settings-paste-lines-hint", "Same, counted in lines. The first limit reached applies; with both at 0, pasted text is never turned into a file."],
     ["settings-auto-fold-hint", "Reasoning and tool steps are grouped in one collapsible block. When a reply finishes, the block folds unless you are reading it; chats you reopen show it folded."],
     ["settings-agent-avatar-hint", "Shows the agent's profile picture at the start of its replies in the chat. Agents without a picture are not affected."],
     ["settings-assoc-max-label", "Maximum associative memory matches"],
@@ -3625,6 +3631,8 @@ function settingsOriginalValues() {
   const saved = state.settingsOriginal;
   return {
     show_thinking: saved.show_thinking, show_agent_avatar: saved.show_agent_avatar, auto_fold_steps: saved.auto_fold_steps !== false, language: saved.language,
+    paste_as_file_chars: saved.paste_as_file_chars ?? prefDefault("paste_as_file_chars"),
+    paste_as_file_lines: saved.paste_as_file_lines ?? prefDefault("paste_as_file_lines"),
     stt_language: saved.stt_language ?? null,
     stt_prompt: saved.stt_prompt ?? prefDefault("stt_prompt") ?? "",
     early_voice_transcription: saved.early_voice_transcription === true,
@@ -3647,6 +3655,8 @@ function settingsCurrentValues() {
   };
   return {
     show_thinking: $("settings-thinking").checked, show_agent_avatar: $("settings-agent-avatar").checked, auto_fold_steps: $("settings-auto-fold").checked, language: $("settings-language").value,
+    paste_as_file_chars: number("settings-paste-chars", "paste_as_file_chars"),
+    paste_as_file_lines: number("settings-paste-lines", "paste_as_file_lines"),
     stt_language: $("settings-stt-language").value || null,
     stt_prompt: $("settings-stt-prompt").value.trim(),
     early_voice_transcription: $("settings-voice-early").checked,
@@ -3724,6 +3734,8 @@ function fillSettings() {
   $("settings-time-format").value = state.preferences.time_format ?? "24h";
   $("settings-language").value = state.preferences.language;
   const original = settingsOriginalValues();
+  setNumberValue($("settings-paste-chars"), original.paste_as_file_chars);
+  setNumberValue($("settings-paste-lines"), original.paste_as_file_lines);
   setNumberValue($("settings-assoc-max"), original.associative_max_matches);
   setNumberValue($("settings-assoc-palace"), original.associative_palace_slots);
   setNumberValue($("settings-disposable-days"), original.disposable_retention_days);
@@ -6649,10 +6661,11 @@ function activateView(container) {
   scrollDown(true);
 }
 
-// The card of a data file, the same before sending (composer) and after (message): icon, name, note and extension tag.
-function fillDataFileCard(item, label) {
-  item.classList.add("data-file", "file-card");
-  item.title = tr("Data file: saved on the server and passed to the agent as a path, not processed directly");
+// The card of a file, the same before sending (composer) and after (message), from a person or an agent: icon, name,
+// optional note and the extension tag. Only real data files carry the "not processed directly" note.
+const CARDLESS_MODALITIES = ["image", "audio", "video"];  // shown as a picture or a player, not as a card
+function fillFileCard(item, label, note = "") {
+  item.classList.add("file-card");
   const glyph = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   glyph.setAttribute("class", "icon"); glyph.setAttribute("viewBox", "0 0 24 24"); glyph.setAttribute("aria-hidden", "true");
   glyph.innerHTML = '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>';
@@ -6660,9 +6673,12 @@ function fillDataFileCard(item, label) {
   text.className = "file-card-text";
   const name = document.createElement("span");
   name.className = "file-card-name"; name.textContent = label;
-  const note = document.createElement("span");
-  note.className = "file-card-path"; note.textContent = tr("Data file, not processed directly");
-  text.append(name, note);
+  text.append(name);
+  if (note) {
+    const noteEl = document.createElement("span");
+    noteEl.className = "file-card-path"; noteEl.textContent = note;
+    text.append(noteEl);
+  }
   item.replaceChildren(glyph, text);
   const extension = /\.([^.]+)$/.exec(label)?.[1];
   if (extension) {
@@ -6670,6 +6686,13 @@ function fillDataFileCard(item, label) {
     tag.className = "file-card-kind"; tag.textContent = extension.toUpperCase();
     item.append(tag);
   }
+}
+
+// A data file: the card plus the note and tooltip that say the model does not read it.
+function fillDataFileCard(item, label) {
+  item.classList.add("data-file");
+  item.title = tr("Data file: saved on the server and passed to the agent as a path, not processed directly");
+  fillFileCard(item, label, tr("Data file, not processed directly"));
 }
 
 // One attachment of a sent message. `data_url` (kept on the turn) lets the person see or hear what was sent.
@@ -6683,10 +6706,9 @@ function attachmentView(attachment) {
   item._attachment = attachment;
   if (!kind) {
     item.textContent = label;
-    if (attachment.modality === "data") {  // styled like the cards of files an agent hands over (.file-card)
-      fillDataFileCard(item, label);
-      return item;
-    }
+    if (CARDLESS_MODALITIES.includes(attachment.modality)) return item;  // an old turn without its data: a plain chip
+    if (attachment.modality === "data") fillDataFileCard(item, label);  // styled like the cards of files an agent hands over
+    else fillFileCard(item, label);
     if (download) { item.href = attachment.data_url; item.download = label; item.title = tr("Download"); }
     return item;
   }
@@ -10058,6 +10080,7 @@ function renderPendingAttachments() {
     item.className = "pending-attachment";
     item.textContent = attachment.name;
     if (attachment.modality === "data") fillDataFileCard(item, attachment.name);
+    else if (!CARDLESS_MODALITIES.includes(attachment.modality)) fillFileCard(item, attachment.name);
     if (attachment.modality === "audio") {
       // listen before sending: recordings pile up here and all look alike
       item.classList.add("with-player");
@@ -10418,9 +10441,14 @@ $("file-input").addEventListener("change", async (event) => {
 
 // Ctrl+V of a screenshot or a copied file attaches it. Text always pastes as text: a copy from a spreadsheet
 // carries both its text and a picture of it, and the text is what the person wants.
+// "2026-01-31-12-00-00": the name stamp of everything pasted
+function pasteStamp() {
+  return new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
+}
+
 function pastedFiles(clipboard) {
   if (!clipboard || clipboard.getData("text/plain")) return [];
-  const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
+  const stamp = pasteStamp();
   return [...clipboard.items]
     .filter((item) => item.kind === "file")
     .map((item) => item.getAsFile())
@@ -10431,12 +10459,52 @@ function pastedFiles(clipboard) {
       : file);
 }
 
+// A long pasted text becomes a text file attachment (it travels as a path, not in the model's context). The limits are
+// user preferences (characters and lines, 0 = that limit is off); passing either one converts the paste.
+function pasteLimits(preferences, defaults) {
+  const pick = (key) => {
+    const value = preferences?.[key] ?? defaults?.[key]?.default;
+    return Number.isInteger(value) && value > 0 ? value : 0;
+  };
+  return { chars: pick("paste_as_file_chars"), lines: pick("paste_as_file_lines") };
+}
+
+function isLongPaste(text, limits) {
+  if (!text) return false;
+  if (limits.chars && text.length > limits.chars) return true;
+  // a final line break does not start another line
+  return Boolean(limits.lines) && text.replace(/(\r\n|\r|\n)$/, "").split(/\r\n|\r|\n/).length > limits.lines;
+}
+
+function pastedTextFile(clipboard, limits) {
+  const text = clipboard?.getData("text/plain") ?? "";
+  if (!isLongPaste(text, limits)) return null;
+  return new File([text], `pasted-${pasteStamp()}.txt`, { type: "text/plain" });
+}
+
+// Ctrl+Shift+V (Cmd+Shift+V) is the browser's "paste as plain text": the paste event does not say so, but its
+// key press comes just before it, so that is remembered for a moment and the text is then pasted as it is.
+const PLAIN_PASTE_WINDOW_MS = 1000;
+let plainPasteAt = 0;
+$("input").addEventListener("keydown", (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key?.toLowerCase() === "v") plainPasteAt = Date.now();
+});
+
 $("input").addEventListener("paste", (event) => {
   const files = pastedFiles(event.clipboardData);
-  if (!files.length) return;
+  if (files.length) {
+    event.preventDefault();
+    if ($("attach").disabled) return;  // no chat open, or the chat is switching models
+    addFiles(files);
+    return;
+  }
+  const plain = Date.now() - plainPasteAt < PLAIN_PASTE_WINDOW_MS;
+  plainPasteAt = 0;
+  if (plain || $("attach").disabled) return;  // the person asked for plain text, or nothing can be attached: normal paste
+  const file = pastedTextFile(event.clipboardData, pasteLimits(state.preferences, state.preferences?.defaults));
+  if (!file) return;
   event.preventDefault();
-  if ($("attach").disabled) return;  // no chat open, or the chat is switching models
-  addFiles(files);
+  addFiles([file]);
 });
 
 // Dragging files onto the chat attaches them, like the clip button and pasting. The chat area shows a frame
@@ -12325,6 +12393,8 @@ registerRow("settings-stt-prompt", {
   getDefault: () => prefDefault("stt_prompt") ?? "", describe: (value) => (value ? String(value).slice(0, 80) : tr("none")),
   read: () => $("settings-stt-prompt").value.trim(), write: (value) => { $("settings-stt-prompt").value = value ?? ""; updateSttPromptCount(); },
 });
+numberRow("settings-paste-chars", () => state.preferences?.defaults?.paste_as_file_chars, () => "", { zeroText: () => tr("off") });
+numberRow("settings-paste-lines", () => state.preferences?.defaults?.paste_as_file_lines, () => "", { zeroText: () => tr("off") });
 numberRow("settings-assoc-max", () => state.preferences?.defaults?.associative_max_matches, () => "");
 numberRow("settings-assoc-palace", () => state.preferences?.defaults?.associative_palace_slots, () => "");
 registerRow("settings-approval-mode", {

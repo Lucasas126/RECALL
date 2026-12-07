@@ -4,8 +4,8 @@ const fs = require("fs");
 const path = require("path");
 
 const src = fs.readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", "app.js"), "utf8");
-const start = src.indexOf("function pastedFiles(clipboard)");
-const end = src.indexOf('$("input").addEventListener("paste"');
+const start = src.indexOf("function pasteStamp()");
+const end = src.indexOf("// A long pasted text becomes");
 assert(start > 0 && end > start, "pastedFiles not found in app.js");
 const pastedFiles = new Function("File", src.slice(start, end) + "; return pastedFiles;")(File);
 

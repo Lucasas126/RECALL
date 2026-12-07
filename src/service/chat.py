@@ -44,7 +44,8 @@ from src.config.models import (
 )
 from src.agent.tool_groups import DEFAULT_TOOL_GROUPS, TOOL_GROUP_CATALOG
 from src.config.preferences import (
-    APPROVAL_TIMEOUT_MINUTES_BOUNDS, ASSOCIATIVE_MAX_MATCHES_BOUNDS, ASSOCIATIVE_PALACE_SLOTS_BOUNDS, DISPOSABLE_RETENTION_DAYS_BOUNDS, PreferencesError, UserPreferences,
+    APPROVAL_TIMEOUT_MINUTES_BOUNDS, ASSOCIATIVE_MAX_MATCHES_BOUNDS, ASSOCIATIVE_PALACE_SLOTS_BOUNDS, DISPOSABLE_RETENTION_DAYS_BOUNDS, DEFAULT_PASTE_AS_FILE_CHARS,
+    DEFAULT_PASTE_AS_FILE_LINES, PASTE_AS_FILE_CHARS_BOUNDS, PASTE_AS_FILE_LINES_BOUNDS, PreferencesError, UserPreferences,
     UserPreferencesStore,
 )
 from src.config.field_defaults import agent_defaults
@@ -1619,6 +1620,8 @@ class ChatService:
                 "show_agent_avatar": True,
                 "auto_fold_steps": True,
                 "early_voice_transcription": False,
+                "paste_as_file_chars": {"default": DEFAULT_PASTE_AS_FILE_CHARS, "min": PASTE_AS_FILE_CHARS_BOUNDS[0], "max": PASTE_AS_FILE_CHARS_BOUNDS[1]},
+                "paste_as_file_lines": {"default": DEFAULT_PASTE_AS_FILE_LINES, "min": PASTE_AS_FILE_LINES_BOUNDS[0], "max": PASTE_AS_FILE_LINES_BOUNDS[1]},
                 "language": "es" if user.language.split("-", 1)[0] == "es" else "en",
                 "theme": "system",
                 "date_order": "dmy",

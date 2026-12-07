@@ -54,6 +54,8 @@ class PreferencesDefaultsWebTests(unittest.TestCase):
         defaults = self.client.get(self.url).json()["defaults"]
         self.assertEqual(defaults["associative_max_matches"], {"default": ASSOC.top_n, "min": 1, "max": 20})
         self.assertEqual(defaults["disposable_retention_days"], {"default": DEFAULT_DISPOSABLE_RETENTION_DAYS, "min": 1, "max": 365})
+        self.assertEqual(defaults["paste_as_file_chars"], {"default": 5000, "min": 0, "max": 1_000_000})
+        self.assertEqual(defaults["paste_as_file_lines"], {"default": 50, "min": 0, "max": 100_000})
         self.assertEqual(defaults["orchestrator"], ORCHESTRATOR.enabled)
         self.assertEqual(defaults["language"], "es")  # user-one is configured in es-ES
         self.assertEqual((defaults["theme"], defaults["show_thinking"], defaults["core_agent_id"]), ("system", True, None))
@@ -68,7 +70,7 @@ class PreferencesDefaultsWebTests(unittest.TestCase):
 
     def test_bounds_match_the_preferences_model(self) -> None:
         defaults = self.client.get(self.url).json()["defaults"]
-        for key in ("associative_max_matches", "disposable_retention_days"):
+        for key in ("associative_max_matches", "disposable_retention_days", "paste_as_file_chars", "paste_as_file_lines"):
             spec = defaults[key]
             UserPreferences.model_validate({key: spec["min"]})
             UserPreferences.model_validate({key: spec["max"]})
