@@ -236,6 +236,9 @@ def _build_parser() -> argparse.ArgumentParser:
     from src.admin import tasks as task_commands  # lazy too: it imports this module
 
     task_commands.add_parsers(sub)
+    from src.admin import chat_media as chat_media_commands
+
+    chat_media_commands.add_parsers(sub)
     from src.admin import spaces as space_commands
 
     space_commands.add_parsers(sub)
@@ -348,6 +351,10 @@ def main(argv: list[str] | None = None) -> int:
         from src.admin import spaces as space_commands
 
         return space_commands.run(args)
+    if args.command == "chat-media":
+        from src.admin import chat_media as chat_media_commands
+
+        return chat_media_commands.run(args)
     if args.command == "task":
         from src.admin import tasks as task_commands
 

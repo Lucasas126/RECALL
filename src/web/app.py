@@ -768,6 +768,15 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
         response.headers["Server-Timing"] = f"chat;dur={(time.perf_counter() - started) * 1000:.1f}"
         return chat
 
+    @app.get("/api/agents/{agent_id}/chats/{chat_id}/media/{ref}")
+    def get_chat_media(agent_id: str, chat_id: str, ref: str, owner: str = Depends(agent_owner)):
+        """One file a turn of the chat carries (`media` entry with a `ref`); only names of this chat's own folder."""
+        path, content_type = service.chat_media(owner, agent_id, chat_id, ref)
+        return FileResponse(path, media_type=content_type, headers={
+            "Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff",
+            **({"Content-Disposition": "attachment"} if content_type == "application/octet-stream" else {}),
+        })
+
     @app.get("/api/agents/{agent_id}/chats/{chat_id}/models")
     def get_chat_models(agent_id: str, chat_id: str, owner: str = Depends(agent_owner)):
         return service.get_chat_models(owner, agent_id, chat_id)

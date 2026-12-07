@@ -21,6 +21,7 @@ from src.config.model_refs import SUBSCRIPTION_PROVIDERS, prefix_of, provider_of
 from src.config.models import ApprovalMode, ReasoningEffort
 from src.core.sources.base import Source
 from src.utils.files import atomic_write_text, exclusive_file_lock
+from src.utils.chat_media import BACKUP_SUFFIX, MEDIA_DIR, ChatMediaStore
 from src.utils.i18n import InputError, UserMessageError
 
 _CHAT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -258,6 +259,8 @@ class ConversationsSource(Source):
         # not writable to the agent's tools; chats are managed via the methods below
         super().__init__("conversations", root, readable=True, writable=False, indexed=True)
         self.reviewable_only = False  # a dream's tools: disposable and task chats are neither listed, searched nor read
+        # the files of the chats' turns, in the agent's data folder beside (never inside) this source: no tool can read them
+        self.media = ChatMediaStore(self.root.parent / MEDIA_DIR)
 
     def _private_names(self) -> set[str]:
         return self.disposable_chats() | self.task_chats() if self.reviewable_only else set()
@@ -283,7 +286,7 @@ class ConversationsSource(Source):
     @staticmethod
     def _is_queue_file(rel_path: str) -> bool:
         name = Path(rel_path).name
-        return name.endswith((_QUEUE_SUFFIX, _QUEUE_LOCK_SUFFIX)) or (
+        return name.endswith((_QUEUE_SUFFIX, _QUEUE_LOCK_SUFFIX, BACKUP_SUFFIX)) or (
             name.startswith(".") and (".queue.json-" in name or ".jsonl-queue-" in name)
         )
 
@@ -774,6 +777,9 @@ class ConversationsSource(Source):
         unread.unlink(missing_ok=True)
         hidden.unlink(missing_ok=True)
         self.resolve(f"{chat_id}{_MENTION_SUFFIX}").unlink(missing_ok=True)
+        self.resolve(f"{chat_id}.jsonl{BACKUP_SUFFIX}").unlink(missing_ok=True)
+        self.resolve(f"{chat_id}.removed.json{BACKUP_SUFFIX}").unlink(missing_ok=True)
+        self.media.delete_chat(chat_id)
 
     def _removed_path(self, chat_id: str) -> Path:
         return self.resolve(f"{chat_id}.removed.json")
@@ -835,6 +841,8 @@ class ConversationsSource(Source):
                 raise FileNotFoundError(f"chat not found: {chat_id}")
             if drop_checkpoint:
                 self._drop_checkpoint(path)
+            if isinstance(turn.get("media"), list):  # the files go to the media folder: the transcript keeps references
+                turn["media"], _ = self.media.externalize(chat_id, turn["media"])
             if "_queue_ids" in turn:
                 self._append_queued(path, turn)
             else:
