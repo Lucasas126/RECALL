@@ -6,7 +6,6 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 ## Unreleased
 
 - Web: the "Write a message..." hint of the message box no longer slides left of where typed text starts when it scrolls (it is clipped to the same area as the text).
-
 - Web: the chat keeps your reading place when the layout changes under you. A reply ending (its steps fold), a split pane being added or removed, and a window or pane resize that reflows the text no longer shift or jump the chat: one reading anchor (the first message in view and its offset) is restored after each change, and a reader at the bottom stays pinned there.
 - Web: a long text pasted into the message box becomes a file attachment. Past 5000 characters or 50 lines (whichever comes first) the paste is attached as `pasted-<date>-<time>.txt`, shown as the usual file card, uploaded and handed to the agent as a path instead of filling the message and the model's context. Ctrl+Shift+V (Cmd+Shift+V) pastes the text as it is, and with no chat open it pastes normally. Both limits are user preferences (`paste_as_file_chars`, `paste_as_file_lines`, Settings > General > Pasting); 0 turns a limit off. Voice transcriptions are not affected.
 - Web: every attachment that is not a picture, recording or video now shows the same file card (icon, name and an accent tag with the extension), whether you attach it (composer chip and sent message) or an agent sends it. Files from an agent stay downloadable links, PDFs still open in the viewer, and only real data files keep the "not processed directly" note.
