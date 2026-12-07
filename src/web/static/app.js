@@ -511,7 +511,7 @@ function stepGroupsToClose(rects, viewportTop, viewportBottom, atBottom) {
 // not yet in a group is wrapped in a closed one. The text stays visible. Nothing folds while a step still runs or an
 // approval waits; `history` also folds an interrupted reply. The nodes keep their state and stay openable inside.
 // With `box` (the chat scroll box) and a reader not at the bottom, groups in view stay open, and the scroll moves by what
-// the closed groups above the view lose so the text being read does not jump. Returns the indexes of the groups left open.
+// the closed groups above the view lose (the reading anchor) so the text being read does not jump. Returns the indexes of the groups left open.
 function foldReplySteps(el, { history = false, box = null, atBottom = true } = {}) {
   if (!el) return [];
   if (!history && (el.classList.contains("interrupted") || el.classList.contains("error-only") || el.querySelector(":scope > .error-card"))) return;
@@ -530,11 +530,10 @@ function foldReplySteps(el, { history = false, box = null, atBottom = true } = {
     return [];
   }
   const view = box.getBoundingClientRect();
-  const { close, above } = stepGroupsToClose(groups.map((group) => group.getBoundingClientRect()), view.top, view.bottom, false);
-  const before = above.map((i) => groups[i].getBoundingClientRect().height);  // all reads first, then the writes
+  const { close } = stepGroupsToClose(groups.map((group) => group.getBoundingClientRect()), view.top, view.bottom, false);
+  const anchor = captureAnchor(box);  // closing groups shrinks the content: the reader's place is restored just after
   for (const i of close) groups[i].open = false;
-  const removed = above.reduce((sum, i, n) => sum + before[n] - groups[i].getBoundingClientRect().height, 0);
-  if (removed > 0) box.scrollTop -= removed;
+  restoreAnchor(box, anchor);
   return groups.map((_, i) => i).filter((i) => !close.includes(i));
 }
 
@@ -6987,6 +6986,21 @@ function updateHistoryBar(container) {
   container.prepend(bar);
 }
 
+// Reading anchor: the one mechanism that keeps the reader's place when the layout changes under them (a turn's steps
+// folding, a pane added or removed, the window or a pane resized and the text reflowing). The reader is "at" the first
+// element that still reaches into the view, at `offset` px from the top of the view. After the layout changed, scrolling
+// by how far that element moved puts it back at the same offset. A reader at the bottom has no anchor: they stay pinned.
+// `rects` are the candidate elements' {top, bottom} in order; returns the index of the first one that reaches below
+// `viewTop`, or -1.
+function pickAnchor(rects, viewTop) {
+  return rects.findIndex((rect) => rect.bottom > rect.top && rect.bottom > viewTop + 1);
+}
+
+// How many px the scroll box must move so an element that was `offset` below the top of the view is there again.
+function anchorShift(elementTop, viewTop, offset) {
+  return Math.round(elementTop - viewTop - offset);
+}
+
 // Loads older messages above the ones shown, keeping what the person is reading where it is.
 async function loadEarlier(container, count) {
   const history = container.history;
@@ -7028,6 +7042,7 @@ function renderMessages(messages, window = null, limit = CHAT_PAGE, keepPosition
   const box = $("messages");
   // a reload of the chat being read (after a reply ends) must not pull a reader who scrolled up back to the end
   const keep = keepPosition && !stuckToBottom ? box.scrollTop : null;
+  const anchor = keep === null ? null : captureAnchor(box);
   const container = document.createElement("div");
   container.className = "chat-view";
   container.historyLimit = limit;
@@ -7046,6 +7061,7 @@ function renderMessages(messages, window = null, limit = CHAT_PAGE, keepPosition
   else {
     stuckToBottom = false;
     box.scrollTop = keep;
+    restoreAnchor(box, anchor);  // the redrawn chat can differ in height above the reader (folded steps)
     updateJumpLatest();
   }
 }
@@ -9854,17 +9870,67 @@ function scrollDown(force = false) {
   updateJumpLatest();
 }
 
+// The reader's place (see pickAnchor): {el, fromEnd, offset}. `fromEnd` (how many chat elements follow it) finds the
+// place again when the chat is redrawn and the element itself is gone.
+let readingAnchor = null;
+
+function anchorCandidates(box) {
+  return [...box.querySelectorAll(":scope > .chat-view > *")];
+}
+
+function captureAnchor(box) {
+  if (!box || nearBottom(box.scrollHeight, box.scrollTop, box.clientHeight)) return null;
+  const items = anchorCandidates(box);
+  const viewTop = box.getBoundingClientRect().top;
+  const at = pickAnchor(items.map((el) => el.getBoundingClientRect()), viewTop);
+  if (at < 0) return null;
+  return { el: items[at], fromEnd: items.length - 1 - at, offset: items[at].getBoundingClientRect().top - viewTop };
+}
+
+function restoreAnchor(box, anchor) {
+  if (!box || !anchor) return;
+  let el = anchor.el;
+  if (!el.isConnected) {
+    const items = anchorCandidates(box);
+    el = items[items.length - 1 - anchor.fromEnd];
+    if (!el) return;
+  }
+  const shift = anchorShift(el.getBoundingClientRect().top, box.getBoundingClientRect().top, anchor.offset);
+  if (shift !== 0) box.scrollTop += shift;
+  readingAnchor = { el, fromEnd: anchor.fromEnd, offset: anchor.offset };
+}
+
+// the layout changed (content above or beside the reader, the box or a pane resized): a pinned reader stays at the end,
+// any other keeps the anchored element where it was
+function keepReadingPlace() {
+  const box = $("messages");
+  if (stuckToBottom) scrollDown();
+  else restoreAnchor(box, readingAnchor);
+  updateJumpLatest();
+}
+
 // only the user's own scrolling changes `stuckToBottom`: growing content does not fire a scroll event
 $("messages").addEventListener("scroll", () => {
   const box = $("messages");
   stuckToBottom = nearBottom(box.scrollHeight, box.scrollTop, box.clientHeight);
+  readingAnchor = stuckToBottom ? null : captureAnchor(box);
   updateJumpLatest();
 }, { passive: true });
 // tool steps, thinking and text streaming in follow the bottom while stuck, otherwise show the button
 new MutationObserver(() => scrollDown()).observe($("messages"), { childList: true, subtree: true, characterData: true });
 $("jump-latest").addEventListener("click", () => scrollDown(true));
 // the box itself shrinks or grows when a tray above the composer (subagents, processes) opens or closes: stay at the end
-if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => scrollDown()).observe($("messages"));
+// Same for every layout change that moves content under the reader: the box resizing (a pane added or removed, the window
+// resized) and the chat growing or shrinking above the reader (steps folding, text reflowing). The chat view is replaced
+// when another chat opens, so the observer follows it.
+if (typeof ResizeObserver !== "undefined") {
+  const layoutObserver = new ResizeObserver(keepReadingPlace);
+  layoutObserver.observe($("messages"));
+  new MutationObserver(() => {
+    for (const view of $("messages").querySelectorAll(":scope > .chat-view")) layoutObserver.observe(view);
+  }).observe($("messages"), { childList: true });
+  for (const view of $("messages").querySelectorAll(":scope > .chat-view")) layoutObserver.observe(view);
+}
 
 // Phones: when the on-screen keyboard opens, some browsers shrink only the VISUAL viewport and scroll the page up, which
 // pushes the top bar (menu button, agent name) out of sight. Size the app to the visual viewport instead, and keep the

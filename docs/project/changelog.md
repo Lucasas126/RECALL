@@ -5,6 +5,8 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Web: the chat keeps your reading place when the layout changes under you. A reply ending (its steps fold), a split pane being added or removed, and a window or pane resize that reflows the text no longer shift or jump the chat: one reading anchor (the first message in view and its offset) is restored after each change, and a reader at the bottom stays pinned there.
+
 ## 0.10.3 (6 December 2026)
 
 - Web: the sidebar follows your actions at once: a new chat's row appears, a deleted chat's row leaves and a finished reply stops "working" (and shows "ready" when it is not the open chat) before the server list is requested again; the request only reconciles.
