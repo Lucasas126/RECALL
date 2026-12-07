@@ -24,7 +24,10 @@ class TaskTrayStaticTests(unittest.TestCase):
 
     def test_the_chat_keeps_following_the_end_when_a_tray_opens(self) -> None:
         # opening or closing a tray above the composer resizes #messages: the view must stay at the end, not behind the tray
-        self.assertRegex(APP_JS, r'new ResizeObserver\(\(\) => scrollDown\(\)\)\.observe\(\$\("messages"\)\)')
+        # keepReadingPlace pins a reader who is at the end and keeps the anchored message for anyone else
+        self.assertRegex(APP_JS, r'new ResizeObserver\(keepReadingPlace\)')
+        self.assertRegex(APP_JS, r'layoutObserver\.observe\(\$\("messages"\)\)')
+        self.assertRegex(APP_JS, r'function keepReadingPlace\(\) \{\s+const box = \$\("messages"\);\s+if \(stuckToBottom\) scrollDown\(\);')
 
     def test_open_chat_button_is_updated_when_the_list_does_not_change(self) -> None:
         # the worker chat id appears a moment after the task starts: the clock-only update must also show the button
