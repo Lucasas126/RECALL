@@ -6650,10 +6650,11 @@ function activateView(container) {
   scrollDown(true);
 }
 
-// The card of a data file, the same before sending (composer) and after (message): icon, name, note and extension tag.
-function fillDataFileCard(item, label) {
-  item.classList.add("data-file", "file-card");
-  item.title = tr("Data file: saved on the server and passed to the agent as a path, not processed directly");
+// The card of a file, the same before sending (composer) and after (message), from a person or an agent: icon, name,
+// optional note and the extension tag. Only real data files carry the "not processed directly" note.
+const CARDLESS_MODALITIES = ["image", "audio", "video"];  // shown as a picture or a player, not as a card
+function fillFileCard(item, label, note = "") {
+  item.classList.add("file-card");
   const glyph = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   glyph.setAttribute("class", "icon"); glyph.setAttribute("viewBox", "0 0 24 24"); glyph.setAttribute("aria-hidden", "true");
   glyph.innerHTML = '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>';
@@ -6661,9 +6662,12 @@ function fillDataFileCard(item, label) {
   text.className = "file-card-text";
   const name = document.createElement("span");
   name.className = "file-card-name"; name.textContent = label;
-  const note = document.createElement("span");
-  note.className = "file-card-path"; note.textContent = tr("Data file, not processed directly");
-  text.append(name, note);
+  text.append(name);
+  if (note) {
+    const noteEl = document.createElement("span");
+    noteEl.className = "file-card-path"; noteEl.textContent = note;
+    text.append(noteEl);
+  }
   item.replaceChildren(glyph, text);
   const extension = /\.([^.]+)$/.exec(label)?.[1];
   if (extension) {
@@ -6671,6 +6675,13 @@ function fillDataFileCard(item, label) {
     tag.className = "file-card-kind"; tag.textContent = extension.toUpperCase();
     item.append(tag);
   }
+}
+
+// A data file: the card plus the note and tooltip that say the model does not read it.
+function fillDataFileCard(item, label) {
+  item.classList.add("data-file");
+  item.title = tr("Data file: saved on the server and passed to the agent as a path, not processed directly");
+  fillFileCard(item, label, tr("Data file, not processed directly"));
 }
 
 // One attachment of a sent message. `data_url` (kept on the turn) lets the person see or hear what was sent.
@@ -6684,10 +6695,9 @@ function attachmentView(attachment) {
   item._attachment = attachment;
   if (!kind) {
     item.textContent = label;
-    if (attachment.modality === "data") {  // styled like the cards of files an agent hands over (.file-card)
-      fillDataFileCard(item, label);
-      return item;
-    }
+    if (CARDLESS_MODALITIES.includes(attachment.modality)) return item;  // an old turn without its data: a plain chip
+    if (attachment.modality === "data") fillDataFileCard(item, label);  // styled like the cards of files an agent hands over
+    else fillFileCard(item, label);
     if (download) { item.href = attachment.data_url; item.download = label; item.title = tr("Download"); }
     return item;
   }
@@ -9992,6 +10002,7 @@ function renderPendingAttachments() {
     item.className = "pending-attachment";
     item.textContent = attachment.name;
     if (attachment.modality === "data") fillDataFileCard(item, attachment.name);
+    else if (!CARDLESS_MODALITIES.includes(attachment.modality)) fillFileCard(item, attachment.name);
     if (attachment.modality === "audio") {
       // listen before sending: recordings pile up here and all look alike
       item.classList.add("with-player");

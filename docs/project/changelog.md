@@ -5,6 +5,8 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Web: every attachment that is not a picture, recording or video now shows the same file card (icon, name and an accent tag with the extension), whether you attach it (composer chip and sent message) or an agent sends it. Files from an agent stay downloadable links, PDFs still open in the viewer, and only real data files keep the "not processed directly" note.
+
 ## 0.10.3 (6 December 2026)
 
 - Web: the sidebar follows your actions at once: a new chat's row appears, a deleted chat's row leaves and a finished reply stops "working" (and shows "ready" when it is not the open chat) before the server list is requested again; the request only reconciles.
