@@ -165,6 +165,7 @@ transcribes again).
 - **Preview:** images show as thumbnails, audio with a player and video with controls inside the
   message. The original audio and video are stored in the turn (`media`) and survive a reload;
   they take disk space in the chat file and are not indexed for memory search.
+- **Where the files of a message live:** the transcript keeps only a reference (`media[]` entries `{name, modality, mime_type, size, ref}`); the bytes are in `data/<user_id>/<agent_id>/.chat_media/<chat_id>/<sha256 prefix>.<ext>`, a folder that lasts as long as the chat (unlike `.uploads`, which expires) and that no agent tool can read. The web UI loads them from `GET /api/agents/<agent>/chats/<chat>/media/<ref>`. Rewinding or editing keeps the files (the removed turns stay in the `.removed.json` sidecar); deleting the chat deletes them. Transcripts written before this keep working with the inline `data_url`; `python -m src.admin chat-media migrate` (also run once at start) moves them out. See the [admin CLI](admin-cli.md).
 - **Transcripts:** each voice note keeps its transcript (`media[].transcript`), shown under the
   player after a reload too. If the transcription comes back empty the message is not sent and
   the audio is not stored; the error says no speech was detected. Each transcription is logged

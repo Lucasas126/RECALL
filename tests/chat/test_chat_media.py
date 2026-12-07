@@ -213,3 +213,16 @@ class ServiceTests(SteeringFixture):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AdminCommandTests(MigrationTests):
+    def test_cli_migrates_and_prints_a_summary(self) -> None:
+        from unittest.mock import patch
+
+        from src.admin.users import main
+
+        with patch("src.config.settings.DATA_DIR", self.data), patch("builtins.print") as printed:
+            self.assertEqual(main(["chat-media", "migrate"]), 0)
+        line = printed.call_args.args[0]
+        self.assertIn("2 file(s)", line)
+        self.assertNotIn("data_url", self.path.read_text(encoding="utf-8"))

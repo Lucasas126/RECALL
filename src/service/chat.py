@@ -112,7 +112,7 @@ from src.utils.media import VideoDecomposition, decompose_video
 from src.utils.pdf import extract_pdf_text, run_tesseract
 from src.utils.avatars import USER_KEY, Avatar, AvatarStore, normalise_avatar
 from src.utils.data_files import data_extension, summarise
-from src.utils.chat_media import mime_for
+from src.utils.chat_media import migrate_data_dir, mime_for
 from src.utils.uploads import UploadStore, UploadWriter
 from src.utils.i18n import InputError, UserMessageError, error_message, message
 from src.web.auth import verify_password
@@ -673,6 +673,7 @@ class ChatService:
         self._usage_cache: dict[str | tuple[str, str], tuple[float, dict]] = {}
         self._dream = dream or DreamManager(self._dream_dependencies())
         self._cleanup_thread: threading.Thread | None = None
+        self._media_thread: threading.Thread | None = None
         self._cleanup_stop = threading.Event()
         self._mcp_refresh_thread: threading.Thread | None = None
         self._mcp_refresh_stop = threading.Event()
@@ -1092,9 +1093,40 @@ class ChatService:
         self._tasks.recover()  # failed owner_lost tasks, results still waiting for their wake
         self._tasks.start_poller()
 
+    def start_media_migration(self) -> None:
+        """Once per agent (a marker file), move the files inline in old transcripts to the chats' media folders.
+
+        Runs in a background thread that never blocks start-up or raises; a chat with a reply running is left for the
+        next start. Logs one summary line. The same migration is `python -m src.admin chat-media migrate`.
+        """
+        if self._media_thread is not None:
+            return
+
+        def work() -> None:
+            from src.admin.chat_media import summary
+
+            try:
+                def busy(user_id: str, agent_id: str, chat_id: str) -> bool:
+                    with self._slots_guard:
+                        slot = self._slots.get((user_id, agent_id))
+                    if slot is None:
+                        return False
+                    with slot.state:
+                        return self._chat_busy(slot, chat_id)
+
+                totals = migrate_data_dir(DATA_DIR, skip=busy, stop=self._cleanup_stop)
+                if totals["bytes"] or totals["skipped"]:
+                    logger.info(summary(totals))
+            except Exception:
+                logger.warning("chat media migration failed", exc_info=True)
+
+        self._media_thread = threading.Thread(target=work, daemon=True, name="chat-media-migration")
+        self._media_thread.start()
+
     def start_dream_scheduler(self, interval_seconds: float = 60.0) -> None:
         """Run scheduled dream sessions from this process (the web and Telegram processes both may)."""
         self.start_task_poller()
+        self.start_media_migration()
         self._dream.start_scheduler(interval_seconds)
         self._automations.start()
         if self._cleanup_thread is None:  # hourly removal of expired disposable chats, beside the dream scheduler

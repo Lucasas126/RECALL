@@ -5,6 +5,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Chat: the files of a message (voice notes, videos, PDFs, files an agent sends) are no longer stored inside the chat transcript as base64. They live in the agent's `.chat_media/<chat>/` folder for as long as the chat exists, the transcript keeps a small reference, and the web UI loads them from `GET /api/agents/{agent}/chats/{chat}/media/{ref}`. Opening, editing, compacting or naming a chat no longer reads every attachment ever sent (one real chat was 33.6 MB, 95% of it files), which cuts the web process's memory use. Older transcripts keep working as they are; deleting a chat deletes its files. A migration moves the old inline files: it runs once per agent in the background at start (one log line), or with `python -m src.admin chat-media migrate`; each rewritten transcript keeps a `<chat>.jsonl.bak-media` copy.
 - Memory: the web process no longer grows by hundreds of MB over hours. It caps glibc malloc arenas at 2 (`MALLOC_ARENA_MAX`, also set in the Docker image). At debug level it logs RSS, threads and open index stores every minute.
 
 ## 0.10.3 (6 December 2026)
