@@ -10,7 +10,7 @@ from time import monotonic, perf_counter
 from typing import Annotated, Callable, Literal, Optional, Protocol
 
 from src.agent import compaction, dream_compaction, dream_workers
-from src.agent.tooling import tool
+from src.agent.tooling import cap_result, tool
 from src.agent.permissions_prompt import block_for
 from src.agent.profile import (
     DREAM_TASKS_FILE, FOR_USER_FILE, MAX_DREAM_TASKS, AgentProfile, load_profile, open_items, system_prompt,
@@ -662,7 +662,7 @@ class DreamRunner:
         if "_invalid_json" in args:
             return "error: the tool arguments are not valid JSON", True
         try:
-            result = str(handlers[name](**args))
+            result = cap_result(str(handlers[name](**args)))
         except Exception as exc:
             return f"error: {exc}", True
         return result, result.startswith("error:")
@@ -1002,7 +1002,7 @@ class DreamRunner:
         if "_invalid_json" in args:
             return "error: the tool arguments are not valid JSON", True
         try:
-            result = str(handler(**args))
+            result = cap_result(str(handler(**args)))
         except Exception as exc:  # surfaced back to the model, as in chats
             return f"error: {exc}", True
         return result, result.startswith("error:")

@@ -19,6 +19,7 @@ index:
   folders_reconcile_minutes: 10  # minimum time between background scans of the agents' user folders
 
 agent:
+  max_tool_result_chars: 50000  # largest text one tool result may add to the context; longer ones are cut with a note
   max_tool_hops: 50         # max tool round-trips before forcing a final answer (5 cut coding work short)
 
 memory_limits:

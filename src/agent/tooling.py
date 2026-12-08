@@ -5,6 +5,33 @@ import json
 import types as _types
 from typing import Annotated, Callable, Union, get_args, get_origin, get_type_hints
 
+
+
+ROUND_BUDGET_FACTOR = 3  # the results of one round together may add at most this many times the per-result cap
+ROUND_MIN_CHARS = 1000   # a result is never cut below this by the round budget (so it still says something useful)
+
+
+def round_limit(used: int) -> int:
+    """The cap for the next result of a round that has already added `used` chars to the context."""
+    from src.config.settings import TOOL_RESULT_MAX_CHARS
+
+    return min(TOOL_RESULT_MAX_CHARS, max(ROUND_MIN_CHARS, TOOL_RESULT_MAX_CHARS * ROUND_BUDGET_FACTOR - used))
+
+
+def cap_result(text: str, limit: int | None = None) -> str:
+    """One tool result cut to `limit` chars (default `agent.max_tool_result_chars`) with a visible note.
+
+    The safety net for every tool: whatever a tool returns, it never adds more than this to the model's context."""
+    if limit is None:
+        from src.config.settings import TOOL_RESULT_MAX_CHARS
+
+        limit = TOOL_RESULT_MAX_CHARS
+    if len(text) <= limit:
+        return text
+    return (f"{text[:limit]}\n…[tool result cut: {len(text)} chars, showing the first {limit}. "
+            "Narrow the request (a path, a line range, a smaller limit or a more specific query) to see the rest]")
+
+
 _JSON_TYPES = {str: "string", int: "integer", float: "number", bool: "boolean", list: "array", dict: "object"}
 
 

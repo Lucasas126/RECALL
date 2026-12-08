@@ -38,6 +38,7 @@ class WebPage(BaseModel):
     url: HttpUrl
     raw_content: str
     truncated: bool = False
+    next_offset: int | None = None  # set when truncated: pass it as `offset` to get the next part
 
 
 class _SearchResponse(BaseModel):
@@ -227,7 +228,7 @@ class TavilyClient:
             result.content = result.content[:2000]
         return results
 
-    def retrieve(self, url: str, query: str = "") -> WebPage:
+    def retrieve(self, url: str, query: str = "", offset: int = 0) -> WebPage:
         """Extract Markdown from a public URL, optionally selecting relevant passages."""
         url = _validate_public_url(str(HttpUrl(url)))
         if len(query) > 2000:
@@ -250,6 +251,11 @@ class TavilyClient:
         page = response.results[0]
         if not page.raw_content.strip():
             raise TavilyError("Tavily extracted no readable content from the page")
-        page.truncated = len(page.raw_content) > self._max_content_chars
-        page.raw_content = page.raw_content[:self._max_content_chars]
+        start = max(0, int(offset or 0))
+        end = start + self._max_content_chars
+        page.truncated = len(page.raw_content) > end
+        page.next_offset = end if page.truncated else None
+        page.raw_content = page.raw_content[start:end]
+        if not page.raw_content:
+            raise TavilyError(f"the page has no text at offset {start}")
         return page

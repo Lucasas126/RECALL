@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 
 _ORDER = (
     "query_memory", "search", "list_memories", "list_tags", "find_notes_by_tag",
-    "session_search", "read", "view_image", "write", "append", "edit", "move", "delete", "make_pdf",
+    "session_search", "read_chat", "read", "view_image", "write", "append", "edit", "move", "delete", "make_pdf",
     "render_chart", "render_diagram",
     "memory", "skill_view", "skill_manage", "soul_edit",
     "folder_list", "folder_read", "folder_search",

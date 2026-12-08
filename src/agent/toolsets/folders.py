@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Annotated, Callable, Optional
 
 from src.agent.tooling import tool
 from src.agent.read_ledger import file_digest
-from src.agent.toolsets.common import cap_text, ledger_of, mark_written, note_read, write_locks
+from src.agent.toolsets.common import cap_text, clip_around, ledger_of, mark_written, note_read, write_locks
 from src.core.sources.base import pdf_text
 from src.core.sources.folders import FolderSource
 
@@ -81,17 +81,24 @@ def build_folder_tools(agent: Agent, *, writable: bool) -> list[Callable[..., st
     def folder_search(
         query: Annotated[str, "text to find (case-insensitive, literal match)"],
         path: Annotated[str, "optional '<folder>' or '<folder>:<subfolder>' to search in; empty searches all"] = "",
+        offset: Annotated[int, "matches to skip, to read the next page (see the footer)"] = 0,
     ) -> str:
-        """Find exact text in the user's folders; returns each match as 'folder:path:line'."""
+        """Find exact text in the user's folders; returns each match as 'folder:path:line'. A long result
+        ends with the offset of the next page."""
         needle = query.lower()
+        offset = max(0, int(offset or 0))
         if path.strip():
             folder, prefix = resolve(path if ":" in path else f"{path}:")
             targets = [(folder, prefix.strip("/"))]
         else:
             targets = [(folder, "") for folder in folders()]
-        hits = []
+        hits: list[str] = []
+        total = 0
+        more = False
         for folder, prefix in targets:
             for rel in folder.walk(_TEXT_TYPES):
+                if more:
+                    break
                 if prefix and not rel.startswith(prefix + "/"):
                     continue
                 try:
@@ -100,10 +107,17 @@ def build_folder_tools(agent: Agent, *, writable: bool) -> list[Callable[..., st
                     continue
                 for number, line in enumerate(text.splitlines(), 1):
                     if needle in line.lower():
-                        hits.append(f"[{folder.name}:{rel}:{number}] {line.strip()}")
-                        if len(hits) >= _MAX_SEARCH_HITS:
-                            return "\n".join(hits) + f"\n... (stopped at {_MAX_SEARCH_HITS} matches)"
-        return "\n".join(hits) if hits else "no matches."
+                        if total >= offset:
+                            if len(hits) >= _MAX_SEARCH_HITS:
+                                more = True  # one more match exists past this page
+                                break
+                            hits.append(f"[{folder.name}:{rel}:{number}] {clip_around(line, query, 400)}")
+                        total += 1
+        if not hits:
+            return f"no matches at offset {offset}." if total else "no matches."
+        last = offset + len(hits)
+        footer = f"showing {offset + 1}-{last}" + (f"; next page: offset={last}" if more else "")
+        return "\n".join(hits) + (f"\n... ({footer})" if more or offset else "")
 
     @tool
     def folder_write(
