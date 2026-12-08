@@ -44,7 +44,7 @@ Basic holds Identity and Model and reasoning (`model`, `reasoning_effort`, `reas
 | `reasoning_effort` | minimal, low, medium, high, xhigh, max (medium) |
 | `reasoning_tokens` | optional reasoning budget |
 | `keep_reasoning_in_memory` | store thinking in history (true) |
-| `max_tool_hops` | tool rounds per turn, 1-100; empty = settings value (50) |
+| `max_tool_hops` | tool rounds per turn, at least 1; empty = settings value (50) |
 | `compaction` | context compaction of long chats, see the table below |
 | `tools` | allow tools at all (true) |
 | `tool_groups` | list of groups; omitted means `memory_read`, `memory_edit`, `web`, `self`, `identity` |
@@ -61,7 +61,7 @@ Basic holds Identity and Model and reasoning (`model`, `reasoning_effort`, `reas
 | --- | --- |
 | `compaction.enabled` | compact long chats (true) |
 | `compaction.mode` | unit of `trigger` and `keep_recent`: `percent` of the model's context window (default) or `tokens` |
-| `compaction.trigger` | compact when the context reaches this (50 %; tokens mode: at least 1000) |
+| `compaction.trigger` | compact when the context reaches this (50 %; in percent mode at most 100) |
 | `compaction.keep_recent` | recent tail kept verbatim (20 %), smaller than `trigger` |
 | `compaction.model` | summary model, `provider:model` (`claude_subscription:haiku`); empty uses the chat's own model; ZDR never applies to a Claude subscription model |
 
@@ -74,14 +74,14 @@ Enabling a server for an agent is one of three steps (catalog, user connection, 
 | Field | Meaning (default) |
 | --- | --- |
 | `dream.enabled` | run the schedule (false); manual sessions work anyway |
-| `dream.every_hours` | every N hours (1-720); not with `daily_at` |
+| `dream.every_hours` | every N hours (at least 1); not with `daily_at` |
 | `dream.daily_at` | local `HH:MM` once a day |
 | `dream.model` | empty uses the chat model the agent resolves to |
 | `dream.reasoning_effort` | medium |
 | `dream.max_tokens` | in + out per session (500000; 0 = no cap) |
 | `dream.delegate` | read-only chat-reading workers in dreams (false; needs `delegate` group, collaborator+) |
 | `dream.delegate_model` | model of those workers (null = the dream's model) |
-| `dream.max_minutes` | wall-clock limit, 1-120 (5) |
+| `dream.max_minutes` | wall-clock limit, at least 1 (5) |
 | `dream.tools` | extra read groups: `folders` (default; needs a folder read group), `web` (opt-in) |
 | `dream.prompt` | empty uses the built-in prompt |
 | `dream.notify_telegram` | notify when done (false) |
@@ -101,9 +101,9 @@ Enabling a server for an agent is one of three steps (catalog, user connection, 
 | --- | --- |
 | `terminal.backends` | map of backend name (a key of the user's `terminal_backends`) to its policy |
 | `workdir` | per backend, directory inside it (`~`) |
-| `timeout_seconds` | agent-wide command timeout 1-600 (60); a backend may override it |
+| `timeout_seconds` | agent-wide command timeout, at least 1 (60); a backend may override it |
 | `terminal.default_backend` | required with more than one backend |
-| `terminal.max_output_chars` | 500-200000 (20000) |
+| `terminal.max_output_chars` | at least 1 (20000) |
 
 ### `delegation` (group `delegate`; see `references/delegation.md`)
 
@@ -112,7 +112,7 @@ Enabling a server for an agent is one of three steps (catalog, user connection, 
 | `delegation.enabled` | false switches `task_start` off (true) |
 | `delegation.allowed_groups` | groups a task may be given: only `web` (web) |
 | `delegation.max_parallel` | running tasks per chat, 1-10; can only lower `settings.yaml` (5) |
-| `delegation.timeout_seconds` | per task, at least 10 s, no fixed maximum; overrides the global default (600) |
+| `delegation.timeout_seconds` | per task, at least 1 s, no fixed maximum; overrides the global default (600) |
 | `delegation.max_tokens` | in + out per task; only lowers it (default 5000000; 0 = no cap, not recommended) |
 | `delegation.task_text_max_chars` | goal/context/instructions size (20000; 0 = none) |
 | `delegation.default_model` | worker model if the profile has none |

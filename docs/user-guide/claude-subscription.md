@@ -125,7 +125,7 @@ claude_subscription:                # every key optional; there is no `enabled` 
   claude_config_dir: null           # optional CLAUDE_CONFIG_DIR of this user's own login; null = the CLI default
   command: null                     # optional bare executable name (no path); null = RECALL_CLAUDE_COMMAND / admin setting / PATH
   claude_code_telemetry: false      # false (default) starts claude with telemetry-off flags
-  timeout_seconds: 300              # longest silence from claude before the request fails (10-3600)
+  timeout_seconds: 300              # longest silence from claude before the request fails (at least 1)
 ```
 
 Model versions: the pinned aliases need a recent CLI (Haiku 5.5: 2.1.293+, Sonnet

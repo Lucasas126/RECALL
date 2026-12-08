@@ -143,7 +143,7 @@ tool cannot spin to its budget.
 
 ### time limit and cancel
 
-every session has a wall-clock limit, `dream.max_minutes` (default 5, 1–120).
+every session has a wall-clock limit, `dream.max_minutes` (default 5, at least 1).
 
 - **wrap-up warning**: before each model call the runner checks the time left.
   once it is 1 minute or less (half the limit for `max_minutes: 1`, so 30 s), it
