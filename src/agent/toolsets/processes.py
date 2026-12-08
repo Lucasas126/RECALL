@@ -149,6 +149,8 @@ def build_process_tools(
         if record is None:
             return error
         data = registry.read(user_id, id, tail, from_line if from_line > 0 else None)
+        if from_line > 0 and data["output_lines"] and from_line > data["output_lines"]:
+            return f"{_summary(data)}\n(from_line={from_line} is past the end: the output has {data['output_lines']} line(s))"
         rows = data["output"].splitlines()
         kept, used = 0, 0
         for row in rows if from_line > 0 else reversed(rows):  # keep whole lines within the budget

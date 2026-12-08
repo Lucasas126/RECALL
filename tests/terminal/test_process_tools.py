@@ -71,6 +71,8 @@ class ProcessToolTests(ToolsBase):
                 break
             start = int(match.group(1))
         self.assertEqual(seen, [f"{i:04d}" for i in range(1, 301)])
+        past = tools["process_read"](process_id, 50, 9000)
+        self.assertIn("from_line=9000 is past the end: the output has 300 line(s)", past)
 
     def test_stop_ends_a_running_process(self) -> None:
         tools = self.tools()
