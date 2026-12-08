@@ -20,8 +20,8 @@ class FieldDefaultsTests(unittest.TestCase):
                     info = model.model_fields[name]
                     self.assertEqual(spec["default"], info.default)
                     self.assertEqual(spec, field_spec(model, name))
-        self.assertEqual(defaults["dream"]["max_tokens"], {"default": 500_000, "min": 0, "max": 100_000_000})
-        self.assertEqual(defaults["dream"]["max_minutes"], {"default": 5, "min": 1, "max": 120})
+        self.assertEqual(defaults["dream"]["max_tokens"], {"default": 500_000, "min": 0, "max": None})
+        self.assertEqual(defaults["dream"]["max_minutes"], {"default": 5, "min": 1, "max": None})
         self.assertNotIn("conversation_messages_retained", defaults["chat_config"])
         self.assertEqual(defaults["compaction"]["trigger"], {"default": 50, "min": 1, "max": 10_000_000})
         self.assertEqual(defaults["compaction"]["model"]["default"], "claude_subscription:haiku")
@@ -107,7 +107,7 @@ class PreferencesDefaultsWebTests(unittest.TestCase):
             self.assertEqual(body["delegation"]["max_parallel"]["default"], 3)
             self.assertEqual(body["delegation"]["timeout_seconds"]["default"], timeout)
             self.assertEqual(body["delegation"]["max_tokens"]["default"], tokens)
-            self.assertEqual(body["delegation"]["max_tokens"]["min"], 1000)  # bounds are kept
+            self.assertEqual(body["delegation"]["max_tokens"], {"default": tokens, "min": 1, "max": None})
 
     def test_model_defaults_alone_stay_empty_for_application_fields(self) -> None:
         self.assertIsNone(agent_defaults()["chat_config"]["max_tool_hops"]["default"])

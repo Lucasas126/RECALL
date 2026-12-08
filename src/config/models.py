@@ -618,26 +618,19 @@ class SubagentSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    max_parallel_per_parent: int = Field(default=5, ge=1, le=10, strict=True)  # running tasks of one parent chat
-    max_parallel_per_user: int = Field(default=10, ge=1, le=20, strict=True)  # running tasks of one user
-    max_launches_per_turn: int = Field(default=5, ge=1, le=50, strict=True)  # task_start calls in one parent turn
-    timeout_seconds: int = Field(default=600, ge=10, strict=True)  # wall clock unless the agent overrides it
-    max_tokens: int = Field(default=5_000_000, ge=0, le=5_000_000, strict=True)  # input + output tokens of one task, summed over every model call (cached reads included); 0 = no cap (not recommended)
-    result_max_chars: int = Field(default=30_000, ge=500, le=200_000, strict=True)  # result text returned to the parent
-    rate_limit_cooldown_seconds: int = Field(default=300, ge=60, le=86_400, strict=True)  # no launches after a 429
-    max_followups: int = Field(default=5, ge=0, le=50, strict=True)  # task_send follow-ups per task
-    max_auto_wakes: int = Field(default=3, ge=1, le=20, strict=True)  # wake-started parent turns in a row without a user message
-    wake_debounce_seconds: float = Field(default=1.5, ge=0, le=30)  # results ending within this window share one wake
-    closeout_attempts: int = Field(default=2, ge=0, le=5, strict=True)  # turns a worker gets to wrap up after a timeout, token cap or empty result; 0 = off
-    closeout_seconds: int = Field(default=60, ge=10, le=600, strict=True)  # wall clock of one closeout attempt
-    closeout_tokens: int = Field(default=20_000, ge=1_000, le=1_000_000, strict=True)  # tokens one closeout attempt may use beyond the task's cap, plus 3 times the input tokens of the worker's last model call (its context, resent by every closeout call)
-
-    @field_validator("max_tokens")
-    @classmethod
-    def _cap_is_off_or_sensible(cls, value: int) -> int:
-        if 0 < value < 1_000:
-            raise ValueError("max_tokens must be 0 (no cap) or at least 1000")
-        return value
+    max_parallel_per_parent: int = Field(default=5, ge=1, strict=True)  # running tasks of one parent chat
+    max_parallel_per_user: int = Field(default=10, ge=1, strict=True)  # running tasks of one user
+    max_launches_per_turn: int = Field(default=5, ge=1, strict=True)  # task_start calls in one parent turn
+    timeout_seconds: int = Field(default=600, ge=1, strict=True)  # wall clock unless the agent overrides it
+    max_tokens: int = Field(default=5_000_000, ge=0, strict=True)  # input + output tokens of one task, summed over every model call (cached reads included); 0 = no cap (not recommended)
+    result_max_chars: int = Field(default=30_000, ge=1, strict=True)  # result text returned to the parent
+    rate_limit_cooldown_seconds: int = Field(default=300, ge=0, strict=True)  # no launches after a 429
+    max_followups: int = Field(default=5, ge=0, strict=True)  # task_send follow-ups per task
+    max_auto_wakes: int = Field(default=3, ge=1, strict=True)  # wake-started parent turns in a row without a user message
+    wake_debounce_seconds: float = Field(default=1.5, ge=0, allow_inf_nan=False)  # results ending within this window share one wake
+    closeout_attempts: int = Field(default=2, ge=0, strict=True)  # turns a worker gets to wrap up after a timeout, token cap or empty result; 0 = off
+    closeout_seconds: int = Field(default=60, ge=1, strict=True)  # wall clock of one closeout attempt
+    closeout_tokens: int = Field(default=20_000, ge=1, strict=True)  # tokens one closeout attempt may use beyond the task's cap, plus 3 times the input tokens of the worker's last model call (its context, resent by every closeout call)
 
 
 
@@ -658,9 +651,9 @@ class AgentDelegationConfig(BaseModel):
     enabled: bool = Field(default=True, strict=True)  # false switches the tools off without removing the group
     targets: list[DelegationTarget] = Field(default_factory=list, max_length=20)  # existing agents it may delegate to; empty = ephemeral workers only
     allowed_groups: list[str] = Field(default_factory=lambda: ["web"])  # groups the agent may grant a task (web only)
-    max_parallel: Optional[int] = Field(default=None, ge=1, le=10, strict=True)  # per parent chat; None = application's
-    timeout_seconds: Optional[int] = Field(default=None, ge=10, strict=True)
-    max_tokens: Optional[int] = Field(default=None, ge=1_000, le=5_000_000, strict=True)
+    max_parallel: Optional[int] = Field(default=None, ge=1, strict=True)  # per parent chat; None = application's
+    timeout_seconds: Optional[int] = Field(default=None, ge=1, strict=True)
+    max_tokens: Optional[int] = Field(default=None, ge=1, strict=True)  # can only lower the application's cap
     task_text_max_chars: int = Field(default=20_000, ge=0, strict=True)  # per field; 0 = unlimited
     # the model of fresh workers when task_start gets none (`<provider>:<model>` or a bare id of the main provider);
     # None = the model of the chat that launches the task
@@ -872,8 +865,8 @@ class DreamConfig(BaseModel):
     daily_at: Optional[str] = Field(default=None, pattern=_DAILY_AT)
     model: Optional[str] = Field(default=None, strict=True, min_length=1, max_length=256)  # None = user's chat model
     reasoning_effort: Optional[ReasoningEffort] = "medium"  # None sends no reasoning request
-    max_tokens: int = Field(default=500_000, ge=0, le=100_000_000, strict=True)  # input + output per session; 0 = no cap
-    max_minutes: int = Field(default=5, ge=1, le=120, strict=True)  # wall-clock limit; then the session is force-closed
+    max_tokens: int = Field(default=500_000, ge=0, strict=True)  # input + output per session; 0 = no cap
+    max_minutes: int = Field(default=5, ge=1, strict=True)  # wall-clock limit; then the session is force-closed
     tools: list[DreamToolGroup] = Field(default_factory=lambda: ["folders"])
     prompt: str = Field(default="", max_length=20000)  # empty = built-in default
     notify_telegram: bool = Field(default=False, strict=True)

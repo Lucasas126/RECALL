@@ -153,15 +153,34 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(task_limits(None).max_tokens, 5_000_000)
         self.assertEqual(SubagentSettings(max_tokens=0).max_tokens, 0)
         self.assertEqual(task_limits(AgentDelegationConfig(max_tokens=5000)).max_tokens, 5000)
+        self.assertEqual(SubagentSettings(max_tokens=500).max_tokens, 500)
+        self.assertEqual(SubagentSettings(max_tokens=100_000_000).max_tokens, 100_000_000)
+        self.assertEqual(task_limits(AgentDelegationConfig(max_tokens=900_000_000)).max_tokens, 5_000_000)  # still only lowers
         with self.assertRaises(ValueError):
-            SubagentSettings(max_tokens=500)
+            SubagentSettings(max_tokens=-1)
+        with self.assertRaises(ValueError):
+            AgentDelegationConfig(max_tokens=0)
+
+    def test_no_artificial_ceilings_on_the_limits(self) -> None:
+        big = SubagentSettings(
+            max_parallel_per_parent=50, max_parallel_per_user=500, max_launches_per_turn=1000, timeout_seconds=10**7,
+            result_max_chars=10**7, rate_limit_cooldown_seconds=10**7, max_followups=500, closeout_attempts=20,
+            closeout_seconds=10**5, closeout_tokens=10**9,
+        )
+        self.assertEqual((big.timeout_seconds, big.closeout_tokens, big.max_parallel_per_parent), (10**7, 10**9, 50))
+        agent = AgentDelegationConfig(max_parallel=50, timeout_seconds=10**7, max_tokens=10**9)
+        self.assertEqual(agent.timeout_seconds, 10**7)
+        for field in ("max_parallel_per_parent", "timeout_seconds", "closeout_seconds", "closeout_tokens", "result_max_chars"):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                SubagentSettings(**{field: 0})
 
     def test_agent_limits_for_parallel_tasks_and_tokens_can_only_be_lowered(self) -> None:
         self.assertEqual(task_limits(None).max_parallel_per_parent, 5)
         lowered = task_limits(AgentDelegationConfig(max_parallel=1, max_tokens=5000))
         self.assertEqual((lowered.max_parallel_per_parent, lowered.max_tokens), (1, 5000))
+        self.assertEqual(AgentDelegationConfig(max_parallel=11).max_parallel, 11)
         with self.assertRaises(ValueError):
-            AgentDelegationConfig(max_parallel=11)
+            AgentDelegationConfig(max_parallel=0)
 
     def test_task_text_limit_defaults_and_validation(self) -> None:
         self.assertEqual(task_limits(None).task_text_max_chars, 20_000)
@@ -170,9 +189,7 @@ class SettingsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             AgentDelegationConfig(task_text_max_chars=-1)
         self.assertEqual(SubagentSettings().result_max_chars, 30_000)
-        SubagentSettings(result_max_chars=200_000)
-        with self.assertRaises(ValueError):
-            SubagentSettings(result_max_chars=200_001)
+        SubagentSettings(result_max_chars=200_001)
 
     def test_notice_states_the_text_limit(self) -> None:
         from src.agent.toolsets.delegate import _text_clause
@@ -213,7 +230,7 @@ class SettingsTests(unittest.TestCase):
             AgentConfig(id="a", name="A", delegation={"depth": 2})
 
     def test_form_defaults_expose_the_block(self) -> None:
-        self.assertEqual(agent_defaults()["delegation"]["timeout_seconds"], {"default": None, "min": 10, "max": None})
+        self.assertEqual(agent_defaults()["delegation"]["timeout_seconds"], {"default": None, "min": 1, "max": None})
 
     def test_rate_limit_mapping(self) -> None:
         self.assertTrue(is_rate_limit(RuntimeError("Claude plan limit or rate limit reached: 5-hour window")))
