@@ -77,6 +77,20 @@ class SearchCapTests(Fixture):
         self.assertIn("TARGET", clipped)
         self.assertLess(len(clipped), READ_LINE_CHARS + 100)
 
+    def test_unicode_line_separators_do_not_shift_line_numbers(self) -> None:
+        turns = [{"role": "user", "content": "first"},
+                 {"role": "user", "content": "a\u2028b\u0085c\x0cd needle"},
+                 {"role": "user", "content": "third needle"}]
+        # conversations are stored with ensure_ascii=False: the separators are raw characters in the file
+        (self.chats / "sep.jsonl").write_text("\n".join(json.dumps(t, ensure_ascii=False) for t in turns) + "\n", encoding="utf-8")
+        self.assertIn("\u2028", (self.chats / "sep.jsonl").read_text(encoding="utf-8"))
+        out = self.tools(build_memory_tools)["search"]("needle", source="conversations")
+        self.assertIn("[conversations:sep.jsonl:2]", out)
+        self.assertIn("[conversations:sep.jsonl:3]", out)
+        out = self.tools(build_session_tools)["session_search"]('"needle"')
+        self.assertIn("sep.jsonl:2]", out)
+        self.assertIn("sep.jsonl:3]", out)
+
     def test_query_memory_cuts_a_huge_chunk_body(self) -> None:
         hit = {"address": "conversations:c.jsonl", "score": 0.9, "document": "", "body": "b" * 100_000}
         agent = SimpleNamespace(sources=self.sources, query_memory=lambda *a, **k: [hit])

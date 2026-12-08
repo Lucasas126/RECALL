@@ -102,7 +102,9 @@ def build_memory_tools(agent: Agent) -> list[Callable[..., str]]:
                     text = src.read(rel)
                 except OSError:
                     continue
-                for number, line in enumerate(text.splitlines(), 1):
+                # .jsonl is split on "\n" only (as load() does): splitlines() also breaks on U+2028, U+0085...
+                rows = text.split("\n") if rel.endswith(".jsonl") else text.splitlines()
+                for number, line in enumerate(rows, 1):
                     if needle in line.lower():
                         if offset <= total < offset + limit and size < READ_MAX_CHARS:
                             hits.append(f"[{src.name}:{rel}:{number}] {clip_around(line, query)}")

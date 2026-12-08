@@ -179,7 +179,8 @@ def _literal(source, phrase: str, limit: int, chat: str, skip_chat: str | None, 
             text = source.read(rel)
         except OSError:
             continue
-        for number, line in enumerate(text.splitlines(), 1):
+        # split on "\n" only, as load() does: splitlines() also breaks on U+2028, U+0085...
+        for number, line in enumerate(text.split("\n"), 1):
             if needle not in line.lower():  # cheap reject before parsing the line
                 continue
             try:
