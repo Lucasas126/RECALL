@@ -11,11 +11,11 @@ Addresses are `source:path`, e.g. `mind_palace:notes/pets.md`.
 | `query_memory` | memory_read | semantic search of your index (mind palace, skills, conversations, indexed folders); `top_k` default 5; use keywords |
 | `search` | memory_read | literal case-insensitive search over readable sources; max 50 matches |
 | `list_memories` | memory_read | lists sources, or a source's entries |
-| `read` | memory_read | reads one `source:path`, optional line range, capped at 40k chars (lines over 2k cut; a note says the next range); a PDF is read as page text (no OCR) |
+| `read` | memory_read | reads one `source:path`, optional line range, capped at 40k chars (a note gives the next range); a PDF is read as page text |
 | `list_tags` | memory_read | tags of markdown notes with counts |
 | `find_notes_by_tag` | memory_read | notes with any (default) or all of the tags |
-| `session_search` | memory_read | search inside past conversations, this one included; meaning by default, exact text if the query is in double quotes |
-| `read_chat` | memory_read | read a past conversation by turn range in bounded parts (media never shown; each result says how to continue) |
+| `session_search` | memory_read | search past conversations, this one included; by meaning, or exact text if the query is in double quotes |
+| `read_chat` | memory_read | read a past chat by turn range, in bounded parts |
 | `view_image` | memory_read | look at an image or PDF pages (`pages` like `1-3,5`, at most 6; `max_edge` 256-2048 px): shown in the next message, downscaled, dropped at the user's next message; image models only; max 6 per user message |
 | `write` | memory_edit | create or overwrite `source:path` |
 | `append` | memory_edit | append to a file (created if missing) |
@@ -36,7 +36,7 @@ Addresses are `source:path`, e.g. `mind_palace:notes/pets.md`.
 | `show_file` | viewer | open a file you can already read in the user's side panel (web card), address as `send_file`; level assistant |
 | `set_display_name` | identity | change only your own display name (max 100 chars, one line); no card, audited; new chats use it |
 | `notify_telegram` | notify | a short Markdown message to the owner's own Telegram chat; 30 an hour; level assistant; send it last |
-| `web_retrieve` | web | read a public page as markdown, optional focus query; capped, untrusted |
+| `web_retrieve` | web | read a public page as markdown, optional focus query; capped |
 | `memory` | self | edit `MEMORY.md` (target `memory`) or `USER.md` (target `user`): add, patch, remove, or an atomic `operations` batch |
 | `skill_view` | self | load a skill's `SKILL.md` or a supporting file (`file_path`); also built-in skills |
 | `skill_manage` | self | create, edit, patch, delete, write_file, remove_file on your skills; not the built-in `recall` |
@@ -62,7 +62,7 @@ Addresses are `source:path`, e.g. `mind_palace:notes/pets.md`.
 | `process_stop` | terminal | kill a running process and everything it started |
 | `task_start` | delegate | run a task in a worker agent in a hidden chat; returns an id, the result arrives later as a message (`wait=true` blocks, `wake=false`: fire-and-forget); see `references/delegation.md` |
 | `task_list` | delegate | list this chat's tasks (`id status [unread] age title`) |
-| `task_result` | delegate | a task's capped result (`full=true`: whole answer) or status |
+| `task_result` | delegate | a task's capped result (`full=true`: whole answer) |
 | `task_steer` | delegate | correct a running task: its reply is interrupted and continues with your text |
 | `task_send` | delegate | continue a finished task in its worker chat (max 5 follow-ups) |
 | `task_stop` | delegate | stop a running task (partial result kept) |
@@ -121,7 +121,7 @@ Dream sessions also get these review-queue tools; chats never do.
 | Tool | What it does |
 | --- | --- |
 | `dream_pending` | chats with unreviewed turns |
-| `dream_read_chat` | reads a chat in parts (up to 40 new turns or 40k chars per call; calling again continues) |
+| `dream_read_chat` | reads a chat in parts (40 turns or 40k chars a call) |
 | `dream_mark_reviewed` | marks a chat as reviewed |
 | `dream_finish` | ends the session with its summary; a reply without tool calls does not end a dream |
 

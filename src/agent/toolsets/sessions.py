@@ -201,7 +201,7 @@ def _literal(source, phrase: str, limit: int, chat: str, skip_chat: str | None, 
     if not found:
         return f"no matches at offset {offset}: there are {total} in total."
     last = offset + len(found)
-    footer = f"showing {offset + 1}-{last} of {total} matches" if total > len(found) else f"{total} match(es)"
+    footer = (f"showing {len(found)} of {total} matches" if not offset else f"showing {offset + 1}-{last} of {total} matches") if total > len(found) else f"{total} match(es)"
     if last < total:
         footer += f"; next page: offset={last}"
     return "\n".join(found) + f"\n... ({footer}; pass chat=<id> to narrow, read_chat to read a chat)"
