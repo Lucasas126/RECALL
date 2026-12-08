@@ -6698,9 +6698,12 @@ function fillDataFileCard(item, label) {
 // ---- chat media
 // Where the bytes of a turn's `media` entry are: an older transcript keeps them inline as `data_url`, a newer one keeps a `ref`
 // that the chat's media route serves. Both shapes are read forever.
-function mediaSource(attachment, agentId = state.agentId, chatId = state.chatId) {
+function mediaSource(attachment, agentId, chatId) {
   if (attachment?.data_url) return attachment.data_url;
-  if (attachment?.ref && agentId && chatId) {
+  if (!attachment?.ref) return "";
+  if (agentId === undefined) agentId = state.agentId;  // the chat on screen, read only when a reference needs it
+  if (chatId === undefined) chatId = state.chatId;
+  if (agentId && chatId) {
     return `/api/agents/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(chatId)}/media/${encodeURIComponent(attachment.ref)}`;
   }
   return "";
