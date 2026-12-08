@@ -113,6 +113,7 @@ from src.utils.media import VideoDecomposition, decompose_video
 from src.utils.pdf import extract_pdf_text, run_tesseract
 from src.utils.avatars import USER_KEY, Avatar, AvatarStore, normalise_avatar
 from src.utils.data_files import data_extension, summarise
+from src.utils.chat_media import migrate_data_dir, mime_for
 from src.utils.uploads import UploadStore, UploadWriter
 from src.utils.i18n import InputError, UserMessageError, error_message, message
 from src.web.auth import verify_password
@@ -183,6 +184,9 @@ _EXPLAIN_TURNS = 6
 _EXPLAIN_TURN_CHARS = 600
 _LANGUAGE_NAMES = {"en": "English", "es": "Spanish"}
 _UPLOADS_CLEANUP_SECONDS = 24 * 3600  # how often saved attachments past their retention are removed
+_AGENT_IDLE_SECONDS = 30 * 60  # a cached chat agent unused this long is dropped (rebuilt from the transcript when needed)
+_AGENT_CACHE_MAX = 20  # cached chat agents kept per process at most; the least recently used idle ones go first
+_AGENT_SWEEP_SECONDS = 60  # how often the cache of chat agents is swept
 _CLEANUP_INTERVAL_SECONDS = 3600  # how often the scheduler removes expired disposable chats
 
 AgentFactory = Callable[[str, str, Optional[str]], Agent]
@@ -609,6 +613,8 @@ class _AgentSlot:
         self.agents: dict[str, Agent] = {}
         # chat id -> fingerprint of the config files (and secrets) the cached agent was built from
         self.fingerprints: dict[str, str] = {}
+        # chat id -> monotonic time the cached agent was last handed out (for the idle sweep, see `sweep_agents`)
+        self.used: dict[str, float] = {}
         self.lock = threading.Lock()
         self.state = threading.Lock()
         self.pending: dict[str, deque[_MessageRun]] = {}
@@ -673,6 +679,7 @@ class ChatService:
         self._usage_cache: dict[str | tuple[str, str], tuple[float, dict]] = {}
         self._dream = dream or DreamManager(self._dream_dependencies())
         self._cleanup_thread: threading.Thread | None = None
+        self._media_thread: threading.Thread | None = None
         self._cleanup_stop = threading.Event()
         self._mcp_refresh_thread: threading.Thread | None = None
         self._mcp_refresh_stop = threading.Event()
@@ -1092,9 +1099,40 @@ class ChatService:
         self._tasks.recover()  # failed owner_lost tasks, results still waiting for their wake
         self._tasks.start_poller()
 
+    def start_media_migration(self) -> None:
+        """Once per agent (a marker file), move the files inline in old transcripts to the chats' media folders.
+
+        Runs in a background thread that never blocks start-up or raises; a chat with a reply running is left for the
+        next start. Logs one summary line. The same migration is `python -m src.admin chat-media migrate`.
+        """
+        if self._media_thread is not None:
+            return
+
+        def work() -> None:
+            from src.admin.chat_media import summary
+
+            try:
+                def busy(user_id: str, agent_id: str, chat_id: str) -> bool:
+                    with self._slots_guard:
+                        slot = self._slots.get((user_id, agent_id))
+                    if slot is None:
+                        return False
+                    with slot.state:
+                        return self._chat_busy(slot, chat_id)
+
+                totals = migrate_data_dir(DATA_DIR, skip=busy, stop=self._cleanup_stop)
+                if totals["bytes"] or totals["skipped"]:
+                    logger.info(summary(totals))
+            except Exception:
+                logger.warning("chat media migration failed", exc_info=True)
+
+        self._media_thread = threading.Thread(target=work, daemon=True, name="chat-media-migration")
+        self._media_thread.start()
+
     def start_dream_scheduler(self, interval_seconds: float = 60.0) -> None:
         """Run scheduled dream sessions from this process (the web and Telegram processes both may)."""
         self.start_task_poller()
+        self.start_media_migration()
         self._dream.start_scheduler(interval_seconds)
         self._automations.start()
         if self._cleanup_thread is None:  # hourly removal of expired disposable chats, beside the dream scheduler
@@ -1102,12 +1140,19 @@ class ChatService:
 
             def loop() -> None:
                 next_uploads = 0.0  # the first pass runs at start-up, then daily
+                next_cleanup = 0.0
                 while True:
-                    self.cleanup_disposable_chats()
+                    if monotonic() >= next_cleanup:
+                        self.cleanup_disposable_chats()
+                        next_cleanup = monotonic() + _CLEANUP_INTERVAL_SECONDS
                     if monotonic() >= next_uploads:
                         self.cleanup_uploads()
                         next_uploads = monotonic() + _UPLOADS_CLEANUP_SECONDS
-                    if self._cleanup_stop.wait(_CLEANUP_INTERVAL_SECONDS):
+                    try:
+                        self.sweep_agents()
+                    except Exception:
+                        logger.exception("sweeping cached chat agents failed")
+                    if self._cleanup_stop.wait(min(_AGENT_SWEEP_SECONDS, _CLEANUP_INTERVAL_SECONDS)):
                         return
 
             self._cleanup_thread = threading.Thread(target=loop, daemon=True, name="disposable-cleanup")
@@ -2177,7 +2222,7 @@ class ChatService:
     def chat_summary(self, user_id: str, agent_id: str, chat_id: str) -> dict:
         """The summary (title, turns, last activity) of one chat."""
         conversations = self._conversations(user_id, agent_id)
-        self._load(conversations, chat_id)
+        self._require_chat(conversations, chat_id)  # existence only: never parse a whole transcript to check it
         return self._with_link(user_id, conversations, chat_id, conversations.summary(chat_id, self._retention_days(user_id)))
 
     def _with_link(self, user_id: str, conversations, chat_id: str, summary: dict) -> dict:
@@ -2194,7 +2239,7 @@ class ChatService:
     def set_chat_hidden(self, user_id: str, agent_id: str, chat_id: str, hidden: bool) -> dict:
         """Show a hidden chat in the chat lists (or hide it again); the link to the chat it answers stays."""
         conversations = self._conversations(user_id, agent_id)
-        self._load(conversations, chat_id)
+        self._require_chat(conversations, chat_id)  # existence only: never parse a whole transcript to check it
         if conversations.is_task_chat(chat_id):
             raise InputError("a task chat is internal and cannot be shown in the chat lists")
         try:
@@ -2445,7 +2490,7 @@ class ChatService:
         index pick it up again from the start. The cached agent is dropped so its tools and prompt are rebuilt.
         """
         conversations = self._conversations(user_id, agent_id)
-        self._load(conversations, chat_id)
+        self._require_chat(conversations, chat_id)  # existence only: never parse a whole transcript to check it
         if conversations.is_task_chat(chat_id):
             raise InputError("a task chat is internal and cannot be converted to a normal chat")
         slot = self._slot(user_id, agent_id)
@@ -2659,7 +2704,7 @@ class ChatService:
         Allowed while the chat is replying: the running turn reads the mode again at its next approval decision.
         """
         conversations = self._conversations(user_id, agent_id)
-        self._load(conversations, chat_id)
+        self._require_chat(conversations, chat_id)  # existence only: never parse a whole transcript to check it
         self._refuse_task_chat(conversations, chat_id, _TASK_CHAT_NO_MODE)
         try:  # one small atomic file: safe while the chat replies, the run reads it again at its next decision
             conversations.set_approval_mode(chat_id, mode)
@@ -2702,7 +2747,7 @@ class ChatService:
     ) -> dict:
         """Persist or clear a chat's reasoning effort override, leaving other chats untouched."""
         conversations = self._conversations(user_id, agent_id)
-        self._load(conversations, chat_id)
+        self._require_chat(conversations, chat_id)  # existence only: never parse a whole transcript to check it
         if effort is not None:
             supported = self.get_chat_models(user_id, agent_id, chat_id)["reasoning_effort"]["supported"]
             if supported is None:
@@ -2731,7 +2776,7 @@ class ChatService:
         never ZDR.
         """
         conversations = self._conversations(user_id, agent_id)
-        self._load(conversations, chat_id)
+        self._require_chat(conversations, chat_id)  # existence only: never parse a whole transcript to check it
         user = self._user(user_id)
         main = user.provider.name
         if model_id is not None:
@@ -3193,8 +3238,9 @@ class ChatService:
             else:  # a recording lives on the turn as `media` with what was heard: the edit keeps both
                 kept_recordings = [m for m in old_media if m.get("modality") == "audio" and m.get("transcript")]
             # a PDF reaches the model as its page text, which the edited text no longer carries: extract it again
-            documents = [
-                {**m, "format": "pdf"} for m in old_media if m.get("modality") == "document" and m.get("data_url")
+            documents = [  # stored by reference (or inline, in an older transcript): the bytes come back from the media folder
+                {**{k: v for k, v in m.items() if k != "ref"}, "data_url": self._media_data_url(conversations, chat_id, m), "format": "pdf"}
+                for m in old_media if m.get("modality") == "document" and (m.get("data_url") or m.get("ref"))
             ]
             attachments = stored + documents + attachments
             media = old_media + new_media
@@ -3361,7 +3407,7 @@ class ChatService:
         except Exception as exc:  # the reply failed: nothing to copy but the failure
             logger.warning("mention reply %s/%s/%s failed: %s", user_id, target_id, target_chat, exc)
         try:
-            turns = self._conversations(user_id, target_id).load(target_chat)
+            turns = self._conversations(user_id, target_id).load(target_chat, light=True)
             reply = next((t for t in reversed(turns) if t.get("role") == "assistant"), None)
             last_user = max((i for i, t in enumerate(turns) if t.get("role") == "user"), default=-1)
             if reply is None or turns.index(reply) < last_user:
@@ -3986,12 +4032,16 @@ class ChatService:
 
     def _edit_target(self, conversations: ConversationsSource, chat_id: str, index: int) -> dict:
         """The user turn at a stored index, or an InputError when it is not an editable message."""
-        turns = self._load(conversations, chat_id)
-        if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(turns):
+        self._require_chat(conversations, chat_id)
+        try:
+            turn = conversations.turn(chat_id, index)  # that one line only: the rest of the chat is not parsed
+        except (FileNotFoundError, ValueError) as e:
+            raise UnknownChat("unknown chat: {chat_id}", chat_id=chat_id) from e
+        if turn is None:
             raise InputError("that message does not exist in this chat", code="invalid_edit_target")
-        if turns[index].get("role") != "user":
+        if turn.get("role") != "user":
             raise InputError("only your own messages can be edited", code="invalid_edit_target")
-        return turns[index]
+        return turn
 
     @staticmethod
     def _stored_attachments(content: object) -> list[dict]:
@@ -4059,6 +4109,23 @@ class ChatService:
         if data_extension(name) is None:
             raise InputError("This file type is not supported as a data file.", code="upload_type")
         return self._uploads.writer(user_id, chat_id, name, max_bytes=UPLOADS.max_data_file_mib * 1024 * 1024)
+
+    @staticmethod
+    def _media_data_url(conversations: ConversationsSource, chat_id: str, entry: dict) -> str:
+        """The file of a turn's `media` entry as a data URL, whichever shape the transcript stored it in."""
+        try:
+            return conversations.media.data_url(chat_id, entry)
+        except FileNotFoundError as exc:
+            raise InputError("the file '{name}' of that message is no longer stored", name=entry.get("name", "")) from exc
+
+    def chat_media(self, user_id: str, agent_id: str, chat_id: str, ref: str) -> tuple[Path, str]:
+        """The file and content type of one media reference of one of the user's chats (UnknownChat when there is none)."""
+        conversations = self._conversations(user_id, agent_id)
+        self._require_chat(conversations, chat_id)
+        try:
+            return conversations.media.path(chat_id, ref), mime_for(ref)
+        except FileNotFoundError as exc:
+            raise UnknownChat("unknown chat: {chat_id}", chat_id=chat_id) from exc
 
     @staticmethod
     def _attachment_bytes(attachment: dict) -> bytes:
@@ -4521,6 +4588,7 @@ class ChatService:
                 agent = self._agent_factory(user_id, agent_id, run.chat_id)
                 slot.agents[run.chat_id] = agent
                 slot.fingerprints[run.chat_id] = fingerprint
+            slot.used[run.chat_id] = monotonic()
         if stale is not None:
             yield ChatEvent(
                 "notice", generation_id=run.generation_id,
@@ -4594,7 +4662,7 @@ class ChatService:
         conversations = self._conversations(user_id, agent_id)
         if conversations.generated_title(chat_id) is not None:
             return
-        turns = [t for t in self._load(conversations, chat_id) if t.get("role") in ("user", "assistant")]
+        turns = [t for t in self._load(conversations, chat_id, light=True) if t.get("role") in ("user", "assistant")]
         if len(turns) < CHAT_NAMING.min_messages:
             return
         messages = [
@@ -5167,6 +5235,54 @@ class ChatService:
             slot.open_leases[page or f"chat:{keep}"] = (keep, now + _OPEN_CHAT_LEASE_SECONDS)
         return set(slot.pending) | set(slot.active) | set(slot.sending) | {chat_id for chat_id, _ in slot.open_leases.values()}
 
+    def sweep_agents(self, *, now: float | None = None) -> int:
+        """Drop cached chat agents that are idle: unused for `_AGENT_IDLE_SECONDS`, then the least recently used beyond
+        `_AGENT_CACHE_MAX` across every agent. A chat with a reply running or queued keeps its agent. A dropped agent is
+        rebuilt from the transcript on its next message, as after a restart. Returns how many were dropped."""
+        now = monotonic() if now is None else now
+        with self._slots_guard:
+            slots = list(self._slots.values())
+        idle: list[tuple[float, _AgentSlot, str]] = []
+        kept = 0
+        dropped = 0
+        for slot in slots:
+            with slot.state:
+                for stale in [chat for chat in slot.used if chat not in slot.agents]:  # dropped elsewhere (delete, rewind)
+                    slot.used.pop(stale, None)
+                for chat_id in list(slot.agents):
+                    if self._chat_busy(slot, chat_id):
+                        kept += 1
+                        continue
+                    used = slot.used.get(chat_id, now)
+                    if now - used >= _AGENT_IDLE_SECONDS:
+                        self._drop_agent(slot, chat_id)
+                        dropped += 1
+                    else:
+                        idle.append((used, slot, chat_id))
+        excess = kept + len(idle) - _AGENT_CACHE_MAX
+        for _, slot, chat_id in sorted(idle, key=lambda item: item[0])[:max(0, excess)]:
+            with slot.state:
+                if chat_id in slot.agents and not self._chat_busy(slot, chat_id):
+                    self._drop_agent(slot, chat_id)
+                    dropped += 1
+        if dropped:
+            logger.debug("dropped %d idle cached chat agent(s)", dropped)
+        return dropped
+
+    @staticmethod
+    def _drop_agent(slot: _AgentSlot, chat_id: str) -> None:
+        """Forget a chat's cached agent (the caller holds `slot.state`)."""
+        slot.agents.pop(chat_id, None)
+        slot.fingerprints.pop(chat_id, None)
+        slot.used.pop(chat_id, None)
+
+    def release_chat_agent(self, user_id: str, agent_id: str, chat_id: str) -> None:
+        """Drop the cached agent of a chat that will not talk again soon (a finished task); kept while it is busy."""
+        slot = self._slot(user_id, agent_id)
+        with slot.state:
+            if not self._chat_busy(slot, chat_id):
+                self._drop_agent(slot, chat_id)
+
     @staticmethod
     def _chat_busy(slot: _AgentSlot, chat_id: str) -> bool:
         return chat_id in slot.active or bool(slot.pending.get(chat_id))
@@ -5223,9 +5339,9 @@ class ChatService:
             raise UnknownChat("unknown chat: {chat_id}", chat_id=chat_id)
 
     @staticmethod
-    def _load(conversations: ConversationsSource, chat_id: str) -> list[dict]:
+    def _load(conversations: ConversationsSource, chat_id: str, *, light: bool = False) -> list[dict]:
         try:
-            return conversations.load(chat_id)
+            return conversations.load(chat_id, light=light)
         except (FileNotFoundError, ValueError) as e:
             raise UnknownChat("unknown chat: {chat_id}", chat_id=chat_id) from e
 

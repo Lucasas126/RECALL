@@ -1165,7 +1165,7 @@ class Agent:
         """Seed the context with the active chat: the latest compaction summary and the turns after it."""
         if not self.config.has_memory:
             return
-        history = self.sources.conversations().load(self.chat_id)
+        history = self.sources.conversations().load(self.chat_id, light=True)
         found = compaction.last_compaction(history)
         if found is not None:
             self._summary = found[1]["content"]
@@ -1332,7 +1332,7 @@ class Agent:
         after = max(0, total - cut.summarised_tokens - previous) + len(compaction.summary_message(summary)["content"]) // 4
         result = compaction.CompactionResult(summary, total, after, model, manual, kept_percent=cut.kept_percent)
         users_in_tail = sum(1 for m in tail if m.get("role") == "user")
-        history = self.sources.conversations().load(self.chat_id)
+        history = self.sources.conversations().load(self.chat_id, light=True)
         covers = compaction.covers_until(history, users_in_tail)
         self.messages = [self.messages[0], *tail]
         self._summary = summary

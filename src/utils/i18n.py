@@ -264,6 +264,7 @@ _SPANISH = {
     "invalid file reference '{name}'": "Referencia de archivo no válida '{name}'.",
     "the uploaded file '{name}' was not found; upload it again": "No se encontró el archivo subido '{name}'; vuelve a subirlo.",
     "invalid file data for '{name}'": "Datos de archivo no válidos para '{name}'.",
+    "the file '{name}' of that message is no longer stored": "El archivo '{name}' de ese mensaje ya no está guardado.",
     "invalid PDF data for '{name}'": "Datos de PDF no válidos para '{name}'.",
     "invalid video data for '{name}'": "Datos de vídeo no válidos para '{name}'.",
     "Model profile agent rows must refer to your own agents.": "Los perfiles de modelos solo pueden incluir tus propios agentes.",

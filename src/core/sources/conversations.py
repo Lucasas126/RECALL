@@ -21,6 +21,7 @@ from src.config.model_refs import SUBSCRIPTION_PROVIDERS, prefix_of, provider_of
 from src.config.models import ApprovalMode, ReasoningEffort
 from src.core.sources.base import Source
 from src.utils.files import atomic_write_text, exclusive_file_lock
+from src.utils.chat_media import BACKUP_SUFFIX, MEDIA_DIR, ChatMediaStore
 from src.utils.i18n import InputError, UserMessageError
 
 _CHAT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -136,6 +137,21 @@ def _line_role(line: bytes) -> str | None:
     return role if isinstance(role, str) else None
 
 
+_MEDIA_KEY = b'"media"'
+_MEDIA_KEEP = ("name", "modality", "mime_type", "format", "size", "ref")
+
+
+def _light_turn(raw: bytes) -> dict:
+    """A stored turn without the bytes of its attachments: each `media` entry keeps only its description."""
+    turn = json.loads(raw)
+    media = turn.get("media")
+    if isinstance(media, list):
+        turn["media"] = [
+            {k: item[k] for k in _MEDIA_KEEP if k in item} if isinstance(item, dict) else item for item in media
+        ]
+    return turn
+
+
 def _scan_lines(data: bytes, base: int, index: _TranscriptIndex) -> None:
     pos, size = 0, len(data)
     while pos < size:
@@ -243,6 +259,8 @@ class ConversationsSource(Source):
         # not writable to the agent's tools; chats are managed via the methods below
         super().__init__("conversations", root, readable=True, writable=False, indexed=True)
         self.reviewable_only = False  # a dream's tools: disposable and task chats are neither listed, searched nor read
+        # the files of the chats' turns, in the agent's data folder beside (never inside) this source: no tool can read them
+        self.media = ChatMediaStore(self.root.parent / MEDIA_DIR)
 
     def _private_names(self) -> set[str]:
         return self.disposable_chats() | self.task_chats() if self.reviewable_only else set()
@@ -268,7 +286,7 @@ class ConversationsSource(Source):
     @staticmethod
     def _is_queue_file(rel_path: str) -> bool:
         name = Path(rel_path).name
-        return name.endswith((_QUEUE_SUFFIX, _QUEUE_LOCK_SUFFIX)) or (
+        return name.endswith((_QUEUE_SUFFIX, _QUEUE_LOCK_SUFFIX, BACKUP_SUFFIX)) or (
             name.startswith(".") and (".queue.json-" in name or ".jsonl-queue-" in name)
         )
 
@@ -759,6 +777,9 @@ class ConversationsSource(Source):
         unread.unlink(missing_ok=True)
         hidden.unlink(missing_ok=True)
         self.resolve(f"{chat_id}{_MENTION_SUFFIX}").unlink(missing_ok=True)
+        self.resolve(f"{chat_id}.jsonl{BACKUP_SUFFIX}").unlink(missing_ok=True)
+        self.resolve(f"{chat_id}.removed.json{BACKUP_SUFFIX}").unlink(missing_ok=True)
+        self.media.delete_chat(chat_id)
 
     def _removed_path(self, chat_id: str) -> Path:
         return self.resolve(f"{chat_id}.removed.json")
@@ -820,6 +841,8 @@ class ConversationsSource(Source):
                 raise FileNotFoundError(f"chat not found: {chat_id}")
             if drop_checkpoint:
                 self._drop_checkpoint(path)
+            if isinstance(turn.get("media"), list):  # the files go to the media folder: the transcript keeps references
+                turn["media"], _ = self.media.externalize(chat_id, turn["media"])
             if "_queue_ids" in turn:
                 self._append_queued(path, turn)
             else:
@@ -850,17 +873,51 @@ class ConversationsSource(Source):
             if isinstance(last, dict) and last.get("checkpoint") is True:
                 fh.truncate(start)
 
-    def load(self, chat_id: str) -> list[dict]:
-        """Read all turns of a chat."""
+    def load(self, chat_id: str, *, light: bool = False) -> list[dict]:
+        """Read all turns of a chat.
+
+        `light` leaves out what only a person replays: the stored attachments of a turn (`media`, which may hold whole
+        recordings and pictures as data URLs) become their names and types. Building a model context, a summary or a
+        title never needs those bytes, and parsing them is most of the memory a long chat with voice notes costs."""
         path = self._path(chat_id)
         if not path.is_file():
             raise FileNotFoundError(f"chat not found: {chat_id}")
         turns = []
-        for line in path.read_text(encoding="utf-8").split("\n"):  # not splitlines(): U+2028 inside a message is not a line end
-            line = line.strip()
-            if line:
-                turns.append(json.loads(line))
+        with open(path, "rb") as handle:
+            for raw in handle:  # one line at a time: never the whole file as one string (U+2028 is not a line end in bytes)
+                raw = raw.strip()
+                if not raw:
+                    continue
+                if light and _MEDIA_KEY in raw:
+                    turns.append(_light_turn(raw))
+                else:
+                    turns.append(json.loads(raw))
         return turns
+
+    def turn(self, chat_id: str, position: int) -> dict | None:
+        """The whole stored turn at `position` (attachments included), read through the line index; None when there is none."""
+        if isinstance(position, bool) or not isinstance(position, int) or position < 0:
+            return None
+        try:
+            index = self._index(chat_id)
+            if position >= len(index.roles):
+                return None
+            return self._read_turn(chat_id, index, position)
+        except (ValueError, OSError, IndexError):
+            turns = self.load(chat_id)
+            return turns[position] if position < len(turns) else None
+
+    def last_assistant(self, chat_id: str, since: int = 0) -> list[dict]:
+        """The assistant turns stored at position `since` or later, read through the line index (no other line is parsed)."""
+        try:
+            index = self._index(chat_id)
+            positions = [p for p in range(since, len(index.roles)) if index.roles[p] == "assistant"]
+            if not positions:
+                return []
+            with open(self._path(chat_id), "rb") as handle:
+                return [self._turn_at(handle, index, p) for p in positions]
+        except (ValueError, OSError, IndexError):
+            return [t for t in self.load(chat_id, light=True)[since:] if t.get("role") == "assistant"]
 
     def chats(self, *, include_internal: bool = False) -> list[str]:
         """List chat ids, oldest first; subagent task chats are internal and only listed with `include_internal`."""
