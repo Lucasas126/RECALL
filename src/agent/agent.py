@@ -376,6 +376,7 @@ class Agent:
         self._model_spans: list[tuple[float, float]] = []
         # reply text written before a memory hit paused it, and the reasoning that came with it
         self._partial = ""
+        self._no_tools = False  # set per turn by `invoke` from the `no_tools` meta flag
         self._carried_reasoning = ""
         self._turn_started_at = 0.0
         # thinking tokens from the last reply, kept apart from the answer
@@ -590,6 +591,8 @@ class Agent:
         if stream is None:
             stream = self.config.stream
         self.speaker = speaker  # per turn: a turn without one (automation, task) falls back to the billing member
+        meta = dict(meta or {})
+        self._no_tools = bool(meta.pop("no_tools", False))  # a subagent closeout turn: write the final message, call nothing
         attachments = attachments or []
         if not continuation:
             self._drop_tool_images()
@@ -749,7 +752,7 @@ class Agent:
         for hop in range(max_hops + 1):
             cancellation.raise_if_cancelled()
             is_last = hop == max_hops
-            tools = None if is_last else (self._tool_specs or None)
+            tools = None if is_last or self._no_tools else (self._tool_specs or None)
             while True:  # runs again when a memory hit pauses the call
                 yield from self._take_assoc_result()
                 context = self._context()
@@ -910,7 +913,7 @@ class Agent:
         max_hops = self.config.max_tool_hops or AGENT_MAX_TOOL_HOPS
         for hop in range(max_hops + 1):
             is_last = hop == max_hops
-            tools = None if is_last else (self._tool_specs or None)
+            tools = None if is_last or self._no_tools else (self._tool_specs or None)
             context = self._context()
             if is_last:
                 context = context + [{"role": "system", "content": _FINAL_NUDGE}]
