@@ -7,6 +7,17 @@ from typing import Annotated, Callable, Union, get_args, get_origin, get_type_hi
 
 
 
+ROUND_BUDGET_FACTOR = 3  # the results of one round together may add at most this many times the per-result cap
+ROUND_MIN_CHARS = 1000   # a result is never cut below this by the round budget (so it still says something useful)
+
+
+def round_limit(used: int) -> int:
+    """The cap for the next result of a round that has already added `used` chars to the context."""
+    from src.config.settings import TOOL_RESULT_MAX_CHARS
+
+    return min(TOOL_RESULT_MAX_CHARS, max(ROUND_MIN_CHARS, TOOL_RESULT_MAX_CHARS * ROUND_BUDGET_FACTOR - used))
+
+
 def cap_result(text: str, limit: int | None = None) -> str:
     """One tool result cut to `limit` chars (default `agent.max_tool_result_chars`) with a visible note.
 

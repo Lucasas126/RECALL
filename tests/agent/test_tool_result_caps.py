@@ -193,16 +193,62 @@ class SafetyNetTests(unittest.TestCase):
         with patch.object(agent_module, "tool_allowed", return_value=True):
             actions = instance._run_tools([{"id": "1", "name": "big", "arguments": {}}])
         content = instance.messages[0]["content"]
-        self.assertLess(len(content), 101_000)
+        self.assertLess(len(content), 51_000)
         self.assertIn("tool result cut", content)
         self.assertEqual(len(actions), 1)
+
+    def run_round(self, handlers: dict, calls: list[str]) -> list[str]:
+        from unittest.mock import patch
+
+        from src.agent import agent as agent_module
+
+        instance = object.__new__(agent_module.Agent)
+        instance.messages, instance.last_actions = [], []
+        instance._tool_counter, instance._disposable = 0, False
+        instance._tool_handlers = handlers
+        instance._mcp_tool_names = frozenset()
+        instance._pending_images, instance.outbox, instance._turn_files = [], [], []
+        instance.config = SimpleNamespace(level=None, has_memory=False)
+        instance._checkpoint = lambda: None
+        instance._flush_tool_images = lambda: None
+        with patch.object(agent_module, "tool_allowed", return_value=True):
+            instance._run_tools([{"id": str(i), "name": name, "arguments": {}} for i, name in enumerate(calls)])
+        return [m["content"] for m in instance.messages]
+
+    def test_the_results_of_one_round_share_a_budget(self) -> None:
+        from unittest.mock import patch
+
+        from src.agent import tooling
+
+        with patch("src.config.settings.TOOL_RESULT_MAX_CHARS", 10_000):
+            contents = self.run_round({"big": lambda: "z" * 9_000}, ["big"] * 6)
+        self.assertEqual([len(c) for c in contents[:3]], [9_000] * 3)  # 27000 of the 30000 budget
+        self.assertIn("tool result cut", contents[3])  # only 3000 left
+        self.assertLess(len(contents[3]), 3_000 + 400)
+        for later in contents[4:]:  # the floor keeps a later result readable
+            self.assertIn("tool result cut", later)
+            self.assertLess(len(later), tooling.ROUND_MIN_CHARS + 400)
+        self.assertLess(sum(len(c) for c in contents), 30_000 + 3 * 1_400)
+
+    def test_the_agent_loop_reads_the_configured_cap(self) -> None:
+        from unittest.mock import patch
+
+        with patch("src.config.settings.TOOL_RESULT_MAX_CHARS", 2_000):
+            contents = self.run_round({"big": lambda: "z" * 50_000}, ["big"])
+        self.assertLess(len(contents[0]), 2_400)
+        self.assertIn("showing the first 2000", contents[0])
+
+    def test_the_default_cap_matches_the_read_cap(self) -> None:
+        from src.config import settings
+
+        self.assertEqual(settings.TOOL_RESULT_MAX_CHARS, 50_000)
 
     def test_dream_call_caps_a_huge_result(self) -> None:
         out, failed = dream.DreamRunner._call({"search": lambda: "z" * 5_000_000}, "search", {}, Level.ADMIN)
         self.assertFalse(failed)
         out2, _ = dream.DreamRunner._call_plain({"big": lambda: "z" * 5_000_000}, "big", {})
-        self.assertLess(len(out2), 101_000)
-        self.assertLess(len(out), 101_000)
+        self.assertLess(len(out2), 51_000)
+        self.assertLess(len(out), 51_000)
 
 
 if __name__ == "__main__":
