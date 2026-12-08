@@ -204,11 +204,12 @@ class SettingsTests(unittest.TestCase):
             with self.subTest(timeout=timeout):
                 self.assertEqual(task_limits(AgentDelegationConfig(timeout_seconds=timeout)).timeout_seconds, timeout)
 
-    def test_timeout_configuration_has_a_minimum_but_no_fixed_maximum(self) -> None:
+    def test_timeout_configuration_must_be_positive_with_no_fixed_maximum(self) -> None:
         self.assertEqual(SubagentSettings(timeout_seconds=7200).timeout_seconds, 7200)
+        self.assertEqual(SubagentSettings(timeout_seconds=5).timeout_seconds, 5)
         for model in (AgentDelegationConfig, SubagentSettings):
             with self.subTest(model=model), self.assertRaises(ValueError):
-                model(timeout_seconds=9)
+                model(timeout_seconds=0)
 
     def test_only_grantable_groups_can_be_allowed(self) -> None:
         self.assertEqual(AgentDelegationConfig().allowed_groups, list(DELEGATE_GRANTABLE_GROUPS))
@@ -464,6 +465,20 @@ class TaskStartToolTests(SubagentFixture):
         with patch("src.agent.toolsets.delegate.current_run", return_value=self.parent()):
             self.assertIn("goal is empty", handler(goal="  "))
             self.assertIn("cannot grant terminal", handler(goal="x", tools=["terminal"]))
+
+    def test_task_start_max_tokens_has_no_fixed_floor_or_ceiling_and_only_lowers_the_configured_cap(self) -> None:
+        agent = self._factory("user-one", "agent-one", self.chat)
+        handler = agent._tool_handlers["task_start"]
+        with patch("src.agent.toolsets.delegate.current_run", return_value=self.parent()):
+            self.assertIn("max_tokens must be", handler(goal="x", max_tokens=-5))
+        self.assertNotIn("at least 1000", next(s for s in agent._tool_specs if s["function"]["name"] == "task_start")["function"]["description"])
+        for requested in (500, 100_000_000):
+            with self.subTest(requested=requested):
+                self.child_behavior = "slow"
+                with patch("src.agent.toolsets.delegate.current_run", return_value=self.parent()):
+                    started = json.loads(handler(goal="x", max_tokens=requested))
+                self.assertEqual(started["status"], "running")
+                self.release_child.set()
 
 
 class WorkerLimitsTests(SubagentFixture):

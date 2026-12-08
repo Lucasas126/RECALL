@@ -267,19 +267,19 @@ stop the start-up. An agent's [`delegation` block](agent-yaml.md#delegation) can
 
 ```yaml
 subagents:
-  max_parallel_per_parent: 5     # 1-10; tasks running at once for one parent chat
-  max_parallel_per_user: 10      # 1-20; tasks running at once for one user
-  max_launches_per_turn: 5       # 1-50; task_start calls in one parent turn
-  timeout_seconds: 600           # default wall clock per task, at least 10 s, no fixed maximum
-  max_tokens: 5000000            # 1000-5000000 = input + output tokens of one task, summed over every model call (cached reads included; counted after each call). 0 = no cap, NOT recommended
+  max_parallel_per_parent: 5     # at least 1; tasks running at once for one parent chat
+  max_parallel_per_user: 10      # at least 1; tasks running at once for one user
+  max_launches_per_turn: 5       # at least 1; task_start calls in one parent turn
+  timeout_seconds: 600           # default wall clock per task, at least 1 s, no fixed maximum
+  max_tokens: 5000000            # any number of tokens (no fixed maximum) = input + output tokens of one task, summed over every model call (cached reads included; counted after each call). 0 = no cap, NOT recommended
   result_max_chars: 30000        # 500-200000; longest result text handed back to the parent
-  rate_limit_cooldown_seconds: 300  # 60-86400; after a provider rate limit (429) no task starts for this long
-  max_followups: 5               # 0-50; task_send follow-ups per task
-  max_auto_wakes: 3              # 1-20; parent turns started by a task result in a row, without a user message in between (the rest are held)
+  rate_limit_cooldown_seconds: 300  # seconds, 0 = none; after a provider rate limit (429) no task starts for this long
+  max_followups: 5               # 0 = none; task_send follow-ups per task
+  max_auto_wakes: 3              # at least 1; parent turns started by a task result in a row, without a user message in between (the rest are held)
   wake_debounce_seconds: 1.5     # 0-30; results ending within this window are delivered as one message
-  closeout_attempts: 2           # 0-5; closeout turns after a timeout, token cap or empty result (0 = off)
-  closeout_seconds: 60           # 10-600; wall clock of one closeout attempt
-  closeout_tokens: 20000         # 1000-1000000; tokens one closeout attempt may use beyond the task's token cap, plus 3 times the worker's latest context size
+  closeout_attempts: 2           # 0 = off; closeout turns after a timeout, token cap or empty result (0 = off)
+  closeout_seconds: 60           # at least 1; wall clock of one closeout attempt
+  closeout_tokens: 20000         # at least 1; tokens one closeout attempt may use beyond the task's token cap, plus 3 times the worker's latest context size
 ```
 
 A provider rate limit fails the task (reason `rate_limit`) and blocks launches for the cooldown; it is never retried. The same numbers are stated to the agent in

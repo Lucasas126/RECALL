@@ -419,7 +419,7 @@ at once. scheduled runs are skipped while nothing is pending.
 `tools` defaults to `[folders]`; web is opt-in and needs Tavily; folders needs at least one
 entry in `folders` and a `folders_read`/`folders_edit` tool group. `terminal` is rejected.
 `reasoning_effort: null` sends no reasoning request. model calls (steps) are counted and shown, never
-capped. `max_tokens` 0 (no cap) or 1000–100000000, `max_minutes` 1–120; limits are 100–50000 chars.
+capped. `max_tokens` 0 (no cap) or any positive number, `max_minutes` at least 1; limits are 100–50000 chars.
 
 ## web API
 

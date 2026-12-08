@@ -45,7 +45,7 @@ dream:                               # background self-review sessions (see drea
   model: null                        # null = the user's chat model
   reasoning_effort: medium
   max_tokens: 500000                 # input + output tokens per session
-  max_minutes: 5                     # wall-clock limit (1-120); wrap-up warning 1 minute before
+  max_minutes: 5                     # wall-clock limit (at least 1, no fixed maximum); wrap-up warning 1 minute before
   tools: [folders]                   # optional read groups for dreams: folders (default; also needs a folder read group), web (opt-in); `terminal` is rejected
   prompt: ""                         # empty = built-in default
   notify_telegram: false
@@ -74,9 +74,9 @@ hidden: false                        # optional: true leaves the agent out of th
 delegation:                          # the `delegate` tool group (see the delegation guide); optional, defaults apply when the group is selected
   enabled: true                      # false removes `task_start` without removing the group
   allowed_groups: [web]              # groups a task may be granted; only `web` is grantable (never memory, folders, terminal, mcp, delegate)
-  max_parallel: null                 # running tasks per chat, 1-10; can only lower settings.yaml subagents.max_parallel_per_parent (5)
-  timeout_seconds: null              # wall clock per task, at least 10 s, no fixed maximum; null inherits subagents.timeout_seconds
-  max_tokens: null                   # input + output tokens per task, 1000-5000000; can only lower subagents.max_tokens (default: 5000000; 0 = no cap, not recommended)
+  max_parallel: null                 # running tasks per chat, at least 1; can only lower settings.yaml subagents.max_parallel_per_parent (5)
+  timeout_seconds: null              # wall clock per task, at least 1 s, no fixed maximum; null inherits subagents.timeout_seconds
+  max_tokens: null                   # input + output tokens per task, any positive number; can only lower subagents.max_tokens (default: 5000000; 0 = no cap, not recommended)
   task_text_max_chars: 20000         # longest goal, context, instructions or steering text of a task, each; 0 = no limit
   default_model: null                # model of fresh workers when neither `model` nor a profile worker role applies (`provider:model`); null = the model of the launching chat
   targets: []                        # other agents of this user a task may be handed to: [{agent: scout, remember: false}]; empty = fresh workers only

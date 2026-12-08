@@ -39,7 +39,7 @@ Do not poll: after `task_start` keep helping the user and let the result arrive.
 | --- | --- | --- |
 | running tasks per chat / per user | 5 / 10 | `settings.yaml` `subagents:`; your `delegation.max_parallel` can only lower the first |
 | launches in one turn | 5 | `settings.yaml` |
-| wall clock per task | 600 s | `delegation.timeout_seconds` overrides `subagents.timeout_seconds` when set (at least 10 s, no fixed maximum) |
+| wall clock per task | 600 s | `delegation.timeout_seconds` overrides `subagents.timeout_seconds` when set (at least 1 s, no fixed maximum) |
 | input + output tokens per task | 5000000 | `subagents.max_tokens` (0 = no cap, not recommended; the count sums every model call, cached reads included); `delegation.max_tokens` and `task_start(max_tokens=...)` can only lower it |
 | text of `goal`, `context`, `instructions`, steering | 20000 chars each | `delegation.task_text_max_chars` (0 = no limit) |
 | result text | 30000 chars | `subagents.result_max_chars`; the full text stays in the worker's hidden chat |
