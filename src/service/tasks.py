@@ -460,7 +460,7 @@ class _LiveTask:
     closeout_limit: int = 0  # tokens (in + out) at which the current attempt is cut
     last_call_in: int = 0  # input tokens of the latest model call: the context every closeout call sends again
     closeout_text: list[str] = field(default_factory=list)  # text streamed by the current attempt
-    closeout_tail: list[str] = field(default_factory=list)  # text streamed since the attempt's last tool step
+    closeout_tail: list[str] = field(default_factory=list)  # ... since its last tool step
 
     def approval_gate(self) -> str | None:
         """Called before each approval request of the worker: a reason to deny it, None to let it be asked."""
@@ -1179,11 +1179,8 @@ class TaskManager:
                 for event in events:
                     live.activity = activity_of(event, live.activity)
                     if event.kind in ("tool_start", "tool"):
-                        live.closeout_tail = []  # what came before a tool step is narration of work, not a summary
-                    elif event.kind == "text":
-                        live.closeout_text.append(event.text)
-                        live.closeout_tail.append(event.text)
-                    elif event.kind == "interrupted":
+                        live.closeout_tail = []
+                    elif event.kind in ("text", "interrupted"):
                         live.closeout_text.append(event.text or "")
                         live.closeout_tail.append(event.text or "")
             except BaseException as exc:  # a failed attempt counts; the next one may still work
@@ -1200,7 +1197,9 @@ class TaskManager:
                 answer = _last_answer(conversations.load(live.chat_id)[floor:])
             except Exception:
                 answer = ""
-            if not answer.strip() and cut:  # cut off by its cap: only text written after its last tool step can be a summary
+            if not answer.strip() and cut and no_tools:
+                # Cut off by its cap. An attempt that had tools was still working: its text is narration, never a summary.
+                # One without tools can only be writing the final message, so its text after the last step is kept.
                 answer = "".join(live.closeout_tail)
             if answer.strip():
                 live.closeout_ok = True
