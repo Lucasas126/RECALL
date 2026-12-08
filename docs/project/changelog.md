@@ -3,7 +3,7 @@
 The notes of each release are on the GitHub Releases page. This file groups what changed by topic, starting with 0.4.0, which
 sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases between 5 and 15 November.
 
-## Unreleased
+## 0.10.4 (8 December 2026)
 
 - Subagents: the closeout now yields a real final summary or says plainly that it did not. A closeout attempt cut while the worker was still working (its turn ended on a tool call, or its text came before its last tool step) is no longer taken as the summary and marked ok, so the next attempt runs. Every attempt after the first, and the retry of an empty result, runs without tools and asks only for the final message. When no attempt writes one, the result says *closeout produced no real summary* and adds automatic facts computed by the system (the worker's last tool actions and last text, bounded); `closeout.ok` is true only for a real summary.
 - Tools: the large readers can no longer flood the model's context. `search` and `folder_search` cut each hit line around the match (with the original length); `search` caps its output and ends with the next `offset`; `query_memory` cuts huge chunk bodies and `top_k` stays within 1-20. Any tool result is capped at `agent.max_tool_result_chars` (default 50000) in chats, dreams and workers, and the results of one tool round together may add at most 3 times that (later ones are cut harder). Only that global cap bounds `list_memories`, `folder_list`, `list_tags`, `find_notes_by_tag`, the semantic `session_search` and `query_memory`, and MCP results. A dream whose `search` matched multi-megabyte chat lines used to overflow the context.
