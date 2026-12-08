@@ -92,12 +92,13 @@ class OrchestratorSettingsTests(unittest.TestCase):
 
     def test_validation_bounds(self) -> None:
         for bad in (
-            {"min_confidence": 1.5}, {"min_confidence": -0.1}, {"timeout_seconds": 0}, {"timeout_seconds": 31},
+            {"min_confidence": 1.5}, {"min_confidence": -0.1}, {"timeout_seconds": 0},
             {"enabled": "yes"}, {"api_key": "not a name"}, {"model": ""}, {"unknown": 1}, {"grace_seconds": -1},
         ):
             with self.subTest(bad=bad), self.assertRaises(ValidationError):
                 OrchestratorConfig.model_validate(bad)
         OrchestratorConfig.model_validate({"timeout_seconds": 1, "min_confidence": 0, "zdr": True})
+        OrchestratorConfig.model_validate({"timeout_seconds": 120, "grace_seconds": 5000})
 
     def test_shipped_settings_yaml_is_valid_and_off(self) -> None:
         from src.config.settings import ORCHESTRATOR

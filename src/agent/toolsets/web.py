@@ -13,7 +13,7 @@ def build_web_tools(web_client: TavilyClient) -> list[Callable[..., str]]:
     @tool
     def web_search(
         query: Annotated[str, "public web search query; never include secrets or private memory"],
-        top_k: Annotated[int, "number of results, from 1 to 10 (default 5)"] = 5,
+        top_k: Annotated[int, "number of results, from 1 to 20 (default 5)"] = 5,
         topic: Annotated[str, "general (default), news for recent current events, or finance"] = "general",
         time_range: Annotated[str, "optional recency window: day, week, month or year; empty for none"] = "",
         start_date: Annotated[str, "optional earliest publication date, YYYY-MM-DD; empty for none"] = "",

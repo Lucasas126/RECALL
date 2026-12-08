@@ -26,10 +26,11 @@ class MemoryLimitsModelTests(unittest.TestCase):
         self.assertEqual((limits.soul_chars, limits.memory_chars, limits.user_chars), (20000, 10000, 10000))
 
     def test_bounds_and_unknown_keys_are_rejected(self) -> None:
-        for bad in ({"soul_chars": 999}, {"soul_chars": 200_001}, {"memory_chars": 99}, {"memory_chars": 100_001},
-                    {"user_chars": 99}, {"user_chars": 100_001}, {"user_chars": "300"}, {"other": 1}):
+        for bad in ({"soul_chars": 0}, {"memory_chars": 0}, {"user_chars": -5}, {"user_chars": "300"}, {"other": 1}):
             with self.subTest(bad=bad), self.assertRaises(ValidationError):
                 MemoryLimits(**bad)
+        large = MemoryLimits(soul_chars=2_000_000, memory_chars=500_000, user_chars=500_000)
+        self.assertEqual((large.soul_chars, large.memory_chars, large.user_chars), (2_000_000, 500_000, 500_000))
         MemoryLimits(soul_chars=200_000, memory_chars=100, user_chars=100_000)
 
     def test_repository_settings_use_the_defaults(self) -> None:
@@ -47,7 +48,7 @@ class AgentOverrideTests(unittest.TestCase):
             self.assertEqual(settings.memory_limits(None), settings.MEMORY_LIMITS)
 
     def test_override_bounds(self) -> None:
-        for bad in ({"soul_chars": 999}, {"soul_chars": 200_001}, {"memory_chars": 99}, {"user_chars": 100_001}, {"x": 1}):
+        for bad in ({"soul_chars": 0}, {"memory_chars": -1}, {"x": 1}):
             with self.subTest(bad=bad), self.assertRaises(ValidationError):
                 AgentMemoryLimits(**bad)
         config = AgentConfig.model_validate({"id": "a", "name": "A", "memory_limits": {"user_chars": 150}})

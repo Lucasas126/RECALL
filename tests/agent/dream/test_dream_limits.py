@@ -75,15 +75,16 @@ class DreamTimeLimitTests(DreamFixture):
             monotonic_clock=clock, poll_seconds=0.01, abort_grace_seconds=0.2,
         )
 
-    def test_max_minutes_default_and_bounds(self) -> None:
+    def test_max_minutes_default_and_no_fixed_maximum(self) -> None:
         from pydantic import ValidationError
 
         from src.config.models import DreamConfig
 
         self.assertEqual(DreamConfig().max_minutes, 5)
-        for value in (0, 121, 2.5):
+        for value in (0, 2.5):
             with self.assertRaises(ValidationError):
                 DreamConfig(max_minutes=value)
+        self.assertEqual(DreamConfig(max_minutes=100_000).max_minutes, 100_000)
 
     def test_wrap_up_lead_is_one_minute_or_half_of_short_limits(self) -> None:
         self.assertEqual(wrap_up_lead_seconds(300), 60)

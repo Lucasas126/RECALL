@@ -129,8 +129,8 @@ terminal:
       workdir: ~
       # timeout_seconds: 120               # optional per-backend override
   default_backend: sandbox                 # required when more than one; used when a call names no backend
-  timeout_seconds: 60                      # default command timeout, 1-600
-  max_output_chars: 20000                  # output returned to the model, 500-200000
+  timeout_seconds: 60                      # default command timeout, at least 1
+  max_output_chars: 20000                  # output returned to the model, at least 1
 ```
 
 Framework level, in `settings.yaml` (`terminal:` block, see [settings.yaml](../reference/settings-yaml.md#terminal)):

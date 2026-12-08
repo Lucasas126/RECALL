@@ -143,7 +143,7 @@ tool cannot spin to its budget.
 
 ### time limit and cancel
 
-every session has a wall-clock limit, `dream.max_minutes` (default 5, 1–120).
+every session has a wall-clock limit, `dream.max_minutes` (default 5, at least 1).
 
 - **wrap-up warning**: before each model call the runner checks the time left.
   once it is 1 minute or less (half the limit for `max_minutes: 1`, so 30 s), it
@@ -419,7 +419,7 @@ at once. scheduled runs are skipped while nothing is pending.
 `tools` defaults to `[folders]`; web is opt-in and needs Tavily; folders needs at least one
 entry in `folders` and a `folders_read`/`folders_edit` tool group. `terminal` is rejected.
 `reasoning_effort: null` sends no reasoning request. model calls (steps) are counted and shown, never
-capped. `max_tokens` 0 (no cap) or 1000–100000000, `max_minutes` 1–120; limits are 100–50000 chars.
+capped. `max_tokens` 0 (no cap) or any positive number, `max_minutes` at least 1; limits are 100–50000 chars.
 
 ## web API
 

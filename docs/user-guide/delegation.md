@@ -120,7 +120,7 @@ and the backend itself, so a worker never gets a backend its parent lacks.
 ## Limits
 
 Application defaults live in the `subagents:` block of [settings.yaml](../reference/settings-yaml.md#subagents); an agent's `delegation.timeout_seconds` overrides
-the default timeout when set (at least 10 seconds, no fixed maximum). The agent's parallel and token limits can only be lowered. A single `task_start`
+the default timeout when set (at least 1 second, no fixed maximum). The agent's parallel and token limits can only be lowered. A single `task_start`
 can request a shorter timeout, but not a longer one than the agent's effective timeout.
 
 | Limit | Default |

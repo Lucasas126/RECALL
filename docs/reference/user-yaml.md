@@ -242,11 +242,11 @@ notices/errors are implemented in both channels.
 - `language`: `en` or `es` for RECALL-generated alerts/errors, not model replies
   or third-party error text. Without an override, Spanish user YAML language
   codes resolve to `es`; other codes resolve to `en`.
-- `paste_as_file_chars`, `paste_as_file_lines`: integer 0-1000000 and 0-100000. A text pasted into the web
+- `paste_as_file_chars`, `paste_as_file_lines`: integers of at least 0 (no fixed maximum). A text pasted into the web
   composer with more characters or lines than this is attached as a `pasted-<date>-<time>.txt` file instead of
   pasted (Ctrl+Shift+V always pastes the text). Absent or `null` means 5000 characters and 50 lines; `0` turns
   that limit off. `GET /api/preferences` returns `null` until set. Edited in the web **Settings** dialog.
-- `disposable_retention_days`: integer 1-365, days of inactivity after which a
+- `disposable_retention_days`: integer of at least 1, days of inactivity after which a
   [disposable chat](../user-guide/memory.md#disposable-chats) is deleted. Absent or
   `null` means 30; `GET /api/preferences` returns `null` until it is set. Edited in the
   web **Settings** dialog.
@@ -325,8 +325,8 @@ holds what each setting follows when nothing is saved, for the Settings dialog's
 | --- | --- |
 | `associative_max_matches` | `{default, min, max}`: `associative_memory.top_n` from `settings.yaml`, bounds 1-20 |
 | `associative_palace_slots` | `{default, min, max}`: `associative_memory.palace_slots` from `settings.yaml`, bounds 0-20 |
-| `disposable_retention_days` | `{default, min, max}`: 30, bounds 1-365 |
-| `paste_as_file_chars`, `paste_as_file_lines` | `{default, min, max}`: 5000 (0-1000000) and 50 (0-100000) |
+| `disposable_retention_days` | `{default, min, max}`: 30, minimum 1, no maximum |
+| `paste_as_file_chars`, `paste_as_file_lines` | `{default, min, max}`: 5000 and 50 (minimum 0, no maximum) |
 | `orchestrator` | `orchestrator.enabled` from `settings.yaml` |
 | `show_thinking`, `show_agent_avatar`, `theme` | `true`, `true`, `"system"` (browser only) |
 | `default_agent_id` | `null` (the first agent) |

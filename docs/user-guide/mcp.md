@@ -30,8 +30,8 @@ tools when the agent enables it **and** its user has connected it.
 
 ```yaml
 mcp:
-  connect_timeout_seconds: 120  # server start and tool listing (1-600)
-  call_timeout_seconds: 60      # one tool call (1-600)
+  connect_timeout_seconds: 120  # server start and tool listing (seconds, above 0)
+  call_timeout_seconds: 60      # one tool call (seconds, above 0)
   refresh_hours: 24             # idle connections list their tools again this often (0 = never)
   servers:
     google_calendar:            # id: lowercase letters, digits and _, max 32 characters
@@ -59,7 +59,7 @@ mcp:
 - `auth` (optional) describes the server's own sign-in command. The user counts as
   connected when `credential_file` exists in their folder. Servers without `auth`
   need no connection. `url_pattern` (default `Authentication URL:\s*(https?://\S+)`)
-  finds the sign-in URL in the command output, and `timeout_seconds` (30-1800,
+  finds the sign-in URL in the command output, and `timeout_seconds` (at least 1,
   default 300) ends an unfinished sign-in.
 
 ### http servers

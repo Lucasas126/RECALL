@@ -217,7 +217,7 @@ def build_delegate_tools(config: ResolvedAgent) -> list[Callable[..., str]]:
         complexity: Annotated[str, "difficulty of the task for a fresh worker: low, medium or high; picks the model the user set for that level; empty = medium; ignored with agent (that agent keeps its own model)"] = "",
         model: Annotated[str, "exact model for the worker; set it ONLY when the user explicitly asked for a specific model for this task, otherwise use complexity; not together with complexity"] = "",
         timeout_s: Annotated[int, "seconds before the task is stopped; 0 = the default limit"] = 0,
-        max_tokens: Annotated[int, "optional cap of input + output tokens for this task (at least 1000); 0 = none (or the configured cap, which it can only lower)"] = 0,
+        max_tokens: Annotated[int, "optional cap of input + output tokens for this task; 0 = none (or the configured cap, which it can only lower)"] = 0,
         wait: Annotated[bool, "block until the worker ends and return its result; default: return the id at once"] = False,
         wake: Annotated[bool, "tell this chat when it ends; false = fire-and-forget (read it with task_result)"] = True,
         agent: Annotated[str, "id of an existing agent to run the task as (see the allowed ones); empty = a fresh worker"] = "",
@@ -231,8 +231,8 @@ def build_delegate_tools(config: ResolvedAgent) -> list[Callable[..., str]]:
             return "error: use either complexity or model, not both"
         if (complexity or "").strip() not in ("", *COMPLEXITIES):
             return "error: complexity must be low, medium or high"
-        if max_tokens and not 1_000 <= max_tokens <= 5_000_000:
-            return "error: max_tokens must be 0 (no cap) or between 1000 and 5000000"
+        if max_tokens < 0:
+            return "error: max_tokens must be 0 (the configured cap) or a positive number"
         task_limits_ = replace(limits, max_tokens=min((v for v in (limits.max_tokens, max_tokens) if v), default=0))
         values = dict(
             limits=task_limits_, grantable=grantable, goal=goal, context=context, instructions=instructions,

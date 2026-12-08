@@ -12,9 +12,9 @@ web UI and the Telegram bot after editing it. In Docker you can mount your own c
 | `agent` | `max_tool_hops` (default 50): tool round-trips before a final answer is forced; an agent can override it with `chat_config.max_tool_hops`; the model is warned when 2 rounds remain. `max_tool_result_chars` (default 50000, at least 1000): safety net on any one tool result (chats, dreams, workers); a longer one is cut with a note telling the model to narrow the request. The results of one tool round together may add at most 3 times this (later ones are cut harder, never below 1000 chars) | here |
 | `memory_limits` | `soul_chars` (20000), `memory_chars` (10000), `user_chars` (10000): maximum sizes of SOUL.md, MEMORY.md and USER.md | [memory limits](#memory-limits) |
 | `web` | `host`, `port`, `session_secret_env`, `public_url` | [web authentication](#web-authentication) |
-| `telegram` | `allowed_users_env` (default `TELEGRAM_ALLOWED_USERS`), `chat_idle_minutes` (default `60`, 1-10080; `RECALL_TELEGRAM_CHAT_IDLE_MINUTES` overrides it) | [Telegram](../user-guide/telegram.md#telegram-access) |
+| `telegram` | `allowed_users_env` (default `TELEGRAM_ALLOWED_USERS`), `chat_idle_minutes` (default `60`, at least 1; `RECALL_TELEGRAM_CHAT_IDLE_MINUTES` overrides it) | [Telegram](../user-guide/telegram.md#telegram-access) |
 | `video`, `pdf`, `speech_to_text` | frame sampling, OCR and transcription defaults | [files and media](../user-guide/files-and-media.md) |
-| `uploads` | `retention_days` (default `30`, 1-3650): how long the server keeps a copy of each file sent in a chat; `max_data_file_mib` (default `100`, 1-2048): largest data file (CSV, XLSX, ZIP...) the web UI accepts | [files and media](../user-guide/files-and-media.md#saved-copies-of-your-files) |
+| `uploads` | `retention_days` (default `30`, at least 1): how long the server keeps a copy of each file sent in a chat; `max_data_file_mib` (default `100`, at least 1): largest data file (CSV, XLSX, ZIP...) the web UI accepts | [files and media](../user-guide/files-and-media.md#saved-copies-of-your-files) |
 | `prompt_cache` | `enabled`, `anthropic_providers` | [prompt caching](#prompt-caching) |
 | `tavily` | `api_key` (variable name), `timeout_seconds`, `max_content_chars` | [shared web access](#shared-web-access-tavily) |
 | `associative_memory` | `context_messages`, `top_n`, `score_threshold`, `palace_slots`, `palace_threshold`, `palace_exclude`, `query_model`, `api_key`, `zdr` | [memory](../user-guide/memory.md#associative-memory) |
@@ -36,9 +36,9 @@ folders:
 
 ```yaml
 memory_limits:
-  soul_chars: 20000    # 1000-200000
-  memory_chars: 10000  # 100-100000
-  user_chars: 10000    # 100-100000
+  soul_chars: 20000    # at least 1
+  memory_chars: 10000  # at least 1
+  user_chars: 10000    # at least 1
 ```
 
 Maximum characters of an agent's `SOUL.md`, `MEMORY.md` and `USER.md`. These are the defaults of every agent (an agent can override each one with its own
@@ -107,8 +107,7 @@ tavily:
   max_content_chars: 16000
 ```
 
-`timeout_seconds` must be between 1 and 60; `max_content_chars` must be an
-integer between 1,000 and 100,000. The client resolves the key when constructed,
+`timeout_seconds` must be above 0 and `max_content_chars` an integer of at least 1 (no fixed maximum). The client resolves the key when constructed,
 not when settings are imported. An unset/blank key leaves web access unavailable;
 it does not prevent normal chat. Restart after changing configuration or the key.
 
@@ -198,7 +197,7 @@ orchestrator:
   api_key: OPENROUTER_API_KEY    # env var NAME of the key, never the secret
   # zdr: true                    # optional override of the user's require_zdr; unset follows the user
   min_confidence: 0.6            # 0..1; below it the pick is "uncertain" and the user gets candidate buttons
-  timeout_seconds: 4             # 1..30; a slower router is ignored (preferred agent answers)
+  timeout_seconds: 4             # above 0; a slower router is ignored (preferred agent answers)
   grace_seconds: 8               # seconds before a confident pick answers
   uncertain_grace_seconds: 20    # seconds before the default (core or preferred) agent answers when unsure
 ```
@@ -215,8 +214,8 @@ Limits of the read-only [file panel](../user-guide/file-panel.md) ([API](../arch
 ```yaml
 file_panel:
   open_backends: [local, dev]  # terminal backends browsable without a confirmation; others need the user's grant (8 h per web session)
-  max_file_mib: 25             # 1-1024; larger files answer 413
-  max_entries: 2000            # 10-100000; a longer folder is listed truncated
+  max_file_mib: 25             # at least 1; larger files answer 413
+  max_entries: 2000            # at least 1; a longer folder is listed truncated
 ```
 
 ## terminal
@@ -226,11 +225,11 @@ start-up:
 
 ```yaml
 terminal:
-  approval_timeout_seconds: 300  # 5-86400; a pending approval is denied after this long, unless the user set their own expiry (Settings, 0 = never)
+  approval_timeout_seconds: 300  # at least 1; a pending approval is denied after this long, unless the user set their own expiry (Settings, 0 = never)
   allow_local: false             # accept `type: local` backends (commands run on THIS host); trusted single-user installs only
-  default_timeout_seconds: 60    # 1-3600, must not exceed max_timeout_seconds
-  max_timeout_seconds: 600       # 1-3600; ceiling for any command timeout
-  max_output_chars: 20000        # 500-200000; ceiling for the output returned to the model
+  default_timeout_seconds: 60    # at least 1, must not exceed max_timeout_seconds
+  max_timeout_seconds: 600       # at least 1; ceiling for any command timeout
+  max_output_chars: 20000        # at least 1; ceiling for the output returned to the model
   protected_paths: []            # extra glob patterns (repo-relative or absolute) a `local` backend may never read or use
 ```
 
@@ -267,19 +266,19 @@ stop the start-up. An agent's [`delegation` block](agent-yaml.md#delegation) can
 
 ```yaml
 subagents:
-  max_parallel_per_parent: 5     # 1-10; tasks running at once for one parent chat
-  max_parallel_per_user: 10      # 1-20; tasks running at once for one user
-  max_launches_per_turn: 5       # 1-50; task_start calls in one parent turn
-  timeout_seconds: 600           # default wall clock per task, at least 10 s, no fixed maximum
-  max_tokens: 5000000            # 1000-5000000 = input + output tokens of one task, summed over every model call (cached reads included; counted after each call). 0 = no cap, NOT recommended
-  result_max_chars: 30000        # 500-200000; longest result text handed back to the parent
-  rate_limit_cooldown_seconds: 300  # 60-86400; after a provider rate limit (429) no task starts for this long
-  max_followups: 5               # 0-50; task_send follow-ups per task
-  max_auto_wakes: 3              # 1-20; parent turns started by a task result in a row, without a user message in between (the rest are held)
-  wake_debounce_seconds: 1.5     # 0-30; results ending within this window are delivered as one message
-  closeout_attempts: 2           # 0-5; closeout turns after a timeout, token cap or empty result (0 = off)
-  closeout_seconds: 60           # 10-600; wall clock of one closeout attempt
-  closeout_tokens: 20000         # 1000-1000000; tokens one closeout attempt may use beyond the task's token cap, plus 3 times the worker's latest context size
+  max_parallel_per_parent: 5     # at least 1; tasks running at once for one parent chat
+  max_parallel_per_user: 10      # at least 1; tasks running at once for one user
+  max_launches_per_turn: 5       # at least 1; task_start calls in one parent turn
+  timeout_seconds: 600           # default wall clock per task, at least 1 s, no fixed maximum
+  max_tokens: 5000000            # any number of tokens (no fixed maximum) = input + output tokens of one task, summed over every model call (cached reads included; counted after each call). 0 = no cap, NOT recommended
+  result_max_chars: 30000        # at least 1; longest result text handed back to the parent
+  rate_limit_cooldown_seconds: 300  # seconds, 0 = none; after a provider rate limit (429) no task starts for this long
+  max_followups: 5               # 0 = none; task_send follow-ups per task
+  max_auto_wakes: 3              # at least 1; parent turns started by a task result in a row, without a user message in between (the rest are held)
+  wake_debounce_seconds: 1.5     # at least 0; results ending within this window are delivered as one message
+  closeout_attempts: 2           # 0 = off; closeout turns after a timeout, token cap or empty result (0 = off)
+  closeout_seconds: 60           # at least 1; wall clock of one closeout attempt
+  closeout_tokens: 20000         # at least 1; tokens one closeout attempt may use beyond the task's token cap, plus 3 times the worker's latest context size
 ```
 
 A provider rate limit fails the task (reason `rate_limit`) and blocks launches for the cooldown; it is never retried. The same numbers are stated to the agent in
@@ -300,7 +299,7 @@ approval_explain:
 ```
 
 `model`, `api_key` and `zdr` work as in [chat naming](#chat-naming) (a `claude_subscription:` model runs with the
-requesting user's own Claude login). `max_context_chars` (200-20000) limits the conversation tail it sees. The text is
+requesting user's own Claude login). `max_context_chars` (at least 1) limits the conversation tail it sees. The text is
 in the user's language. Behavior:
 
 - the card is shown at once and the sentence is added when the model answers (an `approval_explanation` event); a
@@ -351,7 +350,7 @@ chat_naming:
 which runs with the requesting user's own Claude login; see
 [claude subscription](../user-guide/claude-subscription.md)), the optional `zdr` overrides the user's
 `require_zdr` (true restricts routing to zero data retention providers; unset follows
-the user), and `min_messages` (1-1000) is the number of user and assistant messages
+the user), and `min_messages` (at least 1) is the number of user and assistant messages
 required before a title is generated. Behavior:
 
 - the title is generated once, after the reply that reaches `min_messages`, and stored

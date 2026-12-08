@@ -41,11 +41,12 @@ class TriggerTests(unittest.TestCase):
         with self.assertRaises(AutomationError):
             normalize_trigger({"kind": "at", "at": "tomorrow"}, now=START)
 
-    def test_every_has_a_floor_and_a_ceiling(self) -> None:
+    def test_every_has_a_floor_and_no_ceiling(self) -> None:
         self.assertEqual(normalize_trigger({"kind": "every", "minutes": 90})["minutes"], 90)
-        for bad in (MIN_INTERVAL_MINUTES - 1, 0, -5, "x", 60 * 24 * 32):
+        for bad in (MIN_INTERVAL_MINUTES - 1, 0, -5, "x"):
             with self.assertRaises(AutomationError, msg=str(bad)):
                 normalize_trigger({"kind": "every", "minutes": bad})
+        self.assertEqual(normalize_trigger({"kind": "every", "minutes": 60 * 24 * 365})["minutes"], 60 * 24 * 365)
         stored = normalize_trigger({"kind": "every", "minutes": 30})
         self.assertEqual(next_due(stored, START), START + timedelta(minutes=30))
 

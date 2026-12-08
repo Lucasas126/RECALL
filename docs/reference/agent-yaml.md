@@ -27,7 +27,7 @@ chat_config:
   associative_execution: parallel    # parallel | sequential
   keep_reasoning_in_memory: true     # store the thinking in context/history
   recall_knowledge: true             # the built-in, read-only `recall` skill (how RECALL works); false hides it from this agent
-  max_tool_hops: 40                   # optional, 1-100: tool round-trips per turn (empty = settings.yaml agent.max_tool_hops)
+  max_tool_hops: 40                   # optional, at least 1, no fixed maximum: tool round-trips per turn (empty = settings.yaml agent.max_tool_hops)
   compaction:                        # summarise the older context of long chats (see memory: context compaction)
     enabled: true
     mode: percent                    # percent (of the model's context window) | tokens
@@ -45,7 +45,7 @@ dream:                               # background self-review sessions (see drea
   model: null                        # null = the user's chat model
   reasoning_effort: medium
   max_tokens: 500000                 # input + output tokens per session
-  max_minutes: 5                     # wall-clock limit (1-120); wrap-up warning 1 minute before
+  max_minutes: 5                     # wall-clock limit (at least 1, no fixed maximum); wrap-up warning 1 minute before
   tools: [folders]                   # optional read groups for dreams: folders (default; also needs a folder read group), web (opt-in); `terminal` is rejected
   prompt: ""                         # empty = built-in default
   notify_telegram: false
@@ -62,8 +62,8 @@ terminal:                            # required by the `terminal` tool group (se
     pc:
       workdir: ~
   default_backend: sandbox           # one of the keys above; required when more than one, used when a call names no backend
-  timeout_seconds: 60                # default command timeout, 1-600 (capped by settings.yaml terminal.max_timeout_seconds)
-  max_output_chars: 20000            # output returned to the model, 500-200000 (capped by settings.yaml)
+  timeout_seconds: 60                # default command timeout, at least 1 (capped by settings.yaml terminal.max_timeout_seconds)
+  max_output_chars: 20000            # output returned to the model, at least 1 (capped by settings.yaml)
 approval_rules:                      # optional: this agent's layer of approval rules (see below and the terminal guide)
   default: ask                       # allow | ask | deny for what no rule covers
   rules:
@@ -74,9 +74,9 @@ hidden: false                        # optional: true leaves the agent out of th
 delegation:                          # the `delegate` tool group (see the delegation guide); optional, defaults apply when the group is selected
   enabled: true                      # false removes `task_start` without removing the group
   allowed_groups: [web]              # groups a task may be granted; only `web` is grantable (never memory, folders, terminal, mcp, delegate)
-  max_parallel: null                 # running tasks per chat, 1-10; can only lower settings.yaml subagents.max_parallel_per_parent (5)
-  timeout_seconds: null              # wall clock per task, at least 10 s, no fixed maximum; null inherits subagents.timeout_seconds
-  max_tokens: null                   # input + output tokens per task, 1000-5000000; can only lower subagents.max_tokens (default: 5000000; 0 = no cap, not recommended)
+  max_parallel: null                 # running tasks per chat, at least 1; can only lower settings.yaml subagents.max_parallel_per_parent (5)
+  timeout_seconds: null              # wall clock per task, at least 1 s, no fixed maximum; null inherits subagents.timeout_seconds
+  max_tokens: null                   # input + output tokens per task, any positive number; can only lower subagents.max_tokens (default: 5000000; 0 = no cap, not recommended)
   task_text_max_chars: 20000         # longest goal, context, instructions or steering text of a task, each; 0 = no limit
   default_model: null                # model of fresh workers when neither `model` nor a profile worker role applies (`provider:model`); null = the model of the launching chat
   targets: []                        # other agents of this user a task may be handed to: [{agent: scout, remember: false}]; empty = fresh workers only
@@ -112,7 +112,7 @@ its own `memory_read`/`memory_edit`/`self` tools (not `soul_edit`/`skill_manage`
 
 ### Memory limits
 
-Optional `memory_limits` block: `soul_chars` (1000-200000), `memory_chars` and `user_chars` (100-100000) override, for this
+Optional `memory_limits` block: `soul_chars`, `memory_chars` and `user_chars` (any integer of at least 1) override, for this
 agent only, the application defaults of the [`memory_limits` block of settings.yaml](settings-yaml.md#memory-limits). Each key is
 optional; one left out (or the whole block) follows the application. A space agent multiplies the effective `user_chars` by its
 members. The Agents tab shows the three fields under Advanced; empty means the application's default.

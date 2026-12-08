@@ -23,7 +23,7 @@ All times are in **Europe/Madrid** unless the trigger names another zone, and cr
 | kind | fields | meaning |
 | --- | --- | --- |
 | `at` | `at` (`2026-11-20T09:00`) | once, then the automation is `done`; must be in the future |
-| `every` | `minutes` (5 to 44640) | repeatedly, counted from the last run |
+| `every` | `minutes` (5 or more) | repeatedly, counted from the last run |
 | `cron` | `cron` (five fields, `30 8 * * mon-fri`) | on a cron schedule; not more often than every 5 minutes |
 | `process_end` | `process` (`p1a2b3c4d`) | once, when that background process of the owner ends (a process you stopped does not count) |
 

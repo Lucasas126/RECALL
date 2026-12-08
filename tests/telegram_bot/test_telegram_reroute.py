@@ -398,9 +398,10 @@ class TelegramRerouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(parse_chat_idle_minutes(None), 60.0)
         self.assertEqual(parse_chat_idle_minutes(1), 1.0)
         self.assertEqual(parse_chat_idle_minutes(10080), 10080.0)
+        self.assertEqual(parse_chat_idle_minutes(1_000_000), 1_000_000.0)
         self.assertEqual(parse_chat_idle_minutes(30, "0.5"), 0.5)
         self.assertEqual(parse_chat_idle_minutes(30, "  "), 30.0)
-        for bad in (0, 10081, -1, "60", 1.5, True):
+        for bad in (0, -1, "60", 1.5, True):
             with self.assertRaises(ValueError, msg=repr(bad)):
                 parse_chat_idle_minutes(bad)
         for bad in ("0", "-2", "abc", "inf", "nan"):

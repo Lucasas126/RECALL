@@ -29,12 +29,14 @@ class CompactionConfigTests(unittest.TestCase):
 
     def test_bounds(self) -> None:
         for bad in (
-            {"trigger": 96}, {"keep_recent": 50, "trigger": 40},
-            {"mode": "tokens", "trigger": 500, "keep_recent": 100}, {"model": "claude_subscription:"},
+            {"trigger": 101}, {"keep_recent": 50, "trigger": 40}, {"trigger": 0},
+            {"mode": "tokens", "trigger": 100, "keep_recent": 100}, {"model": "claude_subscription:"},
         ):
             with self.subTest(config=bad), self.assertRaises(ValidationError):
                 CompactionConfig.model_validate(bad)
         CompactionConfig.model_validate({"mode": "tokens", "trigger": 150_000, "keep_recent": 30_000, "model": None})
+        CompactionConfig.model_validate({"mode": "tokens", "trigger": 500, "keep_recent": 100})
+        CompactionConfig.model_validate({"mode": "tokens", "trigger": 50_000_000, "keep_recent": 1_000_000})
 
     def test_thresholds_per_mode(self) -> None:
         self.assertEqual(compaction.thresholds(CompactionConfig(), 200_000), (100_000, 40_000))

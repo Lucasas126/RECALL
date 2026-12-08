@@ -57,7 +57,7 @@ class McpAuthConfig(BaseModel):
     args: list[str] = Field(min_length=1)
     credential_file: str = Field(pattern=_STATE_FILE)
     url_pattern: str = Field(default=r"Authentication URL:\s*(https?://\S+)", min_length=1)
-    timeout_seconds: int = Field(default=300, ge=30, le=1800, strict=True)
+    timeout_seconds: int = Field(default=300, ge=1, strict=True)
 
 
 class McpTokenAuthConfig(BaseModel):
@@ -143,9 +143,9 @@ class McpSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    connect_timeout_seconds: float = Field(default=120, ge=1, le=600, allow_inf_nan=False)
-    call_timeout_seconds: float = Field(default=60, ge=1, le=600, allow_inf_nan=False)
-    refresh_hours: float = Field(default=24, ge=0, le=8760, allow_inf_nan=False)  # 0 disables the automatic refresh
+    connect_timeout_seconds: float = Field(default=120, gt=0, allow_inf_nan=False)
+    call_timeout_seconds: float = Field(default=60, gt=0, allow_inf_nan=False)
+    refresh_hours: float = Field(default=24, ge=0, allow_inf_nan=False)  # 0 disables the automatic refresh
     servers: dict[McpServerId, McpServerConfig] = Field(default_factory=dict)
 
 
@@ -172,8 +172,8 @@ class TavilyConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     api_key: str = Field(default="TAVILY_API_KEY", pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
-    timeout_seconds: float = Field(default=30, ge=1, le=60, allow_inf_nan=False)
-    max_content_chars: int = Field(default=16000, ge=1000, le=100000, strict=True)
+    timeout_seconds: float = Field(default=30, gt=0, allow_inf_nan=False)
+    max_content_chars: int = Field(default=16000, ge=1, strict=True)
 
 
 class ChatNamingConfig(BaseModel):
@@ -184,7 +184,7 @@ class ChatNamingConfig(BaseModel):
     model: str = Field(default="claude_subscription:haiku", strict=True, min_length=1, max_length=256)
     api_key: str = Field(default="OPENROUTER_API_KEY", pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
     zdr: Optional[bool] = Field(default=None, strict=True)  # OpenRouter only; None follows the user's require_zdr
-    min_messages: int = Field(default=5, ge=1, le=1000, strict=True)
+    min_messages: int = Field(default=5, ge=1, strict=True)
 
     @field_validator("model")
     @classmethod
@@ -202,7 +202,7 @@ class ApprovalExplainConfig(BaseModel):
     model: str = Field(default="claude_subscription:haiku", strict=True, min_length=1, max_length=256)
     api_key: str = Field(default="OPENROUTER_API_KEY", pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
     zdr: Optional[bool] = Field(default=None, strict=True)  # OpenRouter only; None follows the user's require_zdr
-    max_context_chars: int = Field(default=3000, ge=200, le=20_000, strict=True)
+    max_context_chars: int = Field(default=3000, ge=1, strict=True)
 
     @field_validator("model")
     @classmethod
@@ -219,9 +219,9 @@ class ApprovalReviewConfig(BaseModel):
     model: str = Field(default="claude_subscription:haiku", strict=True, min_length=1, max_length=256)
     api_key: str = Field(default="OPENROUTER_API_KEY", pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
     zdr: Optional[bool] = Field(default=None, strict=True)  # OpenRouter only; None follows the user's require_zdr
-    timeout_seconds: float = Field(default=20, gt=0, le=300)  # all attempts together; past it the action escalates
-    max_attempts: int = Field(default=3, ge=1, le=5, strict=True)
-    max_input_chars: int = Field(default=12_000, ge=1000, le=60_000, strict=True)
+    timeout_seconds: float = Field(default=20, gt=0)  # all attempts together; past it the action escalates
+    max_attempts: int = Field(default=3, ge=1, strict=True)
+    max_input_chars: int = Field(default=12_000, ge=1, strict=True)
 
     @field_validator("model")
     @classmethod
@@ -246,11 +246,11 @@ class AssociativeMemoryConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    context_messages: int = Field(default=8, ge=0, le=100, strict=True)
-    top_n: int = Field(default=5, ge=1, le=20, strict=True)
+    context_messages: int = Field(default=8, ge=0, strict=True)
+    top_n: int = Field(default=5, ge=1, strict=True)
     score_threshold: float = Field(default=0.45, ge=0, le=1)
     # of those, slots reserved for the agent's own mind palace; a palace chunk needs only `palace_threshold`
-    palace_slots: int = Field(default=2, ge=0, le=20, strict=True)
+    palace_slots: int = Field(default=2, ge=0, strict=True)
     palace_threshold: float = Field(default=0.40, ge=0, le=1)
     # mind-palace path prefixes that do not count for the reserved slots (they still compete as normal hits)
     palace_exclude: list[Annotated[str, Field(min_length=1, max_length=256)]] = Field(default_factory=list, max_length=50)
@@ -279,9 +279,9 @@ class OrchestratorConfig(BaseModel):
     api_key: str = Field(default="OPENROUTER_API_KEY", pattern=_ENV_NAME)
     zdr: Optional[bool] = Field(default=None, strict=True)  # OpenRouter only; None follows the user's require_zdr
     min_confidence: float = Field(default=0.6, ge=0, le=1, allow_inf_nan=False)
-    timeout_seconds: float = Field(default=4, ge=1, le=30, allow_inf_nan=False)
-    grace_seconds: float = Field(default=8, ge=0, le=600, allow_inf_nan=False)
-    uncertain_grace_seconds: float = Field(default=20, ge=0, le=600, allow_inf_nan=False)
+    timeout_seconds: float = Field(default=4, gt=0, allow_inf_nan=False)
+    grace_seconds: float = Field(default=8, ge=0, allow_inf_nan=False)
+    uncertain_grace_seconds: float = Field(default=20, ge=0, allow_inf_nan=False)
 
 
 class IndexConfig(BaseModel):
@@ -293,11 +293,11 @@ class IndexConfig(BaseModel):
     collection: str = Field(default="memory", pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{1,62}[A-Za-z0-9]$")
     # files searched by the text tools; Markdown and text files are indexed, `.jsonl` only as conversations
     file_types: list[str] = Field(default_factory=lambda: ["txt", "md", "jsonl"], min_length=1)
-    chunk_tokens: int = Field(default=400, ge=50, le=4000, strict=True)        # target chunk size (chars / 4)
-    max_chunk_tokens: int = Field(default=600, ge=50, le=8000, strict=True)    # hard limit before a block is split
-    overlap_tokens: int = Field(default=60, ge=0, le=1000, strict=True)        # repeated between chunks of a section
-    embed_batch: int = Field(default=64, ge=1, le=2048, strict=True)           # texts per embeddings request
-    folders_reconcile_minutes: float = Field(default=10, ge=0, le=10_080, allow_inf_nan=False)
+    chunk_tokens: int = Field(default=400, ge=1, strict=True)        # target chunk size (chars / 4)
+    max_chunk_tokens: int = Field(default=600, ge=1, strict=True)    # hard limit before a block is split
+    overlap_tokens: int = Field(default=60, ge=0, strict=True)        # repeated between chunks of a section
+    embed_batch: int = Field(default=64, ge=1, strict=True)           # texts per embeddings request
+    folders_reconcile_minutes: float = Field(default=10, ge=0, allow_inf_nan=False)
 
     @model_validator(mode="after")
     def _sizes(self) -> "IndexConfig":
@@ -320,9 +320,9 @@ class VideoDecompositionConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    frame_interval_seconds: float = Field(default=5, gt=0, le=60, allow_inf_nan=False)
-    max_frames: int = Field(default=16, ge=1, le=64, strict=True)
-    max_width: int = Field(default=768, ge=64, le=4096, strict=True)
+    frame_interval_seconds: float = Field(default=5, gt=0, allow_inf_nan=False)
+    max_frames: int = Field(default=16, ge=1, strict=True)
+    max_width: int = Field(default=768, ge=1, strict=True)
 
 
 class PdfConfig(BaseModel):
@@ -330,9 +330,9 @@ class PdfConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    max_pages: int = Field(default=30, ge=1, le=200, strict=True)
-    ocr_min_chars: int = Field(default=25, ge=0, le=10000, strict=True)
-    ocr_dpi: int = Field(default=300, ge=72, le=600, strict=True)
+    max_pages: int = Field(default=30, ge=1, strict=True)
+    ocr_min_chars: int = Field(default=25, ge=0, strict=True)
+    ocr_dpi: int = Field(default=300, ge=1, strict=True)
     ocr_languages: str = Field(default="eng+spa", min_length=1, max_length=64, pattern=r"^[A-Za-z_]+(\+[A-Za-z_]+)*$")
     tesseract_cmd: str | None = Field(default=None, min_length=1, max_length=512)
 
@@ -342,8 +342,8 @@ class UploadsConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    retention_days: int = Field(default=30, ge=1, le=3650, strict=True)  # a copy older than this is removed, any file type
-    max_data_file_mib: int = Field(default=100, ge=1, le=2048, strict=True)  # largest data file (CSV, XLSX, ZIP...) a web upload accepts
+    retention_days: int = Field(default=30, ge=1, strict=True)  # a copy older than this is removed, any file type
+    max_data_file_mib: int = Field(default=100, ge=1, strict=True)  # largest data file (CSV, XLSX, ZIP...) a web upload accepts
 
 
 class ProviderConfig(BaseModel):
@@ -394,7 +394,7 @@ class ClaudeSubscriptionConfig(BaseModel):
     claude_config_dir: Optional[str] = Field(default=None, min_length=1, max_length=1024)  # None = the CLI's default login
     command: Optional[str] = Field(default=None, min_length=1, max_length=1024)  # claude executable; None = PATH
     claude_code_telemetry: bool = Field(default=False, strict=True)  # False passes Claude Code's telemetry-off flags
-    timeout_seconds: int = Field(default=300, ge=10, le=3600, strict=True)  # longest silence from Claude Code
+    timeout_seconds: int = Field(default=300, ge=1, strict=True)  # longest silence from Claude Code
 
     @field_validator("command")
     @classmethod
@@ -414,7 +414,7 @@ class ChatGPTSubscriptionConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    timeout_seconds: int = Field(default=300, ge=10, le=3600, strict=True)  # longest silence from the stream
+    timeout_seconds: int = Field(default=300, ge=1, strict=True)  # longest silence from the stream
 
 
 class ClaudeLoginSettings(BaseModel):
@@ -523,7 +523,7 @@ class AgentTerminalBackend(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     workdir: str = Field(default="~", min_length=1, max_length=1024)  # a path inside the backend
-    timeout_seconds: Optional[int] = Field(default=None, ge=1, le=600, strict=True)  # overrides the agent-wide one
+    timeout_seconds: Optional[int] = Field(default=None, ge=1, strict=True)  # overrides the agent-wide one
 
     @model_validator(mode="before")
     @classmethod
@@ -543,8 +543,8 @@ class AgentTerminalConfig(BaseModel):
 
     backends: dict[Annotated[str, StringConstraints(pattern=_BACKEND_NAME)], AgentTerminalBackend] = Field(min_length=1)
     default_backend: Optional[str] = Field(default=None, pattern=_BACKEND_NAME)  # used when a call names none
-    timeout_seconds: int = Field(default=60, ge=1, le=600, strict=True)
-    max_output_chars: int = Field(default=20_000, ge=500, le=200_000, strict=True)
+    timeout_seconds: int = Field(default=60, ge=1, strict=True)
+    max_output_chars: int = Field(default=20_000, ge=1, strict=True)
 
     @model_validator(mode="before")
     @classmethod
@@ -576,8 +576,8 @@ class FilePanelSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     open_backends: list[str] = Field(default_factory=lambda: ["local", "dev"], max_length=50)  # browsable without approval
-    max_file_mib: int = Field(default=25, ge=1, le=1024, strict=True)
-    max_entries: int = Field(default=2000, ge=10, le=100_000, strict=True)
+    max_file_mib: int = Field(default=25, ge=1, strict=True)
+    max_entries: int = Field(default=2000, ge=1, strict=True)
 
 
 class TerminalSettings(BaseModel):
@@ -585,11 +585,11 @@ class TerminalSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    approval_timeout_seconds: int = Field(default=300, ge=5, le=86_400, strict=True)
+    approval_timeout_seconds: int = Field(default=300, ge=1, strict=True)
     allow_local: bool = Field(default=False, strict=True)  # trusted single-user installs only
-    default_timeout_seconds: int = Field(default=60, ge=1, le=3600, strict=True)
-    max_timeout_seconds: int = Field(default=600, ge=1, le=3600, strict=True)
-    max_output_chars: int = Field(default=20_000, ge=500, le=200_000, strict=True)
+    default_timeout_seconds: int = Field(default=60, ge=1, strict=True)
+    max_timeout_seconds: int = Field(default=600, ge=1, strict=True)
+    max_output_chars: int = Field(default=20_000, ge=1, strict=True)
     # extra glob patterns (relative to the repository root, or absolute) the local backend may never touch
     protected_paths: list[str] = Field(default_factory=list, max_length=200)
 
@@ -618,26 +618,19 @@ class SubagentSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    max_parallel_per_parent: int = Field(default=5, ge=1, le=10, strict=True)  # running tasks of one parent chat
-    max_parallel_per_user: int = Field(default=10, ge=1, le=20, strict=True)  # running tasks of one user
-    max_launches_per_turn: int = Field(default=5, ge=1, le=50, strict=True)  # task_start calls in one parent turn
-    timeout_seconds: int = Field(default=600, ge=10, strict=True)  # wall clock unless the agent overrides it
-    max_tokens: int = Field(default=5_000_000, ge=0, le=5_000_000, strict=True)  # input + output tokens of one task, summed over every model call (cached reads included); 0 = no cap (not recommended)
-    result_max_chars: int = Field(default=30_000, ge=500, le=200_000, strict=True)  # result text returned to the parent
-    rate_limit_cooldown_seconds: int = Field(default=300, ge=60, le=86_400, strict=True)  # no launches after a 429
-    max_followups: int = Field(default=5, ge=0, le=50, strict=True)  # task_send follow-ups per task
-    max_auto_wakes: int = Field(default=3, ge=1, le=20, strict=True)  # wake-started parent turns in a row without a user message
-    wake_debounce_seconds: float = Field(default=1.5, ge=0, le=30)  # results ending within this window share one wake
-    closeout_attempts: int = Field(default=2, ge=0, le=5, strict=True)  # turns a worker gets to wrap up after a timeout, token cap or empty result; 0 = off
-    closeout_seconds: int = Field(default=60, ge=10, le=600, strict=True)  # wall clock of one closeout attempt
-    closeout_tokens: int = Field(default=20_000, ge=1_000, le=1_000_000, strict=True)  # tokens one closeout attempt may use beyond the task's cap, plus 3 times the input tokens of the worker's last model call (its context, resent by every closeout call)
-
-    @field_validator("max_tokens")
-    @classmethod
-    def _cap_is_off_or_sensible(cls, value: int) -> int:
-        if 0 < value < 1_000:
-            raise ValueError("max_tokens must be 0 (no cap) or at least 1000")
-        return value
+    max_parallel_per_parent: int = Field(default=5, ge=1, strict=True)  # running tasks of one parent chat
+    max_parallel_per_user: int = Field(default=10, ge=1, strict=True)  # running tasks of one user
+    max_launches_per_turn: int = Field(default=5, ge=1, strict=True)  # task_start calls in one parent turn
+    timeout_seconds: int = Field(default=600, ge=1, strict=True)  # wall clock unless the agent overrides it
+    max_tokens: int = Field(default=5_000_000, ge=0, strict=True)  # input + output tokens of one task, summed over every model call (cached reads included); 0 = no cap (not recommended)
+    result_max_chars: int = Field(default=30_000, ge=1, strict=True)  # result text returned to the parent
+    rate_limit_cooldown_seconds: int = Field(default=300, ge=0, strict=True)  # no launches after a 429
+    max_followups: int = Field(default=5, ge=0, strict=True)  # task_send follow-ups per task
+    max_auto_wakes: int = Field(default=3, ge=1, strict=True)  # wake-started parent turns in a row without a user message
+    wake_debounce_seconds: float = Field(default=1.5, ge=0, allow_inf_nan=False)  # results ending within this window share one wake
+    closeout_attempts: int = Field(default=2, ge=0, strict=True)  # turns a worker gets to wrap up after a timeout, token cap or empty result; 0 = off
+    closeout_seconds: int = Field(default=60, ge=1, strict=True)  # wall clock of one closeout attempt
+    closeout_tokens: int = Field(default=20_000, ge=1, strict=True)  # tokens one closeout attempt may use beyond the task's cap, plus 3 times the input tokens of the worker's last model call (its context, resent by every closeout call)
 
 
 
@@ -658,9 +651,9 @@ class AgentDelegationConfig(BaseModel):
     enabled: bool = Field(default=True, strict=True)  # false switches the tools off without removing the group
     targets: list[DelegationTarget] = Field(default_factory=list, max_length=20)  # existing agents it may delegate to; empty = ephemeral workers only
     allowed_groups: list[str] = Field(default_factory=lambda: ["web"])  # groups the agent may grant a task (web only)
-    max_parallel: Optional[int] = Field(default=None, ge=1, le=10, strict=True)  # per parent chat; None = application's
-    timeout_seconds: Optional[int] = Field(default=None, ge=10, strict=True)
-    max_tokens: Optional[int] = Field(default=None, ge=1_000, le=5_000_000, strict=True)
+    max_parallel: Optional[int] = Field(default=None, ge=1, strict=True)  # per parent chat; None = application's
+    timeout_seconds: Optional[int] = Field(default=None, ge=1, strict=True)
+    max_tokens: Optional[int] = Field(default=None, ge=1, strict=True)  # can only lower the application's cap
     task_text_max_chars: int = Field(default=20_000, ge=0, strict=True)  # per field; 0 = unlimited
     # the model of fresh workers when task_start gets none (`<provider>:<model>` or a bare id of the main provider);
     # None = the model of the chat that launches the task
@@ -780,9 +773,6 @@ class UserConfig(BaseModel):
         return self.openrouter
 
 
-# upper bound of the per-agent tool round-trip override
-MAX_TOOL_HOPS_LIMIT = 100
-
 
 class CompactionConfig(BaseModel):
     """An agent's context compaction: when the context passes `trigger`, a small model summarises the older part.
@@ -795,8 +785,8 @@ class CompactionConfig(BaseModel):
 
     enabled: bool = Field(default=True, strict=True)
     mode: Literal["percent", "tokens"] = "percent"
-    trigger: int = Field(default=50, ge=1, le=10_000_000, strict=True)
-    keep_recent: int = Field(default=20, ge=0, le=10_000_000, strict=True)
+    trigger: int = Field(default=50, ge=1, strict=True)
+    keep_recent: int = Field(default=20, ge=0, strict=True)
     # the summary model (`<provider>:<model>` or a bare id of the main provider); None = the chat's own model
     model: Optional[str] = Field(default="claude_subscription:haiku", strict=True, min_length=1, max_length=256)
 
@@ -807,10 +797,8 @@ class CompactionConfig(BaseModel):
 
     @model_validator(mode="after")
     def _sane_bounds(self) -> "CompactionConfig":
-        if self.mode == "percent" and (self.trigger > 95 or self.keep_recent > 90):
-            raise ValueError("compaction in percent mode: trigger must be at most 95 and keep_recent at most 90")
-        if self.mode == "tokens" and self.trigger < 1_000:
-            raise ValueError("compaction in tokens mode: trigger must be at least 1000 tokens")
+        if self.mode == "percent" and (self.trigger > 100 or self.keep_recent > 100):
+            raise ValueError("compaction in percent mode: trigger and keep_recent must be at most 100")
         if self.keep_recent >= self.trigger:
             raise ValueError("compaction.keep_recent must be smaller than compaction.trigger")
         return self
@@ -827,7 +815,7 @@ class ChatConfig(BaseModel):
     reasoning_tokens: Optional[int] = Field(default=None, ge=1)
     keep_reasoning_in_memory: bool = True
     # tool round-trips per turn for this agent (None = `agent.max_tool_hops` from settings.yaml)
-    max_tool_hops: Optional[int] = Field(default=None, ge=1, le=MAX_TOOL_HOPS_LIMIT)
+    max_tool_hops: Optional[int] = Field(default=None, ge=1)
     # summarise the older part of a long chat with a small model (see CompactionConfig)
     compaction: CompactionConfig = Field(default_factory=CompactionConfig)
     # let the model call tools (memory recall, source read/write/list)
@@ -868,12 +856,12 @@ class DreamConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool = Field(default=False, strict=True)  # runs the schedule; manual sessions work either way
-    every_hours: Optional[int] = Field(default=None, ge=1, le=720, strict=True)
+    every_hours: Optional[int] = Field(default=None, ge=1, strict=True)
     daily_at: Optional[str] = Field(default=None, pattern=_DAILY_AT)
     model: Optional[str] = Field(default=None, strict=True, min_length=1, max_length=256)  # None = user's chat model
     reasoning_effort: Optional[ReasoningEffort] = "medium"  # None sends no reasoning request
-    max_tokens: int = Field(default=500_000, ge=0, le=100_000_000, strict=True)  # input + output per session; 0 = no cap
-    max_minutes: int = Field(default=5, ge=1, le=120, strict=True)  # wall-clock limit; then the session is force-closed
+    max_tokens: int = Field(default=500_000, ge=0, strict=True)  # input + output per session; 0 = no cap
+    max_minutes: int = Field(default=5, ge=1, strict=True)  # wall-clock limit; then the session is force-closed
     tools: list[DreamToolGroup] = Field(default_factory=lambda: ["folders"])
     prompt: str = Field(default="", max_length=20000)  # empty = built-in default
     notify_telegram: bool = Field(default=False, strict=True)
@@ -910,8 +898,8 @@ class DreamConfig(BaseModel):
         return self
 
 
-SoulChars = Annotated[int, Field(ge=1_000, le=200_000, strict=True)]
-MemoryChars = Annotated[int, Field(ge=100, le=100_000, strict=True)]
+SoulChars = Annotated[int, Field(ge=1, strict=True)]
+MemoryChars = Annotated[int, Field(ge=1, strict=True)]
 
 
 class MemoryLimits(BaseModel):
@@ -1043,7 +1031,7 @@ class ResolvedAgent(BaseModel):
     reasoning_effort: Optional[str] = None
     reasoning_tokens: Optional[int] = Field(default=None, ge=1)
     keep_reasoning_in_memory: bool = True
-    max_tool_hops: Optional[int] = Field(default=None, ge=1, le=MAX_TOOL_HOPS_LIMIT)
+    max_tool_hops: Optional[int] = Field(default=None, ge=1)
     compaction: CompactionConfig = Field(default_factory=CompactionConfig)
     tools: bool = True
     tool_groups: list[str] | None = None

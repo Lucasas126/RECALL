@@ -23,9 +23,9 @@ agent:
   max_tool_hops: 50         # max tool round-trips before forcing a final answer (5 cut coding work short)
 
 memory_limits:
-  soul_chars: 20000         # maximum characters of an agent's SOUL.md (1000-200000)
-  memory_chars: 10000        # maximum characters of an agent's MEMORY.md, injected in every prompt (100-100000)
-  user_chars: 10000          # maximum characters of an agent's USER.md, injected in every prompt (100-100000)
+  soul_chars: 20000         # maximum characters of an agent's SOUL.md
+  memory_chars: 10000        # maximum characters of an agent's MEMORY.md, injected in every prompt
+  user_chars: 10000          # maximum characters of an agent's USER.md, injected in every prompt
 
 web:
   host: 127.0.0.1           # interface the web ui binds to
@@ -35,7 +35,7 @@ web:
 
 telegram:
   allowed_users_env: TELEGRAM_ALLOWED_USERS  # comma-separated telegram_id=recall_user_id entries
-  chat_idle_minutes: 60  # minutes without a message after which a new chat starts (1-10080)
+  chat_idle_minutes: 60  # minutes without a message after which a new chat starts
 
 video:
   frame_interval_seconds: 5  # seconds between frames sampled from videos sent to image-only models
@@ -98,7 +98,7 @@ orchestrator:
   api_key: OPENROUTER_API_KEY     # shared env var NAME for the OpenRouter key, never the secret
   # zdr: false                    # optional override of the user's require_zdr (user.yaml); unset follows it
   min_confidence: 0.6             # below this the choice is "uncertain" and the user gets candidate buttons
-  timeout_seconds: 4              # 1-30; a slower router is ignored and the preferred agent answers
+  timeout_seconds: 4              # a slower router is ignored and the preferred agent answers
   grace_seconds: 8                # wait before answering with a confident pick
   uncertain_grace_seconds: 20     # wait before answering with the core/preferred agent when unsure
 
@@ -189,13 +189,13 @@ subagents:
   max_parallel_per_parent: 5     # tasks running at once for one parent chat
   max_parallel_per_user: 10      # tasks running at once for one user
   max_launches_per_turn: 5       # task_start calls in one parent turn
-  timeout_seconds: 600           # default wall clock per task (at least 10 s; agent may override)
-  max_tokens: 5000000            # 1000-5000000 = input + output tokens of one task, summed over every model call (cached reads included). 0 = no cap, NOT recommended
+  timeout_seconds: 600           # default wall clock per task (at least 1 s, no fixed maximum; agent may override)
+  max_tokens: 5000000            # any number (no fixed maximum) = input + output tokens of one task, summed over every model call (cached reads included). 0 = no cap, NOT recommended
   result_max_chars: 30000         # longest result text handed back to the parent
-  rate_limit_cooldown_seconds: 300  # after a provider rate limit (429) no task starts for this long (60-86400)
+  rate_limit_cooldown_seconds: 300  # after a provider rate limit (429) no task starts for this long
   max_followups: 5               # task_send follow-ups per task
   max_auto_wakes: 3              # parent turns started by a task result in a row, without a user message in between
   wake_debounce_seconds: 1.5     # results ending within this window are delivered as one message
-  closeout_attempts: 2           # 0-5; turns a worker gets to commit and write its final summary after a timeout, token cap or empty result (0 = off)
-  closeout_seconds: 60           # 10-600; wall clock of one closeout attempt
-  closeout_tokens: 20000         # 1000-1000000; tokens one closeout attempt may use beyond the task's token cap
+  closeout_attempts: 2           # turns a worker gets to commit and write its final summary after a timeout, token cap or empty result (0 = off)
+  closeout_seconds: 60           # wall clock of one closeout attempt
+  closeout_tokens: 20000         # tokens one closeout attempt may use beyond the task's token cap
