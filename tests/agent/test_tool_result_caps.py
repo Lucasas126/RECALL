@@ -91,6 +91,14 @@ class SearchCapTests(Fixture):
         self.assertIn("sep.jsonl:2]", out)
         self.assertIn("sep.jsonl:3]", out)
 
+    def test_query_memory_clamps_top_k(self) -> None:
+        asked = []
+        self.agent.query_memory = lambda query, top_k, **kw: asked.append(top_k) or []
+        query_memory = self.tools(build_memory_tools)["query_memory"]
+        for value in (0, -3, 5000):
+            query_memory("x", top_k=value)
+        self.assertEqual(asked, [5, 1, 20])
+
     def test_query_memory_cuts_a_huge_chunk_body(self) -> None:
         hit = {"address": "conversations:c.jsonl", "score": 0.9, "document": "", "body": "b" * 100_000}
         agent = SimpleNamespace(sources=self.sources, query_memory=lambda *a, **k: [hit])

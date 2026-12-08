@@ -12,6 +12,7 @@ if TYPE_CHECKING:
 
 _MAX_SEARCH_HITS = 50
 _MAX_SEARCH_LIMIT = 200
+_MAX_TOP_K = 20
 _BODY_CHARS = 4_000  # longest chunk text one query_memory hit shows
 _COUNT_CAP = 20_000  # stop counting here: the total is reported as '20000+'
 
@@ -58,7 +59,7 @@ def build_memory_tools(agent: Agent) -> list[Callable[..., str]]:
     @tool
     def query_memory(
         query: Annotated[str, "key concepts/entities to match (keywords or a short noun phrase), not a full sentence"],
-        top_k: Annotated[int, "how many closest chunks to return (default 5)"] = 5,
+        top_k: Annotated[int, "how many closest chunks to return (default 5, at most 20)"] = 5,
     ) -> str:
         """Search your own memory (past conversations and notes) by semantic similarity.
         It embeds your query into a vector and returns the chunks whose embeddings are
@@ -68,6 +69,7 @@ def build_memory_tools(agent: Agent) -> list[Callable[..., str]]:
         instead of 'where does the user live and what is their favorite color?'.
         Run several focused queries rather than one long one when you need different facts."""
         # the current chat is already in context: searching it would only echo the conversation back
+        top_k = max(1, min(int(top_k or 5), _MAX_TOP_K))
         hits = agent.query_memory(query, top_k, exclude_chat=getattr(agent, "chat_id", None))
         if not hits:
             return "no matching memories."
