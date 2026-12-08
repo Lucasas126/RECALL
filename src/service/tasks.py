@@ -63,6 +63,7 @@ _CHILD_ORIGIN = "task"
 _WATCH_GRACE_SECONDS = 5.0  # how long the watchdog waits for a stopped worker before it ends the task itself
 CLOSEOUT_TRIGGERS = ("timeout", "token_limit")  # stop reasons after which the worker gets a closeout turn (so does an empty result)
 CLOSEOUT_MARK = "[RECALL closeout, not written by the user]"
+CLOSEOUT_FACT_STEPS, CLOSEOUT_FACT_DETAIL, CLOSEOUT_FACT_TEXT, CLOSEOUT_FACT_CAP = 8, 100, 600, 2000  # automatic facts of a failed closeout
 CLOSEOUT_CONTEXT_CALLS = 3  # model calls at the latest context size one closeout attempt may make on top of `closeout_tokens`
 
 
@@ -459,6 +460,7 @@ class _LiveTask:
     closeout_limit: int = 0  # tokens (in + out) at which the current attempt is cut
     last_call_in: int = 0  # input tokens of the latest model call: the context every closeout call sends again
     closeout_text: list[str] = field(default_factory=list)  # text streamed by the current attempt
+    closeout_tail: list[str] = field(default_factory=list)  # ... since its last tool step
 
     def approval_gate(self) -> str | None:
         """Called before each approval request of the worker: a reason to deny it, None to let it be asked."""
@@ -1125,8 +1127,12 @@ class TaskManager:
             "empty_result" if reason is None and error is None and not answer.strip() else None
         )
         if trigger and self.closeout_attempts > 0:
-            answer = self._closeout(live, trigger) or answer
+            summary = self._closeout(live, trigger)
             reason = live.stop_reason  # a stop requested during the closeout wins
+            if summary:
+                answer = summary
+            elif live.closeout_used and not live.closeout_ok and reason == (None if trigger == "empty_result" else trigger):  # said plainly, with facts the system computed itself
+                answer = self._no_summary_text(live, answer or "".join(live.partial))
         if reason == "timeout":
             return self._finish(live, "timed_out", reason="timeout", text=answer or "".join(live.partial))
         if reason == "token_limit":
@@ -1142,6 +1148,8 @@ class TaskManager:
             return self._finish(live, "failed", reason="error", error=str(error)[:300], text="".join(live.partial))
         if not answer.strip():
             return self._finish(live, "failed", reason="empty_result", error="the worker ended without an answer")
+        if live.closeout_used and not live.closeout_ok:  # an empty result whose retries failed: facts, not a summary
+            return self._finish(live, "failed", reason="empty_result", error="the worker ended without an answer", text=answer)
         self._finish(live, "done", text=answer)
 
     def _closeout(self, live: _LiveTask, trigger: str) -> str:
@@ -1160,19 +1168,21 @@ class TaskManager:
                 live.closeout_started = monotonic()
                 live.closeout_open, live.closeout_cut = True, False
                 live.closeout_limit = live.tokens_in + live.tokens_out + self._closeout_allowance(live)
-                live.closeout_text = []
-            text = self._closeout_message(trigger, attempt)
+                live.closeout_text, live.closeout_tail = [], []
+            no_tools = self._closeout_without_tools(trigger, attempt)
+            text = self._closeout_message(trigger, attempt, no_tools)
+            meta: dict = {"task_message": {"kind": "closeout", "text": text}}
+            if no_tools:
+                meta["no_tools"] = True  # the agent builds this turn's model calls without tools
             try:
-                events = self._service.send(
-                    live.user_id, live.agent_id, live.chat_id, text, internal_task=True,
-                    meta={"task_message": {"kind": "closeout", "text": text}},
-                )
+                events = self._service.send(live.user_id, live.agent_id, live.chat_id, text, internal_task=True, meta=meta)
                 for event in events:
                     live.activity = activity_of(event, live.activity)
-                    if event.kind == "text":
-                        live.closeout_text.append(event.text)
-                    elif event.kind == "interrupted":
+                    if event.kind in ("tool_start", "tool"):
+                        live.closeout_tail = []
+                    elif event.kind in ("text", "interrupted"):
                         live.closeout_text.append(event.text or "")
+                        live.closeout_tail.append(event.text or "")
             except BaseException as exc:  # a failed attempt counts; the next one may still work
                 logger.warning("closeout attempt %s of task %s failed: %s", attempt, live.task_id, exc)
                 if is_rate_limit(exc):
@@ -1187,8 +1197,10 @@ class TaskManager:
                 answer = _last_answer(conversations.load(live.chat_id)[floor:])
             except Exception:
                 answer = ""
-            if not answer.strip() and cut:  # cut off by its cap: what it wrote so far is still its summary
-                answer = "".join(live.closeout_text)
+            if not answer.strip() and cut and no_tools:
+                # Cut off by its cap. An attempt that had tools was still working: its text is narration, never a summary.
+                # One without tools can only be writing the final message, so its text after the last step is kept.
+                answer = "".join(live.closeout_tail)
             if answer.strip():
                 live.closeout_ok = True
                 return answer
@@ -1204,7 +1216,12 @@ class TaskManager:
         context size; the attempt's wall clock still bounds it."""
         return self.closeout_tokens + CLOSEOUT_CONTEXT_CALLS * live.last_call_in
 
-    def _closeout_message(self, trigger: str, attempt: int) -> str:
+    def _closeout_without_tools(self, trigger: str, attempt: int) -> bool:
+        """Whether the attempt must write the final message with no tools: the first attempt after a budget stop may
+        still commit, every later one (and the retry of an empty result) may not, so it cannot burn its allowance."""
+        return trigger == "empty_result" or attempt > 1
+
+    def _closeout_message(self, trigger: str, attempt: int, no_tools: bool = False) -> str:
         step = f"closeout attempt {attempt} of {self.closeout_attempts}; you have {self.closeout_seconds} seconds"
         if trigger == "empty_result":
             return (
@@ -1212,11 +1229,56 @@ class TaskManager:
                 "what is left and the state of the files or repository. Do not start new work."
             )
         budget = "time" if trigger == "timeout" else "token"
+        if no_tools:
+            return (
+                f"{CLOSEOUT_MARK}\nYour {budget} budget for this task is over ({step}). You have no tools now: any tool call "
+                "is refused. No tools, write the final message now: what was done, what is left and the state of the "
+                "files or repository, from what you already know."
+            )
         return (
             f"{CLOSEOUT_MARK}\nYour {budget} budget for this task is over ({step}). Do only the final steps: commit what is "
             "done, leave the repository and files in a consistent state, start no new exploration. Then write your final "
-            "message: what was done, what is left and the state of the files or repository."
+            "message: what was done, what is left and the state of the files or repository. If you do not write it, the "
+            "next attempt will have no tools."
         )
+
+    def _no_summary_text(self, live: _LiveTask, last_text: str) -> str:
+        """The result of a task whose closeout produced no real summary: says so, then facts the system read from the
+        worker's chat (its last tool steps and its last text), labelled as automatic. Bounded; never the worker's own words
+        presented as a summary."""
+        steps: list[str] = []
+        text = ""
+        try:
+            turns = self._service._conversations(live.user_id, live.agent_id).load(live.chat_id)[live.turn_floor:]
+        except Exception:
+            turns = []
+        for turn in turns:
+            if turn.get("role") != "assistant":
+                continue
+            for action in turn.get("actions") or []:
+                args = action.get("arguments")
+                if isinstance(args, str):
+                    detail = args
+                elif isinstance(args, dict):
+                    detail = next((str(v) for v in args.values() if isinstance(v, str) and v.strip()), "")
+                else:
+                    detail = ""
+                steps.append(f"{action.get('name', '?')}: {' '.join(detail.split())[:CLOSEOUT_FACT_DETAIL]}")
+            content = turn.get("content")
+            if isinstance(content, list):
+                content = " ".join(part.get("text", "") for part in content if isinstance(part, dict))
+            if isinstance(content, str) and content.strip():
+                text = content
+        text = " ".join((text or last_text).split())
+        lines = [
+            "closeout produced no real summary: the worker did not write a final message.",
+            "Automatic facts (computed by the system from the worker's chat, not written by the worker):",
+        ]
+        if steps:
+            lines.append("- last tool actions: " + "; ".join(steps[-CLOSEOUT_FACT_STEPS:]))
+        if text:
+            lines.append(f"- last text so far: {text[-CLOSEOUT_FACT_TEXT:]}")
+        return "\n".join(lines)[:CLOSEOUT_FACT_CAP]
 
     def _cut_attempt(self, live: _LiveTask) -> None:
         """Stop the closeout generation in flight (its time or token cap is reached)."""

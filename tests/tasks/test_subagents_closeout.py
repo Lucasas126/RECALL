@@ -142,6 +142,72 @@ class CloseoutTests(base.SubagentFixture):
         self.assertEqual((result["status"], result["reason"]), ("timed_out", "timeout"))
         self.assertIn("RESULT for: find X", result["result"])
 
+    def setUp(self) -> None:
+        super().setUp()
+        self.closeout_metas: list[dict] = []
+        real = self.service.send
+
+        def send(*args, **kwargs):
+            if "task_message" in (kwargs.get("meta") or {}):
+                self.closeout_metas.append(dict(kwargs["meta"]))
+            return real(*args, **kwargs)
+
+        patcher = patch.object(self.service, "send", side_effect=send)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_a_cut_attempt_ending_on_a_tool_step_is_no_summary_and_the_next_one_runs_without_tools(self) -> None:
+        self.child_behavior = "slow"
+        self.closeout_plan = ["tool", "answer"]
+        self.manager.closeout_tokens = 1  # the first attempt is cut after its tool round
+        result = self.run_task(limits=replace(LIMITS, timeout_seconds=1))
+        self.assertEqual(result["closeout"], {"attempts": 2, "ok": True})
+        self.assertIn("CLOSEOUT summary 2", result["result"])
+        self.assertNotIn("Quick fixes", result["result"])
+        self.assertIn("commit", self.closeouts[0])
+        self.assertIn("No tools, write the final message now", self.closeouts[1])
+        self.assertEqual([m.get("no_tools") for m in self.closeout_metas], [None, True])  # only the second has no tools
+
+    def test_when_every_attempt_fails_the_result_says_so_with_automatic_facts(self) -> None:
+        self.child_behavior = "slow"
+        self.closeout_plan = ["tool", "silent"]
+        self.manager.closeout_tokens = 1
+        result = self.run_task(limits=replace(LIMITS, timeout_seconds=1))
+        self.assertEqual((result["status"], result["reason"]), ("timed_out", "timeout"))
+        self.assertEqual(result["closeout"], {"attempts": 2, "ok": False})
+        text = result["result"]
+        self.assertIn("closeout produced no real summary", text)
+        self.assertIn("Automatic facts", text)
+        self.assertIn("last text so far", text)
+        self.assertLessEqual(len(text), 2000)
+        self.assertNotIn("CLOSEOUT summary", text)
+        self.assertIn("closeout got no summary", wake_block(self.record(result["id"])))
+
+    def test_the_automatic_facts_are_bounded(self) -> None:
+        live = _LiveTask("u", "dddddddddddd", "a", "c", LIMITS, 60, Mock())
+        turns = [{"role": "assistant", "content": "x" * 5000, "actions": [
+            {"name": "terminal", "arguments": {"command": "y" * 500 + str(i)}} for i in range(30)]}]
+        with patch.object(self.manager._service, "_conversations") as conversations:
+            conversations.return_value.load.return_value = turns
+            text = self.manager._no_summary_text(live, "")
+        self.assertLessEqual(len(text), 2000)
+        self.assertEqual(text.count("terminal:"), 8)
+        self.assertNotIn("y" * 101, text)
+
+    def test_the_allowance_still_cuts_an_attempt_that_keeps_working(self) -> None:
+        self.child_behavior = "slow"
+        self.closeout_plan = ["tool", "tool"]
+        self.manager.closeout_tokens = 1
+        result = self.run_task(limits=replace(LIMITS, timeout_seconds=1))
+        self.assertEqual(len(self.closeouts), 2)  # each attempt was cut after its tool round, not left to run
+        self.assertEqual([m.get("no_tools") for m in self.closeout_metas], [None, True])
+
+    def test_an_empty_result_retry_has_no_tools(self) -> None:
+        self.child_behavior = "empty"
+        self.closeout_plan = ["answer"]
+        self.run_task()
+        self.assertEqual([m.get("no_tools") for m in self.closeout_metas], [True])
+
 
 def base_until(condition, timeout: float = 8.0) -> bool:
     deadline = monotonic() + timeout

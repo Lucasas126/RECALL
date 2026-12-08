@@ -260,7 +260,7 @@ class SubagentFixture(steering.SteeringFixture):
         self.addCleanup(tavily.stop)
         self.child_behavior = "ok"
         self.closeouts: list[str] = []  # the closeout messages the worker received
-        self.closeout_plan = ["answer"]  # per closeout attempt: "answer", "silent" (no text) or "hang"
+        self.closeout_plan = ["answer"]  # per closeout attempt: "answer", "silent" (no text), "tool" (works on) or "hang"
         self.child_calls = 0
         self.child_systems: list[str] = []
         self.release_child = threading.Event()
@@ -314,8 +314,21 @@ class SubagentFixture(steering.SteeringFixture):
                 self.child_context_sizes.append(len(messages))
                 user_text = next(m for m in reversed(messages) if m["role"] == "user")["content"]
                 if "[RECALL closeout" in user_text:
+                    if latest["role"] == "tool":  # the second call of an attempt that ran a tool
+                        yield "content", "Quick fixes: need to cut more"
+                        yield {"usage": {"prompt_tokens": 10, "completion_tokens": 5}}
+                        deadline = monotonic() + 4
+                        while monotonic() < deadline:
+                            cancellation.raise_if_cancelled()
+                            sleep(0.02)
+                        return
                     self.closeouts.append(user_text)
                     plan = self.closeout_plan[min(len(self.closeouts), len(self.closeout_plan)) - 1]
+                    if plan == "tool":  # keeps working instead of writing the summary
+                        yield "content", "Let me check one more thing."
+                        yield {"usage": {"prompt_tokens": 100, "completion_tokens": 30}, "tool_calls": [
+                            {"id": f"cl-{len(self.closeouts)}", "name": "no_such_tool", "arguments": {"command": "ls /work"}}]}
+                        return
                     if plan == "hang":  # a provider call that ignores cancellation
                         sleep(2.5)
                     if plan == "answer":
