@@ -757,7 +757,7 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
 
     @app.get("/api/agents/{agent_id}/chats/{chat_id}")
     def get_chat(
-        response: Response, agent_id: str, chat_id: str, limit: Optional[int] = Query(None, ge=1, le=5000),
+        response: Response, agent_id: str, chat_id: str, limit: Optional[int] = Query(None, ge=1),
         before: Optional[int] = Query(None, ge=0), owner: str = Depends(agent_owner),
     ):
         started = time.perf_counter()
@@ -1230,7 +1230,7 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
     @app.get("/api/tasks")
     def list_tasks(
         agent: Optional[str] = None, chat: Optional[str] = None, status: str = "",
-        limit: int = Query(0, ge=0, le=500), user_id: str = Depends(current_user),
+        limit: int = Query(0, ge=0), user_id: str = Depends(current_user),
     ):
         return service.list_tasks(user_id, agent, chat, status, limit)
 

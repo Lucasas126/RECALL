@@ -86,7 +86,7 @@ TELEGRAM_ALLOWED_USERS_ENV = _telegram["allowed_users_env"]
 def parse_chat_idle_minutes(yaml_value: object, env_value: str | None = None) -> float:
     """Minutes without a message after which Telegram starts a new chat.
 
-    `telegram.chat_idle_minutes` (default 60, integer 1..10080) is overridden by the local environment variable
+    `telegram.chat_idle_minutes` (default 60, any integer of at least 1) is overridden by the local environment variable
     RECALL_TELEGRAM_CHAT_IDLE_MINUTES (any positive number, fractional allowed, e.g. 0.5 for tests).
     """
     if env_value is not None and env_value.strip():
@@ -99,8 +99,8 @@ def parse_chat_idle_minutes(yaml_value: object, env_value: str | None = None) ->
         return minutes
     if yaml_value is None:
         return 60.0
-    if isinstance(yaml_value, bool) or not isinstance(yaml_value, int) or not 1 <= yaml_value <= 10080:
-        raise ValueError(f"telegram.chat_idle_minutes must be an integer from 1 to 10080, got {yaml_value!r}")
+    if isinstance(yaml_value, bool) or not isinstance(yaml_value, int) or yaml_value < 1:
+        raise ValueError(f"telegram.chat_idle_minutes must be an integer of at least 1, got {yaml_value!r}")
     return float(yaml_value)
 
 
