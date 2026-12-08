@@ -15,6 +15,10 @@ _AUDIO = {
 
 
 class VoiceMessageServiceTests(models_tests.ModelFixture):
+    def _stored_data_url(self, entry: dict) -> str:
+        """The file of a turn's media entry as the page would get it: read back from the chat's media folder."""
+        return self.service._media_data_url(self.service._conversations("user-one", "agent-one"), self.chat, entry).replace(
+            "audio/webm;codecs=opus", "audio/webm")
     def _send_audio(self, transcript: str):
         resolved = Mock(provider_name="openrouter", api_key="test")
         transcriber = Mock()
@@ -27,10 +31,12 @@ class VoiceMessageServiceTests(models_tests.ModelFixture):
         self._send_audio("Hello there")
         turn = self.service.get_chat("user-one", "agent-one", self.chat)["messages"][0]
         self.assertIn("Hello there", turn["content"])
-        self.assertEqual(turn["media"], [{
+        [entry] = turn["media"]
+        self.assertEqual({k: v for k, v in entry.items() if k != "ref"}, {
             "name": "voice.webm", "modality": "audio", "mime_type": "audio/webm;codecs=opus",
-            "data_url": _AUDIO["data_url"], "transcript": "Hello there",
-        }])
+            "size": 36, "transcript": "Hello there",
+        })
+        self.assertEqual(self._stored_data_url(entry), _AUDIO["data_url"])
 
     def test_transcript_survives_reloading_the_chat(self) -> None:
         self._send_audio("Hola qué tal")
@@ -64,7 +70,8 @@ class VoiceMessageServiceTests(models_tests.ModelFixture):
         turn = self._edit("and more", ["Hello, Alex"])
         self.assertEqual(turn["content"], "and more\n\n[AUDIO] Audio transcription:\nHello, Alex")
         self.assertEqual([m["transcript"] for m in turn["media"]], ["Hello, Alex"])
-        self.assertEqual(turn["media"][0]["data_url"], _AUDIO["data_url"])
+        self.assertNotIn("data_url", turn["media"][0])
+        self.assertEqual(self._stored_data_url(turn["media"][0]), _AUDIO["data_url"])
 
     def test_heard_text_edited_inside_the_message_leaves_a_plain_player(self) -> None:
         self._send_audio("Hello there")
@@ -117,6 +124,10 @@ class VoiceMessageServiceTests(models_tests.ModelFixture):
 
 
 class SentPdfServiceTests(models_tests.ModelFixture):
+    def _stored_data_url(self, entry: dict) -> str:
+        """The file of a turn's media entry as the page would get it: read back from the chat's media folder."""
+        return self.service._media_data_url(self.service._conversations("user-one", "agent-one"), self.chat, entry).replace(
+            "audio/webm;codecs=opus", "audio/webm")
     _PDF = {
         "modality": "document", "name": "informe.pdf", "mime_type": "application/pdf", "format": "pdf",
         "data_url": "data:application/pdf;base64," + "QUJD" * 12,
@@ -131,10 +142,11 @@ class SentPdfServiceTests(models_tests.ModelFixture):
         self._send_pdf()
         turn = self.service.get_chat("user-one", "agent-one", self.chat)["messages"][0]
         self.assertIn("page text", turn["content"])  # the model still gets the text
-        self.assertEqual(turn["media"], [{
-            "name": "informe.pdf", "modality": "document", "mime_type": "application/pdf",
-            "data_url": self._PDF["data_url"],
-        }])
+        [entry] = turn["media"]
+        self.assertEqual({k: v for k, v in entry.items() if k != "ref"}, {
+            "name": "informe.pdf", "modality": "document", "mime_type": "application/pdf", "size": 36,
+        })
+        self.assertEqual(self._stored_data_url(entry), self._PDF["data_url"])
 
     def test_editing_the_message_keeps_the_pdf(self) -> None:
         self._send_pdf()

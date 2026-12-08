@@ -6695,11 +6695,24 @@ function fillDataFileCard(item, label) {
   fillFileCard(item, label, tr("Data file, not processed directly"));
 }
 
-// One attachment of a sent message. `data_url` (kept on the turn) lets the person see or hear what was sent.
+// ---- chat media
+// Where the bytes of a turn's `media` entry are: an older transcript keeps them inline as `data_url`, a newer one keeps a `ref`
+// that the chat's media route serves. Both shapes are read forever.
+function mediaSource(attachment, agentId = state.agentId, chatId = state.chatId) {
+  if (attachment?.data_url) return attachment.data_url;
+  if (attachment?.ref && agentId && chatId) {
+    return `/api/agents/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(chatId)}/media/${encodeURIComponent(attachment.ref)}`;
+  }
+  return "";
+}
+// ---- end chat media
+
+// One attachment of a sent message. `data_url` or `ref` (kept on the turn) lets the person see or hear what was sent.
 function attachmentView(attachment) {
   const label = attachment.name || attachment.modality || "attachment";
-  const kind = attachment.data_url && ["image", "audio", "video"].includes(attachment.modality) ? attachment.modality : null;
-  const download = !kind && attachment.data_url && attachment.modality === "document";  // a file the agent sent
+  const source = mediaSource(attachment);
+  const kind = source && ["image", "audio", "video"].includes(attachment.modality) ? attachment.modality : null;
+  const download = !kind && source && attachment.modality === "document";  // a file the agent sent
   const item = document.createElement(kind ? "div" : download ? "a" : "span");
   item.className = "attachment-name" + (kind ? ` attachment-${kind}` : "");
   if (download && (attachment.mime_type === "application/pdf" || /\.pdf$/i.test(label))) item.classList.add("attachment-pdf");
@@ -6709,11 +6722,11 @@ function attachmentView(attachment) {
     if (CARDLESS_MODALITIES.includes(attachment.modality)) return item;  // an old turn without its data: a plain chip
     if (attachment.modality === "data") fillDataFileCard(item, label);  // styled like the cards of files an agent hands over
     else fillFileCard(item, label);
-    if (download) { item.href = attachment.data_url; item.download = label; item.title = tr("Download"); }
+    if (download) { item.href = source; item.download = label; item.title = tr("Download"); }
     return item;
   }
   const media = document.createElement(kind === "image" ? "img" : kind);
-  media.src = attachment.data_url;
+  media.src = source;
   if (kind === "image") { media.alt = label; media.loading = "lazy"; }
   else { media.controls = true; media.preload = "metadata"; }
   const caption = document.createElement("span");

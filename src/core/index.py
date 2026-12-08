@@ -435,6 +435,9 @@ class _Store:
                     self.running = None
                     self.jobs_changed.notify_all()
 
+    def is_open(self) -> bool:
+        return self._client is not None
+
     def close(self) -> None:
         with self.jobs_changed:
             self._closed = True
@@ -464,6 +467,13 @@ def _store_for(path: Path, collection: str) -> _Store:
             store = _Store(key, collection)
             _STORES[key] = store
         return store
+
+
+def index_stats() -> dict[str, int]:
+    """How many index stores this process holds and how many have a Chroma client open."""
+    with _STORES_GUARD:
+        stores = list(_STORES.values())
+    return {"stores": len(stores), "open": sum(1 for store in stores if store.is_open())}
 
 
 def close_index(path: Path) -> None:

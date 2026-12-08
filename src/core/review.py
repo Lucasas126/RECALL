@@ -88,7 +88,7 @@ class ReviewQueue:
         marks = self.watermarks()
         items = []
         for chat_id in existing - disposable:  # disposable chats are never learned from
-            turns = self._conversations.load(chat_id)
+            turns = self._conversations.load(chat_id, light=True)
             reviewed = min(marks.get(chat_id, 0), len(turns))
             if len(turns) <= reviewed:
                 continue
@@ -123,7 +123,7 @@ class ReviewQueue:
             raise FileNotFoundError(f"chat not found: {chat_id}")
         if self._conversations.is_disposable(chat_id):
             raise InputError("chat {chat_id} is disposable and is not reviewed", chat_id=chat_id)
-        turns = self._conversations.load(chat_id)
+        turns = self._conversations.load(chat_id, light=True)
         stored = min(self.watermarks().get(chat_id, 0), len(turns))
         if from_turn is not None:
             reviewed = min(max(from_turn - 1, after or 0, 0), len(turns))

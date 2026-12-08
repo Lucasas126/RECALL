@@ -1232,10 +1232,10 @@ class TaskManager:
     def _final_answer(self, live: _LiveTask) -> str:
         """The worker's last completed assistant message, read from its hidden chat."""
         try:
-            turns = self._service._conversations(live.user_id, live.agent_id).load(live.chat_id)
+            turns = self._service._conversations(live.user_id, live.agent_id).last_assistant(live.chat_id, live.turn_floor)
         except Exception:
             return ""
-        return _last_answer(turns[live.turn_floor:])  # only this run's turns: a follow-up must not return the old answer
+        return _last_answer(turns)  # only this run's turns: a follow-up must not return the old answer
 
     def _finish(self, live: _LiveTask, status: str, *, reason: str | None = None, error: str | None = None, text: str = "") -> None:
         """End the task once: a final record is never rewritten, so whichever of the driver and the watchdog is first wins."""
@@ -1284,6 +1284,10 @@ class TaskManager:
             live.done.set()
         with self._guard:
             self._live.pop((live.user_id, live.task_id), None)
+        try:  # the worker's context (whole tool outputs) is not needed any more; a follow-up rebuilds it from the chat
+            self._service.release_chat_agent(live.user_id, live.agent_id, live.chat_id)
+        except Exception:
+            logger.debug("could not release the agent of task chat %s", live.chat_id, exc_info=True)
         parent_agent = live.parent_agent or live.agent_id
         if won and won[0]["wake"].get("state") == "pending" and self.serves(live.user_id, parent_agent, live.parent_chat):
             self._schedule_wake(live.user_id, parent_agent, live.parent_chat)  # else the process of the chat's origin claims it
