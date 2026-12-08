@@ -1194,7 +1194,7 @@ class TaskManager:
                 live.closeout_open = False
                 cut = live.closeout_cut
             try:
-                answer = _last_answer(conversations.load(live.chat_id)[floor:])
+                answer = _last_answer(conversations.last_assistant(live.chat_id, floor))
             except Exception:
                 answer = ""
             if not answer.strip() and cut and no_tools:
@@ -1249,7 +1249,7 @@ class TaskManager:
         steps: list[str] = []
         text = ""
         try:
-            turns = self._service._conversations(live.user_id, live.agent_id).load(live.chat_id)[live.turn_floor:]
+            turns = self._service._conversations(live.user_id, live.agent_id).load(live.chat_id, light=True)[live.turn_floor:]
         except Exception:
             turns = []
         for turn in turns:
