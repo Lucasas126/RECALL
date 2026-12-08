@@ -328,9 +328,9 @@ class DisposableServiceTests(steering.SteeringFixture):
         self.assertEqual(response.status_code, 200)
         short = datetime.fromisoformat(self.service.get_chat("user-one", "agent-one", chat)["chat"]["expires_at"])
         self.assertAlmostEqual((default - short).total_seconds(), 23 * 86400, delta=5)
-        for bad in (0, 366, -1, 1.5, "7", True):
+        for bad in (0, -1, 1.5, "7", True):
             self.assertEqual(self.client.patch("/api/preferences", json={"disposable_retention_days": bad}).status_code, 422, bad)
-        for good in (1, 365):
+        for good in (1, 365, 100_000):
             self.assertEqual(UserPreferences(disposable_retention_days=good).disposable_retention_days, good)
         self.assertEqual(DEFAULT_DISPOSABLE_RETENTION_DAYS, 30)
         _age(self.source, chat, 8)

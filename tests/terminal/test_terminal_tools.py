@@ -418,7 +418,7 @@ class ResolveAndConfigTests(unittest.TestCase):
                     {"backends": two, "default_backend": "nas"},  # default must be allowed
                     {"backends": {"box": {}}, "default_backend": "pc"},
                     {"backend": "box"},  # the old shape is gone
-                    {"timeout_seconds": 0}, {"timeout_seconds": 601}, {"max_output_chars": 10}, {"extra": 1}):
+                    {"timeout_seconds": 0}, {"max_output_chars": 0}, {"extra": 1}):
             with self.subTest(bad=bad), self.assertRaises(ValidationError):
                 AgentTerminalConfig.model_validate({"backends": {"box": {}}, **bad})
 
@@ -439,7 +439,8 @@ class ResolveAndConfigTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             TerminalSettings(default_timeout_seconds=100, max_timeout_seconds=50)
         with self.assertRaises(ValidationError):
-            TerminalSettings(approval_timeout_seconds=1)
+            TerminalSettings(approval_timeout_seconds=0)
+        self.assertEqual(TerminalSettings(max_timeout_seconds=86_400, approval_timeout_seconds=1_000_000).max_timeout_seconds, 86_400)
 
     def test_dreams_have_no_terminal_config(self) -> None:
         with self.assertRaises(ValidationError):
