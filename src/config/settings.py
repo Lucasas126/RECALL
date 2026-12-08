@@ -49,6 +49,9 @@ INDEX_FILE_TYPES = set(INDEX.file_types)         # files searched by the text to
 
 # ------------------------------------------------------------------ agent
 AGENT_MAX_TOOL_HOPS = _agent["max_tool_hops"]    # max tool round-trips per turn
+TOOL_RESULT_MAX_CHARS = int(_agent.get("max_tool_result_chars", 100_000))  # safety net on any one tool result
+if TOOL_RESULT_MAX_CHARS < 1000:
+    raise ValueError("settings.yaml agent.max_tool_result_chars must be at least 1000")
 
 # ------------------------------------------------------------------ memory size limits
 # application-wide maximum sizes of SOUL.md, MEMORY.md and USER.md (not configurable per user or agent)

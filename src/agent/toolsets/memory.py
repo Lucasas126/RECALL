@@ -4,7 +4,7 @@ import re
 from typing import TYPE_CHECKING, Annotated, Callable, Optional
 
 from src.agent.tooling import tool
-from src.agent.toolsets.common import cap_text, note_read, read_text, readable_sources, write_locks
+from src.agent.toolsets.common import READ_MAX_CHARS, cap_text, clip_around, note_read, read_text, readable_sources, write_locks
 from src.config.settings import INDEX_FILE_TYPES
 
 if TYPE_CHECKING:
@@ -12,7 +12,15 @@ if TYPE_CHECKING:
 
 _MAX_SEARCH_HITS = 50
 _MAX_SEARCH_LIMIT = 200
+_BODY_CHARS = 4_000  # longest chunk text one query_memory hit shows
 _COUNT_CAP = 20_000  # stop counting here: the total is reported as '20000+'
+
+
+def _clip_body(body: str) -> str:
+    """A chunk's text cut to `_BODY_CHARS` (a chat chunk can hold one huge token, e.g. base64) with a marker."""
+    if len(body) <= _BODY_CHARS:
+        return body
+    return f"{body[:_BODY_CHARS]} …[chunk cut: {len(body)} chars; read the address for the rest]"
 
 
 def _path_matcher(path: str):
@@ -65,7 +73,7 @@ def build_memory_tools(agent: Agent) -> list[Callable[..., str]]:
             return "no matching memories."
         return "\n\n".join(
             f"[{hit['address']}{' > ' + hit['context'] if hit.get('context') else ''}] (score {hit['score']:.2f})\n"
-            f"{hit.get('body', hit['document'])}"
+            f"{_clip_body(hit.get('body', hit['document']))}"
             for hit in hits
         )
 
@@ -85,6 +93,7 @@ def build_memory_tools(agent: Agent) -> list[Callable[..., str]]:
         wanted = _path_matcher(path)
         hits: list[str] = []
         total = 0
+        size = 0
         for src in readable_sources(sources, source):
             for rel in src.walk(INDEX_FILE_TYPES):
                 if not wanted(f"{src.name}/{rel}", rel):
@@ -95,8 +104,9 @@ def build_memory_tools(agent: Agent) -> list[Callable[..., str]]:
                     continue
                 for number, line in enumerate(text.splitlines(), 1):
                     if needle in line.lower():
-                        if offset <= total < offset + limit:
-                            hits.append(f"[{src.name}:{rel}:{number}] {line.strip()}")
+                        if offset <= total < offset + limit and size < READ_MAX_CHARS:
+                            hits.append(f"[{src.name}:{rel}:{number}] {clip_around(line, query)}")
+                            size += len(hits[-1]) + 1
                         total += 1
                 if total >= _COUNT_CAP:
                     break
@@ -109,6 +119,8 @@ def build_memory_tools(agent: Agent) -> list[Callable[..., str]]:
         footer = f"showing {offset + 1}-{last} of {count} matches"
         if last < total:
             footer += f"; next page: offset={last}"
+            if size >= READ_MAX_CHARS:
+                footer += f" (output capped at {READ_MAX_CHARS} chars)"
         return "\n".join(hits) + f"\n... ({footer})"
 
     @tool

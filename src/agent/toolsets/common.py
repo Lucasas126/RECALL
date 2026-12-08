@@ -47,6 +47,17 @@ def cap_text(content: str, lines: list[int] | None = None) -> str:
     return f"{text}\n…[{'; '.join(notes)}]" if notes else text
 
 
+def clip_around(line: str, needle: str, width: int = READ_LINE_CHARS) -> str:
+    """`line` cut to about `width` chars around the first case-insensitive `needle`, with a marker giving its length."""
+    line = line.strip()
+    if len(line) <= width:
+        return line
+    at = max(0, line.lower().find(needle.lower()))
+    start = max(0, min(at - width // 2, len(line) - width))
+    piece = line[start : start + width]
+    return f"{'…' if start else ''}{piece}{'…' if start + width < len(line) else ''} [line cut: {len(line)} chars, match at {at}]"
+
+
 def readable_sources(sources: SourceRegistry, source: str) -> list[Source]:
     """Return readable sources, optionally restricted to one source name."""
     names = [source] if source else sources.names()

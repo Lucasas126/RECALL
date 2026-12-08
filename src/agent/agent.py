@@ -19,7 +19,7 @@ from src.agent.profile import AgentProfile, load_profile, system_prompt
 from src.agent.tool_groups import AUTOMATION_EXTRA_GROUPS, DISPOSABLE_BLOCKED_TOOLS, TOOL_GROUP_TOOLS
 
 AUTOMATION_EXTRA_TOOLS = tuple(name for group in AUTOMATION_EXTRA_GROUPS for name in TOOL_GROUP_TOOLS[group])
-from src.agent.tooling import coerce_arguments
+from src.agent.tooling import cap_result, coerce_arguments
 from src.agent.tools import TOOL_ORDER, build_tools, chat_folder_options
 from src.agent.toolsets.delegate import delegate_notice, worker_prompt
 from src.agent.toolsets.agents import agents_notice
@@ -1026,6 +1026,7 @@ class Agent:
                 except Exception as e:  # surfaced back to the model, not fatal
                     result, failed = f"error: {e}", True
             logger.info("tool %s(%s)", name, args)
+            result = cap_result(result) if isinstance(result, str) else result
             self.messages.append(
                 {"role": "tool", "tool_call_id": tc["id"], "name": name, "content": result}
             )

@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Annotated, Callable, Optional
 
 from src.agent.tooling import tool
 from src.agent.read_ledger import file_digest
-from src.agent.toolsets.common import cap_text, ledger_of, mark_written, note_read, write_locks
+from src.agent.toolsets.common import cap_text, clip_around, ledger_of, mark_written, note_read, write_locks
 from src.core.sources.base import pdf_text
 from src.core.sources.folders import FolderSource
 
@@ -100,7 +100,7 @@ def build_folder_tools(agent: Agent, *, writable: bool) -> list[Callable[..., st
                     continue
                 for number, line in enumerate(text.splitlines(), 1):
                     if needle in line.lower():
-                        hits.append(f"[{folder.name}:{rel}:{number}] {line.strip()}")
+                        hits.append(f"[{folder.name}:{rel}:{number}] {clip_around(line, query, 400)}")
                         if len(hits) >= _MAX_SEARCH_HITS:
                             return "\n".join(hits) + f"\n... (stopped at {_MAX_SEARCH_HITS} matches)"
         return "\n".join(hits) if hits else "no matches."

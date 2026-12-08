@@ -5,6 +5,22 @@ import json
 import types as _types
 from typing import Annotated, Callable, Union, get_args, get_origin, get_type_hints
 
+
+
+def cap_result(text: str, limit: int | None = None) -> str:
+    """One tool result cut to `limit` chars (default `agent.max_tool_result_chars`) with a visible note.
+
+    The safety net for every tool: whatever a tool returns, it never adds more than this to the model's context."""
+    if limit is None:
+        from src.config.settings import TOOL_RESULT_MAX_CHARS
+
+        limit = TOOL_RESULT_MAX_CHARS
+    if len(text) <= limit:
+        return text
+    return (f"{text[:limit]}\n…[tool result cut: {len(text)} chars, showing the first {limit}. "
+            "Narrow the request (a path, a line range, a smaller limit or a more specific query) to see the rest]")
+
+
 _JSON_TYPES = {str: "string", int: "integer", float: "number", bool: "boolean", list: "array", dict: "object"}
 
 
