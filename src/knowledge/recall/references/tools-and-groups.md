@@ -15,6 +15,7 @@ Addresses are `source:path`, e.g. `mind_palace:notes/pets.md`.
 | `list_tags` | memory_read | tags of markdown notes with counts |
 | `find_notes_by_tag` | memory_read | notes with any (default) or all of the tags |
 | `session_search` | memory_read | search inside past conversations, this one included; meaning by default, exact text if the query is in double quotes |
+| `read_chat` | memory_read | read a past conversation by turn range in bounded parts (media never shown; each result says how to continue) |
 | `view_image` | memory_read | look at an image or PDF pages (`pages` like `1-3,5`, at most 6; `max_edge` 256-2048 px): shown in the next message, downscaled, dropped at the user's next message; image models only; max 6 per user message |
 | `write` | memory_edit | create or overwrite `source:path` |
 | `append` | memory_edit | append to a file (created if missing) |
@@ -94,7 +95,7 @@ Addresses are `source:path`, e.g. `mind_palace:notes/pets.md`.
 
 | Group | Tools |
 | --- | --- |
-| `memory_read` | `query_memory`, `search`, `list_memories`, `read`, `list_tags`, `find_notes_by_tag`, `session_search`, `view_image` |
+| `memory_read` | `query_memory`, `search`, `list_memories`, `read`, `list_tags`, `find_notes_by_tag`, `session_search`, `read_chat`, `view_image` |
 | `memory_edit` | `write`, `append`, `edit`, `move`, `delete`, `make_pdf` |
 | `charts` | `render_chart`, `render_diagram` (opt-in) |
 | `web` | `web_search`, `web_retrieve` |

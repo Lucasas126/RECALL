@@ -223,8 +223,8 @@ class ProcessRegistry:
                 logger.exception("process finish hook failed")
 
     # ---- use
-    def read(self, user_id: str, process_id: str, tail: int = 50) -> dict:
-        """The record plus the last `tail` lines of its output."""
+    def read(self, user_id: str, process_id: str, tail: int = 50, start: int | None = None) -> dict:
+        """The record plus the last `tail` lines of its output, or `tail` lines from line `start` (1-based)."""
         record = self.get(user_id, process_id)
         try:
             text = self.log_path(user_id, process_id).read_bytes().decode("utf-8", "replace")
@@ -232,9 +232,17 @@ class ProcessRegistry:
             text = ""
         tail = max(1, min(int(tail), MAX_TAIL_LINES))
         lines = text.splitlines()
-        record["output"] = "\n".join(lines[-tail:])
+        if start is not None:
+            first = max(1, int(start))
+            chosen = lines[first - 1 : first - 1 + tail]
+        else:
+            first = max(1, len(lines) - tail + 1)
+            chosen = lines[-tail:]
+        record["output"] = "\n".join(chosen)
         record["output_lines"] = len(lines)
-        record["output_truncated"] = len(lines) > tail
+        record["output_truncated"] = len(chosen) < len(lines)
+        record["first_line"] = first
+        record["last_line"] = first + len(chosen) - 1
         return record
 
     def wait(self, user_id: str, process_id: str, timeout_s: float = 30.0, cancelled=None) -> dict:

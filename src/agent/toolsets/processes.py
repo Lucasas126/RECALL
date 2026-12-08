@@ -29,6 +29,9 @@ PROCESS_WAKE_TAIL = (
 _OUTPUT_TAG_RE = re.compile(r"<(\s*/?\s*)process_output", re.IGNORECASE)
 
 
+_OUTPUT_CHARS = 20_000  # most output one process_read shows
+
+
 def process_wake_frame(blocks: list[str]) -> str:
     return f"{PROCESS_WAKE_HEAD}\n\n" + "\n\n".join(blocks) + f"\n\n{PROCESS_WAKE_TAIL}"
 
@@ -137,17 +140,34 @@ def build_process_tools(
     @tool
     def process_read(
         id: Annotated[str, "process id from process_start"],
-        tail: Annotated[int, "how many of the last output lines to show (default 50, at most 500)"] = 50,
+        tail: Annotated[int, "how many output lines to show (default 50, at most 500); the last ones unless from_line is set"] = 50,
+        from_line: Annotated[int, "optional: first output line to show, 1-based, to read the output part by part"] = 0,
     ) -> str:
-        """The state, exit code and last output lines of a background process (stdout and stderr together)."""
+        """The state, exit code and last output lines of a background process (stdout and stderr together).
+        With from_line it shows `tail` lines from there; the result says which lines it showed and how to continue."""
         record, error = mine(id)
         if record is None:
             return error
-        data = registry.read(user_id, id, tail)
-        out, _ = clean(data["output"], 20_000)
+        data = registry.read(user_id, id, tail, from_line if from_line > 0 else None)
+        rows = data["output"].splitlines()
+        kept, used = 0, 0
+        for row in rows if from_line > 0 else reversed(rows):  # keep whole lines within the budget
+            if kept and used + len(row) + 1 > _OUTPUT_CHARS:
+                break
+            used += len(row) + 1
+            kept += 1
+        shown = rows[:kept] if from_line > 0 else rows[len(rows) - kept :]
+        first = data["first_line"] if from_line > 0 else data["last_line"] - kept + 1
+        last = first + kept - 1
+        out, _ = clean("\n".join(shown), _OUTPUT_CHARS)
         if data["state"] != RUNNING:
             registry.mark_seen(user_id, id)
-        cut = f"\n(showing the last {tail} of {data['output_lines']} lines)" if data["output_truncated"] else ""
+        cut = ""
+        if data["output_lines"] and (first > 1 or last < data["output_lines"]):
+            cut = f"\n(showing lines {first}-{last} of {data['output_lines']}"
+            if last < data["output_lines"]:
+                cut += f"; continue with from_line={last + 1}"
+            cut += ")"
         return f"{_summary(data)}{cut}\n" + (out if out.strip() else "(no output yet)")
 
     @tool

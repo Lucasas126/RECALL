@@ -53,6 +53,25 @@ class ProcessToolTests(ToolsBase):
         self.assertIn("hi", tools["process_read"](process_id))
         self.assertIn(process_id, tools["process_list"]())
 
+    def test_process_read_walks_a_huge_output_from_line_to_line(self) -> None:
+        import re
+
+        tools = self.tools()
+        script = "for i in range(1, 301): print(f'{i:04d} ' + 'x' * 300)"
+        started = tools["process_start"](f"{sys.executable} -c \"{script}\"")
+        process_id = started.split("started process ")[1].split(" ")[0]
+        tools["process_wait"](process_id, 20)
+        seen, start = [], 1
+        for _ in range(100):
+            out = tools["process_read"](process_id, 500, start)
+            self.assertLess(len(out), 25_000)
+            seen += re.findall(r"^(\d{4}) x", out, re.M)
+            match = re.search(r"continue with from_line=(\d+)", out)
+            if not match:
+                break
+            start = int(match.group(1))
+        self.assertEqual(seen, [f"{i:04d}" for i in range(1, 301)])
+
     def test_stop_ends_a_running_process(self) -> None:
         tools = self.tools()
         process_id = tools["process_start"]("sleep 60").split("started process ")[1].split(" ")[0]

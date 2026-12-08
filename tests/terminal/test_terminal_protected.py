@@ -307,6 +307,22 @@ class FileToolTests(ProtectedCase):
         self.assertIn("protected path", files.sandbox_search(session, "x", str(self.cfg / "keys" / "sub" / "z"), files=True))
         self.assertEqual(session.backend.calls, [])
 
+    def test_sandbox_read_and_search_stay_bounded_and_say_how_to_continue(self) -> None:
+        wide = [f"{n:6d}|" + "y" * 900 for n in range(1, 101)]
+        session = self.session("off", handler=lambda *a: Result(0, "\n".join(wide) + "\n@@TOTAL 5000\n"))
+        out = files.sandbox_read(session, str(self.work / "big.txt"), 1, 100)
+        self.assertLessEqual(len(out), session.output_limit + 300)
+        self.assertRegex(out, r"lines 1-\d+ of 5000")
+        self.assertRegex(out, r"Use offset=\d+ to continue")
+        hits = "".join(f"{self.work.as_posix()}/f.txt:{n}:" + "z" * 900 + "\n" for n in range(1, 120))
+        session = self.session("off", handler=lambda *a: Result(0, hits))
+        out = files.sandbox_search(session, "z", str(self.work))
+        self.assertLessEqual(len(out), session.output_limit + 300)
+        self.assertRegex(out, r"continue with offset=\d+")
+        self.assertIn("tail -n +1 ", session.backend.calls[-1].command)
+        files.sandbox_search(session, "z", str(self.work), offset=40)
+        self.assertIn("tail -n +41 ", session.backend.calls[-1].command)
+
     def test_search_excludes_and_filters_protected_files(self) -> None:
         def handler(command, cwd, timeout, stdin):
             return Result(0, f"{self.key.as_posix()}:1:SECRET\n{self.work.as_posix()}/ok.txt:2:fine\n"

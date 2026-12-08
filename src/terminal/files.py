@@ -136,13 +136,24 @@ def sandbox_read(session: TerminalSession, path: str, offset: int = 1, limit: in
     total = 0
     if lines and lines[-1].startswith(_TOTAL):
         total = int(lines.pop().removeprefix(_TOTAL) or 0)
-    text, _ = clean("\n".join(lines), session.output_limit)
-    shown_end = offset + len(lines) - 1
     if not lines:
         return f"{path}: empty or past the end ({total} lines in total)"
+    # keep whole lines within the output limit (a cut in the middle would hide lines the footer says were shown)
+    budget = session.output_limit
+    kept = 0
+    used = 0
+    for row in lines:
+        if kept and used + len(row) + 1 > budget:
+            break
+        used += len(row) + 1
+        kept += 1
+    text, _ = clean("\n".join(lines[:kept]), budget)
+    shown_end = offset + kept - 1
     footer = f"\n[{path}: lines {offset}-{shown_end} of {total}]"
     if shown_end < total:
         footer += f" Use offset={shown_end + 1} to continue."
+        if kept < len(lines):
+            footer += f" (output capped at {budget} chars; a smaller limit avoids the cap)"
     return text + footer
 
 
@@ -342,8 +353,9 @@ def _write_after_patch(session: TerminalSession, path: str, content: str, assess
 
 # ---------------------------------------------------------------------- search
 def sandbox_search(session: TerminalSession, pattern: str, path: str = ".", glob: str | None = None,
-                   files: bool = False) -> str:
+                   files: bool = False, offset: int = 0) -> str:
     path = _checked(session, "sandbox_search", path or ".")
+    offset = max(0, int(offset or 0))
     if not isinstance(pattern, str) or not pattern or "\x00" in pattern:
         session.audit_refusal("sandbox_search", "sandbox_search (invalid pattern)", "invalid pattern")
         raise ValueError("pattern must be a non-empty string without NUL bytes")
@@ -360,7 +372,7 @@ def sandbox_search(session: TerminalSession, pattern: str, path: str = ".", glob
         hide += "".join(f" -not -path {shlex.quote('*/' + d + '/*')}" for d in skip_dirs)
         script = (
             f"f={p}\n[ -e \"$f\" ] || exit {_MISSING}\n"
-            f"find \"$f\"{name}{hide} -not -path '*/.git/*' 2>/dev/null | head -n {cap}"
+            f"find \"$f\"{name}{hide} -not -path '*/.git/*' 2>/dev/null | tail -n +{offset + 1} | head -n {cap}"
         )
         display = f"find files named {pattern} in {path}"
     else:
@@ -369,7 +381,7 @@ def sandbox_search(session: TerminalSession, pattern: str, path: str = ".", glob
         include += "".join(f" --exclude-dir={shlex.quote(d)}" for d in skip_dirs)
         script = (
             f"f={p}\n[ -e \"$f\" ] || exit {_MISSING}\n"
-            f"grep -rIn -E --exclude-dir=.git{include} -e {shlex.quote(pattern)} -- \"$f\" | head -n {cap}"
+            f"grep -rIn -E --exclude-dir=.git{include} -e {shlex.quote(pattern)} -- \"$f\" | tail -n +{offset + 1} | head -n {cap}"
         )
         display = f"search {pattern} in {path}" + (f" ({glob})" if glob else "")
     result, denial = session.run(
@@ -390,5 +402,16 @@ def sandbox_search(session: TerminalSession, pattern: str, path: str = ".", glob
             return "error: " + clean(result.stderr, 500)[0]
         return "no matches"
     more = len(lines) > MAX_SEARCH_RESULTS
-    text, _ = clean("\n".join(lines[:MAX_SEARCH_RESULTS]), session.output_limit)
-    return text + (f"\n[showing the first {MAX_SEARCH_RESULTS} results; narrow the search]" if more else "")
+    shown = [row if len(row) <= MAX_LINE_CHARS else f"{row[:MAX_LINE_CHARS]} [line cut: {len(row)} chars]"
+             for row in lines[:MAX_SEARCH_RESULTS]]
+    budget = session.output_limit
+    kept, used = 0, 0
+    for row in shown:
+        if kept and used + len(row) + 1 > budget:
+            break
+        used += len(row) + 1
+        kept += 1
+    text, _ = clean("\n".join(shown[:kept]), budget)
+    if more or kept < len(shown):
+        return text + f"\n[showing results {offset + 1}-{offset + kept}; more exist: continue with offset={offset + kept}]"
+    return text

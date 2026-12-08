@@ -282,9 +282,10 @@ def build_delegate_tools(config: ResolvedAgent) -> list[Callable[..., str]]:
     def task_result(
         id: Annotated[str, "task id"],
         full: Annotated[bool, "the worker's whole final answer instead of the capped result"] = False,
+        offset: Annotated[int, "with full: first character to show, to read a long answer part by part"] = 0,
     ) -> str:
-        """Get a task's result or status."""
-        return _call(lambda run: run.tasks.result(run, id, full))
+        """Get a task's result or status. A long full answer comes in parts: the note at its end gives the next offset."""
+        return _call(lambda run: run.tasks.result(run, id, full, offset))
 
     @tool
     def task_steer(

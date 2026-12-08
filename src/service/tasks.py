@@ -1657,7 +1657,7 @@ class TaskManager:
             lines.append(f"{r['id']} {r['status']}{' unread' if unread else ''} {_age(r['created_at'])}{model} {r['title']}")
         return "\n".join(lines)
 
-    def result(self, parent: RunContext, task_id: str, full: bool = False) -> dict:
+    def result(self, parent: RunContext, task_id: str, full: bool = False, offset: int = 0) -> dict:
         """A task's result (or its status while it runs); reading a finished task's result marks it consumed (no wake)."""
         record = self._record(parent.user_id, task_id, self._owner(parent))
         if record["status"] not in FINAL_STATES:
@@ -1669,8 +1669,13 @@ class TaskManager:
             except Exception:
                 turns = []
             if text := _last_answer(turns):
-                capped, out["truncated"] = _cap(text, FULL_RESULT_CHARS)
-                out["result"] = untrusted_block(capped)
+                start = max(0, int(offset or 0))
+                piece = text[start : start + FULL_RESULT_CHARS]
+                out["truncated"] = start + len(piece) < len(text)
+                if out["truncated"]:
+                    piece += (f"\n[truncated: showing characters {start}-{start + len(piece)} of {len(text)}; "
+                              f"continue with task_result(id, full=true, offset={start + len(piece)})]")
+                out["result"] = untrusted_block(piece)
         self.consume(parent.user_id, record["id"])
         return out
 

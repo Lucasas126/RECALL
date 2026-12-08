@@ -248,12 +248,14 @@ def build_terminal_tools(
         path: Annotated[str, "directory or file to search (default: the workdir)"] = ".",
         glob: Annotated[str | None, "only search files whose names match this glob, e.g. *.py"] = None,
         files: Annotated[bool, "list file names matching the glob pattern instead of searching contents"] = False,
+        offset: Annotated[int, "results to skip (paging): the result ends with the offset that continues it"] = 0,
         backend: Annotated[str | None, BACKEND_HELP] = None,
     ) -> str:
         """Search a backend's files: regex over file contents (file:line:text) or, with files=true, find files by
-        name pattern. At most 200 results. If denied, do not retry."""
+        name pattern. At most 200 results per call; when more exist the result ends with the next offset.
+        If denied, do not retry."""
         session, error = pick(backend)
-        return error or _search(session, pattern, path, glob, files)
+        return error or _search(session, pattern, path, glob, files, offset)
 
     terminal.sessions = sessions  # type: ignore[attr-defined]  # `send_file` and `view_image` fetch files through them
     tools = [terminal, sandbox_read, sandbox_write, sandbox_patch, sandbox_search, upload_to_backend,
@@ -270,5 +272,5 @@ def build_terminal_tools(
     return tools
 
 
-def _search(session: TerminalSession, pattern: str, path: str, glob: str | None, by_name: bool) -> str:
-    return files.sandbox_search(session, pattern, path, glob, by_name)
+def _search(session: TerminalSession, pattern: str, path: str, glob: str | None, by_name: bool, offset: int = 0) -> str:
+    return files.sandbox_search(session, pattern, path, glob, by_name, offset)

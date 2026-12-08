@@ -315,6 +315,25 @@ class WakeTests(AsyncFixture):
         self.assertIn("\nRESULT for: find X\n</task_result>", self.manager.result(self.parent(), live.task_id, full=True)["result"])
         self.assertEqual(limits.result_max_chars, 500)
 
+    def test_a_long_full_answer_is_read_in_parts_with_offset(self) -> None:
+        from src.service import tasks as tasks_module
+
+        live = self.launch(wake=False)
+        live.done.wait(5)
+        answer = "".join(f"{i:07d}" for i in range(20000))  # 140000 chars, over FULL_RESULT_CHARS
+        with patch.object(tasks_module, "_last_answer", return_value=answer):
+            got, offset = "", 0
+            while True:
+                out = self.manager.result(self.parent(), live.task_id, full=True, offset=offset)
+                block = out["result"]
+                self.assertLess(len(block), tasks_module.FULL_RESULT_CHARS + 2000)
+                body = block.split("\n", 1)[1].split("\n[truncated:")[0].split("\n</task_result>")[0]
+                got += body
+                if not out["truncated"]:
+                    break
+                offset += tasks_module.FULL_RESULT_CHARS
+        self.assertEqual(got, answer)
+
     def test_delivery_is_idempotent(self) -> None:
         live = self.start()
         self.assertTrue(until(lambda: self.settled(1)))

@@ -117,7 +117,7 @@ SECRET_TOOLS: Final[tuple[str, ...]] = ("secret_list", "secret_copy", "secret_re
 
 TOOL_GROUP_TOOLS: Final[dict[str, tuple[str, ...]]] = {
     "memory_read": (
-        "query_memory", "search", "list_memories", "read", "list_tags", "find_notes_by_tag", "session_search", "view_image",
+        "query_memory", "search", "list_memories", "read", "list_tags", "find_notes_by_tag", "session_search", "read_chat", "view_image",
     ),
     "memory_edit": ("write", "append", "edit", "move", "delete", "make_pdf"),
     "charts": ("render_chart", "render_diagram"),
