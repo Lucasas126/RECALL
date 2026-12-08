@@ -118,7 +118,7 @@ class AutomationTriggerIn(BaseModel):
 
     kind: Literal["at", "every", "cron", "process_end"]
     at: str = Field(default="", max_length=40)
-    minutes: int = Field(default=0, ge=0, le=60 * 24 * 31)
+    minutes: int = Field(default=0, ge=0)
     cron: str = Field(default="", max_length=120)
     process: str = Field(default="", max_length=20)
 

@@ -11,17 +11,17 @@ from src.utils.files import atomic_write_text, exclusive_file_lock
 from src.utils.i18n import UserMessageError
 
 
-# bounds of the numeric preferences; the interface reads them from the preferences `defaults` object
-ASSOCIATIVE_MAX_MATCHES_BOUNDS = (1, 20)
-ASSOCIATIVE_PALACE_SLOTS_BOUNDS = (0, 20)
-DISPOSABLE_RETENTION_DAYS_BOUNDS = (1, 365)
-# minutes an approval card waits before it is denied; 0 means it never expires (7 days at most otherwise)
-APPROVAL_TIMEOUT_MINUTES_BOUNDS = (0, 7 * 24 * 60)
+# bounds of the numeric preferences (minimum, maximum; None = no maximum); the interface reads them from the preferences `defaults` object
+ASSOCIATIVE_MAX_MATCHES_BOUNDS = (1, None)
+ASSOCIATIVE_PALACE_SLOTS_BOUNDS = (0, None)
+DISPOSABLE_RETENTION_DAYS_BOUNDS = (1, None)
+# minutes an approval card waits before it is denied; 0 means it never expires
+APPROVAL_TIMEOUT_MINUTES_BOUNDS = (0, None)
 
 
 # a long pasted text becomes a file attachment once it passes either threshold (web composer); 0 turns that threshold off
-PASTE_AS_FILE_CHARS_BOUNDS = (0, 1_000_000)
-PASTE_AS_FILE_LINES_BOUNDS = (0, 100_000)
+PASTE_AS_FILE_CHARS_BOUNDS = (0, None)
+PASTE_AS_FILE_LINES_BOUNDS = (0, None)
 DEFAULT_PASTE_AS_FILE_CHARS = 5000
 DEFAULT_PASTE_AS_FILE_LINES = 50
 

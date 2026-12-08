@@ -58,7 +58,7 @@ class _SearchInput(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     query: str = Field(min_length=1, max_length=2000)
-    top_k: int = Field(default=5, ge=1, le=10, strict=True)
+    top_k: int = Field(default=5, ge=1, le=20, strict=True)  # the Tavily API accepts at most 20 results
     topic: Topic = "general"
     time_range: TimeRange | None = None
     start_date: date | None = None

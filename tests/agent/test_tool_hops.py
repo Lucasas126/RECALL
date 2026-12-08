@@ -4,7 +4,7 @@ import unittest
 
 from tests.tasks import test_service_steering as steering
 from src.agent import agent as agent_module
-from src.config.models import MAX_TOOL_HOPS_LIMIT, ChatConfig
+from src.config.models import ChatConfig
 
 
 class HopsWarningTests(unittest.TestCase):
@@ -19,8 +19,9 @@ class HopsWarningTests(unittest.TestCase):
 
     def test_override_is_validated(self) -> None:
         self.assertIsNone(ChatConfig().max_tool_hops)
-        ChatConfig.model_validate({"max_tool_hops": MAX_TOOL_HOPS_LIMIT})
-        for bad in (0, MAX_TOOL_HOPS_LIMIT + 1):
+        for large in (100, 101, 10_000):
+            self.assertEqual(ChatConfig.model_validate({"max_tool_hops": large}).max_tool_hops, large)
+        for bad in (0, -1):
             with self.subTest(value=bad), self.assertRaises(ValueError):
                 ChatConfig.model_validate({"max_tool_hops": bad})
 

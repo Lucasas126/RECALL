@@ -23,21 +23,21 @@ class FieldDefaultsTests(unittest.TestCase):
         self.assertEqual(defaults["dream"]["max_tokens"], {"default": 500_000, "min": 0, "max": None})
         self.assertEqual(defaults["dream"]["max_minutes"], {"default": 5, "min": 1, "max": None})
         self.assertNotIn("conversation_messages_retained", defaults["chat_config"])
-        self.assertEqual(defaults["compaction"]["trigger"], {"default": 50, "min": 1, "max": 10_000_000})
+        self.assertEqual(defaults["compaction"]["trigger"], {"default": 50, "min": 1, "max": None})
         self.assertEqual(defaults["compaction"]["model"]["default"], "claude_subscription:haiku")
-        self.assertEqual(defaults["terminal"]["timeout_seconds"], {"default": 60, "min": 1, "max": 600})
+        self.assertEqual(defaults["terminal"]["timeout_seconds"], {"default": 60, "min": 1, "max": None})
 
     def test_memory_limits_and_task_text_specs(self) -> None:
         from src.config.models import MemoryLimits
 
         defaults = agent_defaults(memory=MemoryLimits(memory_chars=700))
-        self.assertEqual(defaults["memory_limits"]["memory_chars"], {"default": 700, "min": 100, "max": 100_000})
-        self.assertEqual(defaults["memory_limits"]["soul_chars"]["max"], 200_000)
+        self.assertEqual(defaults["memory_limits"]["memory_chars"], {"default": 700, "min": 1, "max": None})
+        self.assertIsNone(defaults["memory_limits"]["soul_chars"]["max"])
         self.assertEqual(defaults["delegation"]["task_text_max_chars"], {"default": 20_000, "min": 0, "max": None})
 
     def test_bounds_are_enforced_by_the_models(self) -> None:
         for model, name, valid, invalid in (
-            (DreamConfig, "every_hours", (1, 720), (0, 721)),
+            (DreamConfig, "every_hours", (1, 720, 100_000), (0,)),
             (ChatConfig, "reasoning_tokens", (1,), (0,)),
         ):
             for value in valid:
@@ -52,10 +52,10 @@ class PreferencesDefaultsWebTests(unittest.TestCase):
 
     def test_preferences_carry_the_effective_defaults_and_bounds(self) -> None:
         defaults = self.client.get(self.url).json()["defaults"]
-        self.assertEqual(defaults["associative_max_matches"], {"default": ASSOC.top_n, "min": 1, "max": 20})
-        self.assertEqual(defaults["disposable_retention_days"], {"default": DEFAULT_DISPOSABLE_RETENTION_DAYS, "min": 1, "max": 365})
-        self.assertEqual(defaults["paste_as_file_chars"], {"default": 5000, "min": 0, "max": 1_000_000})
-        self.assertEqual(defaults["paste_as_file_lines"], {"default": 50, "min": 0, "max": 100_000})
+        self.assertEqual(defaults["associative_max_matches"], {"default": ASSOC.top_n, "min": 1, "max": None})
+        self.assertEqual(defaults["disposable_retention_days"], {"default": DEFAULT_DISPOSABLE_RETENTION_DAYS, "min": 1, "max": None})
+        self.assertEqual(defaults["paste_as_file_chars"], {"default": 5000, "min": 0, "max": None})
+        self.assertEqual(defaults["paste_as_file_lines"], {"default": 50, "min": 0, "max": None})
         self.assertEqual(defaults["orchestrator"], ORCHESTRATOR.enabled)
         self.assertEqual(defaults["language"], "es")  # user-one is configured in es-ES
         self.assertEqual((defaults["theme"], defaults["show_thinking"], defaults["core_agent_id"]), ("system", True, None))
@@ -73,8 +73,9 @@ class PreferencesDefaultsWebTests(unittest.TestCase):
         for key in ("associative_max_matches", "disposable_retention_days", "paste_as_file_chars", "paste_as_file_lines"):
             spec = defaults[key]
             UserPreferences.model_validate({key: spec["min"]})
-            UserPreferences.model_validate({key: spec["max"]})
-            for bad in (spec["min"] - 1, spec["max"] + 1):
+            self.assertIsNone(spec["max"])
+            UserPreferences.model_validate({key: 10_000_000})
+            for bad in (spec["min"] - 1,):
                 with self.subTest(key=key, value=bad), self.assertRaises(ValueError):
                     UserPreferences.model_validate({key: bad})
 
@@ -103,7 +104,7 @@ class PreferencesDefaultsWebTests(unittest.TestCase):
             with self.subTest(hops=hops), mock.patch("src.service.chat.AGENT_MAX_TOOL_HOPS", hops), \
                     mock.patch("src.service.chat.SUBAGENTS", subagents):
                 body = self.client.get("/api/agents/defaults").json()
-            self.assertEqual(body["chat_config"]["max_tool_hops"], {"default": hops, "min": 1, "max": 100})
+            self.assertEqual(body["chat_config"]["max_tool_hops"], {"default": hops, "min": 1, "max": None})
             self.assertEqual(body["delegation"]["max_parallel"]["default"], 3)
             self.assertEqual(body["delegation"]["timeout_seconds"]["default"], timeout)
             self.assertEqual(body["delegation"]["max_tokens"]["default"], tokens)

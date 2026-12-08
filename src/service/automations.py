@@ -109,8 +109,6 @@ def normalize_trigger(trigger: dict, *, now: datetime | None = None) -> dict:
             raise AutomationError("trigger.minutes must be a whole number of minutes") from None
         if minutes < MIN_INTERVAL_MINUTES:
             raise AutomationError(f"trigger.minutes must be at least {MIN_INTERVAL_MINUTES}")
-        if minutes > 60 * 24 * 31:
-            raise AutomationError("trigger.minutes must be at most 31 days")
         return {"kind": "every", "minutes": minutes, "timezone": tz.key}
     if kind == "cron":
         expression = " ".join(str(trigger.get("cron") or "").split())

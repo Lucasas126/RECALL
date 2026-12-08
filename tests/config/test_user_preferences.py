@@ -81,8 +81,10 @@ class UserPreferencesStorageTests(unittest.TestCase):
         self.assertIsNone(prefs.paste_as_file_chars)
         self.assertIsNone(prefs.paste_as_file_lines)
         self.assertEqual(UserPreferences(paste_as_file_chars=0, paste_as_file_lines=0).paste_as_file_chars, 0)
-        for key, bad in (("paste_as_file_chars", -1), ("paste_as_file_chars", 1_000_001), ("paste_as_file_lines", -1),
-                         ("paste_as_file_lines", 100_001), ("paste_as_file_chars", "5000"), ("paste_as_file_lines", True), ("paste_as_file_chars", 1.5)):
+        large = UserPreferences(paste_as_file_chars=50_000_000, paste_as_file_lines=5_000_000)
+        self.assertEqual((large.paste_as_file_chars, large.paste_as_file_lines), (50_000_000, 5_000_000))
+        for key, bad in (("paste_as_file_chars", -1), ("paste_as_file_lines", -1),
+                         ("paste_as_file_chars", "5000"), ("paste_as_file_lines", True), ("paste_as_file_chars", 1.5)):
             with self.assertRaises(ValidationError, msg=f"{key}={bad!r}"):
                 UserPreferences(**{key: bad})
         self.store.update("user-one", UserPreferences(paste_as_file_chars=8000, paste_as_file_lines=0))
@@ -111,9 +113,9 @@ class UserPreferencesStorageTests(unittest.TestCase):
         self.assertIs(self.store.get("user-one").show_agent_avatar, False)
 
     def test_associative_max_matches_validation_and_legacy_files(self) -> None:
-        for good in (1, 20, None):
+        for good in (1, 20, 500, None):
             self.assertEqual(UserPreferences(associative_max_matches=good).associative_max_matches, good)
-        for bad in (0, 21, 3.5, "3", True):
+        for bad in (0, 3.5, "3", True):
             with self.subTest(value=bad), self.assertRaises(ValueError):
                 UserPreferences.model_validate({"associative_max_matches": bad})
         self.path.write_text('{"language": "es"}', encoding="utf-8")
@@ -364,16 +366,16 @@ class UserPreferencesWebTests(unittest.TestCase):
         body = self.client.get(self.url).json()
         self.assertIsNone(body.get("approval_timeout_minutes"))
         self.assertEqual(self.service.get_preferences("user-one")["defaults"]["approval_timeout_minutes"]["min"], 0)
-        for good in (0, 1, 60, 7 * 24 * 60):
+        for good in (0, 1, 60, 7 * 24 * 60, 365 * 24 * 60):
             with self.subTest(value=good):
                 response = self.client.patch(self.url, json={"approval_timeout_minutes": good})
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assertEqual(response.json()["approval_timeout_minutes"], good)
-        self.assertEqual(self.service._approval_timeout_seconds("user-one"), 7 * 24 * 3600.0)
+        self.assertEqual(self.service._approval_timeout_seconds("user-one"), 365 * 24 * 3600.0)
         self.client.patch(self.url, json={"approval_timeout_minutes": 0})
         self.assertEqual(self.service._approval_timeout_seconds("user-one"), 0.0)
         self.assertIsNone(self.service._approval_timeout_seconds("user-two"), "another user keeps the default")
-        for bad in (-1, 7 * 24 * 60 + 1, 2.5, "3", True):
+        for bad in (-1, 2.5, "3", True):
             with self.subTest(value=bad):
                 self.assertEqual(self.client.patch(self.url, json={"approval_timeout_minutes": bad}).status_code, 422)
         self.assertEqual(self.client.patch(self.url, json={"approval_timeout_minutes": None}).status_code, 200)
@@ -388,9 +390,11 @@ class UserPreferencesWebTests(unittest.TestCase):
         login(self.client, "user-two")
         self.assertIsNone(self.client.get(self.url).json()["associative_max_matches"])
         login(self.client, "user-one")
-        for bad in (0, 21, -1, 2.5, "3", True):
+        for bad in (0, -1, 2.5, "3", True):
             with self.subTest(value=bad):
                 self.assertEqual(self.client.patch(self.url, json={"associative_max_matches": bad}).status_code, 422)
+        self.assertEqual(self.client.patch(self.url, json={"associative_max_matches": 500}).status_code, 200)
+        self.client.patch(self.url, json={"associative_max_matches": 7})
         self.assertEqual(self.client.get(self.url).json()["associative_max_matches"], 7)
         response = self.client.patch(self.url, json={"associative_max_matches": None})
         self.assertEqual(response.status_code, 200)
