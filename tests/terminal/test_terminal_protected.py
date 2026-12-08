@@ -323,6 +323,16 @@ class FileToolTests(ProtectedCase):
         files.sandbox_search(session, "z", str(self.work), offset=40)
         self.assertIn("tail -n +41 ", session.backend.calls[-1].command)
 
+    def test_search_next_offset_counts_rows_before_protected_filtering(self) -> None:
+        total = files.MAX_SEARCH_RESULTS + 1  # the search asks for one row more than a page
+        rows = [f"{(self.key if n % 2 else self.work / 'ok.txt').as_posix()}:{n}:hit" for n in range(1, total + 1)]
+        session = self.session("off", handler=lambda *a: Result(0, "\n".join(rows) + "\n"))
+        out = files.sandbox_search(session, "hit", str(self.work), offset=40)
+        self.assertNotIn("SECRET", out)
+        self.assertNotIn(self.key.as_posix(), out)
+        # half of the rows were hidden, yet the next page starts after the raw rows that were consumed
+        self.assertIn(f"continue with offset={40 + files.MAX_SEARCH_RESULTS}", out)
+
     def test_search_excludes_and_filters_protected_files(self) -> None:
         def handler(command, cwd, timeout, stdin):
             return Result(0, f"{self.key.as_posix()}:1:SECRET\n{self.work.as_posix()}/ok.txt:2:fine\n"

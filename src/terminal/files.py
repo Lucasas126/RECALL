@@ -394,24 +394,30 @@ def sandbox_search(session: TerminalSession, pattern: str, path: str = ".", glob
         return "error: the search timed out; narrow the path or the pattern"
     if result.exit_code == _MISSING:
         return _problem(_MISSING, path, "")
-    lines = [line for line in result.stdout.splitlines() if line]
+    raw = [line for line in result.stdout.splitlines() if line]
+    more = len(raw) > MAX_SEARCH_RESULTS  # asked for one row more than a page: the grep/find output goes on
+    raw = raw[:MAX_SEARCH_RESULTS]
+    rows = [(index, line) for index, line in enumerate(raw)]
     if protected is not None:  # belt and braces: whatever the excludes missed (symlinks, configured patterns)
-        lines = protected.filter_results(lines, session.local_cwd(), grep_format=not files)
-    if not lines:
+        rows = [(index, line) for index, line in rows
+                if protected.filter_results([line], session.local_cwd(), grep_format=not files)]
+    if not rows and not more:
         if result.stderr.strip():
             return "error: " + clean(result.stderr, 500)[0]
         return "no matches"
-    more = len(lines) > MAX_SEARCH_RESULTS
-    shown = [row if len(row) <= MAX_LINE_CHARS else f"{row[:MAX_LINE_CHARS]} [line cut: {len(row)} chars]"
-             for row in lines[:MAX_SEARCH_RESULTS]]
+    shown = [(index, row if len(row) <= MAX_LINE_CHARS else f"{row[:MAX_LINE_CHARS]} [line cut: {len(row)} chars]")
+             for index, row in rows]
     budget = session.output_limit
     kept, used = 0, 0
-    for row in shown:
+    for _, row in shown:
         if kept and used + len(row) + 1 > budget:
             break
         used += len(row) + 1
         kept += 1
-    text, _ = clean("\n".join(shown[:kept]), budget)
-    if more or kept < len(shown):
-        return text + f"\n[showing results {offset + 1}-{offset + kept}; more exist: continue with offset={offset + kept}]"
+    text, _ = clean("\n".join(row for _, row in shown[:kept]), budget)
+    # the next offset counts raw output rows (filtered ones included), not the rows shown
+    consumed = shown[kept][0] if kept < len(shown) else len(raw)
+    if kept < len(shown) or more:
+        first = f"results {offset + 1}-{offset + consumed}" if kept else f"no visible results in {offset + 1}-{offset + consumed}"
+        return (text + "\n" if text else "") + f"[showing {first}; more exist: continue with offset={offset + consumed}]"
     return text
