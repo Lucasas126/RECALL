@@ -287,6 +287,20 @@ class FolderTests(AgentFilesFixture):
         options = chat_folder_options(_config(folders=self.folders if folders is None else folders, tool_groups=groups))
         return SourceRegistry.for_agent("u", "a", data_dir=self.root / "data", **options)
 
+    def test_folder_search_pages_with_offset(self) -> None:
+        (self.notes_dir / "many.md").write_text("\n".join(f"hit {i}" for i in range(120)) + "\n", encoding="utf-8")
+        tools = self.tools(["folders_read"], sources=self.registry(["folders_read"]))
+        first = tools["folder_search"](query="hit ", path="notes")
+        self.assertEqual(first.count("[notes:many.md:"), 50)
+        self.assertIn("next page: offset=50", first)
+        second = tools["folder_search"](query="hit ", path="notes", offset=50)
+        self.assertIn("[notes:many.md:51]", second)
+        self.assertIn("next page: offset=100", second)
+        last = tools["folder_search"](query="hit ", path="notes", offset=100)
+        self.assertEqual(last.count("[notes:many.md:"), 20)
+        self.assertNotIn("next page", last)
+        self.assertIn("no matches at offset 500", tools["folder_search"](query="hit ", path="notes", offset=500))
+
     def test_read_tools_hidden_entries_and_source_prefix(self) -> None:
         tools = self.tools(["folders_read"], sources=self.registry(["folders_read"]))
         self.assertNotIn("folder_write", tools)
