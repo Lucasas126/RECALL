@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 import threading
 from contextlib import closing
+from fnmatch import fnmatchcase
 from time import perf_counter
 from typing import TYPE_CHECKING, Optional
 
@@ -98,26 +100,96 @@ def palace_slots(agent: "Agent") -> int:
     return min(ASSOC.palace_slots if own is None else own, max_matches(agent))
 
 
-def select_hits(found: list[dict], limit: int, slots: int) -> list[dict]:
-    """Choose what to inject from hybrid-ordered candidates.
+def _source_of(hit: dict) -> str:
+    address = hit.get("address", "")
+    return str(hit.get("source") or address.split(":", 1)[0])
 
-    Up to `slots` mind-palace chunks (outside `palace_exclude`) with similarity >= `palace_threshold` are taken
-    first; the remaining places go to any candidate >= `score_threshold`. The result keeps the hybrid order.
+
+def _rule_for(source: str):
+    """The `source_rules` entry whose key matches `source` (case-insensitive wildcards, first in order), or None."""
+    name = source.lower()
+    for key, rule in ASSOC.source_rules.items():
+        if fnmatchcase(name, key.lower()):
+            return rule
+    return None
+
+
+def select_hits(found: list[dict], limit: int, slots: int) -> list[dict]:
+    """Choose what to inject from hybrid-ordered candidates (stages documented in `AssociativeMemoryConfig`).
+
+    1. Up to `slots` mind-palace chunks (outside `palace_exclude`) with similarity >= `palace_threshold`.
+    2. The remaining places, up to `limit`, go to candidates >= their source's `min_score` (`source_rules`) or
+       `score_threshold`.
+    Each candidate is also checked against `max_per_address` and its source's `max_per_hint`. With
+    `max_per_address: 0` and no `source_rules` this is exactly the original algorithm. The result keeps the hybrid order.
     """
+    per_address: dict[str, int] = {}
+    per_source: dict[str, int] = {}
+    chosen: set[int] = set()
+
+    def admit(hit: dict, score_needed: float | None) -> bool:
+        """Take `hit` when its score and the count limits allow it; `score_needed` None = already checked."""
+        source, address = _source_of(hit), hit.get("address", "")
+        rule = _rule_for(source)
+        if score_needed is not None:
+            score_needed = rule.min_score if rule is not None and rule.min_score is not None else score_needed
+            if hit["score"] < score_needed:
+                return False
+        if ASSOC.max_per_address and per_address.get(address, 0) >= ASSOC.max_per_address:
+            return False
+        if rule is not None and rule.max_per_hint is not None and per_source.get(source, 0) >= rule.max_per_hint:
+            return False
+        per_address[address] = per_address.get(address, 0) + 1
+        per_source[source] = per_source.get(source, 0) + 1
+        chosen.add(id(hit))
+        return True
+
     def reserved(hit: dict) -> bool:
         address = hit.get("address", "")
-        if hit.get("source", address.split(":", 1)[0]) != _PALACE or hit["score"] < ASSOC.palace_threshold:
+        if _source_of(hit) != _PALACE or hit["score"] < ASSOC.palace_threshold:
             return False
         path = address.split(":", 1)[1] if ":" in address else address
         return not any(path.startswith(prefix) for prefix in ASSOC.palace_exclude)
 
-    chosen = {id(hit) for hit in [h for h in found if reserved(h)][:max(0, min(slots, limit))]}
+    room = max(0, min(slots, limit))
+    for hit in found:
+        if len(chosen) >= room:
+            break
+        if reserved(hit):
+            admit(hit, None)
     for hit in found:
         if len(chosen) >= limit:
             break
-        if id(hit) not in chosen and hit["score"] >= ASSOC.score_threshold:
-            chosen.add(id(hit))
+        if id(hit) not in chosen:
+            admit(hit, ASSOC.score_threshold)
     return [hit for hit in found if id(hit) in chosen]
+
+
+def usage_log(fragments: list[dict], actions: list[dict], reply: object) -> list[dict]:
+    """Measurement only: for each injected fragment, did a tool call touch it and did the reply cite it.
+
+    `read` is true when any tool argument contains the address, its path or (for a chat) the chat id; `cited`
+    when the reply text does. Small by design: `[{"address", "read", "cited"}]`; it is never sent to a model.
+    """
+    arguments = [json.dumps(action.get("arguments"), ensure_ascii=False, default=str) for action in actions]
+    if isinstance(reply, list):
+        text = " ".join(str(part.get("text", "")) for part in reply if isinstance(part, dict))
+    else:
+        text = str(reply or "")
+    log = []
+    for fragment in fragments:
+        address = fragment["address"]
+        path = address.split(":", 1)[1] if ":" in address else address
+        needles = {address, path}
+        if address.startswith("conversations:") and path.endswith(".jsonl"):
+            needles.add(path[:-len(".jsonl")])
+        needles.discard("")
+        log.append({
+            "address": address,
+            "read": any(n in a for n in needles for a in arguments),
+            "cited": any(n in text for n in needles),
+        })
+    return log
 
 
 def recall(
