@@ -107,8 +107,11 @@ nothing while rebuilding: pick the simpler, documented).
 - keep `top_n` (the application default for the maximum, overridable per user in Settings with
   `associative_max_matches`, 1-20) and the application-only `score_threshold`; reserve `palace_slots` of them
   (per user `associative_palace_slots`) for mind-palace chunks at or above `palace_threshold`, outside
-  `palace_exclude`, then fill the rest in hybrid order (`select_hits` in `src/agent/associative.py`); show each hit with its address and up to
+  `palace_exclude`, then fill the rest in hybrid order, each pick passing `max_per_address` and the per-source `source_rules` (`max_per_hint`, `min_score`; legacy = `max_per_address: 0`, `source_rules: {}`) (`select_hits` in `src/agent/associative.py`); show each hit with its address and up to
   ~400 characters (was 200), cut at a sentence boundary when possible.
+
+- usage log (`associative_usage` on the turn, `usage_log` setting): per injected fragment, whether a tool call's
+  arguments named its address/path (`read`) and whether the reply did (`cited`); measurement only.
 
 ## web UI
 

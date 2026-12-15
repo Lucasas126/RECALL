@@ -61,6 +61,11 @@ associative_memory:
   palace_slots: 2
   palace_threshold: 0.40
   palace_exclude: []
+  max_per_address: 1
+  source_rules:
+    conversations: {max_per_hint: 1, min_score: 0.50}
+    "obsidian*": {max_per_hint: 1, min_score: 0.50}
+  usage_log: true
   query_model: openai/gpt-4o-mini
   api_key: OPENROUTER_API_KEY
   # zdr: true   # optional override of the user's require_zdr
@@ -98,6 +103,20 @@ their maximum; 0 turns it off); the thresholds and exclusions are application-on
 evaluation on about 200 real associative queries: with 5 fragments and hybrid search, the share of turns that got
 at least one useful fragment rose from 79% to 93% with 2 reserved slots, while reserving slots for any document
 (user folders included) added mostly noise.
+
+**Selection rules.** On top of the thresholds, a hint is built in this order: the reserved palace places, then the
+fill up to `top_n`; each chunk must also respect two limits. `max_per_address` (shipped 1; 0 = off) allows that
+many chunks of one file or chat per hint (the first in search order wins), because several chunks of the same
+file say the same thing. `source_rules` maps a source name (a folder's name, `conversations`, `mind_palace`...;
+`*` and `?` wildcards, case-insensitive, first matching key wins) to `max_per_hint` (null = unlimited, 0 = never
+inject that source) and `min_score` (replaces `score_threshold` for that source; reserved palace places keep
+`palace_threshold`). Sources with no rule just use `score_threshold`. The shipped rules (conversations and
+`obsidian*` folders: one chunk per hint, similarity at least 0.50) come from a study of 548 real turns: fragments
+per turn fell from 3.8 to 1.8 and the share of injected fragments the agent used rose from 6.4% to 10.8%, keeping
+about 78% of the useful ones. To get the exact previous behaviour set `max_per_address: 0` and `source_rules: {}`.
+`usage_log` (shipped true) stores on each turn that got fragments `associative_usage`, a list of
+`{address, read, cited}` (a tool call named the address or path; the reply text named it). It is only for
+measuring: it never changes what is injected, is not sent to a model and is not shown in the chat.
 Each fragment is shown with its address and heading path (or chat title and date) and
 up to 400 characters of its text, cut at a sentence end when possible. Chunks of the
 chat being answered are never suggested: that chat is already in the context.
