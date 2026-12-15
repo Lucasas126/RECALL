@@ -85,6 +85,13 @@ associative_memory:
   palace_slots: 2           # default slots of top_n reserved for the agent's mind palace; each user can choose their own
   palace_threshold: 0.40    # minimum similarity for a mind-palace fragment to take a reserved slot (application-wide)
   palace_exclude: []        # mind-palace path prefixes that never take a reserved slot, e.g. [archive/]
+  # Selection rules (stages: reserved palace places -> fill by threshold; every pick must pass both limits below)
+  max_per_address: 1        # at most this many chunks of one file or chat per hint (first in hybrid order wins); 0 = off
+  source_rules:             # per source (name of the source or a folder; * and ? wildcards, case-insensitive)
+    conversations: {max_per_hint: 1, min_score: 0.50}   # max_per_hint: null = unlimited, 0 = never; min_score replaces score_threshold
+    "obsidian*": {max_per_hint: 1, min_score: 0.50}     # a user folder named like this; sources without a rule use score_threshold
+  usage_log: true           # store per turn which injected fragments the agent read or cited (measurement only)
+  # Previous behaviour (no dedupe, no per-source rules): max_per_address: 0 and source_rules: {}
   query_model: claude_subscription:haiku  # small model that proposes the search query (the user's Claude subscription); null uses each chat's own model
   api_key: OPENROUTER_API_KEY      # shared env var NAME for the OpenRouter key when query_model is an OpenRouter model, never the secret
   # zdr: false                     # optional override of the user's require_zdr (user.yaml) for query requests; unset follows it

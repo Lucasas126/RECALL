@@ -241,8 +241,36 @@ class PromptCacheConfig(BaseModel):
     )
 
 
+class AssociativeSourceRule(BaseModel):
+    """Selection rule for the fragments of one source (see `AssociativeMemoryConfig.source_rules`).
+
+    Both fields are optional and independent; a field left out means "no extra condition".
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    # most fragments of this source in one hint; None = unlimited, 0 = the source is never injected
+    max_per_hint: Optional[int] = Field(default=None, ge=0, strict=True)
+    # similarity a fragment of this source needs INSTEAD OF the general `score_threshold` (may be lower or higher);
+    # None = use `score_threshold`. Reserved mind-palace places keep `palace_threshold` and ignore this field.
+    min_score: Optional[float] = Field(default=None, ge=0, le=1)
+
+
 class AssociativeMemoryConfig(BaseModel):
-    """Framework-wide associative-memory settings; api_key names an environment variable, not a secret."""
+    """Framework-wide associative-memory settings; api_key names an environment variable, not a secret.
+
+    How a hint is chosen (`select_hits`, deterministic, hybrid order is the tie-breaker everywhere):
+    1. Reserved places: the best `palace_slots` mind-palace chunks with similarity >= `palace_threshold`
+       (outside `palace_exclude`).
+    2. Fill: the remaining places, up to `top_n` (or the user's own cap), go to any other candidate whose
+       similarity reaches its threshold: `source_rules[<source>].min_score` when its source has one, else
+       `score_threshold`.
+    In both stages a candidate is skipped when it would break `max_per_address` (chunks of one file or chat
+    already chosen) or the `max_per_hint` of its source rule (counting the chunks already chosen, reserved
+    ones included). The result keeps the hybrid order.
+
+    Legacy behaviour (before these rules existed) is exactly `max_per_address: 0` and `source_rules: {}`.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -254,6 +282,22 @@ class AssociativeMemoryConfig(BaseModel):
     palace_threshold: float = Field(default=0.40, ge=0, le=1)
     # mind-palace path prefixes that do not count for the reserved slots (they still compete as normal hits)
     palace_exclude: list[Annotated[str, Field(min_length=1, max_length=256)]] = Field(default_factory=list, max_length=50)
+    # at most this many chunks of the same address (one file or one chat) in one hint; the first in hybrid order
+    # wins. 0 = off (several chunks of a file may be injected).
+    max_per_address: int = Field(default=1, ge=0, strict=True)
+    # per-source rules, keyed by source name (`conversations`, `mind_palace`, a user folder's name...). A key is
+    # matched case-insensitively and may use `*` and `?` wildcards (`obsidian*`); the first matching key in file
+    # order applies. A source with no matching key only follows `score_threshold`. Empty = no per-source rules.
+    source_rules: dict[Annotated[str, Field(min_length=1, max_length=256)], AssociativeSourceRule] = Field(
+        default_factory=lambda: {
+            "conversations": AssociativeSourceRule(max_per_hint=1, min_score=0.50),
+            "obsidian*": AssociativeSourceRule(max_per_hint=1, min_score=0.50),
+        },
+        max_length=50,
+    )
+    # store, on each assistant turn that got fragments, which of them the agent touched with a tool or cited
+    # (`associative_usage`). Measurement only: it never changes what is injected nor what the model sees.
+    usage_log: bool = Field(default=True, strict=True)
     query_model: Optional[str] = Field(default="claude_subscription:haiku", strict=True, min_length=1, max_length=256)
     api_key: str = Field(default="OPENROUTER_API_KEY", pattern=_ENV_NAME)
     zdr: Optional[bool] = Field(default=None, strict=True)  # OpenRouter only; None follows the user's require_zdr

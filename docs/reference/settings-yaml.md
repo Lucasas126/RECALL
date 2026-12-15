@@ -17,7 +17,7 @@ web UI and the Telegram bot after editing it. In Docker you can mount your own c
 | `uploads` | `retention_days` (default `30`, at least 1): how long the server keeps a copy of each file sent in a chat; `max_data_file_mib` (default `100`, at least 1): largest data file (CSV, XLSX, ZIP...) the web UI accepts | [files and media](../user-guide/files-and-media.md#saved-copies-of-your-files) |
 | `prompt_cache` | `enabled`, `anthropic_providers` | [prompt caching](#prompt-caching) |
 | `tavily` | `api_key` (variable name), `timeout_seconds`, `max_content_chars` | [shared web access](#shared-web-access-tavily) |
-| `associative_memory` | `context_messages`, `top_n`, `score_threshold`, `palace_slots`, `palace_threshold`, `palace_exclude`, `query_model`, `api_key`, `zdr` | [memory](../user-guide/memory.md#associative-memory) |
+| `associative_memory` | `context_messages`, `top_n`, `score_threshold`, `palace_slots`, `palace_threshold`, `palace_exclude`, `max_per_address`, `source_rules`, `usage_log`, `query_model`, `api_key`, `zdr` | [memory](../user-guide/memory.md#associative-memory) |
 | `chat_naming` | `model`, `api_key`, `zdr`, `min_messages` | [chat naming](#chat-naming) |
 | `approval_explain` | `enabled`, `model`, `api_key`, `zdr`, `max_context_chars` | [approval explanations](#approval-explanations) |
 | `approval_review` | `model`, `api_key`, `zdr`, `timeout_seconds`, `max_attempts`, `max_input_chars` | [approval review](#approval-review) |

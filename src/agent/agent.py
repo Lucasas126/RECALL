@@ -1128,6 +1128,7 @@ class Agent:
             "associative_skipped": True if self._assoc_outcome == "skipped" else None,
             "associative_fragments": (self._assoc_fragments or None) if self._assoc_outcome == "found" else None,
             "associative_query": self._assoc_query if self._assoc_outcome in ("found", "none") else None,
+            "associative_usage": self._assoc_usage(reply),
             "associative_hint": self._assoc_suggestion,  # the exact text the model saw: replayed on later turns
             "usage_report": usage_report or self.last_usage or None,
             "usage_data": usage_data,
@@ -1144,6 +1145,12 @@ class Agent:
         self._log_turn("assistant", reply, **extra)
         written, self._written = self._written, set()
         self.index.after_turn(self.chat_id, written)  # queued: the reply is not delayed
+
+    def _assoc_usage(self, reply: str | list[dict]) -> list[dict] | None:
+        """Per-fragment usage record of this turn (measurement only, see `associative.usage_log`)."""
+        if not (associative.ASSOC.usage_log and self._assoc_outcome == "found" and self._assoc_fragments):
+            return None
+        return associative.usage_log(self._assoc_fragments, self.last_actions, reply)
 
     @staticmethod
     def _reply_content(reply: str | list[dict], interrupted: bool, checkpoint: bool = False) -> str | list[dict]:

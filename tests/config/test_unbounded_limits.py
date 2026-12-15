@@ -73,6 +73,7 @@ class UnboundedLimitsTests(unittest.TestCase):
         kept = {  # field -> why a maximum stays
             ("AssociativeMemoryConfig", "score_threshold"): "similarity 0..1",
             ("AssociativeMemoryConfig", "palace_threshold"): "similarity 0..1",
+            ("AssociativeSourceRule", "min_score"): "similarity 0..1",
             ("OrchestratorConfig", "min_confidence"): "confidence 0..1",
             ("SshBackendConfig", "port"): "TCP port",
         }
