@@ -5219,6 +5219,13 @@ function renderChatList(chats) {
         badge.title = tr("Hidden chat");
         li.append(badge);
       }
+      if (chat.origin === "automation") {  // the report of an automation run: hidden, but an ordinary chat to answer in
+        const badge = document.createElement("span");
+        badge.className = "chat-badge chat-automation";
+        badge.textContent = tr("Automation");
+        badge.title = tr("Report of an automation run");
+        li.append(badge);
+      }
       if (chat.disposable) {
         const badge = document.createElement("span");
         badge.className = "chat-badge";
@@ -7894,7 +7901,7 @@ function taskCardState(record, action, nowMs, listed = false) {
 
 // A wake turn: a subagent result delivered to the parent, stored as a user turn but not written by the user.
 function isWakeMessage(message) {
-  return message?.role === "user" && (message?.source === "task" || message?.source === "process");
+  return message?.role === "user" && (message?.source === "task" || message?.source === "process" || message?.source === "automation");
 }
 
 // The task titles and the readable body of a wake turn (the framing paragraphs for the model are cut off).
@@ -8467,7 +8474,7 @@ function wakeBubble(message) {
   const node = document.createElement("details");
   node.className = "msg task-wake";
   node.dataset.taskIds = info.ids.join(",");
-  const summary = element("summary", {}, element("span", { className: "task-wake-label", textContent: message.source === "process" ? tr("Process result") : tr("Task result") }));
+  const summary = element("summary", {}, element("span", { className: "task-wake-label", textContent: message.source === "process" ? tr("Process result") : message.source === "automation" ? tr("Automation run") : tr("Task result") }));
   if (info.titles.length) summary.append(element("span", { className: "task-wake-titles", textContent: info.titles.join(" · ") }));
   node.append(summary, element("pre", { className: "task-wake-body", textContent: info.body || String(message.content ?? "") }));
   return node;
