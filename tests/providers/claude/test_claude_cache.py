@@ -258,3 +258,67 @@ class RelayCacheTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+LOGGER = "recall.provider-claude-subscription"
+
+
+class AccountReminderDiagnosticsTests(unittest.TestCase):
+    def run_ready(self, payload: bytes):
+        with self.assertLogs(LOGGER, level="INFO") as logs:
+            out, _ = cache_ready(payload, None)
+        lines = [r.getMessage() for r in logs.records if r.getMessage().startswith("account reminder")]
+        return out, lines
+
+    def body(self, last_content, first_content="hello") -> bytes:
+        return json.dumps({"messages": [
+            {"role": "user", "content": first_content},
+            {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_1", "name": "t", "input": {}}]},
+            {"role": "user", "content": last_content},
+        ]}).encode()
+
+    def assert_clean(self, line: str) -> None:
+        for secret in ("user@example.com", "As you answer", "Use it only", "secret-body"):
+            self.assertNotIn(secret, line)
+
+    def test_mid_text_reminder_in_single_string_tool_result_is_described(self) -> None:
+        text = f"secret-body before\n{ACCOUNT}\nsecret-body after"
+        payload = self.body([_result(text)])
+        out, lines = self.run_ready(payload)
+        self.assertEqual(1, len(lines))
+        line = lines[0]
+        for part in ("removed=0", "leaked=1", "msg=2/3 last", "role=user", "content=list block=0",
+                     "type=tool_result", "inner=str", "pos=middle", f"len={len(text)}"):
+            self.assertIn(part, line)
+        self.assert_clean(line)
+        self.assertEqual(json.loads(payload)["messages"][-1], json.loads(out)["messages"][-1])
+
+    def test_single_block_list_tool_result_is_described(self) -> None:
+        payload = self.body([_result([_text(f"secret-body\n{ACCOUNT}")])])
+        out, lines = self.run_ready(payload)
+        self.assertIn("inner=list[1] sub=0 subtype=text", lines[0])
+        self.assertIn("pos=end", lines[0])
+        self.assert_clean(lines[0])
+        self.assertEqual(json.loads(payload)["messages"], json.loads(out)["messages"])
+
+    def test_older_message_is_marked_older(self) -> None:
+        payload = self.body([_text("hi")], first_content=f"secret-body {ACCOUNT}")
+        _, lines = self.run_ready(payload)
+        self.assertIn("msg=0/3 older", lines[0])
+        self.assertIn("content=str", lines[0])
+        self.assert_clean(lines[0])
+
+    def test_removed_reminder_is_counted(self) -> None:
+        payload = self.body([_result("secret-body"), _text(ACCOUNT)])
+        _, lines = self.run_ready(payload)
+        self.assertIn("removed=1 leaked=0", lines[0])
+        self.assertNotIn("shapes:", lines[0])
+
+    def test_no_log_without_the_marker(self) -> None:
+        payload = self.body([_result("plain")])
+        with self.assertNoLogs(LOGGER, level="INFO"):
+            cache_ready(payload, None)
+
+    def test_malformed_payload_does_not_raise(self) -> None:
+        from src.providers.claude_subscription.cache import log_account_reminder
+        log_account_reminder(b"userEmail {not json", b"userEmail # userEmail {not json")
