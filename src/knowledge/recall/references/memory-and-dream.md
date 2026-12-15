@@ -42,7 +42,7 @@ Before each reply RECALL searches your vector index and may add the best fragmen
 - Files the user sends in chats are also saved as originals (read-only source `uploads`, address `uploads:<chat_id>/<file>`, not indexed) for agents that can read files; the message shows the path. They are removed after `uploads.retention_days` (settings.yaml, default 30). Data files (CSV, TSV, JSON, JSONL, XLSX, Parquet, TXT, YAML, XML, LOG, ZIP; web only, up to `uploads.max_data_file_mib`, default 100) are only saved, never read by the model: the message has a `[DATA]` line (size, rows/header) and you work with them via scripts on the path; the user can ask you to copy one elsewhere to keep it.
 - The index is updated in the background: after each reply, at chat and dream start (a stat-only scan), and for user folders on an interval. If the embeddings model or chunking changes it is rebuilt automatically.
 - If the search fails, the turn continues without it and the web shows "skipped".
-- Clicking the web indicator opens a dialog with the small model's query and the injected fragments (address, heading, score, the excerpt the model got). Turns keep them as `associative_fragments` (address/label/score/excerpt only, never full chunks) and `associative_query`.
+- Clicking the web indicator opens a dialog with the small model's query and the injected fragments (address, heading, score, the excerpt the model got). Turns keep them as `associative_fragments` (address/label/score/excerpt only, never full chunks) and `associative_query`. The exact hint text is also stored on the turn (`associative_hint`) and replayed after that turn's user message on later turns, so you keep seeing what an earlier answer was based on; the UI never shows it as a message.
 
 ## Dream sessions
 
