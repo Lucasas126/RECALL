@@ -539,10 +539,8 @@ class TaskManager:
         self._listeners: list[Callable[[dict], None]] = []
         self._timers: dict[tuple[str, str, str], threading.Timer] = {}  # (user, agent, chat) -> the wake about to flush
         self._waiting: dict[tuple[str, str], int] = {}  # tasks a `task_wait` is blocked on: they never wake
-        self._held: set[tuple[str, str, str]] = set()  # parent chats with results held back by max_auto_wakes
         self._closed = False
         self.wake_debounce = SUBAGENTS.wake_debounce_seconds  # results ending within this window share one wake
-        self.max_auto_wakes = SUBAGENTS.max_auto_wakes
         self.closeout_attempts = SUBAGENTS.closeout_attempts  # closeout turns after a timeout, token cap or empty result; 0 = off
         self.closeout_seconds = SUBAGENTS.closeout_seconds  # wall clock of one attempt (approval waits do not extend it)
         self.closeout_tokens = SUBAGENTS.closeout_tokens  # tokens one attempt may use beyond the task's cap
@@ -1344,7 +1342,7 @@ class TaskManager:
             else:
                 record.pop("closeout", None)
             if status == "cancelled":  # the one who stopped it knows: no wake (a deleted parent leaves an orphan)
-                if record["wake"].get("state") in ("pending", "held"):
+                if record["wake"].get("state") == "pending":
                     record["wake"] = {"state": "orphaned" if reason == "parent_deleted" else "none"}
             won.append(record)
 
@@ -1606,7 +1604,7 @@ class TaskManager:
     def _wake_due(record: dict) -> bool:
         """A finished task whose result still has to reach the parent: pending, or claimed so long ago the claimant is gone."""
         wake = record.get("wake") or {}
-        if wake.get("state") == "pending":
+        if wake.get("state") in ("pending", "held"):  # `held`: left by an older version, delivered like pending
             return True
         return wake.get("state") == "claimed" and (_seconds_between(wake.get("claimed_at"), _now()) or 0) > CLAIM_STALE_SECONDS
 
@@ -2051,26 +2049,6 @@ class TaskManager:
         except Exception:
             logger.exception("could not deliver task results to chat %s", key)
 
-    def release_held(self, user_id: str, agent_id: str, chat_id: str) -> None:
-        """A user message arrived: results held back by `max_auto_wakes` are delivered after the reply to it."""
-        key = (user_id, agent_id, chat_id)
-        with self._guard:
-            if key not in self._held:
-                return
-            self._held.discard(key)
-        self._schedule_wake(*key)
-
-    def _auto_wakes(self, turns: list[dict]) -> int:
-        """Wake turns at the end of the chat with no message of the user after them."""
-        count = 0
-        for turn in reversed(turns):
-            if turn.get("role") != "user":
-                continue
-            if turn.get("source") != "task":
-                break
-            count += 1
-        return count
-
     def _set_wake(self, user_id: str, agent_id: str, chat_id: str, states: tuple[str, ...], to: str, ids: list[str] | None = None) -> list[str]:
         """Move the wake state of the chat's finished tasks (those in `states`, or `ids`) to `to`; returns their ids."""
         moved = []
@@ -2085,13 +2063,13 @@ class TaskManager:
                 moved.append(record["id"])
         return moved
 
-    def _claim(self, user_id: str, agent_id: str, chat_id: str, *, capped: bool, seen: set[str]) -> tuple[list[dict], int]:
-        """Atomically take the chat's unread results (pending, held, or claimed so long ago that the claimant is gone).
+    def _claim(self, user_id: str, agent_id: str, chat_id: str, *, seen: set[str]) -> list[dict]:
+        """Atomically take the chat's unread results (pending, or claimed so long ago that the claimant is gone).
 
-        Returns the records to deliver and how many were put on hold (`capped`: max_auto_wakes reached). A result
-        a wake turn of the chat already lists (`seen`) is marked delivered, never delivered twice.
+        A result a wake turn of the chat already lists (`seen`) is marked delivered, never delivered twice.
+        A record left `held` by an older version (the removed `max_auto_wakes` cap) counts as pending.
         """
-        claimed, held = [], 0
+        claimed = []
         with self.store.lock(user_id):
             for record in self.store.list(user_id):
                 if record["status"] not in FINAL_STATES or (record["parent"]["agent_id"], record["parent"]["chat_id"]) != (agent_id, chat_id):
@@ -2101,20 +2079,15 @@ class TaskManager:
                 wake = record.get("wake", {})
                 state = wake.get("state")
                 stale = state == "claimed" and (_seconds_between(wake.get("claimed_at"), _now()) or 0) > CLAIM_STALE_SECONDS
-                if not (state == "pending" or stale or state == "held"):
+                if not (state in ("pending", "held") or stale):  # `held`: legacy, delivered like pending
                     continue
                 if _run_id(record) in seen:
                     record["wake"] = {"state": "delivered", "at": _now()}
-                elif capped:
-                    if state == "held":
-                        continue
-                    record["wake"] = {"state": "held", "at": _now()}
-                    held += 1
                 else:
                     record["wake"] = {"state": "claimed", "claimed_at": _now(), "claimed_by": self.process_id}
                     claimed.append(record)
                 self.store.save(record)
-        return claimed, held
+        return claimed
 
     def _deliver(self, user_id: str, agent_id: str, chat_id: str) -> None:
         """Write one wake turn with every unread result of the parent chat and schedule the parent's generation."""
@@ -2130,12 +2103,7 @@ class TaskManager:
                 self._emit("task_orphaned", user_id, agent_id=agent_id, chat_id=chat_id, task_ids=ids)
             return
         seen = {run_id for turn in turns for run_id in (turn.get("task_runs") or [])}
-        capped = self._auto_wakes(turns) >= self.max_auto_wakes
-        claimed, held = self._claim(user_id, agent_id, chat_id, capped=capped, seen=seen)
-        if held:
-            with self._guard:
-                self._held.add((user_id, agent_id, chat_id))
-            logger.info("%d task result(s) held back for chat %s: %d wake turns in a row without a user message", held, chat_id, self.max_auto_wakes)
+        claimed = self._claim(user_id, agent_id, chat_id, seen=seen)
         if not claimed:
             return
         ids = [record["id"] for record in claimed]
@@ -2271,7 +2239,7 @@ class TaskManager:
     def parent_activity(self, user_id: str, agent_id: str) -> dict[str, dict[str, int]]:
         """Per parent chat of the agent, in one read of the store: `running` tasks and `arriving` results.
 
-        A result is arriving while its wake is pending or claimed; a `held` one waits for the person and is not counted."""
+        A result is arriving while its wake is pending or claimed."""
         if not self.store.folder(user_id, create=False).is_dir():
             return {}
         with self.store.lock(user_id):
@@ -2284,7 +2252,7 @@ class TaskManager:
                 continue
             if record["status"] not in FINAL_STATES:
                 key = "running"
-            elif (record.get("wake") or {}).get("state") in ("pending", "claimed"):
+            elif (record.get("wake") or {}).get("state") in ("pending", "held", "claimed"):  # `held`: legacy
                 key = "arriving"
             else:
                 continue

@@ -137,10 +137,10 @@ The `delegate` tool group (async `task_start`, the wake, task tools; see [delega
   is only appended behind the chat's runs and never cancels the active reply. A wake that is still queued when a second result arrives is merged into (one generation); the turn is logged by
   `Agent.invoke(meta=...)` as a user-role turn with `source: "task"` and `task_ids` (`get_chat` returns both). A user message keeps ordinary steering priority: a queued or generating wake is
   cancelled like any run, and the user's turn finds the wake turn in the history because `invoke` logs it before generating. Rules: results read through `task_wait`, `task_result` or
-  `wait=true` become `consumed` and never wake (tasks a `task_wait` is blocked on are skipped by the flush; a cancelled wait re-schedules); at most `subagents.max_auto_wakes` (3) wake turns in a
-  row without a user message, the rest are `held` and delivered after the reply to the next user message (`release_held`, called by `ChatService.send`); delivery is idempotent (a run id
+  `wait=true` become `consumed` and never wake (tasks a `task_wait` is blocked on are skipped by the flush; a cancelled wait re-schedules); there is no cap on wake turns in a row: every result of a task the agent launched
+  wakes the parent; delivery is idempotent (a run id
   `<task>:<follow-up n>` already listed in a turn of the chat is marked delivered, never rewritten); a cancelled task (stop, shutdown) sends no wake. Wake states: `none | pending | claimed |
-  delivered | consumed | held | orphaned`.
+  delivered | consumed | orphaned` (`held` was written by versions with the removed `max_auto_wakes` cap; such records are delivered like `pending`).
 - **Parent chat deleted.** `ChatService.delete_chat` (also `discard_chat`) first calls `TaskManager.cancel_for_parent`: the chat's running tasks are stopped (`cancelled`/`parent_deleted`,
   wake `orphaned`). A result whose chat is gone when the flush runs is `orphaned` too (the record and the worker chat stay readable); the chat is never recreated.
 - **Recovery.** `TaskManager.recover()` (called from `ChatService.start_dream_scheduler`, i.e. at start of the web and Telegram processes) fails non-terminal tasks whose run lock is free

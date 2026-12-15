@@ -274,7 +274,6 @@ subagents:
   result_max_chars: 30000        # at least 1; longest result text handed back to the parent
   rate_limit_cooldown_seconds: 300  # seconds, 0 = none; after a provider rate limit (429) no task starts for this long
   max_followups: 5               # 0 = none; task_send follow-ups per task
-  max_auto_wakes: 3              # at least 1; parent turns started by a task result in a row, without a user message in between (the rest are held)
   wake_debounce_seconds: 1.5     # at least 0; results ending within this window are delivered as one message
   closeout_attempts: 2           # 0 = off; closeout turns after a timeout, token cap or empty result (0 = off)
   closeout_seconds: 60           # at least 1; wall clock of one closeout attempt

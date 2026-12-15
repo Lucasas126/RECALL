@@ -360,20 +360,32 @@ class WakeTests(AsyncFixture):
         sleep(0.4)
         self.assertEqual(len(self.wakes()), 1)
 
-    def test_max_auto_wakes_holds_results_until_the_user_writes(self) -> None:
-        self.manager.max_auto_wakes = 1
-        first = self.start(goal="find A")
+    def test_results_in_a_row_without_a_user_message_are_never_held(self) -> None:
+        lives = []
+        for n in range(8):
+            lives.append(self.start(goal=f"find {n}"))
+            self.assertTrue(lives[-1].done.wait(5))
+            sleep(self.manager.wake_debounce + 0.1)  # each result lands while the earlier wakes are being answered
+        self.assertTrue(until(lambda: self.settled(1) and all(self.record(l.task_id)["wake"]["state"] == "delivered" for l in lives), timeout=20))
+        delivered = [task for wake in self.wakes() for task in wake["task_ids"]]
+        self.assertEqual(sorted(delivered), sorted(live.task_id for live in lives))
+
+    def test_a_result_held_by_an_older_version_is_delivered(self) -> None:
+        live = self.start()
         self.assertTrue(until(lambda: self.settled(1)))
-        second = self.start(goal="find B")
-        self.assertTrue(second.done.wait(5))
-        sleep(self.manager.wake_debounce + 0.5)
-        self.assertEqual(len(self.wakes()), 1, "a second wake in a row without a user message is held back")
-        self.assertEqual(self.record(second.task_id)["wake"]["state"], "held")
-        self.assertIn(f"{second.task_id} done unread", self.manager.list_for(self.parent()))
-        list(self._send("hi"))
+        self.manager.wake_debounce = 60  # keep the wake from running before the record is rewritten as legacy data
+        late = self.start(goal="find B")
+        self.assertTrue(late.done.wait(5))
+        self.manager.store.update(USER, late.task_id, lambda r: r.__setitem__("wake", {"state": "held", "at": "2026-01-01T00:00:00+00:00"}), final_ok=True)
+        self.manager.wake_debounce = 0.15
+        with self.manager._guard:
+            for timer in self.manager._timers.values():
+                timer.cancel()
+            self.manager._timers.clear()
+        self.manager.recover()
         self.assertTrue(until(lambda: self.settled(2)))
-        self.assertEqual([w["task_ids"] for w in self.wakes()], [[first.task_id], [second.task_id]])
-        self.assertEqual(self.record(second.task_id)["wake"]["state"], "delivered")
+        self.assertEqual([w["task_ids"] for w in self.wakes()], [[live.task_id], [late.task_id]])
+        self.assertEqual(self.record(late.task_id)["wake"]["state"], "delivered")
 
     def test_wake_text_frames_the_result_as_untrusted_data(self) -> None:
         record = {

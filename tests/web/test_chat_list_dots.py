@@ -55,9 +55,9 @@ class ChatListTaskActivityTests(models_tests.ModelFixture):
     def test_a_finished_task_whose_result_is_on_its_way_still_counts(self) -> None:
         self._task("aaaaaaaaaaaa", "done", wake="pending")
         self._task("bbbbbbbbbbbb", "failed", wake="claimed")
-        self._task("cccccccccccc", "done", wake="held")  # waits for the person, not on its way
+        self._task("cccccccccccc", "done", wake="held")  # left by an older version: delivered like pending
         row = self._listed()[self.chat]
-        self.assertEqual((row["tasks"], row["task_results"]), (0, 2))
+        self.assertEqual((row["tasks"], row["task_results"]), (0, 3))
 
     def test_tasks_of_other_chats_and_agents_are_not_counted(self) -> None:
         self._task("aaaaaaaaaaaa", "running", chat="20200101-000000-aaaaaa")

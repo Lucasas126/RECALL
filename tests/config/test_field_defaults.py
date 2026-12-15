@@ -112,3 +112,13 @@ class PreferencesDefaultsWebTests(unittest.TestCase):
 
     def test_model_defaults_alone_stay_empty_for_application_fields(self) -> None:
         self.assertIsNone(agent_defaults()["chat_config"]["max_tool_hops"]["default"])
+
+
+class RemovedSubagentKeyTests(unittest.TestCase):
+    def test_the_removed_wake_cap_in_an_old_settings_file_is_ignored(self) -> None:
+        from src.config.models import SubagentSettings
+
+        with self.assertLogs("src.config.models", "WARNING"):
+            settings = SubagentSettings(max_auto_wakes=3, max_parallel_per_parent=2)
+        self.assertEqual(settings.max_parallel_per_parent, 2)
+        self.assertFalse(hasattr(settings, "max_auto_wakes"))
