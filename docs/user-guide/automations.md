@@ -35,7 +35,13 @@ When an automation is due, the service starts an **unattended task** for its age
 entry point as `python -m src.admin task run`). That means:
 
 - The agent runs with **its own SOUL**, its web group and its terminal (memory stays read-only), in a hidden chat that is removed
-  with the task. The result stays in the task record and stays there (open it from the chat that started it, if any).
+  with the task. The result stays in the task record too.
+- **Every run gets its own report chat**, titled `<automation name> - <date time>`: an ordinary chat of the agent, hidden from the
+  chat list (turn on *show hidden chats* to see it, with an *Automation* badge). It holds the instruction and the result, or the
+  failure, stop or timeout, even for a trivial run or a start that was given up. Open it and answer: the agent has the report as
+  context. It is written when the run ends, without an extra model call, and it never shows an unread dot, adds to the
+  unread count or raises a notification (a hidden chat is quiet). Telegram is unchanged: only the agent's own `notify_telegram`
+  or `send_file` sends anything.
 - **Nobody can approve**: what would ask for approval is denied; only what an [approval rule](terminal.md#approval-rules) allows runs, and protected paths are refused.
 - **Approval mode**: an automation has no chat, so it runs in the user's default [approval mode](terminal.md#approval-modes) read when it fires (`smart` lets the reviewer approve what fits and denies the rest; `unrestricted` only if that default is `unrestricted`, otherwise never). With `normal` (the factory default) an automation does only what your approval rules allow: if one needs a command, add a narrow allow rule for it; this is your responsibility, nothing widens it on its own.
 - The task limits, token budget and the provider's rate-limit cooldown apply.
@@ -81,4 +87,4 @@ The same operations are an API, all scoped to the signed-in user (another user's
 
 ## Not built yet
 
-- Sending a result to a chat (today it stays in the task record and the agent can message you with `notify_telegram`).
+- Choosing an existing chat for the result (each run always gets its own new hidden chat).
