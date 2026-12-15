@@ -618,6 +618,14 @@ class SubagentSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_removed_wake_cap(cls, data: object) -> object:
+        if isinstance(data, dict) and "max_auto_wakes" in data:
+            logging.getLogger(__name__).warning("subagents.max_auto_wakes was removed (every task result always wakes its parent); the key is ignored, delete it")
+            data = {k: v for k, v in data.items() if k != "max_auto_wakes"}
+        return data
+
     max_parallel_per_parent: int = Field(default=5, ge=1, strict=True)  # running tasks of one parent chat
     max_parallel_per_user: int = Field(default=10, ge=1, strict=True)  # running tasks of one user
     max_launches_per_turn: int = Field(default=5, ge=1, strict=True)  # task_start calls in one parent turn
@@ -626,7 +634,6 @@ class SubagentSettings(BaseModel):
     result_max_chars: int = Field(default=30_000, ge=1, strict=True)  # result text returned to the parent
     rate_limit_cooldown_seconds: int = Field(default=300, ge=0, strict=True)  # no launches after a 429
     max_followups: int = Field(default=5, ge=0, strict=True)  # task_send follow-ups per task
-    max_auto_wakes: int = Field(default=3, ge=1, strict=True)  # wake-started parent turns in a row without a user message
     wake_debounce_seconds: float = Field(default=1.5, ge=0, allow_inf_nan=False)  # results ending within this window share one wake
     closeout_attempts: int = Field(default=2, ge=0, strict=True)  # turns a worker gets to wrap up after a timeout, token cap or empty result; 0 = off
     closeout_seconds: int = Field(default=60, ge=1, strict=True)  # wall clock of one closeout attempt

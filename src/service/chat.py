@@ -3231,7 +3231,6 @@ class ChatService:
             if monotonic() > deadline:
                 raise AgentBusy("the chat is still replying; try again in a moment")
             sleep(0.02)
-        self._tasks.release_held(user_id, agent_id, chat_id)  # results held back by max_auto_wakes now follow this reply
         return events
 
 
@@ -4538,7 +4537,6 @@ class ChatService:
             )
             if run.keep_queue:
                 return
-            self._tasks.release_held(user_id, agent_id, chat_id)
         context = RunContext(
             user_id, agent_id, chat_id, self._approvals,
             lambda kind, data, run=run: run.events.put(ChatEvent(kind, data=data, generation_id=run.generation_id)),
