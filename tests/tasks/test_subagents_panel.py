@@ -80,6 +80,80 @@ class PanelApiTests(base.AsyncFixture):
 
 
 
+class ReportChatTests(AgentTargetFixture):
+    """The end of an unattended run lands in its own hidden but ordinary chat, with no model call and no unread mark."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.manager.wake_debounce = 0.05
+
+    def run_reported(self, goal: str = "check the logs", title: str = "Logs - 2030-01-01 08:00", stop: bool = False) -> tuple[dict, str]:
+        live = self.manager.launch_unattended("user-one", "agent-two", goal, trigger="automation", report_title=title)
+        if stop:
+            self.assertTrue(base.until(lambda: bool(self.target_calls)))
+            self.manager.stop("user-one", live.task_id, "stopped")
+        record = self.finish(live)
+        self.assertTrue(base.until(lambda: (self.record(record["id"]).get("report") or {}).get("state") in ("done", "failed")))
+        record = self.record(record["id"])
+        return record, (record["report"].get("chat_id") or "")
+
+    def chat_source(self):
+        return self.service._conversations("user-one", "agent-two")
+
+    def test_a_run_creates_one_hidden_ordinary_chat_with_the_result_and_no_unread(self) -> None:
+        record, chat = self.run_reported()
+        self.assertEqual(record["report"]["state"], "done")
+        source = self.chat_source()
+        self.assertTrue(source.is_hidden(chat))
+        self.assertEqual(source.origin(chat), "automation")
+        self.assertNotIn(chat, source.task_chats() | source.disposable_chats())
+        self.assertFalse(source.has_unread(chat))
+        turns = source.load(chat)
+        self.assertEqual([t["role"] for t in turns], ["user", "assistant"])
+        self.assertEqual(turns[0]["source"], "automation")
+        self.assertEqual(turns[1]["content"], "AGENT-TWO DONE")
+        self.assertEqual(source.summary(chat)["title"], "Logs - 2030-01-01 08:00")
+        self.assertEqual(len(self.target_calls), 1, "no extra model call to deliver the report")
+        _, second = self.run_reported(goal="again")
+        self.assertNotEqual(chat, second, "one chat per run")
+
+    def test_the_chat_is_listed_only_when_hidden_chats_are_asked_for_and_never_unread(self) -> None:
+        _, chat = self.run_reported()
+        plain = self.service.list_chats("user-one", "agent-two")
+        self.assertNotIn(chat, [c["id"] for c in plain])
+        shown = {c["id"]: c for c in self.service.list_chats("user-one", "agent-two", include_hidden=True)}
+        self.assertTrue(shown[chat]["hidden"])
+        self.assertEqual(shown[chat]["origin"], "automation")
+        self.assertFalse(shown[chat].get("unread"))
+
+    def test_a_reply_that_ends_in_a_hidden_chat_is_never_marked_unread(self) -> None:
+        _, chat = self.run_reported()
+        self.service._mark_unread("user-one", "agent-two", chat)
+        self.assertFalse(self.chat_source().has_unread(chat))
+        self.chat_source().set_unread(chat, True)  # an older mark
+        shown = {c["id"]: c for c in self.service.list_chats("user-one", "agent-two", include_hidden=True)}
+        self.assertFalse(shown[chat]["unread"])
+
+    def test_a_failed_run_is_reported_too(self) -> None:
+        self.target_hold = True  # the worker never ends: the run is stopped
+        record, chat = self.run_reported(stop=True)
+        self.assertNotEqual(record["status"], "done")
+        text = self.chat_source().load(chat)[-1]["content"]
+        self.assertIn("did not finish", text)
+
+    def test_a_trivial_run_without_text_is_reported_too(self) -> None:
+        _, chat = self.run_reported(goal="x")
+        self.assertTrue(chat)
+        self.assertTrue(self.chat_source().load(chat)[-1]["content"].strip())
+
+    def test_the_report_is_written_once_and_a_run_without_a_title_has_none(self) -> None:
+        record, chat = self.run_reported()
+        self.service._tasks._deliver_report("user-one", record["id"])
+        self.assertEqual(len([c for c in self.chat_source().chats() if self.chat_source().origin(c) == "automation"]), 1)
+        plain = self.finish(self.manager.launch_unattended("user-one", "agent-two", "no report"))
+        self.assertNotIn("report", plain)
+
+
 class UnattendedTests(AgentTargetFixture):
     """`launch_unattended` on agent-two (its own SOUL, web only) or an ephemeral worker on agent-one."""
 
