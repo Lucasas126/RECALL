@@ -864,8 +864,8 @@ class Agent:
             self._assoc_query = getattr(result, "query", None)
             self._assoc_fragments = list(getattr(result, "fragments", None) or []) if suggestion else []
         waited = ((job.finished_at or perf_counter()) - job.started_at) * 1000
-        if job.failed:
-            self._assoc_outcome = "skipped"
+        if job.failed or not getattr(result, "searched", True):
+            self._assoc_outcome = "skipped"  # failed, or the proposal said no lookup was needed
         elif not suggestion:
             logger.info("associative recall found nothing (%.0f ms)", waited)
             self._assoc_outcome = "none"
@@ -895,7 +895,7 @@ class Agent:
             return
         self._assoc_job = None
         if not self._assoc_taken:
-            if job.ready() and not job.failed and not job.result()[0]:
+            if job.ready() and not job.failed and not job.result()[0] and getattr(job.result(), "searched", True):
                 self._assoc_outcome = "none"
                 self._assoc_query = getattr(job.result(), "query", None)
             else:
