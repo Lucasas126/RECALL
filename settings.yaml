@@ -201,7 +201,6 @@ subagents:
   result_max_chars: 30000         # longest result text handed back to the parent
   rate_limit_cooldown_seconds: 300  # after a provider rate limit (429) no task starts for this long
   max_followups: 5               # task_send follow-ups per task
-  max_auto_wakes: 3              # parent turns started by a task result in a row, without a user message in between
   wake_debounce_seconds: 1.5     # results ending within this window are delivered as one message
   closeout_attempts: 2           # turns a worker gets to commit and write its final summary after a timeout, token cap or empty result (0 = off)
   closeout_seconds: 60           # wall clock of one closeout attempt
