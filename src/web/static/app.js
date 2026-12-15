@@ -1363,7 +1363,7 @@ function notifyChatChanges(seen, chats) {
   const events = [];
   for (const chat of Array.isArray(chats) ? chats : []) {
     const key = `${chat.agent_id}/${chat.id}`;
-    const now = { unread: Boolean(chat.unread), approvals: Number(chat.pending_approvals) || 0 };
+    const now = { unread: Boolean(chat.unread) && !chat.hidden, approvals: Number(chat.pending_approvals) || 0 };
     next[key] = now;
     const before = seen?.[key];
     if (!before) continue;  // first look, or a chat that just entered the (windowed) list: not news
@@ -5102,7 +5102,7 @@ function markChatRead(agentId, chatId) {
 function paintNavAttention(chats = state.navChats ?? []) {
   state.navChats = chats;
   const others = chats.filter((chat) => !(chat.id === state.chatId && chat.agent_id === state.agentId));
-  const chatLevel = others.some((chat) => chat.pending_approvals > 0) ? "approval" : others.some((chat) => chat.unread) ? "ready" : "";
+  const chatLevel = others.some((chat) => chat.pending_approvals > 0) ? "approval" : others.some((chat) => chat.unread && !chat.hidden) ? "ready" : "";
   const level = navAttentionLevel(chatLevel, state.invitations?.pending_count ?? 0);
   for (const button of document.querySelectorAll(".nav-toggle")) {
     if (level) button.dataset.attention = level;
@@ -5182,7 +5182,7 @@ function renderChatList(chats) {
       // dot before the title: blinking while the agent works, fixed when it waits for you (approval) or its answer is unread
       const here = chat.id === state.chatId && chat.agent_id === state.agentId;
       const dot = chat.pending_approvals > 0 && !here ? "approval"
-        : chat.unread && !here ? "ready" : generating ? "working" : "";
+        : chat.unread && !chat.hidden && !here ? "ready" : generating ? "working" : "";
       if (dot) li.dataset.dot = dot;
       const meta = document.createElement("div");
       meta.className = "chat-meta";
