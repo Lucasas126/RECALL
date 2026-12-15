@@ -119,6 +119,7 @@ class ParallelRecallTests(unittest.TestCase):
         last = self.conversations.load(self.agent.chat_id)[-1]
         self.assertEqual(last["associative_fragments"], [fragment])
         self.assertEqual(last["associative_query"], "cat name")
+        self.assertEqual(last["associative_usage"], [{"address": "notes:cat.md", "read": False, "cited": False}])
 
     def test_no_match_turn_keeps_the_query_only(self) -> None:
         def reply(*args, **kwargs):
@@ -132,6 +133,7 @@ class ParallelRecallTests(unittest.TestCase):
         self.assertEqual(last["associative_matches"], 0)
         self.assertEqual(last["associative_query"], "pets")
         self.assertNotIn("associative_fragments", last)
+        self.assertNotIn("associative_usage", last)
 
     def test_hit_mid_sentence_waits_for_the_end_of_the_sentence(self) -> None:
         written = threading.Event()
