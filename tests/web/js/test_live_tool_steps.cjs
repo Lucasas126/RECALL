@@ -147,3 +147,19 @@ test("the reviewer's failure reasons are translated and unknown ones stay as the
   assert.equal(context.reason("review failed: ValueError: x"), "The review failed: ValueError: x");
   assert.equal(context.reason("something else"), "something else");
 });
+
+// a running step whose chat view was off the page lost its place in the 1 s timer: mounting the view watches it again
+test("a view mounted again re-watches its running steps, and only those", () => {
+  const rewatch = source.slice(source.indexOf("function rewatchableSteps("), source.indexOf("function unwatchRunningStep("));
+  const ctx = vm.createContext({ runningSteps: new Set() });
+  vm.runInContext(`${rewatch}\nthis.pick = rewatchableSteps;`, ctx);
+  const running = { _status: {} };
+  const watched = { _status: {} };
+  const task = { _parts: {} };
+  const bare = {};  // a running-looking node that is not a live step (no status line): never watched
+  ctx.runningSteps.add(watched);
+  const container = { querySelectorAll: (selector) => (selector === "details.action.running" ? [running, watched, task, bare] : []) };
+  const picked = ctx.pick(container);
+  assert.equal(picked.length, 2);
+  assert.ok(picked[0] === running && picked[1] === task);
+});

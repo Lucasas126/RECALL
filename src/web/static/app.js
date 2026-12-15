@@ -6659,6 +6659,8 @@ function isCurrent(request) {
 function mountChatView(container) {
   state.view = container;
   $("messages").replaceChildren(container, $("message-queue"));
+  // the 1 s timer drops a step that is off the page (its chat view was not mounted); show them ticking again
+  for (const node of rewatchableSteps(container)) watchRunningStep(node);
   const queue = messageQueueForOpenChat();
   if (queue) queue.items = null;
   renderMessageQueue();
@@ -8092,6 +8094,12 @@ function tickRunningSteps() {
     clearInterval(runningTimer);
     runningTimer = null;
   }
+}
+
+// Running steps of a chat view that is mounted again: the timer forgot them while the view was off the page, so their
+// seconds stayed frozen (a step started in a background chat showed "Running · 0s" for good). Pure: nodes only.
+function rewatchableSteps(container) {
+  return [...container.querySelectorAll("details.action.running")].filter((node) => (node._status || node._parts) && !runningSteps.has(node));
 }
 
 function unwatchRunningStep(node) {

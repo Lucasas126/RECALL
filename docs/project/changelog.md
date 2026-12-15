@@ -5,6 +5,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Web: a running tool step no longer freezes at "Running · 0s" when you return to its chat. The seconds timer forgot steps whose chat was off the page; opening the chat again now starts it for them.
 - Automations: every run now leaves a report chat. A new hidden, ordinary chat of the agent, titled `<automation name> - <date time>` and badged *Automation* when hidden chats are shown, holds the instruction and the result (or the failure, stop or timeout; a start that was given up is reported too). It is written when the run ends with no extra model call, you can open it and answer, and the agent then has the report as context. Hidden chats never get an unread mark, a sidebar dot or a notification.
 
 ## 0.10.4 (8 December 2026)
