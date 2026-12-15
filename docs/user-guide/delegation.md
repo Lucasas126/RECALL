@@ -17,7 +17,7 @@ as data from a worker, not something you wrote) and the agent gets a turn to rep
   (within 1.5 s), or while the agent is busy, are delivered as **one** message and one reply.
 - If you write while a result message is queued or being answered, your message wins as usual (the unfinished reply is kept as interrupted) and the agent still
   sees the result in the conversation when it answers you. The message tells the agent to answer your latest request first, then report the result briefly.
-- At most 3 result-started turns in a row without a message from you (`subagents.max_auto_wakes`); further results are held and delivered after the reply to your next message.
+- Every result wakes the agent, however many turns that makes in a row without a message from you; none is held back.
 - A result the agent read itself (`task_wait`, `task_result`, `wait=true`) sends no message. `wake=false` on `task_start` is fire-and-forget: no message at all.
 - If you delete the chat, its running tasks are cancelled; a result that finds no chat is kept in the task record only.
 - After a restart of the process, results that were waiting for their message are delivered at start-up, and a task whose process died is reported as `failed` (`owner_lost`).
