@@ -225,6 +225,7 @@ class AutomationDependencies:
 
     launch: Callable[..., Any]  # TaskManager.launch_unattended(user, agent, goal, context, trigger=...)
     agent_exists: Callable[[str, str], bool]
+    report: Callable[..., Any] | None = None  # (user, agent, title, goal, answer): write a hidden chat with a text (a failed start)
     clock: Callable[[], datetime] = _now
     process_state: Callable[[str, str], str | None] = lambda user_id, process_id: None  # a state name, None if unknown
 

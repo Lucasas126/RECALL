@@ -63,7 +63,9 @@ from src.core.index import VectorIndex
 from src.core.sources.folders import folder_path_problem
 from src.providers.decisions import DecisionError, decide_choice
 from src.core.sources.agent_files import AgentFilesSource, MemoryTarget
-from src.core.sources.conversations import DEFAULT_DISPOSABLE_RETENTION_DAYS, ChatModel, ConversationsSource, _strip_title_label
+from src.core.sources.conversations import (
+    AUTOMATION_ORIGIN, DEFAULT_DISPOSABLE_RETENTION_DAYS, ChatModel, ConversationsSource, _strip_title_label,
+)
 from src.core.sources.registry import SourceRegistry
 from src.providers.cancellation import CancellationToken, GenerationCancelled
 from src.providers.catalog import CatalogUnavailable, list_openrouter_models
@@ -695,6 +697,9 @@ class ChatService:
         process_registry(DATA_DIR).subscribe_seen(self._drop_seen_process_wake)
         self._automations = AutomationService(DATA_DIR, AutomationDependencies(
             launch=lambda *args, **kwargs: self._tasks.launch_unattended(*args, **kwargs),
+            report=lambda user_id, agent_id, title, goal, answer: self.write_automation_report(
+                user_id, agent_id, title=title, goal=goal, answer=answer,
+            ),
             agent_exists=self._agent_exists,
             process_state=self._process_state,
         ))
@@ -1973,6 +1978,7 @@ class ChatService:
         slot = self._slot(user_id, agent_id)
         self._maintain(user_id, agent_id, slot)
         scan = conversations.listing()
+        scan.unread -= scan.hidden  # a hidden chat is quiet: an older mark never shows as a dot or a notification
         with slot.state:
             pruned = conversations.prune_empty(self._kept_chats(slot, keep, page), grace=_EMPTY_CHAT_GRACE_SECONDS, scan=scan)
             for chat_id in pruned:
@@ -2433,6 +2439,28 @@ class ChatService:
         conversations = self._conversations(user_id, agent_id)
         conversations.prune_empty(self._kept_chats(slot), grace=_EMPTY_CHAT_GRACE_SECONDS)
         return conversations.summary(conversations.create(disposable=disposable, origin=origin), self._retention_days(user_id))
+
+    def write_automation_report(
+        self, user_id: str, agent_id: str, *, title: str, goal: str, answer: str, task_id: str = "", model: str | None = None,
+    ) -> str:
+        """Write the outcome of an automation run as a new hidden chat of the agent and return its id.
+
+        The chat is ordinary (not a task chat, not disposable): the person can open it, answer, and the agent then has
+        the run in its context. Two turns are stored, the instruction as a collapsed `automation` note and the answer as
+        the agent's message, with no model call. It is never marked unread, so it raises no dot, no count and no notification (and a hidden chat is not listed anyway).
+        """
+        slot = self._slot(user_id, agent_id)
+        with slot.state:  # held from the empty chat to its first turns: no chat list can prune it in between
+            conversations = self._conversations(user_id, agent_id)
+            chat_id = conversations.create(origin=AUTOMATION_ORIGIN, hidden=True)
+            try:
+                conversations.rename(chat_id, title)
+                conversations.append(chat_id, "user", goal, source="automation", **({"task_ids": [task_id]} if task_id else {}))
+                conversations.append(chat_id, "assistant", answer, **({"model": model} if model else {}))
+            except BaseException:
+                conversations.delete_chat(chat_id)
+                raise
+        return chat_id
 
     @staticmethod
     @contextmanager
@@ -4529,9 +4557,14 @@ class ChatService:
                 run.events.put(event)
 
     def _mark_unread(self, user_id: str, agent_id: str, chat_id: str) -> None:
-        """A reply just ended: remember it on the server until the chat is opened, so it shows on any device."""
+        """A reply just ended: remember it on the server until the chat is opened, so it shows on any device.
+
+        A hidden chat is never marked: it is quiet by design (no dot, no sidebar count, no notification)."""
         try:
-            self._conversations(user_id, agent_id).set_unread(chat_id, True)
+            conversations = self._conversations(user_id, agent_id)
+            if conversations.is_hidden(chat_id):
+                return
+            conversations.set_unread(chat_id, True)
         except Exception:  # a failed mark must never break the reply
             logger.warning("could not mark chat %s/%s/%s unread", user_id, agent_id, chat_id, exc_info=True)
 
