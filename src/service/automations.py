@@ -219,6 +219,17 @@ class AutomationStore:
 
 # ---------------------------------------------------------------------- service
 
+CHAT_TITLE_CHARS = 60  # the longest chat title the conversations source stores
+
+
+def _report_title(record: dict, now: datetime) -> str:
+    """`<automation title> - <date time>`: the name of the hidden chat that reports one run."""
+    stamp = now.strftime("%Y-%m-%d %H:%M")
+    name = record["title"]
+    room = CHAT_TITLE_CHARS - len(stamp) - 3  # a chat title holds 60 characters
+    return f"{name if len(name) <= room else name[: room - 1] + '…'} - {stamp}"
+
+
 @dataclass
 class AutomationDependencies:
     """What the service needs from the rest of RECALL; tests replace these with fakes."""
@@ -366,9 +377,10 @@ class AutomationService:
                 return False
             goal = f"Automation '{record['title']}' ({describe(record['trigger'])}; {reason}).\n\n{record['instruction']}"
             try:
-                live = self._deps.launch(user_id, record["agent_id"], goal, "", trigger="automation")
+                title = _report_title(record, now)
+                live = self._deps.launch(user_id, record["agent_id"], goal, "", trigger="automation", report_title=title)
             except Exception as exc:  # the provider cooldown, task limits: try again next tick, a few times
-                return self._retry_or_skip(record, now, str(exc))
+                return self._retry_or_skip(record, now, str(exc), goal=goal)
             self._finish(record, now, "started", launched=True, task_id=getattr(live, "task_id", None))
             return True
 
@@ -395,15 +407,25 @@ class AutomationService:
 
         self.store.update(record["user_id"], record["id"], change)
 
-    def _retry_or_skip(self, record: dict, now: datetime, error: str) -> bool:
+    def _retry_or_skip(self, record: dict, now: datetime, error: str, *, goal: str = "") -> bool:
+        gave_up = []
+
         def change(stored: dict) -> None:
             stored["retries"] = stored.get("retries", 0) + 1
             if stored["retries"] >= MAX_START_RETRIES:
+                gave_up.append(True)
                 stored["retries"] = 0
                 self._advance(stored, now)
                 stored["history"] = [*stored["history"], {"at": _stamp(now), "outcome": f"could not start: {error[:200]}"}][-HISTORY:]
 
         self.store.update(record["user_id"], record["id"], change)
+        if gave_up and self._deps.report is not None:  # the run was skipped: say so in a hidden chat, nothing is silently lost
+            try:
+                self._deps.report(
+                    record["user_id"], record["agent_id"], _report_title(record, now), goal, f"The run could not start: {error[:300]}",
+                )
+            except Exception:
+                logger.exception("automation %s/%s: could not write the report chat of a failed start", record["user_id"], record["id"])
         return False
 
     def _finish(self, record: dict, now: datetime, outcome: str, *, launched: bool, task_id: str | None = None) -> None:
