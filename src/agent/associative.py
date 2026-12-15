@@ -75,6 +75,7 @@ class RecallResult(tuple):
 
     fragments: list[dict]
     query: Optional[str]
+    searched: bool = True  # False when no lookup ran at all (the proposal was NONE): a skip, not "no matches"
 
     def __new__(
         cls, suggestion: Optional[str], count: int,
@@ -139,7 +140,9 @@ def recall(
         cancellation.raise_if_cancelled()
     if not query:
         logger.info("no lookup needed (query proposal %.0f ms)", (proposed_at - started_at) * 1000)
-        return RecallResult(None, 0)
+        no_lookup = RecallResult(None, 0)
+        no_lookup.searched = False
+        return no_lookup
     limit = max_matches(agent)
     extra = {} if cancellation is None else {"cancellation": cancellation}
     found = agent.query_memory(query, max(limit, _CANDIDATES), exclude_chat=chat_id, **extra)

@@ -344,6 +344,14 @@ class ParallelRecallTests(unittest.TestCase):
         self.assertEqual(associative.recall(self.agent, "   ", history=[]), (None, 0))
         self.agent.query_memory.assert_not_called()
 
+    def test_no_lookup_needed_is_reported_as_skipped_not_no_matches(self) -> None:
+        self.agent.config.associative_memory = "llm"
+        self.agent.query_memory = Mock()
+        with patch("src.agent.associative._propose_query", return_value=None):
+            result = associative.recall(self.agent, "thanks!", history=[])
+        self.assertFalse(result.searched)
+        self.agent.query_memory.assert_not_called()
+
     def test_off_runs_no_search_and_sends_no_events_or_notice(self) -> None:
         self.agent.config.associative_memory = "off"
         self.agent.messages[0] = {"role": "system", "content": self.agent._system_prompt()}
