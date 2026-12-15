@@ -7145,7 +7145,7 @@ function emptyChatHero() {
 function drawMessages(container, messages, { usage }) {
   for (const m of messages) {
     if (isWakeMessage(m)) {  // a subagent result, not something the user wrote
-      container.append(wakeBubble(m));
+      container.append(m.source === "automation" ? automationRunBubble(m) : wakeBubble(m));
       continue;
     }
     const call = parseMentionCall(m);
@@ -8476,12 +8476,8 @@ function wakeBubble(message) {
   const node = document.createElement("details");
   node.className = "msg task-wake";
   node.dataset.taskIds = info.ids.join(",");
-  const summary = element("summary", {}, element("span", { className: "task-wake-label", textContent: message.source === "process" ? tr("Process result") : message.source === "automation" ? tr("Automation run") : tr("Task result") }));
+  const summary = element("summary", {}, element("span", { className: "task-wake-label", textContent: message.source === "process" ? tr("Process result") : tr("Task result") }));
   if (info.titles.length) summary.append(element("span", { className: "task-wake-titles", textContent: info.titles.join(" · ") }));
-  else if (message.source === "automation") {  // what the automation was asked to do, one line; the full text opens below
-    const first = String(message.content ?? "").trim().split("\n")[0];
-    summary.append(element("span", { className: "task-wake-titles", textContent: first.length > 90 ? `${first.slice(0, 90)}…` : first }));
-  }
   node.append(summary, element("pre", { className: "task-wake-body", textContent: info.body || String(message.content ?? "") }));
   return node;
 }
@@ -8507,6 +8503,16 @@ function parseMentionCall(message) {
 
 // ---- end mention call
 // A mention's first turn as a card: who called, a collapsible excerpt of that chat, then what the person asked.
+function automationRunBubble(message) {
+  const text = String(message?.content ?? "");
+  const found = /^Automation '(.*)' \((.*)\)\.\n\n([\s\S]*)$/.exec(text);
+  const node = element("div", { className: "msg mention-call" });
+  node.append(element("div", { className: "mention-call-head", textContent: found ? tr("Automation: {title}", { title: found[1] }) : tr("Automation run") }));
+  if (found) node.append(element("div", { className: "mention-call-context", textContent: found[2] }));
+  node.append(element("div", { className: "mention-call-body", textContent: found ? found[3].trim() : text.trim() }));
+  return node;
+}
+
 function mentionCallBubble(message, call) {
   const from = message.mention_from;
   const agent = (state.user?.agents ?? []).find((a) => a.id === from.agent_id);
@@ -8582,7 +8588,7 @@ function renderTaskChatMessages(container, messages, author = null) {
       continue;
     }
     if (isWakeMessage(m)) {
-      container.append(wakeBubble(m));
+      container.append(m.source === "automation" ? automationRunBubble(m) : wakeBubble(m));
       continue;
     }
     const view = addMessage(m.role, container, m.role === "assistant" ? author : null);
