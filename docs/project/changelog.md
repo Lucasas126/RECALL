@@ -3,6 +3,10 @@
 The notes of each release are on the GitHub Releases page. This file groups what changed by topic, starting with 0.4.0, which
 sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases between 5 and 15 November.
 
+## Unreleased
+
+- Automations: every run now leaves a report chat. A new hidden, ordinary chat of the agent, titled `<automation name> - <date time>` and badged *Automation* when hidden chats are shown, holds the instruction and the result (or the failure, stop or timeout; a start that was given up is reported too). It is written when the run ends with no extra model call, you can open it and answer, and the agent then has the report as context. Hidden chats never get an unread mark, a sidebar dot or a notification.
+
 ## 0.10.4 (8 December 2026)
 
 - Subagents: the closeout now yields a real final summary or says plainly that it did not. A closeout attempt cut while the worker was still working (its turn ended on a tool call, or its text came before its last tool step) is no longer taken as the summary and marked ok, so the next attempt runs. Every attempt after the first, and the retry of an empty result, runs without tools and asks only for the final message. When no attempt writes one, the result says *closeout produced no real summary* and adds automatic facts computed by the system (the worker's last tool actions and last text, bounded); `closeout.ok` is true only for a real summary.

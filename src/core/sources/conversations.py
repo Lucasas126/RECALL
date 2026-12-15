@@ -35,6 +35,7 @@ _QUEUE_LOCK_SUFFIX = ".queue.lock"
 _UNREAD_SUFFIX = ".unread.json"
 _HIDDEN_SUFFIX = ".hidden.json"  # a chat left out of the chat lists unless they ask for hidden ones
 _MENTION_SUFFIX = ".mention.json"  # a chat answering @mentions from another agent's chat
+AUTOMATION_ORIGIN = "automation"  # the hidden chat that reports an automation run
 DEFAULT_ORIGIN = "web"  # chats without an origin marker predate it and count as web chats
 _ORIGIN_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 

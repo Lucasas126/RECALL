@@ -66,6 +66,8 @@ test("chat changes: nothing on the first look, then replies and approvals once",
   assert.deepEqual(plain(reply.events), [{ kind: "reply", agent_id: "a", id: "c", title: "T" }]);
   const approval = context.notifyChatChanges({ "a/c": { unread: false, approvals: 0 } }, [chat({ pending_approvals: 1 })]);
   assert.deepEqual(plain(approval.events).map((e) => e.kind), ["approval"]);
+  const quietHidden = context.notifyChatChanges({ "a/c": { unread: false, approvals: 0 } }, [chat({ unread: true, hidden: true })]);
+  assert.deepEqual(plain(quietHidden.events), []);  // a hidden chat (an automation report) never notifies
   const fresh = context.notifyChatChanges({}, [chat({ unread: true })]);
   assert.equal(fresh.events.length, 0);  // a chat that just entered the list is not news
 });

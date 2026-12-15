@@ -102,6 +102,25 @@ def _cap(text: str, limit: int) -> tuple[str, bool]:
     return text[:limit] + f"\n[truncated: {len(text) - limit} more characters are in the task's hidden chat]", True
 
 
+REPORT_ATTEMPTS = 3  # tries to write the report chat of an ended run before it is given up (the record keeps the result)
+
+
+def report_text(record: dict) -> str:
+    """What the report chat of a finished run says: the result, or what went wrong and whatever the worker had written."""
+    result = record.get("result") or {}
+    text = (result.get("text") or "").strip()
+    if record.get("status") == "done" and not record.get("error"):
+        body = text or "(the run finished without a result text)"
+        return body + ("\n\n(the result was cut: it is longer than the task limit)" if result.get("truncated") else "")
+    facts = record["status"].replace("_", " ") + (f" ({record['reason'].replace('_', ' ')})" if record.get("reason") else "")
+    lines = [f"The run did not finish: {facts}."]
+    if record.get("error"):
+        lines.append(f"Error: {record['error'].get('message')}")
+    if text:
+        lines.append(f"What it had written:\n{text}")
+    return "\n\n".join(lines)
+
+
 MAX_WAIT_SECONDS = 120  # longest task_wait: it holds a worker thread
 MAX_WAIT_IDS = 10
 FULL_RESULT_CHARS = 50_000  # task_result(full=true) cap
@@ -802,7 +821,7 @@ class TaskManager:
     def launch_unattended(
         self, user_id: str, agent_id: str, goal: str, context: str = "", *, trigger: str = "schedule",
         notify_chat: tuple[str, str] | None = None, instructions: str = "", groups: list[str] | None = None,
-        model: str = "", timeout_s: int = 0,
+        model: str = "", timeout_s: int = 0, report_title: str = "",
     ) -> _LiveTask:
         """Start a task WITHOUT a parent run (phase 7: the entry point a scheduler will call; nothing calls it yet but the admin CLI).
 
@@ -813,7 +832,9 @@ class TaskManager:
         hardline ones are always refused. The same
         limits and the rate-limit cooldown apply. With `notify_chat=(agent_id, chat_id)` the
         result is delivered there as a wake (the normal path); without it the result only stays in the record and the
-        task panel. Raises TaskError when it cannot start.
+        task panel. With `report_title` the end of the run (result, failure or timeout) is also written, without a model
+        call, into a NEW hidden but ordinary chat of `agent_id` with that title, which the person can open and answer.
+        Raises TaskError when it cannot start.
         """
         service = self._service
         goal, context, instructions = (goal or "").strip(), (context or "").strip(), (instructions or "").strip()
@@ -914,7 +935,13 @@ class TaskManager:
             raise TaskError(str(exc)) if not isinstance(exc, TaskError) else exc
         live.chat_id = chat_id
         used = self._model_of(user_id, agent_id, chat_id)
-        self.store.update(user_id, task_id, lambda r: (r["child"].__setitem__("chat_id", chat_id), r.__setitem__("model", used)))
+
+        def attach(r: dict) -> None:
+            r["child"]["chat_id"], r["model"] = chat_id, used
+            if report_title:  # set only now: a launch that fails before this point is reported by the caller, never twice
+                r["report"] = {"state": "pending", "title": report_title}
+
+        self.store.update(user_id, task_id, attach)
         with self._guard:
             self._live[(user_id, task_id)] = live
         text = f"Task {task_id}\n\nGoal:\n{goal}" + (f"\n\nContext:\n{context}" if context else "")
@@ -1353,8 +1380,58 @@ class TaskManager:
         parent_agent = live.parent_agent or live.agent_id
         if won and won[0]["wake"].get("state") == "pending" and self.serves(live.user_id, parent_agent, live.parent_chat):
             self._schedule_wake(live.user_id, parent_agent, live.parent_chat)  # else the process of the chat's origin claims it
+        if won and (won[0].get("report") or {}).get("state") == "pending":
+            self._deliver_report(live.user_id, live.task_id)
         if self.store.command_path(live.user_id, live.task_id).exists():  # commands that arrived as the task ended
             self.apply_commands(live.user_id, live.task_id, limits=live.limits)
+
+    # ------------------------------------------------------------------ report chat: the result of an unattended run, openable
+
+    def _report_due(self, record: dict) -> bool:
+        report = record.get("report") or {}
+        if record["status"] not in FINAL_STATES:
+            return False
+        stale = report.get("state") == "claimed" and (_seconds_between(report.get("claimed_at"), _now()) or 0) > CLAIM_STALE_SECONDS
+        return report.get("state") == "pending" or stale
+
+    def _deliver_report(self, user_id: str, task_id: str) -> None:
+        """Write the ended run into its own hidden chat once: claimed under the store lock, so two processes never both write it.
+
+        A failure leaves the report pending (the poller and `recover` retry it) up to `REPORT_ATTEMPTS` times."""
+        claimed: list[dict] = []
+
+        def claim(record: dict) -> bool | None:
+            if not self._report_due(record):
+                return False
+            record["report"] = {**record["report"], "state": "claimed", "claimed_at": _now()}
+            claimed.append(record)
+            return None
+
+        self.store.update(user_id, task_id, claim, final_ok=True)
+        if not claimed:
+            return
+        record = claimed[0]
+        try:
+            chat_id = self._service.write_automation_report(
+                user_id, record["child"]["agent_id"], title=record["report"]["title"], goal=record["goal"],
+                answer=report_text(record), task_id=task_id,
+            )
+        except Exception:
+            logger.warning("could not write the report chat of task %s", task_id, exc_info=True)
+            attempts = int(record["report"].get("attempts") or 0) + 1
+            state = "failed" if attempts >= REPORT_ATTEMPTS else "pending"
+            self.store.update(
+                user_id, task_id, lambda r: r.__setitem__("report", {**r["report"], "state": state, "attempts": attempts}), final_ok=True,
+            )
+            return
+        self.store.update(
+            user_id, task_id, lambda r: r.__setitem__("report", {**r["report"], "state": "done", "chat_id": chat_id, "at": _now()}), final_ok=True,
+        )
+
+    def _deliver_reports(self, user_id: str, records: list[dict]) -> None:
+        for record in records:
+            if self._report_due(record):
+                self._deliver_report(user_id, record["id"])
 
     # ------------------------------------------------------------------ watchdog, usage, stopping
 
@@ -1548,6 +1625,8 @@ class TaskManager:
             for record in self.store.list(user_id):
                 if record["status"] not in FINAL_STATES or (record.get("wake") or {}).get("state") in ("pending", "held", "claimed"):
                     continue
+                if (record.get("report") or {}).get("state") in ("pending", "claimed"):
+                    continue
                 try:
                     ended = datetime.fromisoformat(record.get("ended_at") or "")
                 except ValueError:
@@ -1583,6 +1662,7 @@ class TaskManager:
                 self.prune(user_id)
             except Exception:
                 logger.warning("could not prune the task records of %s", user_id, exc_info=True)
+            self._deliver_reports(user_id, records)
             if not self.origins:
                 continue
             keys = {
@@ -2083,6 +2163,7 @@ class TaskManager:
             with self.store.lock(user_id):
                 self._fail_dead(user_id)
                 records = self.store.list(user_id)
+            self._deliver_reports(user_id, records)
             for record in records:
                 state = record.get("wake", {}).get("state")
                 parent = record["parent"]

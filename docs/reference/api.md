@@ -146,7 +146,8 @@ the query `?disposable=true`); without it a normal chat is created. Chat summari
 create, `GET .../chats/<chat_id>`, rename) include `"disposable": bool` and `"expires_at"`:
 the ISO time a disposable chat will be deleted (last activity plus the user's
 `disposable_retention_days`, default 30), `null` for normal chats. They also carry
-`"origin"`: `"web"` (chats created by this API, and chats with no marker) or `"telegram"`
+`"origin"`: `"web"` (chats created by this API, and chats with no marker), `"automation"` (the hidden report chat of an
+automation run: hidden, but an ordinary chat that accepts messages, never unread) or `"telegram"`
 (created by the Telegram bot; stored in a `<chat_id>.origin.json` sidecar). The Telegram bot only
 resumes chats whose origin is `telegram`; the API always creates `web` chats.
 

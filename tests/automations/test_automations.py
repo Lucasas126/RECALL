@@ -91,6 +91,7 @@ class ServiceFixture(unittest.TestCase):
         self.clock = Clock()
         self.launched: list[tuple] = []
         self.fail_launch: Exception | None = None
+        self.reports: list[tuple] = []
         self.processes = {"p1a2b3c4d": "running"}
         self.service = self.make()
 
@@ -103,6 +104,7 @@ class ServiceFixture(unittest.TestCase):
 
         return AutomationService(self.data, AutomationDependencies(
             launch=launch, agent_exists=lambda user, agent: agent in ("bot", "other"), clock=self.clock,
+            report=lambda *args: self.reports.append(args),
             process_state=lambda user, pid: self.processes.get(pid),
         ), limits)
 
@@ -244,6 +246,31 @@ class LimitsTests(ServiceFixture):
         self.fail_launch = None
         self.clock.advance(minutes=10)
         self.assertEqual(self.service.tick(), [("user-a", record["id"])])
+
+    def test_each_run_asks_for_its_own_report_chat_titled_with_name_and_time(self) -> None:
+        record = self.create({"kind": "every", "minutes": 30}, title="Morning news")
+        self.clock.advance(minutes=30)
+        self.service.tick()
+        title = self.launched[0][3]["report_title"]
+        self.assertEqual(title, f"Morning news - {self.clock.now.strftime('%Y-%m-%d %H:%M')}")
+        self.assertLessEqual(len(automations._report_title({"title": "x" * 200}, self.clock.now)), 60)
+        self.assertEqual(record["title"], "Morning news")
+
+    def test_a_start_that_is_given_up_leaves_a_report_chat_and_a_retry_does_not(self) -> None:
+        self.create({"kind": "every", "minutes": 10})
+        self.fail_launch = RuntimeError("rate limit: the provider's plan limit was reached")
+        for _ in range(automations.MAX_START_RETRIES - 1):
+            self.clock.advance(minutes=10)
+            self.service.tick()
+        self.assertEqual(self.reports, [], "a retry is not reported yet")
+        self.clock.advance(minutes=10)
+        self.service.tick()
+        self.assertEqual(len(self.reports), 1)
+        user, agent, title, goal, answer = self.reports[0]
+        self.assertEqual((user, agent), ("user-a", "bot"))
+        self.assertIn("could not start", answer)
+        self.assertIn("rate limit", answer)
+        self.assertIn("Check the news", goal)
 
     def test_an_automation_whose_agent_was_deleted_fails_and_stops(self) -> None:
         record = self.service.create("user-a", "other", "x", {"kind": "every", "minutes": 10})
