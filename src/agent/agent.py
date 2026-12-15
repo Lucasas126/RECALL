@@ -1082,6 +1082,7 @@ class Agent:
                 actions=self.last_actions or None,
                 media=self._turn_files or None,
                 timeline=self._timeline.build(len(self.last_actions)),
+                associative_hint=self._assoc_suggestion,
             )
             self._checkpointed = True
         except Exception:  # a failed checkpoint must never break the reply
@@ -1112,6 +1113,7 @@ class Agent:
         message = {"role": "assistant", "content": self._reply_content(reply, interrupted)}
         if self.config.keep_reasoning_in_memory and reasoning:
             message["reasoning"] = reasoning
+        self._keep_hint_in_history(self._assoc_suggestion)
         self.messages.append(message)
         self.last_reply = reply
         extra = {
@@ -1126,6 +1128,7 @@ class Agent:
             "associative_skipped": True if self._assoc_outcome == "skipped" else None,
             "associative_fragments": (self._assoc_fragments or None) if self._assoc_outcome == "found" else None,
             "associative_query": self._assoc_query if self._assoc_outcome in ("found", "none") else None,
+            "associative_hint": self._assoc_suggestion,  # the exact text the model saw: replayed on later turns
             "usage_report": usage_report or self.last_usage or None,
             "usage_data": usage_data,
         }
@@ -1176,6 +1179,8 @@ class Agent:
             content = self._reply_content(t["content"], bool(t.get("interrupted")), bool(t.get("checkpoint")))
             if t["role"] == "user" and t.get("ts"):
                 content = self._stamped(content, t["ts"], t.get("channel"), t.get("author"))
+            if t["role"] == "assistant" and isinstance(t.get("associative_hint"), str):
+                self._keep_hint_in_history(t["associative_hint"])
             if t["role"] == "assistant" and t.get("author_agent"):
                 # a reply of another agent the user @mentioned here: this agent did not write it
                 label = reply_label(t["author_agent"], t.get("author_name") or "")
@@ -1198,6 +1203,22 @@ class Agent:
                 if t.get("model", self._default_chat_model) == self.config.models.chat:
                     self._ctx_input_tokens = u["in"]
                 break
+
+    def _keep_hint_in_history(self, hint: Optional[str]) -> None:
+        """Put an associative-memory hint right after the latest user message, where the model first saw it.
+
+        The hint stays in the history of later turns (same text, same place), so the model still sees what its
+        earlier answer was based on and the prefix of the context does not change between turns.
+        """
+        if not hint or not self.config.has_memory:
+            return
+        at = next((i for i in range(len(self.messages) - 1, 0, -1) if self.messages[i].get("role") == "user"), None)
+        if at is None:
+            return
+        following = self.messages[at + 1] if at + 1 < len(self.messages) else None
+        if following is not None and following.get("role") == "system" and following.get("content") == hint:
+            return  # already there (the checkpoint and the final turn of one reply)
+        self.messages.insert(at + 1, {"role": "system", "content": hint})
 
     def _restore_tool_rounds(self, turn: dict, position: int) -> Optional[list[dict]]:
         """Rebuild the tool rounds of a stored assistant turn as context messages (calls, results, final text).
