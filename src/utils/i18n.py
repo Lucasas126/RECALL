@@ -591,6 +591,7 @@ _SPANISH = {
     "Shared agent · uses your providers and subscriptions": "Agente compartido · usa tus proveedores y suscripciones",
     "Hidden chat": "Chat oculto",
     "Automation": "Automatización",
+    "automation": "automatización",
     "Report of an automation run": "Informe de una ejecución de automatización",
     "Automation run": "Ejecución de automatización",
     "Hidden": "Oculto",

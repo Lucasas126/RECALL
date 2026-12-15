@@ -2083,6 +2083,14 @@ function sharedTag() {
   return tag;
 }
 
+function automationTag() {
+  const tag = document.createElement("span");
+  tag.className = "shared-tag";
+  tag.textContent = tr("automation");
+  tag.title = tr("Report of an automation run");
+  return tag;
+}
+
 function hiddenIcon() {
   const icon = document.createElement("span");
   icon.className = "hidden-icon";
@@ -5194,6 +5202,7 @@ function renderChatList(chats) {
       agent.className = "chat-agent";
       agent.textContent = chat.agent_name;
       if (chat.shared) agent.append(" ", sharedTag());
+      if (chat.origin === "automation") agent.append(" ", automationTag());  // like the shared tag: next to the agent name
       const used = document.createElement("span");
       used.className = "chat-time";
       used.textContent = formatChatTime(chat.updated, new Date(), timeStyle());
@@ -5217,13 +5226,6 @@ function renderChatList(chats) {
         badge.className = "chat-badge chat-hidden";
         badge.innerHTML = ICONS.eyeOff;
         badge.title = tr("Hidden chat");
-        li.append(badge);
-      }
-      if (chat.origin === "automation") {  // the report of an automation run: hidden, but an ordinary chat to answer in
-        const badge = document.createElement("span");
-        badge.className = "chat-badge chat-automation";
-        badge.textContent = tr("Automation");
-        badge.title = tr("Report of an automation run");
         li.append(badge);
       }
       if (chat.disposable) {
@@ -8476,6 +8478,10 @@ function wakeBubble(message) {
   node.dataset.taskIds = info.ids.join(",");
   const summary = element("summary", {}, element("span", { className: "task-wake-label", textContent: message.source === "process" ? tr("Process result") : message.source === "automation" ? tr("Automation run") : tr("Task result") }));
   if (info.titles.length) summary.append(element("span", { className: "task-wake-titles", textContent: info.titles.join(" · ") }));
+  else if (message.source === "automation") {  // what the automation was asked to do, one line; the full text opens below
+    const first = String(message.content ?? "").trim().split("\n")[0];
+    summary.append(element("span", { className: "task-wake-titles", textContent: first.length > 90 ? `${first.slice(0, 90)}…` : first }));
+  }
   node.append(summary, element("pre", { className: "task-wake-body", textContent: info.body || String(message.content ?? "") }));
   return node;
 }
