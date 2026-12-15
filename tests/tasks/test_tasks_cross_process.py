@@ -206,7 +206,7 @@ class WakeClaimTests(CrossProcessFixture):
 
     def test_the_claim_names_the_process_that_took_it(self) -> None:
         live = self.finished_for(self.tchat)
-        claimed, _ = self.remote._claim(USER, AGENT, self.tchat, capped=False, seen=set())
+        claimed = self.remote._claim(USER, AGENT, self.tchat, seen=set())
         self.assertEqual([r["id"] for r in claimed], [live.task_id])
         wake = self.record(live.task_id)["wake"]
         self.assertEqual((wake["state"], wake["claimed_by"]), ("claimed", self.remote.process_id))
