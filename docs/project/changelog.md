@@ -5,7 +5,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
-- Web: a folded approval card (the one-line "approved: ..." row) is a little taller and sits clear of the reply text above it, and it no longer shifts when opened or closed; reasoning blocks, tool steps and approval cards use a slightly larger, shared font size.
+- Web: a folded approval card (the one-line "approved: ..." row) is a little taller and sits clear of the reply text above it, and it no longer shifts when opened or closed; reasoning blocks and approval cards use a slightly larger font, and tool output a touch larger.
 
 ## 0.10.5 (15 December 2026)
 

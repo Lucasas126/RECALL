@@ -20,11 +20,16 @@ class ApprovalCardSpacingTests(unittest.TestCase):
         self.assertIn(".approval-card { margin: 5px 0 10px;", CSS)
         self.assertIn(".approval-card + .approval-card { margin-top: 0; }", CSS)
 
-    def test_steps_and_cards_share_one_font_size(self) -> None:
+    def test_font_sizes(self) -> None:
+        # approval cards use the shared step size; tool steps keep the original --s-1; user-chosen output/command sizes
         self.assertIn("--step-size: .875rem;", CSS)
-        for selector in ("details.action {", "details.steps-group {", ".approval-card {"):
+        card = next(l for l in CSS.splitlines() if l.startswith(".approval-card {"))
+        self.assertIn("var(--step-size)", card)
+        for selector in ("details.action {", "details.steps-group {"):
             line = next(l for l in CSS.splitlines() if l.startswith(selector))
-            self.assertIn("var(--step-size)", line, selector)
+            self.assertIn("var(--s-1)", line, selector)
+        self.assertRegex(CSS, r"details\.action pre \{[^}]*font: 400 \.78125rem/1\.6")
+        self.assertRegex(CSS, r"\.approval-command \{[^}]*font: 12px/1\.4")
 
 
 if __name__ == "__main__":
