@@ -229,8 +229,8 @@ const KIND_FACTOR = { field: 1, group: 1.25, tab: 0.7 };
     "settings-stt-prompt": "speech voice audio transcription vocabulary context terms words names jargon prompt hints stt voz transcripcion vocabulario contexto terminos palabras nombres jerga",
     "settings-avatar-free": "transparent png border circle crop round transparente borde circulo recorte redondo",
     "accent-hue": "colour color picker custom accent hue tono color acento personalizado",
+    "background-hue": "background colour color picker custom hue dark light presets fondo color personalizado oscuro claro",
     "accent-hex": "colour color hex code custom accent codigo color acento personalizado",
-    "background-color": "background colour color picker custom dark light fondo color personalizado oscuro claro",
     "background-hex": "background colour color hex code custom dark light fondo codigo color personalizado oscuro claro",
     // models
     "settings-profiles-active": "profile switch active llm model perfil activo cambiar modelo",

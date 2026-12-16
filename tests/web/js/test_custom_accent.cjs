@@ -233,3 +233,27 @@ test("a bad stored background is ignored; apply sets, replaces and resets it and
 test("every variable the background sets is one the stylesheet defines", () => {
   for (const key of BG_KEYS) assert.ok(css.includes(`${key}:`), key);
 });
+
+test("the ten background presets are five dark and five light and each one is readable", () => {
+  const presets = loadBgStore().api.presets;
+  assert.equal(presets.length, 10);
+  assert.equal(presets.filter((p) => p.mode === "dark").length, 5);
+  assert.equal(presets.filter((p) => p.mode === "light").length, 5);
+  assert.equal(new Set(presets.map((p) => p.color)).size, 10);
+  for (const { color, mode } of presets) {
+    const { root, properties } = loadBgStore({ theme: mode === "dark" ? "light" : "dark", color, mode });
+    assert.equal(root.dataset.theme, mode, color);
+    for (const surface of ["--bg", "--panel", "--raised", "--side"]) {
+      assert.ok(contrast(properties["--text"], properties[surface]) >= 7, `${color} text on ${surface}`);
+      assert.ok(contrast(properties["--muted"], properties[surface]) >= 4.5, `${color} muted on ${surface}`);
+    }
+    assert.equal(properties["--bg"], color);
+  }
+});
+
+test("the page has the preset box and one picker per colour with the ids the script expects", () => {
+  const html = readFileSync(path.join(__dirname, "../../../src/web/static/index.html"), "utf8");
+  for (const id of ["background-presets", "appearance-background-color", "background-panel", "background-sv", "background-sv-thumb", "background-hue", "background-hex", "background-preview", "background-reset", "background-warning"]) {
+    assert.ok(html.includes(`id="${id}"`), id);
+  }
+});

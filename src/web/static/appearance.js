@@ -16,6 +16,15 @@
   const BG_MODE_KEY = "recall.bgMode";
   const BG_TEXT = { dark: { text: "#ededed", muted: "#a8a8a8" }, light: { text: "#161616", muted: "#4a4a45" } };
   const BG_VARIABLES = ["--bg", "--panel", "--raised", "--side", "--code-bg", "--line", "--line-strong", "--text", "--muted"];
+  // one click sets colour and base: dark and light examples
+  const BACKGROUND_PRESETS = [
+    { name: "Neutral black", color: "#121212", mode: "dark" }, { name: "Midnight blue", color: "#1b2a41", mode: "dark" },
+    { name: "Forest green", color: "#14261f", mode: "dark" }, { name: "Plum", color: "#2a1a2e", mode: "dark" },
+    { name: "Slate", color: "#1f2933", mode: "dark" },
+    { name: "Off-white", color: "#fafafa", mode: "light" }, { name: "Cream", color: "#f5ecd7", mode: "light" },
+    { name: "Mint", color: "#e6f2ec", mode: "light" }, { name: "Ice blue", color: "#e8eef7", mode: "light" },
+    { name: "Lavender", color: "#efeaf6", mode: "light" },
+  ];
   const HEX = /^#[0-9a-f]{6}$/i;
   const MIN_CONTRAST = 4.5;
   // the surfaces text sits on, by theme (the values of --bg, --panel and --raised in style.css)
@@ -167,6 +176,7 @@
   };
   globalThis.recallAppearance = {
     snapshot,
+    presets: BACKGROUND_PRESETS,
     onChange: (listener) => { listeners.push(listener); },
     // apply values from the server (keys left out or null are kept) and refresh the local copy
     apply({ accent, accent_color: colour, background_color: bgColour, background_mode: bgMode } = {}, { background: replaceBackground = false } = {}) {
@@ -195,89 +205,30 @@
   try { new MutationObserver(retheme).observe(root, { attributes: true, attributeFilter: ["data-theme"] }); } catch { /* no observer: the next load applies it */ }
   try { matchMedia("(prefers-color-scheme: light)").addEventListener("change", retheme); } catch { /* idem */ }
 
-  document.addEventListener("DOMContentLoaded", () => {
+  // One colour picker (square + hue slider + hex field in a panel opened by a round button) serves both the accent and the background.
+  // `get` returns the current colour or null; `set(hex)` is called with each pick; `describe(hex)` gives the note under the picker.
+  function colourPicker(prefix, { trigger, get, set, describe, extra, fallback = DEFAULT_CUSTOM }) {
     const $ = (id) => document.getElementById(id);
-    const radios = [...document.querySelectorAll('input[name="accent"]')];
-    const trigger = $("appearance-accent-color"), panel = $("accent-panel"), area = $("accent-sv"), thumb = $("accent-sv-thumb");
-    const hue = $("accent-hue"), hexField = $("accent-hex"), preview = $("accent-preview"), note = $("accent-note");
-    const customSwatch = $("appearance-accent-custom");
-    let hsv = toHsv(custom);
-
+    const panel = $(`${prefix}-panel`), area = $(`${prefix}-sv`), thumb = $(`${prefix}-sv-thumb`);
+    const hue = $(`${prefix}-hue`), hexField = $(`${prefix}-hex`), preview = $(`${prefix}-preview`), note = $(`${prefix}-note`);
+    let hsv = toHsv(get() ?? fallback);
+    const colour = () => get() ?? fallback;
     const paint = (fromHexField = false) => {
-      if (customSwatch) { customSwatch.style.setProperty("--d", custom); customSwatch.style.setProperty("--l", custom); }
-      if (trigger) trigger.style.background = custom;
+      extra?.(colour());
+      if (trigger) trigger.style.background = colour();
       if (!panel) return;
       const [h, s, v] = hsv;
       area.style.setProperty("--h", String(Math.round(h)));
       thumb.style.left = `${s * 100}%`;
       thumb.style.top = `${(1 - v) * 100}%`;
       hue.value = String(Math.round(h));
-      if (!fromHexField) hexField.value = custom;
-      const applied = accentVariables(custom, currentTheme())["--accent"];
-      preview.style.background = applied;
-      note.textContent = applied === custom ? "" : "Adjusted slightly so it stays readable in this theme.";
+      if (!fromHexField) hexField.value = get() ?? "";
+      const shown = describe(get());
+      preview.style.background = shown.preview;
+      note.textContent = shown.note;
     };
-    const commit = (fromHexField = false) => {
-      custom = fromHsv(...hsv);
-      setAccent("custom");
-      write(CUSTOM_KEY, custom);
-      write(ACCENT_KEY, "custom");
-      notify();
-      for (const radio of radios) radio.checked = radio.value === "custom";
-      paint(fromHexField);
-    };
-
-    // ---- background colour: native colour input + hex field, dark/light base, reset; applied live and kept like the accent
-    const bgInput = $("background-color"), bgHex = $("background-hex"), bgReset = $("background-reset"), bgNote = $("background-note");
-    const bgModes = [...document.querySelectorAll('input[name="background-mode"]')];
-    paintBackground = () => {
-      if (!bgInput) return;
-      const colour = background.color ?? "#" + (currentTheme() === "light" ? "fafaf8" : "111111");
-      if (bgInput.value !== colour) bgInput.value = colour;
-      if (document.activeElement !== bgHex) bgHex.value = background.color ?? "";
-      for (const radio of bgModes) radio.checked = !!background.color && radio.value === background.mode;
-      bgReset.disabled = !background.color;
-      const text = BG_TEXT[background.mode].text;
-      bgNote.textContent = background.color && contrast(text, background.color) < MIN_CONTRAST
-        ? `The text may be hard to read: this colour does not look like a ${background.mode} base.` : "";
-    };
-    const commitBackground = (color, mode) => {
-      setBackground(color, mode);
-      if (background.color) { write(BG_COLOR_KEY, background.color); write(BG_MODE_KEY, background.mode); }
-      else { try { localStorage.removeItem(BG_COLOR_KEY); localStorage.removeItem(BG_MODE_KEY); } catch { /* idem */ } }
-      paintBackground();
-      repaintAccent();
-      notify();
-    };
-    const repaintAccent = () => paint();
-    if (bgInput) {
-      bgInput.addEventListener("input", () => commitBackground(bgInput.value, background.color ? background.mode : null));
-      bgHex.addEventListener("input", () => {
-        const typed = bgHex.value.trim();
-        const hex = validColour(typed.startsWith("#") ? typed : `#${typed}`);
-        if (hex) commitBackground(hex, background.color ? background.mode : null);
-      });
-      for (const radio of bgModes) radio.addEventListener("change", () => { if (radio.checked && background.color) commitBackground(background.color, radio.value); });
-      bgReset.addEventListener("click", () => commitBackground(null, null));
-    }
-
-    paint();
-    paintBackground();
-    repaint = () => {
-      paintBackground();
-      hsv = toHsv(custom);
-      paint();
-      for (const radio of radios) radio.checked = radio.value === root.dataset.accent;
-    };
-    for (const radio of radios) {
-      radio.checked = radio.value === root.dataset.accent;
-      radio.addEventListener("change", () => {
-        if (!radio.checked) return;
-        setAccent(radio.value);
-        write(ACCENT_KEY, radio.value);
-        notify();
-      });
-    }
+    const commit = (fromHexField = false) => { set(fromHsv(...hsv)); paint(fromHexField); };
+    const sync = () => { hsv = toHsv(colour()); paint(); };
     if (trigger && panel) {
       const toggle = (open) => { panel.hidden = !open; trigger.setAttribute("aria-expanded", String(open)); };
       trigger.addEventListener("click", () => toggle(panel.hidden));
@@ -311,6 +262,99 @@
         const [h, s, v] = toHsv(hex);
         hsv = [s && v ? h : hsv[0], s, v];   // grey and black carry no hue: keep the one on the slider
         commit(true);
+      });
+    }
+    return { paint, sync };
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    const $ = (id) => document.getElementById(id);
+    const radios = [...document.querySelectorAll('input[name="accent"]')];
+    const customSwatch = $("appearance-accent-custom");
+
+    const accentPicker = colourPicker("accent", {
+      trigger: $("appearance-accent-color"),
+      get: () => custom,
+      set: (hex) => {
+        custom = hex;
+        setAccent("custom");
+        write(CUSTOM_KEY, custom);
+        write(ACCENT_KEY, "custom");
+        notify();
+        for (const radio of radios) radio.checked = radio.value === "custom";
+      },
+      describe: (hex) => {
+        const applied = accentVariables(hex, currentTheme())["--accent"];
+        return { preview: applied, note: applied === hex ? "" : "Adjusted slightly so it stays readable in this theme." };
+      },
+      extra: (hex) => { if (customSwatch) { customSwatch.style.setProperty("--d", hex); customSwatch.style.setProperty("--l", hex); } },
+    });
+
+    // ---- background colour: the same picker, a dark/light base, preset swatches and a reset; applied live and kept like the accent
+    const bgReset = $("background-reset"), bgNote = $("background-warning"), presetBox = $("background-presets");
+    const bgModes = [...document.querySelectorAll('input[name="background-mode"]')];
+    const presetButtons = [];
+    for (const preset of BACKGROUND_PRESETS) {
+      if (!presetBox) break;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "bg-preset";
+      button.dataset.mode = preset.mode;
+      button.dataset.colour = preset.color;
+      button.style.background = preset.color;
+      button.setAttribute("aria-label", `${preset.name} (${preset.mode} base)`);
+      button.title = `${preset.name} (${preset.mode})`;
+      button.addEventListener("click", () => commitBackground(preset.color, preset.mode));
+      presetBox.append(button);
+      presetButtons.push([preset, button]);
+    }
+    const backgroundPicker = colourPicker("background", {
+      trigger: $("appearance-background-color"),
+      get: () => background.color,
+      fallback: "#111111",
+      set: (hex) => commitBackground(hex, background.color ? background.mode : null, false),
+      describe: (hex) => ({ preview: hex ?? "transparent", note: "" }),
+    });
+    paintBackground = () => {
+      for (const radio of bgModes) radio.checked = !!background.color && radio.value === background.mode;
+      for (const [preset, button] of presetButtons) {
+        const active = background.color === preset.color && background.mode === preset.mode;
+        button.setAttribute("aria-pressed", String(active));
+        button.classList.toggle("active", active);
+      }
+      if (bgReset) bgReset.disabled = !background.color;
+      if (bgNote) {
+        bgNote.textContent = background.color && contrast(BG_TEXT[background.mode].text, background.color) < MIN_CONTRAST
+          ? `The text may be hard to read: this colour does not look like a ${background.mode} base.` : "";
+      }
+      backgroundPicker.paint();
+    };
+    function commitBackground(color, mode, resync = true) {
+      setBackground(color, mode);
+      if (background.color) { write(BG_COLOR_KEY, background.color); write(BG_MODE_KEY, background.mode); }
+      else { try { localStorage.removeItem(BG_COLOR_KEY); localStorage.removeItem(BG_MODE_KEY); } catch { /* idem */ } }
+      if (resync) backgroundPicker.sync(); else paintBackground();
+      accentPicker.paint();
+      notify();
+    }
+    for (const radio of bgModes) radio.addEventListener("change", () => { if (radio.checked && background.color) commitBackground(background.color, radio.value); });
+    bgReset?.addEventListener("click", () => commitBackground(null, null));
+
+    accentPicker.paint();
+    paintBackground();
+    repaint = () => {
+      accentPicker.sync();
+      backgroundPicker.sync();
+      paintBackground();
+      for (const radio of radios) radio.checked = radio.value === root.dataset.accent;
+    };
+    for (const radio of radios) {
+      radio.checked = radio.value === root.dataset.accent;
+      radio.addEventListener("change", () => {
+        if (!radio.checked) return;
+        setAccent(radio.value);
+        write(ACCENT_KEY, radio.value);
+        notify();
       });
     }
   });

@@ -5,7 +5,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
-- Web: **Settings > Appearance > Background colour**. Pick a custom background and declare it a dark or a light base (the app cannot know); the base sets the text colour and the theme rules, and panels, side bar, code blocks and borders are derived from the colour. Live preview, Reset button, synced across devices as the new preferences `background_color` (`#rrggbb`) and `background_mode` (`dark`|`light`).
+- Web: **Settings > Appearance > Background colour**. Ten presets (five dark, five light) or the same colour picker as the accent; pick a custom background and declare it a dark or a light base (the app cannot know); the base sets the text colour and the theme rules, and panels, side bar, code blocks and borders are derived from the colour. Live preview, Reset button, synced across devices as the new preferences `background_color` (`#rrggbb`) and `background_mode` (`dark`|`light`).
 
 ## 0.10.5 (15 December 2026)
 
