@@ -190,6 +190,8 @@ _AGENT_IDLE_SECONDS = 30 * 60  # a cached chat agent unused this long is dropped
 _AGENT_CACHE_MAX = 20  # cached chat agents kept per process at most; the least recently used idle ones go first
 _AGENT_SWEEP_SECONDS = 60  # how often the cache of chat agents is swept
 _CLEANUP_INTERVAL_SECONDS = 3600  # how often the scheduler removes expired disposable chats
+_NAMING_IDLE_SECONDS = 3600  # a chat with no title is named by the idle sweep once its last message is this old
+_NAMING_SWEEP_SECONDS = 15 * 60  # how often the scheduler looks for such chats
 
 AgentFactory = Callable[[str, str, Optional[str]], Agent]
 IndexFactory = Callable[[ResolvedAgent, SourceRegistry], VectorIndex]
@@ -1146,6 +1148,7 @@ class ChatService:
             def loop() -> None:
                 next_uploads = 0.0  # the first pass runs at start-up, then daily
                 next_cleanup = 0.0
+                next_naming = monotonic() + _NAMING_SWEEP_SECONDS  # not at start-up: the first sweep comes after one interval
                 while True:
                     if monotonic() >= next_cleanup:
                         self.cleanup_disposable_chats()
@@ -1153,6 +1156,12 @@ class ChatService:
                     if monotonic() >= next_uploads:
                         self.cleanup_uploads()
                         next_uploads = monotonic() + _UPLOADS_CLEANUP_SECONDS
+                    if monotonic() >= next_naming:
+                        try:
+                            self.name_stale_chats()
+                        except Exception:
+                            logger.exception("naming idle chats failed")
+                        next_naming = monotonic() + _NAMING_SWEEP_SECONDS
                     try:
                         self.sweep_agents()
                     except Exception:
@@ -2597,6 +2606,67 @@ class ChatService:
             except Exception:
                 logger.warning("disposable chat cleanup failed for %s/%s", user_id, agent_id, exc_info=True)
         return removed
+
+    def stale_unnamed_chats(self, user_id: str, agent_id: str, *, now: datetime | None = None) -> list[str]:
+        """Chats of this agent the idle sweep would name: no stored title, at least one user and one assistant message,
+        last message older than `_NAMING_IDLE_SECONDS`, no reply running or queued. Task chats (never named), disposable
+        and hidden chats and automation reports are left out."""
+        conversations = self._conversations(user_id, agent_id)
+        moment = (now or datetime.now()).astimezone()
+        found = []
+        for chat_id in conversations.chats():  # task chats are internal and not listed
+            try:
+                if conversations.generated_title(chat_id) is not None or conversations.is_disposable(chat_id):
+                    continue
+                if conversations.is_hidden(chat_id) or conversations.origin(chat_id) == AUTOMATION_ORIGIN:
+                    continue
+                if (moment - conversations.last_activity(chat_id)).total_seconds() <= _NAMING_IDLE_SECONDS:
+                    continue  # cheap pre-check on the file's mtime before parsing anything
+                updated = datetime.fromisoformat(conversations.summary(chat_id)["updated"]).astimezone()
+                if (moment - updated).total_seconds() <= _NAMING_IDLE_SECONDS or self.chat_active(user_id, agent_id, chat_id):
+                    continue
+                roles = {t.get("role") for t in self._load(conversations, chat_id, light=True)}
+                if {"user", "assistant"} <= roles:
+                    found.append(chat_id)
+            except Exception:
+                logger.warning("could not check chat %s/%s/%s for idle naming", user_id, agent_id, chat_id, exc_info=True)
+        return found
+
+    def name_stale_chats(
+        self, *, user_id: str | None = None, agent_id: str | None = None, dry_run: bool = False,
+    ) -> dict[str, int]:
+        """Name the chats `stale_unnamed_chats` finds, for every agent (or the one given); failures are logged, never raised.
+
+        The normal flow names a chat only from `chat_naming.min_messages` messages, so short chats stay without a title;
+        this gives them one once they have been quiet for an hour. `dry_run` only counts them and calls no model.
+        Returns `{"eligible": n, "named": n, "failed": n}` (`named` stays 0 on a dry run).
+        """
+        totals = {"eligible": 0, "named": 0, "failed": 0}
+        try:
+            pairs = self._all_agents()
+        except Exception:
+            logger.warning("could not list agents for idle chat naming", exc_info=True)
+            return totals
+        for owner, agent in pairs:
+            if (user_id and owner != user_id) or (agent_id and agent != agent_id):
+                continue
+            try:
+                chats = self.stale_unnamed_chats(owner, agent)
+            except Exception:
+                logger.warning("idle chat naming failed for %s/%s", owner, agent, exc_info=True)
+                continue
+            totals["eligible"] += len(chats)
+            if dry_run:
+                continue
+            for chat_id in chats:
+                try:
+                    self._name_chat(owner, agent, chat_id, force=True)
+                    named = self._conversations(owner, agent).generated_title(chat_id) is not None
+                except Exception:
+                    logger.warning("idle naming failed for %s/%s/%s", owner, agent, chat_id, exc_info=True)
+                    named = False
+                totals["named" if named else "failed"] += 1
+        return totals
 
     def get_chat(
         self, user_id: str, agent_id: str, chat_id: str, *, limit: int | None = None, before: int | None = None,
@@ -4687,14 +4757,16 @@ class ChatService:
             self._name_chat(user_id, agent_id, run.chat_id, profiles=run.model_profiles)
 
     def _name_chat(
-        self, user_id: str, agent_id: str, chat_id: str, *, profiles: ModelProfiles | None = None,
+        self, user_id: str, agent_id: str, chat_id: str, *, profiles: ModelProfiles | None = None, force: bool = False,
     ) -> None:
-        """Generate a title once a chat reaches the configured length; request failures are logged, not raised."""
+        """Generate a title once a chat reaches the configured length; request failures are logged, not raised.
+
+        `force` (the idle sweep) skips only the length check; `profiles` None (no run, e.g. the background thread) uses the user's."""
         conversations = self._conversations(user_id, agent_id)
         if conversations.generated_title(chat_id) is not None:
             return
         turns = [t for t in self._load(conversations, chat_id, light=True) if t.get("role") in ("user", "assistant")]
-        if len(turns) < CHAT_NAMING.min_messages:
+        if len(turns) < (1 if force else CHAT_NAMING.min_messages):
             return
         messages = [
             {"role": "system", "content": _NAMING_PROMPT},
