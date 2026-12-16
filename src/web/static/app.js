@@ -11379,6 +11379,21 @@ function adoptReplacedChat(request, chat) {
   rememberChat(request.agentId, chat.id, true);
 }
 
+// A queued message joined the running reply at a safe boundary: close the reply drawn so far, show the message as its own
+// turn and continue in a new reply bubble. The server already committed the turn and removed the items from the queue.
+function injectQueuedTurn(request, payload) {
+  const ids = new Set(payload?.ids ?? []);
+  const queued = (state.messageQueue?.items ?? []).filter((item) => ids.has(item.id));
+  const turn = queued.length ? mergedQueueTurn(queued) : { text: payload?.text ?? "", attachments: [] };
+  request.reply.settleMemory?.();
+  const sent = addMessage("user", state.view, userAuthor(state.user?.agents?.find((a) => a.id === request.agentId)?.shared, state.user));
+  sent.text(turn.text);
+  sent.attachments(turn.attachments);
+  if (queued.length) hideSentQueueItems(queued);
+  else if (isCurrent(request)) void refreshMessageQueue();
+  request.reply = addMessage("assistant", state.view);
+}
+
 function handleEvent(raw, request) {
   if (!sameSession(request)) return;
   const reply = request.reply;
@@ -11410,6 +11425,7 @@ function handleEvent(raw, request) {
   else if (event === "speaker") reply.speaker(payload);
   else if (event === "delivered") reply.discard?.();  // a message to a person: the agent does not reply
   else if (event === "transcript") request.userMessage?.transcripts(payload.transcripts || []);
+  else if (event === "queue_injected") injectQueuedTurn(request, payload);
   else if (event === "working") reply.working(payload);
   else if (event === "chat_replaced") adoptReplacedChat(request, payload);
   else if (event === "approval") reply.approval({ agent_id: request.agentId, chat_id: request.chatId, ...payload });
