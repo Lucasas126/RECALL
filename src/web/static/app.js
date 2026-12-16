@@ -242,6 +242,7 @@ function serialRunner() {
 const QUEUE_ES = {
   "Queue": "Poner en cola",
   "Queued": "En cola",
+  "Queued, joins the reply at the next step": "En cola, se une a la respuesta en el siguiente paso",
   "Queue a message…": "Pon un mensaje en cola…",
   "Send the queue now": "Enviar la cola ahora",
   "Discard queued message": "Descartar mensaje en cola",
@@ -10660,7 +10661,8 @@ function renderMessageQueue() {
   const queue = state.messageQueue;
   const items = queue && queueIsOpen(queue) ? queue.items ?? [] : [];
   const editing = queue && queueIsOpen(queue) ? queue.editing?.id ?? null : null;
-  const signature = JSON.stringify([state.preferences?.language, queue?.acting, editing, items]);
+  const waiting = Boolean(state.busy);  // a running reply picks the items up at its next safe step
+  const signature = JSON.stringify([state.preferences?.language, queue?.acting, editing, waiting, items]);
   if (box.dataset.snapshot === signature) return;
   box.dataset.snapshot = signature;
   const focused = document.activeElement && box.contains(document.activeElement) ? document.activeElement.dataset : null;
@@ -10670,7 +10672,7 @@ function renderMessageQueue() {
   box.replaceChildren(...items.map((item) => {
     const isEditing = item.id === editing;
     const body = element("div", { className: "queue-body" });
-    body.append(element("span", { className: "queue-label", textContent: queueLabel(isEditing ? "Editing" : "Queued") }));
+    body.append(element("span", { className: "queue-label", textContent: queueLabel(isEditing ? "Editing" : waiting ? "Queued, joins the reply at the next step" : "Queued") }));
     if (isEditing) {
       const field = element("textarea", { className: "queue-edit", value: queue.editing.value, rows: 2 });
       field.setAttribute("aria-label", queueLabel("Edit queued message"));
