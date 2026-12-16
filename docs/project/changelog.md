@@ -3,6 +3,10 @@
 The notes of each release are on the GitHub Releases page. This file groups what changed by topic, starting with 0.4.0, which
 sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases between 5 and 15 November.
 
+## 0.11.1 (16 December 2026)
+
+- Web: the notification sound no longer plays twice for a reply that ends in the open chat. The stream sounded it, and about a second later the chat list saw the same reply as unread and sounded it again whenever the window had no focus (another window or monitor, DevTools). The list now stays silent for the open chat in a visible tab, focused or not. Replies in other chats, approvals and automations sound as before.
+
 ## 0.11.0 (16 December 2026)
 
 - Web: notification sound. The bell in the side panel now opens a small window with two independent switches: **Browser notifications** (unchanged behaviour, permission flow included) and a new **Sound** (off by default, saved as the `notify_sound` user preference, so it syncs across devices), plus **Test sound**. The sound is generated with Web Audio (no audio file): a low sine glide of about 150 ms at low volume when a reply ends, an approval is needed or an automation finishes for a chat you are not looking at, and a shorter, quieter one when the reply ends in the open chat in view. It works without the browser notification permission. Both sounds are small parameter objects in `NOTIFY_SOUNDS` (app.js), so they can be swapped for recorded files in one place.
