@@ -137,26 +137,30 @@ class ReportChatTests(RememberFixture):
         self.assertEqual(conversations.load(chat_id), before)
 
     def test_a_run_that_ended_without_an_answer_gets_the_report_text_once(self) -> None:
-        self.child_behavior = "empty"
-        record, chat_id = self.run_automation(remember=True)
-        self.wait_report(record["id"])
-        turns = self.conversations().load(chat_id)
-        reports = [t for t in turns if t.get("automation_report")]
-        self.assertEqual(len(reports), 1)
-        self.assertEqual(turns[-1], reports[0])
-        self.service.adopt_automation_chat(
-            "user-one", "agent-two", chat_id, title="x", goal=record["goal"], answer="again", finished=False, task_id=record["id"],
-        )
-        self.assertEqual(self.conversations().load(chat_id), turns)
+        from src.core.sources.conversations import ChatTask
+        conversations = self.conversations()
+        mark = ChatTask(task_id="t1", parent_agent_id="agent-two", parent_chat_id="", unattended=True, kind="agent",
+                        remember=True, automation=True)
+        chat_id = conversations.create(origin="task", task=mark, hidden=True)  # a run that died before its first turn
+        args = dict(title="x", goal="do it", answer="The run failed: boom", finished=False, task_id="t1")
+        self.service.adopt_automation_chat("user-one", "agent-two", chat_id, **args)
+        turns = conversations.load(chat_id)
+        self.assertEqual([t["role"] for t in turns], ["user", "assistant"])
+        self.assertEqual(turns[0]["source"], "automation")
+        self.assertTrue(turns[1]["automation_report"])
+        self.assertIsNone(conversations.task_mark(chat_id))
+        self.service.adopt_automation_chat("user-one", "agent-two", chat_id, **args)  # a retry changes nothing
+        self.assertEqual(conversations.load(chat_id), turns)
 
     def test_after_conversion_the_agent_has_all_its_tools(self) -> None:
         record, chat_id = self.run_automation(remember=True)
+        self.assertNotIn("soul_edit", set(self.agents[("user-one", "agent-two")]._tool_handlers))  # during the run
         self.wait_report(record["id"])
-        agent = self.service._agent("user-one", "agent-two", chat_id) if hasattr(self.service, "_agent") else None
-        if agent is None:
-            self.skipTest("no agent accessor")
-        names = set(agent._tool_handlers)
-        self.assertTrue({"soul_edit", "skill_manage", "write", "folder_write"} <= names)
+        agent = self._factory("user-one", "agent-two", chat_id)  # what the next turn of the chat builds
+        self.assertFalse(agent._disposable)
+        self.assertIsNone(agent._task)
+        self.assertTrue({"soul_edit", "skill_manage", "write", "memory"} <= set(agent._tool_handlers))
+
 
     def test_remember_off_keeps_the_old_report_chat(self) -> None:
         record, chat_id = self.run_automation(remember=False)
