@@ -36,6 +36,7 @@ One list of ideas and planned work. Implemented behaviour is documented in the
 
 ### tools
 
+- **Full tool results in the chat**: a stored tool result is cut to 500 characters, so the step's result box cannot show a long output. Raising the stored cap (tried at 20000 on a branch, not merged) also changes what a reloaded chat gives the model (`_restore_tool_rounds` rebuilds its context from the stored results), so decide that first: either keep the model's restored view at 500 characters, or keep the long result in a separate field only for the screen. Check what else reads the stored result (reviewer, compaction, Telegram stream comparison) and old chats keep their short results.
 - Delegating to an existing agent should default to that agent's own configured terminal backends.
 - **RECALL knowledge, phase 2** (the admin pages `admin-cli`, `recipes` and `security-for-admins` are done): reference pages for Telegram, models and providers, MCP, more recipes (step-by-step fixes) and the user documentation, added to `src/knowledge/recall/` ([RECALL knowledge](../user-guide/recall-knowledge.md) is phase 1).
 - **Read access to docs and source for agents**: let an agent read `docs/` and the code to answer deeper questions. `docs/` is not in the Docker image today; remove it from `.dockerignore` first.
