@@ -1481,6 +1481,12 @@ function notifySoundPlan({ kind, sound, here, hidden, focused }) {
   return here && !hidden && focused ? "here" : "away";
 }
 
+// The chat list also sees a reply end, about a second after the stream did. When the stream already sounded it (the reply is
+// for the open chat in a visible tab, focused or not: the same test as markReplySeen), the list must stay silent.
+function notifySoundIsDuplicate({ kind, here, hidden, fromStream }) {
+  return !fromStream && kind === "reply" && Boolean(here) && !hidden;
+}
+
 // ---- end notifications: pure helpers
 
 // ------------------------------------------------------------------ login
@@ -14037,8 +14043,8 @@ function notifySoundPlay(name) {
 function notifySoundFor(event, fromStream = false) {
   const here = event.kind !== "automation" && event.agent_id === state.agentId && event.id === state.chatId;
   const plan = notifySoundPlan({ kind: event.kind, sound: notifySoundOn(), here, hidden: document.hidden, focused: document.hasFocus() });
-  // a reply that ends in the chat being watched is sounded by the stream itself (markReplySeen): the list only sees it late
-  if (plan && (fromStream || !(plan === "here" && event.kind === "reply"))) notifySoundPlay(plan);
+  // a reply that ends in the chat being watched is sounded by the stream itself (markReplySeen): the list only sees it late, focused or not
+  if (plan && !notifySoundIsDuplicate({ kind: event.kind, here, hidden: document.hidden, fromStream })) notifySoundPlay(plan);
 }
 document.addEventListener("pointerdown", () => { if (notifySoundOn()) notifyAudioUnlock(); });
 document.addEventListener("keydown", () => { if (notifySoundOn()) notifyAudioUnlock(); });
