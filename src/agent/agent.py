@@ -359,6 +359,7 @@ class Agent:
         # the latest compaction summary of this chat (my notes on the part that left the context)
         self._summary: Optional[str] = None
         self._tool_counter = 0  # fallback tool call ids when the provider gives none
+        self._steer: Optional[Callable[[], Optional[dict]]] = None  # asks for a queued user message at a safe boundary
         self._checkpointed = False  # a partial assistant turn of the running reply is on disk (the last line)
         self._round_replies: list[str] = []  # text the model wrote before each tool round of this turn
         self._round_reasoning: list[str] = []
@@ -579,6 +580,7 @@ class Agent:
         cancellation: CancellationToken | None = None,
         *, continuation: bool = False, attachments: Optional[list[dict]] = None,
         meta: Optional[dict] = None, channel: Optional[str] = None, author: Optional[str] = None, speaker: Optional[str] = None,
+        steer: Optional[Callable[[], Optional[dict]]] = None,
     ) -> Union[str, Iterator[tuple[str, str | dict]]]:
         """Send a user message and return the reply, updating conversation memory.
 
@@ -587,7 +589,11 @@ class Agent:
         GenerationCancelled. A steering continuation retains the active turn even without memory.
         `channel` (`web`, `telegram`) is where the message came from; it is stored on the turn and shown to the model.
         `author` (a user id) is who wrote it in a shared agent: stored on the turn and shown as a `[NAME]` prefix.
+        `steer` is asked at the safe boundaries of the reply (before a model call, after a call that ended without
+        tool calls) for a pending user message: a dict with `text`, `attachments`, `meta`, `channel`, `author`, or None.
+        A message it returns is added as its own user turn and the reply goes on (see `_steer_in`).
         """
+        self._steer = steer
         if stream is None:
             stream = self.config.stream
         self.speaker = speaker  # per turn: a turn without one (automation, task) falls back to the billing member
@@ -732,6 +738,8 @@ class Agent:
                         self._timeline.reasoning(chunk)
                     elif kind == "tool":
                         self._timeline.tool()
+                    elif kind == "steered":
+                        reply, reasoning = "", ""  # a message of the user was added: what came before is a written turn
                     yield kind, chunk
         except GenerationCancelled:
             self._partial = ""  # `reply` already holds everything that was shown
@@ -752,6 +760,9 @@ class Agent:
         for hop in range(max_hops + 1):
             cancellation.raise_if_cancelled()
             is_last = hop == max_hops
+            if hop and (item := self._take_steer()) is not None:  # after the tools of a round, before the next call
+                self._flush_round()
+                yield from self._steer_in(item)
             tools = None if is_last or self._no_tools else (self._tool_specs or None)
             while True:  # runs again when a memory hit pauses the call
                 yield from self._take_assoc_result()
@@ -841,6 +852,15 @@ class Agent:
                 yield from self._iter_tools(tool_calls, cancellation)
                 continue
             self.last_reasoning = reasoning
+            if not is_last and (item := self._take_steer()) is not None:
+                # the call ended without tool calls: this segment is a finished turn and the reply goes on
+                usage_report = self._format_usage_report(context, reply, reasoning, api_usage)
+                with cancellation._commit():
+                    self._remember_reply(reply, reasoning, api_usage, usage_report=usage_report, usage_data=self._usage_data)
+                self._track_usage(context, reply, reasoning, api_usage)
+                self._reset_segment()
+                yield from self._steer_in(item)
+                continue
             unused = self._assoc_job is not None and not self._assoc_taken
             self._close_assoc_job()  # a hit that arrives after the reply is complete is not used
             if unused:
@@ -851,6 +871,54 @@ class Agent:
             self._track_usage(context, reply, reasoning, api_usage)
             self._record_latency_report()
             return
+
+    def _take_steer(self) -> Optional[dict]:
+        """The next pending user message, asked only at a safe boundary; a failing callback never breaks the reply."""
+        if self._steer is None or self._no_tools:
+            return None
+        try:
+            return self._steer() or None
+        except Exception:
+            logger.warning("could not take the queued message of chat %s", self.chat_id, exc_info=True)
+            return None
+
+    def _reset_segment(self) -> None:
+        """Start collecting the next assistant turn after one was written in the middle of the reply."""
+        self._round_replies, self._round_reasoning = [], []
+        self.last_actions, self._turn_files = [], []
+        self._timeline = TimelineBuilder()
+
+    def _flush_round(self) -> None:
+        """Write the tool rounds done so far as their own assistant turn (taking the checkpoint's place).
+
+        The context already holds those rounds; only the transcript needs the turn, so that the user message that
+        follows lands after it on disk.
+        """
+        if not (self._round_replies or self.last_actions):
+            return
+        text = "\n\n".join(r.strip() for r in self._round_replies if r and r.strip())
+        reasoning = "\n\n".join(r.strip() for r in self._round_reasoning if r and r.strip())
+        self._log_turn(
+            "assistant", text,
+            model=self.config.models.chat,
+            provider=provider_of(self.config.models.chat, self.config.provider_name),
+            zdr=self.zdr_required, reasoning=reasoning or None, actions=self.last_actions or None,
+            media=self._turn_files or None, timeline=self._timeline.build(len(self.last_actions)),
+            associative_hint=self._assoc_suggestion,
+        )
+        self._reset_segment()
+
+    def _steer_in(self, item: dict) -> Iterator[tuple]:
+        """Add a queued user message to the running reply: written as its own turn, then seen by the next model call."""
+        ts = datetime.now().astimezone().isoformat(timespec="seconds")
+        attachments = item.get("attachments") or []
+        self._validate_modalities(attachments)
+        content = self._user_content(item["text"], attachments)
+        channel, author = item.get("channel"), item.get("author")
+        extra_author = {"author": author} if author else {}
+        self._log_turn("user", content, ts=ts, **dict(item.get("meta") or {}, channel=channel, **extra_author))
+        self.messages.append({"role": "user", "content": self._stamped(content, ts, channel, author)})
+        yield ("steered", {"text": item["text"], "ids": list((item.get("meta") or {}).get("_queue_ids", ()))})
 
     def _take_assoc_result(self) -> Iterator[tuple[str, dict]]:
         """Use the finished recall job's hint (once per turn), yielding a memory event for the channels."""
