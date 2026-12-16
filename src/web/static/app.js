@@ -11433,7 +11433,7 @@ const REPLY_SEEN_DELAY_MS = 1500;
 function markReplySeen(request, watched) {
   if (watched) {
     setTimeout(() => markChatRead(request.agentId, request.chatId), REPLY_SEEN_DELAY_MS);
-    if (!(typeof IS_PANE !== "undefined" && IS_PANE)) notifySoundFor({ kind: "reply", agent_id: request.agentId, id: request.chatId });
+    if (!(typeof IS_PANE !== "undefined" && IS_PANE)) notifySoundFor({ kind: "reply", agent_id: request.agentId, id: request.chatId }, true);
   }
 }
 
@@ -14028,11 +14028,11 @@ function notifySoundPlay(name) {
   osc.start(t0);
   osc.stop(end + 0.02);
 }
-function notifySoundFor(event) {
+function notifySoundFor(event, fromStream = false) {
   const here = event.kind !== "automation" && event.agent_id === state.agentId && event.id === state.chatId;
   const plan = notifySoundPlan({ kind: event.kind, sound: notifySoundOn(), here, hidden: document.hidden, focused: document.hasFocus() });
   // a reply that ends in the chat being watched is sounded by the stream itself (markReplySeen): the list only sees it late
-  if (plan && !(plan === "here" && event.kind === "reply")) notifySoundPlay(plan);
+  if (plan && (fromStream || !(plan === "here" && event.kind === "reply"))) notifySoundPlay(plan);
 }
 document.addEventListener("pointerdown", () => { if (notifySoundOn()) notifyAudioUnlock(); });
 document.addEventListener("keydown", () => { if (notifySoundOn()) notifyAudioUnlock(); });
