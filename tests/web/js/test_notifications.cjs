@@ -8,7 +8,7 @@ const vm = require("node:vm");
 const source = readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", "app.js"), "utf8");
 const code = source.slice(source.indexOf("// ---- notifications: pure helpers"), source.indexOf("// ---- end notifications: pure helpers"));
 const context = vm.createContext({});
-vm.runInContext(`${code}\nObject.assign(this, { notifySupported, notifyBellOn, notifyBellClick, notifyShouldShow, notifyContent, notifyChatChanges });`, context);
+vm.runInContext(`${code}\nObject.assign(this, { notifySupported, notifyBellOn, notifyBellClick, notifyShouldShow, notifyContent, notifyChatChanges, notifySoundPlan, NOTIFY_SOUNDS });`, context);
 const plain = (value) => JSON.parse(JSON.stringify(value));
 const base = { kind: "reply", bell: true, supported: true, permission: "granted", hidden: true, focused: false };
 
@@ -70,4 +70,31 @@ test("chat changes: nothing on the first look, then replies and approvals once",
   assert.deepEqual(plain(quietHidden.events), []);  // a hidden chat (an automation report) never notifies
   const fresh = context.notifyChatChanges({}, [chat({ unread: true })]);
   assert.equal(fresh.events.length, 0);  // a chat that just entered the list is not news
+});
+
+const soundBase = { kind: "reply", sound: true, here: false, hidden: false, focused: true };
+
+test("the sound is off unless chosen, and unknown triggers are silent", () => {
+  assert.equal(context.notifySoundPlan({ ...soundBase, sound: false }), null);
+  assert.equal(context.notifySoundPlan({ ...soundBase, kind: "other" }), null);
+});
+
+test("the sound does not need the browser permission or the bell", () => {
+  // the plan has no notion of permission: it only looks at the preference, the trigger and what the user sees
+  assert.equal(context.notifySoundPlan(soundBase), "away");
+  assert.equal(context.notifySoundPlan({ ...soundBase, kind: "approval" }), "away");
+  assert.equal(context.notifySoundPlan({ ...soundBase, kind: "automation" }), "away");
+});
+
+test("the soft sound is only for the open chat in view", () => {
+  assert.equal(context.notifySoundPlan({ ...soundBase, here: true }), "here");
+  assert.equal(context.notifySoundPlan({ ...soundBase, here: true, hidden: true }), "away");
+  assert.equal(context.notifySoundPlan({ ...soundBase, here: true, focused: false }), "away");
+});
+
+test("both sounds are plain parameter objects, the second shorter and quieter", () => {
+  const { away, here } = plain(context.NOTIFY_SOUNDS);
+  assert.deepEqual(Object.keys(away).sort(), Object.keys(here).sort());
+  assert.ok(here.ms < away.ms && here.gain < away.gain);
+  assert.ok(away.from > away.to && away.gain <= 0.15 && away.ms <= 150);
 });

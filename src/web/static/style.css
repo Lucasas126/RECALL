@@ -814,7 +814,7 @@ details.thinking { border-left: 2px solid var(--line); padding-left: 10px; displ
 .brand { font: 500 var(--s0)/1 var(--serif); letter-spacing: .2em; display: inline-flex; align-items: center; gap: 12px; }
 /* 32x27 = the logo's own pixel grid at 1:1, so every cell is a whole number of screen pixels */
 .brand-logo { width: 32px; height: 27px; flex: none; image-rendering: pixelated; }   /* the 32x27 sprite at 1 CSS px per art px */
-.sidebar-footer { display: flex; align-items: center; gap: 2px; padding-top: 10px; border-top: 1px solid var(--line); }
+.sidebar-footer { position: relative; display: flex; align-items: center; gap: 2px; padding-top: 10px; border-top: 1px solid var(--line); }
 #user-avatar { margin-right: 10px; }   /* shape and colours shared with #agent-avatar */
 .sidebar-footer #user-name { flex: 1; min-width: 0; margin-right: 4px; }
 
@@ -1834,3 +1834,9 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 .dream-repeat > .model-note { display: block; margin-left: 24px; }
 #dream-next-preview { display: block; min-height: 1.2em; }
 .dream-repeat-extra[hidden], .dream-repeat-extra .model-capabilities[hidden] { display: none; }
+
+#notify-menu { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 30; display: flex; flex-direction: column; gap: 8px; width: 240px; max-width: calc(100vw - 2 * var(--gutter)); padding: 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--raised); box-shadow: 0 6px 24px rgba(0, 0, 0, .35); }
+#notify-menu[hidden] { display: none; }
+#notify-menu .notify-row { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+#notify-menu .model-note { margin: 0; }
+#notify-sound-test { align-self: flex-start; }
