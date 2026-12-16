@@ -7,14 +7,24 @@ CSS = (Path(__file__).resolve().parents[2] / "src" / "web" / "static" / "style.c
 
 
 class ApprovalCardSpacingTests(unittest.TestCase):
-    def test_folded_card_has_vertical_padding_and_top_margin(self) -> None:
+    def test_folded_card_has_vertical_padding(self) -> None:
         rule = re.search(r"^\.approval-card\.collapsed \{([^}]*)\}", CSS, re.M)
         self.assertIsNotNone(rule)
         self.assertIn("padding: 6px 10px", rule.group(1))
-        self.assertIn("margin: 10px 0 3px", rule.group(1))
 
-    def test_run_of_folded_cards_keeps_the_tight_gap(self) -> None:
-        self.assertIn(".approval-card.collapsed + .approval-card.collapsed { margin-top: 0; }", CSS)
+    def test_top_margin_is_the_same_folded_or_open(self) -> None:
+        # a card must not move when toggled: no margin-top on the collapsed rule, one shared base margin
+        rule = re.search(r"^\.approval-card\.collapsed \{([^}]*)\}", CSS, re.M)
+        self.assertNotIn("margin-top", rule.group(1))
+        self.assertNotRegex(rule.group(1), r"margin:\s*\d+px \d+px \d+px")
+        self.assertIn(".approval-card { margin: 5px 0 10px;", CSS)
+        self.assertIn(".approval-card + .approval-card { margin-top: 0; }", CSS)
+
+    def test_steps_and_cards_share_one_font_size(self) -> None:
+        self.assertIn("--step-size: .9375rem;", CSS)
+        for selector in ("details.action {", "details.steps-group {", ".approval-card {"):
+            line = next(l for l in CSS.splitlines() if l.startswith(selector))
+            self.assertIn("var(--step-size)", line, selector)
 
 
 if __name__ == "__main__":
