@@ -952,6 +952,18 @@
                                 <p id="accent-note" class="model-note"></p>
                               </div>
                             </fieldset>
+                            <fieldset class="ap-background">
+                              <legend>Background colour</legend>
+                              <p class="model-note">Pick a colour and say whether it is a dark or a light base: the base sets the text colour, and surfaces and borders are derived from the colour. Applied as you change it.</p>
+                              <div class="bg-row">
+                                <input id="background-color" class="bg-picker" type="color" value="#111111" aria-label="Pick a background colour">
+                                <input id="background-hex" class="accent-hex" type="text" maxlength="7" spellcheck="false" autocomplete="off" placeholder="Default" aria-label="Background colour as hex">
+                                <label class="bg-mode"><input type="radio" name="background-mode" value="dark"><span>Dark base</span></label>
+                                <label class="bg-mode"><input type="radio" name="background-mode" value="light"><span>Light base</span></label>
+                                <button id="background-reset" class="icon-btn" type="button" disabled>Reset</button>
+                              </div>
+                              <p id="background-note" class="model-note"></p>
+                            </fieldset>
                           </div>
                           <div id="settings-avatar" class="avatar-block" role="group" aria-labelledby="settings-avatar-title">
                             <h3 id="settings-avatar-title">Profile picture</h3>

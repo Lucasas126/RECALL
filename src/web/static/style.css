@@ -1113,6 +1113,16 @@ select.warning { border-color: var(--warn); color: var(--warn); }
 .accent-row { display: flex; align-items: center; gap: 8px; }
 .accent-preview { flex: none; width: 28px; height: 28px; border: 1px solid var(--line-strong); border-radius: 6px; }
 .accent-hex { flex: 1; min-width: 0; height: 32px; min-height: 0; padding: 0 8px; border-radius: 6px; font: 500 .85rem/1 var(--mono); text-transform: lowercase; }
+.ap-background { border: 0; margin: 10px 0 0; padding: 0; min-width: 0; }
+.ap-background legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
+.ap-background .model-note { margin: 0 0 6px; }
+.ap-background .model-note:empty { display: none; }
+.bg-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bg-picker { flex: none; width: 44px; height: 32px; min-height: 0; padding: 0; border: 1px solid var(--line-strong); border-radius: 6px; background: transparent; cursor: pointer; }
+.bg-row .accent-hex { flex: none; width: 92px; }
+.bg-mode { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; cursor: pointer; }
+.bg-mode input { width: auto; min-height: 0; margin: 0; }
+.bg-row .icon-btn { width: auto; padding: 0 10px; }
 .accent-panel .model-note { margin: 0; }
 .accent-panel .model-note:empty { display: none; }
 .sw .dot::after { content: ""; position: absolute; left: 7px; top: 3px; width: 6px; height: 11px; border: solid #0f0f14; border-width: 0 2px 2px 0; transform: rotate(45deg); opacity: 0; }
