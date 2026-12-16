@@ -71,6 +71,26 @@ class CheckpointTests(unittest.TestCase):
         self.assertNotIn("not executed", results[0])
         self.assertEqual(self.agent.last_actions[-1]["name"], "terminal")
 
+    def test_a_hard_cut_keeps_every_tool_call_paired_with_a_result(self) -> None:
+        from src.providers.cancellation import CancellationToken, GenerationCancelled
+
+        calls = [{"id": "c1", "name": "terminal", "arguments": {}}, {"id": "c2", "name": "terminal", "arguments": {"n": 2}}]
+
+        def stopped(**_):
+            raise GenerationCancelled("generation interrupted by user")
+
+        self.agent._tool_handlers = {"terminal": stopped}
+        self.provider.invoke.side_effect = [(c for c in [("content", "Working"), {"tool_calls": calls}])]
+        with self.assertRaises(GenerationCancelled):
+            list(self.agent.invoke("Do it", stream=True, cancellation=CancellationToken()))
+        asked = [c["id"] for m in self.agent.messages for c in m.get("tool_calls", [])]
+        answered = [m["tool_call_id"] for m in self.agent.messages if m.get("role") == "tool"]
+        self.assertEqual(asked, ["c1", "c2"])
+        self.assertEqual(answered, ["c1", "c2"])  # the cut call and the one never started both have a result
+        contents = [m["content"] for m in self.agent.messages if m.get("role") == "tool"]
+        self.assertIn("stopped by the user while running", contents[0])
+        self.assertIn("not executed", contents[1])
+
     def test_final_reply_replaces_the_checkpoint(self) -> None:
         self.provider.invoke.side_effect = [_tool_round(), _tool_round(), {"response": "All done"}]
         self.agent.invoke("Do it", stream=False)
