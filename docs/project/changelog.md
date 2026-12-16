@@ -7,6 +7,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 - Web: **Settings > Appearance > Background colour**. Ten presets (five dark, five light) or the same colour picker as the accent; pick a custom background and declare it a dark or a light base (the app cannot know); the base sets the text colour and the theme rules, and panels, side bar, code blocks and borders are derived from the colour. Live preview, Reset button, synced across devices as the new preferences `background_color` (`#rrggbb`) and `background_mode` (`dark`|`light`).
 - Web: Automations panel polish. Finished automations (one-shot runs that already happened) go in a separate "Finished (N)" section, collapsed by default; paused and failed ones stay in the main list. Rows show the agent's avatar and icon buttons (pause/resume, edit, delete) with tooltips. "New automation" fits on one line, also on phones. A small toolbar sorts (next run, last run, title) and filters (agent, one-shot or recurring, state); the choice is remembered in this browser. Default order is now soonest next run first.
+- Web: a folded approval card (the one-line "approved: ..." row) is a little taller and sits clear of the reply text above it, and it no longer shifts when opened or closed; reasoning blocks and approval cards use a slightly larger font, and tool output a touch larger.
 
 ## 0.10.5 (15 December 2026)
 

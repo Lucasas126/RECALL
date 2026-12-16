@@ -10,6 +10,7 @@
   --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: "Geist Mono", ui-monospace, "SF Mono", Consolas, monospace;
   /* modular scale 1.2 on a 16px root; --read is the one reading size (16px on phones, 17px on desktop) */
+  --step-size: .875rem;   /* approval cards (the tool steps keep --s-1) */
   --s-2: .694rem; --s-1: .833rem; --s0: 1rem; --s1: 1.2rem; --s2: 1.44rem; --s3: 1.728rem; --s4: 2.074rem;
   --read: clamp(1rem, .955rem + .2vw, 1.0625rem);
   --lh: 1.65;
@@ -426,7 +427,7 @@ html[data-theme="light"] { --tok-keyword: #a21b57; --tok-string: #1f6f3d; --tok-
 .body th, .body td { border: 1px solid var(--line); padding: 4px 10px; }
 .body hr { border: none; border-top: 1px solid var(--line); }
 :root { --tool-block-max: 240px; }
-details.thinking { color: var(--muted); margin-bottom: 6px; min-width: 0; font-size: var(--thinking-size, .85em); line-height: 1.45; }
+details.thinking { color: var(--muted); margin-bottom: 6px; min-width: 0; font-size: var(--thinking-size, .89em); line-height: 1.45; }
 details.thinking > summary { cursor: pointer; display: flex; gap: 6px; align-items: baseline; min-width: 0; white-space: nowrap; overflow: hidden; }
 details.thinking > summary::-webkit-details-marker { display: none; }
 details.thinking > summary::before { content: "\25B8"; font-style: normal; flex: none; }
@@ -465,7 +466,7 @@ details.action.failed .action-mcp { color: var(--danger); background: color-mix(
 .action-args { flex: 1 1 12rem; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; font: 400 .75rem/1.4 var(--mono); }
 .action-block { margin: 6px 0 0 20px; }
 .action-label { font: 600 .6875rem/1 var(--sans); letter-spacing: .12em; text-transform: uppercase; margin-bottom: 4px; }
-details.action pre { margin: 0; padding: 10px 12px; background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; white-space: pre-wrap; word-break: break-word; font: 400 .75rem/1.6 var(--mono); max-height: var(--tool-block-max); overflow: auto; }
+details.action pre { margin: 0; padding: 10px 12px; background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; white-space: pre-wrap; word-break: break-word; font: 400 .78125rem/1.6 var(--mono); max-height: var(--tool-block-max); overflow: auto; }
 /* subagent task cards, wake bubbles and the worker-chat dialog */
 .task-card > summary { gap: 8px; }
 .task-card > summary .task-title { flex: 1 1 12rem; min-width: min(12rem, 100%); overflow: hidden; text-overflow: ellipsis; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }  /* a long goal takes its own line (two at most) instead of breaking into one word per line */
@@ -1031,7 +1032,7 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 @media (pointer: coarse) { input[type="checkbox"] { width: 22px; height: 22px; } }
 
 /* terminal approval cards */
-.approval-card { margin: 0 0 10px; padding: 12px 14px; border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 12px; background: var(--panel); color: var(--text); display: flex; flex-direction: column; gap: 6px; font-size: .8125rem; }
+.approval-card { margin: 5px 0 10px; padding: 12px 14px; border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 12px; background: var(--panel); color: var(--text); display: flex; flex-direction: column; gap: 6px; font-size: var(--step-size); }
 .approval-card.dangerous { border-color: var(--warn-line); border-left-color: var(--warn); background: var(--warn-bg); }
 .approval-card.resolved { opacity: .92; }
 .approval-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
@@ -1045,11 +1046,11 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 .approval-meta { margin: 0; font-size: .9em; color: var(--muted); overflow-wrap: anywhere; }
 .approval-meta strong { color: var(--text); font-weight: 600; }
 .approval-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.approval-actions button { padding: 5px 10px; font-size: .8125rem; }
+.approval-actions button { padding: 5px 10px; font-size: var(--step-size); }
 .approval-status:empty, .approval-error:empty { display: none; }
 .approval-status, .approval-error { margin: 0; font-size: .9em; }
 .approval-error { color: var(--danger); }
-.approval-summary { all: unset; box-sizing: border-box; display: block; width: 100%; cursor: pointer; font: .85em/1.3 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.approval-summary { all: unset; box-sizing: border-box; display: block; width: 100%; cursor: pointer; font: .9em/1.3 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .approval-summary[hidden] { display: none; }
 .approval-card button.approval-summary:not(.icon-btn):not(.link):not(.primary) { min-height: 0; padding: 0; border: 0; border-radius: 0; }   /* beats the generic button sizing; touch screens keep a larger target below */
 @media (pointer: coarse) { .approval-card button.approval-summary:not(.icon-btn):not(.link):not(.primary) { min-height: 32px; display: flex; align-items: center; } }
@@ -1058,7 +1059,8 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 .approval-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .approval-detail { display: flex; flex-direction: column; gap: 8px; }
 .approval-card.collapsed .approval-detail { display: none; }
-.approval-card.collapsed { padding: 2px 8px; margin-bottom: 3px; border-left-width: 3px; border-radius: 6px; }
+.approval-card.collapsed { padding: 6px 10px; margin-bottom: 3px; border-left-width: 3px; border-radius: 6px; }   /* room around the one-line row; the top margin keeps it off the text above */
+.approval-card + .approval-card { margin-top: 0; }   /* a run of cards keeps the tight gap; the top margin is the same folded or open, so a card does not move when toggled */
 .approval-card.collapsed:has(+ .approval-card.collapsed) { margin-bottom: 2px; }
 #approval-pending { align-self: center; margin: 6px 0 12px; padding: 6px 14px; border: 1px solid var(--accent); border-radius: 999px; background: var(--accent-soft); color: var(--text); font-weight: 600; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
 #approval-pending[hidden] { display: none; }
