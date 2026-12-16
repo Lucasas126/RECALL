@@ -230,6 +230,8 @@ const KIND_FACTOR = { field: 1, group: 1.25, tab: 0.7 };
     "settings-avatar-free": "transparent png border circle crop round transparente borde circulo recorte redondo",
     "accent-hue": "colour color picker custom accent hue tono color acento personalizado",
     "accent-hex": "colour color hex code custom accent codigo color acento personalizado",
+    "background-color": "background colour color picker custom dark light fondo color personalizado oscuro claro",
+    "background-hex": "background colour color hex code custom dark light fondo codigo color personalizado oscuro claro",
     // models
     "settings-profiles-active": "profile switch active llm model perfil activo cambiar modelo",
     "settings-profiles-select": "profile edit choose model roles perfil editar elegir modelo roles",
