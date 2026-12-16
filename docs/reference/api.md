@@ -378,9 +378,9 @@ All routes need the session and only ever see the session user's automations; an
 
 | route | what it does |
 | --- | --- |
-| `GET /api/automations` | `{automations: [...]}`, newest first; each record has `id`, `agent_id`, `agent_name`, `title`, `instruction`, `trigger`, `enabled`, `status` (`active`, `done`, `failed`), `next_run`, `last_run`, `runs` and the last 20 `history` entries |
-| `POST /api/automations` | create (`201`): `{agent_id, instruction, title?, trigger: {kind, at \| minutes \| cron \| process}}`; the agent must be the user's own |
-| `PATCH /api/automations/<id>` | change `instruction`, `title` and/or `trigger` |
+| `GET /api/automations` | `{automations: [...]}`, newest first; each record has `id`, `agent_id`, `agent_name`, `title`, `instruction`, `trigger`, `enabled`, `status` (`active`, `done`, `failed`), `next_run`, `last_run`, `runs`, `remember` (may the run write the agent's memory; absent in old records means true) and the last 20 `history` entries |
+| `POST /api/automations` | create (`201`): `{agent_id, instruction, title?, remember? (default true), trigger: {kind, at \| minutes \| cron \| process}}`; the agent must be the user's own |
+| `PATCH /api/automations/<id>` | change `instruction`, `title`, `remember` and/or `trigger` |
 | `POST /api/automations/<id>/pause`, `.../resume` | pause or resume (resuming never replays what was missed) |
 | `DELETE /api/automations/<id>` | delete (`204`) |
 

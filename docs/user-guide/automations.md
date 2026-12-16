@@ -34,12 +34,20 @@ Calendar and conversation events are not triggers.
 When an automation is due, the service starts an **unattended task** for its agent (`TaskManager.launch_unattended`, the same
 entry point as `python -m src.admin task run`). That means:
 
-- The agent runs with **its own SOUL**, its web group and its terminal (memory stays read-only), in a hidden chat that is removed
-  with the task. The result stays in the task record too.
+- The agent runs with **its own SOUL**, its web group and its terminal. The result stays in the task record too.
+- **It can write its own memory** (setting *Can write its own memory*, on by default, per automation; older automations count as on).
+  Then the run keeps `memory_edit` and the `memory` tool and mind-palace writes, only if the agent has those groups and never above its
+  level. SOUL (`soul_edit`) and skills (`skill_manage`) stay out, and so do folders, delegation, automations and charts. Turn it off
+  and the run is disposable: it reads, but nothing is written or learned from it.
+- **Security**: an unattended agent that reads the web and can write memory is a prompt-injection risk (a page could try to plant
+  something in its memory). That is why only the memory tools are kept, and why the whole run (reasoning, tool calls and results) stays
+  visible in its chat. Turn the setting off for automations that read untrusted pages and need no memory.
 - **Every run gets its own report chat**, titled `<automation name> - <date time>`: an ordinary chat of the agent, hidden from the
-  chat list (turn on *show hidden chats* to see it, with an *Automation* badge). It holds the instruction and the result, or the
-  failure, stop or timeout, even for a trivial run or a start that was given up. Open it and answer: the agent has the report as
-  context. It is written when the run ends, without an extra model call, and it never shows an unread dot, adds to the
+  chat list (turn on *show hidden chats* to see it, with an *Automation* badge). With *Can write its own memory* on, it is the very
+  chat the run executed in: the instruction first (collapsed), then every step (reasoning, tool calls, results) and the final message,
+  and the agent learns from it like from any chat. With it off it holds the instruction and the result only, written when the run ends
+  without an extra model call. Either way a failure, stop or timeout is reported too, even for a trivial run or a start that was given
+  up. Open it and answer: from then on it is a normal chat with all of the agent's tools. It never shows an unread dot, adds to the
   unread count or raises a notification (a hidden chat is quiet). Telegram is unchanged: only the agent's own `notify_telegram`
   or `send_file` sends anything.
 - **Nobody can approve**: what would ask for approval is denied; only what an [approval rule](terminal.md#approval-rules) allows runs, and protected paths are refused.

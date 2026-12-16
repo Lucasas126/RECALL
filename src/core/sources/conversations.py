@@ -696,6 +696,19 @@ class ConversationsSource(Source):
         marked = {p.name[: -len(_TASK_SUFFIX)] for p in self.root.iterdir() if p.name.endswith(_TASK_SUFFIX)}
         return {chat_id for chat_id in marked if _CHAT_ID_RE.match(chat_id) and self.resolve(f"{chat_id}.jsonl").is_file()}
 
+    def clear_task_mark(self, chat_id: str) -> bool:
+        """Turn a task chat into an ordinary chat by removing its task mark (what an automation's run chat does when it
+        ends); True when a mark was removed. The caller sets whatever else the chat keeps (origin, hidden, disposable)."""
+        if not self.exists_chat(chat_id):
+            raise FileNotFoundError(f"chat not found: {chat_id}")
+        path = self._task_path(chat_id)
+        existed = path.is_file()
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as exc:
+            raise ChatMetadataError("Could not remove the task mark of chat {chat_id}.", chat_id=chat_id) from exc
+        return existed
+
     def task_mark(self, chat_id: str) -> ChatTask | None:
         """The task mark of a chat, None for an ordinary one. An unreadable mark raises: it never reads as ordinary."""
         self._path(chat_id)  # validates the id

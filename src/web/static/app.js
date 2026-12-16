@@ -977,7 +977,7 @@ function translateInterface() {
     ["automation-new-label", "New automation"], ["automations-empty", "No automations yet."],
     ["automation-agent-label", "Agent"], ["automation-title-label", "Title"], ["automation-instruction-label", "Instruction"],
     ["automation-kind-label", "When"], ["automation-minutes-label", "Minutes"], ["automation-cron-label", "Cron"],
-    ["automation-at-label", "Date and time"], ["automation-process-label", "Process id"],
+    ["automation-at-label", "Date and time"], ["automation-process-label", "Process id"], ["automation-remember-label", "Can write its own memory"],
     ["automation-note", "Times are in Europe/Madrid."], ["automation-save", "Save"], ["automation-cancel", "Cancel"],
     ["task-dialog-banner-text", "Internal worker chat: read-only, not part of your chat list. Use Steer on the task card to correct it."],
     ["settings-thinking-label", "Show model thinking"],
@@ -8950,6 +8950,7 @@ function automationFormOpen(record = null) {
   $("automation-cron").value = trigger.cron ?? "";
   $("automation-at").value = trigger.kind === "at" ? String(trigger.at).slice(0, 16) : "";
   $("automation-process").value = trigger.process ?? "";
+  $("automation-remember").checked = record?.remember !== false;  // older records have no field: on
   $("automation-error").hidden = true;
   automationKindChanged();
   $("automation-form").hidden = false;
@@ -8972,12 +8973,12 @@ $("automation-form").addEventListener("submit", async (event) => {
     if (record) {
       await api(`/api/automations/${record.id}`, {
         method: "PATCH",
-        body: JSON.stringify({ instruction: $("automation-instruction").value, title: $("automation-title").value, trigger }),
+        body: JSON.stringify({ instruction: $("automation-instruction").value, title: $("automation-title").value, trigger, remember: $("automation-remember").checked }),
       });
     } else {
       await api("/api/automations", {
         method: "POST",
-        body: JSON.stringify({ agent_id: $("automation-agent").value, instruction: $("automation-instruction").value, title: $("automation-title").value, trigger }),
+        body: JSON.stringify({ agent_id: $("automation-agent").value, instruction: $("automation-instruction").value, title: $("automation-title").value, trigger, remember: $("automation-remember").checked }),
       });
     }
   } catch (err) {
