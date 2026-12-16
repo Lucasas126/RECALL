@@ -33,7 +33,7 @@ def _status(**over) -> dict:
     base = {
         "running": False, "last_started_at": None, "last_finished_at": None, "pending_chats": 3,
         "last_session": {**_LAST, "summary": "First paragraph.\n\n- point a\n- point b"},
-        "schedule": {"enabled": True, "every_hours": 6, "daily_at": None, "next_run": "2026-11-04T12:00:00+01:00"},
+        "schedule": {"enabled": True, "every_hours": 6, "daily_at": None, "cron": None, "next_run": "2026-11-04T12:00:00+01:00"},
     }
     base.update(over)
     return base
@@ -91,6 +91,11 @@ class DreamStatusTelegramTests(unittest.TestCase):
             text = self.render(_status(last_session=last))
             self.assertNotIn("Summary", text)
             self.assertNotIn(">", text)
+
+    def test_cron_schedule_line(self) -> None:
+        schedule = {"enabled": True, "every_hours": None, "daily_at": None, "cron": "0 22 * * thu", "next_run": "2026-11-05T22:00:00+01:00"}
+        self.assertIn("cron '0 22 * * thu'", self.render(_status(schedule=schedule)))
+        self.assertIn("cron '0 22 * * thu'", self.render(_status(schedule=schedule), language="es"))
 
     def test_status_labels_and_spanish(self) -> None:
         for status, label in (("budget_exhausted", "⚠️"), ("failed", "❌"), ("cancelled", "⏹"), ("timed_out", "⏱")):

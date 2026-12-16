@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Callable, Iterable, Literal, Optional
 
+from croniter import croniter
+
 from src.agent.dream import DreamIndex, DreamRunner, dream_folder_options
 from src.agent.profile import DREAM_TASKS_FILE, open_items
 from src.config.models import DreamConfig, ResolvedAgent
@@ -69,13 +71,15 @@ def next_run(
     """When the next scheduled session is due, or None when the schedule is off.
 
     The anchor is the last session start, else the moment the scheduler first saw the schedule, so
-    enabling a schedule never starts a session at once. `daily_at` is local wall-clock time.
+    enabling a schedule never starts a session at once. `daily_at` and `cron` are local wall-clock time.
     """
-    if not dream.enabled or (dream.every_hours is None and dream.daily_at is None):
+    if not dream.enabled or (dream.every_hours is None and dream.daily_at is None and dream.cron is None):
         return None
     anchor = (last_started_at or scheduled_since or now).astimezone()
     if dream.every_hours is not None:
         return anchor + timedelta(hours=dream.every_hours)
+    if dream.cron is not None:  # local time; the first match strictly after the anchor
+        return croniter(dream.cron, anchor).get_next(datetime)
     hour, minute = (int(part) for part in dream.daily_at.split(":"))
     local = anchor.replace(tzinfo=None)
     candidate = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
@@ -264,12 +268,21 @@ class DreamManager:
                 "enabled": dream.enabled,
                 "every_hours": dream.every_hours,
                 "daily_at": dream.daily_at,
+                "cron": dream.cron,
                 "next_run": nxt.isoformat(timespec="seconds") if nxt else None,
             },
             "last_started_at": state["last_started_at"],
             "last_finished_at": state["last_finished_at"],
             "pending_chats": len(ReviewQueue(sources.conversations(), state_source).pending()),
         }
+
+    def preview_schedule(self, user_id: str, agent_id: str, dream: DreamConfig) -> dict:
+        """When a draft schedule would next run (as if enabled), counted from the last session start or now."""
+        config = self._deps.resolve_agent(user_id, agent_id)
+        state = self._deps.registry(config).dream_state().state()
+        now = self._deps.clock().astimezone()
+        nxt = next_run(dream.model_copy(update={"enabled": True}), _parse_time(state["last_started_at"]), None, now)
+        return {"next_run": nxt.isoformat(timespec="seconds") if nxt else None}
 
     def sessions(self, user_id: str, agent_id: str) -> list[dict]:
         """Session summaries, newest first; sessions without a summary are running or were interrupted."""
@@ -305,7 +318,7 @@ class DreamManager:
             try:
                 config = self._deps.resolve_agent(user_id, agent_id)
                 dream = config.dream
-                if not dream.enabled or (dream.every_hours is None and dream.daily_at is None):
+                if not dream.enabled or (dream.every_hours is None and dream.daily_at is None and dream.cron is None):
                     continue
                 state_source = self._deps.registry(config).dream_state()
                 state = state_source.state()

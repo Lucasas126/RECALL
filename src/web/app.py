@@ -835,6 +835,10 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
     def dream_status(agent_id: str, owner: str = Depends(agent_owner)):
         return service.dream_status(owner, agent_id)
 
+    @app.post("/api/agents/{agent_id}/dream/schedule-preview")
+    def preview_dream_schedule(agent_id: str, body: DreamSettingsIn, owner: str = Depends(agent_owner)):
+        return service.preview_dream_schedule(owner, agent_id, body.dream)
+
     @app.post("/api/agents/{agent_id}/dream/start", status_code=202)
     def start_dream(agent_id: str, owner: str = Depends(agent_owner)):
         return service.start_dream(owner, agent_id)

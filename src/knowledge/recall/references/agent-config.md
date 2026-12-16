@@ -55,7 +55,7 @@ Basic holds Identity and Model and reasoning (`model`, `reasoning_effort`, `reas
 | `model` | default chat model, `provider:model` or a bare id; empty follows the user's |
 | `recall_knowledge` | gives you this built-in skill (true) |
 
-`chat_config.compaction`: when the context passes `trigger`, a small model writes my own notes (first person) on the older part, merged with the previous notes; they replace it as a system message right after the system prompt, which is never touched. The recent tail is kept verbatim and always opens on a user message. The full history stays in the chat: I look details up with `session_search`. Runs after a reply is delivered (or before a turn that finds it due); `/compact [percent] [instructions]` (web chat and Telegram) runs it by hand, answered by RECALL itself: it keeps the latest 20 % of the conversation's tokens (`/compact 10` keeps 10 %, 1 to 90) whatever the window or the trigger, and a leading whole number is always the share, never part of the focus; the web shows each compaction as a divider with the tokens before and after and the share kept. If the summary model fails, the oldest messages are cut once the context reaches 90 % of the window (`[CUTOFF CONVERSATION]`).
+`chat_config.compaction`: when the context passes `trigger`, a small model writes my own notes (first person) on the older part, merged with the previous ones; they replace it as a system message right after the system prompt, which is never touched. The recent tail is kept verbatim and always opens on a user message. The full history stays in the chat: I look details up with `session_search`. Runs after a reply is delivered (or before a turn that finds it due); `/compact [percent] [instructions]` (web, Telegram) runs it by hand, answered by RECALL itself: it keeps the latest 20 % of the conversation's tokens (`/compact 10` keeps 10 %, 1 to 90) whatever the window or the trigger, and a leading whole number is always the share, never part of the focus; the web shows each as a divider (tokens before and after, share kept). If the summary model fails, the oldest messages are cut once the context reaches 90 % of the window (`[CUTOFF CONVERSATION]`).
 
 | Field | Meaning (default) |
 | --- | --- |
@@ -73,18 +73,18 @@ Enabling a server for an agent is one of three steps (catalog, user connection, 
 
 | Field | Meaning (default) |
 | --- | --- |
-| `dream.enabled` | run the schedule (false); manual sessions work anyway |
-| `dream.every_hours` | every N hours (at least 1); not with `daily_at` |
+| `dream.enabled` | run the schedule (false); manual works anyway |
+| `dream.every_hours` | every N hours (at least 1) |
 | `dream.daily_at` | local `HH:MM` once a day |
-| `dream.model` | empty uses the chat model the agent resolves to |
+| `dream.cron` | five-field cron, local time (`0 22 * * thu`); only one of the three schedules |
+| `dream.model` | empty = the agent's chat model |
 | `dream.reasoning_effort` | medium |
-| `dream.max_tokens` | in + out per session (500000; 0 = no cap) |
-| `dream.delegate` | read-only chat-reading workers in dreams (false; needs `delegate` group, collaborator+) |
-| `dream.delegate_model` | model of those workers (null = the dream's model) |
+| `dream.max_tokens` | in + out per session (500000; 0 = none) |
+| `dream.delegate` | read-only chat-reading workers (false; needs `delegate`, collaborator+) |
+| `dream.delegate_model` | model of those workers (null = the dream's) |
 | `dream.max_minutes` | wall-clock limit, at least 1 (5) |
-| `dream.tools` | extra read groups: `folders` (default; needs a folder read group), `web` (opt-in) |
-| `dream.prompt` | empty uses the built-in prompt |
-| `dream.notify_telegram` | notify when done (false) |
+| `dream.tools` | read groups: `folders` (default; needs a folder read group), `web` (opt-in) |
+| `dream.prompt` / `dream.notify_telegram` | custom prompt (empty = built-in) / notify when done (false) |
 
 ### `folders` entries
 

@@ -689,6 +689,69 @@ function outgoingFor(invitations, agentId) {
 function navAttentionLevel(chatLevel, invitations) {
   return chatLevel === "approval" ? "approval" : chatLevel || (invitations > 0 ? "ready" : "");
 }
+
+// The dream schedule picker <-> the stored fields. The picker compiles to the existing config fields only where the
+// result is exact: every N hours/days/weeks is `every_hours` (an interval counted from the last session start);
+// a time of day (every 1 day) is `daily_at`; chosen weekdays at a time (every 1 week) is a cron expression.
+const DREAM_WEEKDAY_NAMES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+
+// "1,4", "mon-fri", "thu" -> sorted day numbers (0 = Sunday), or null when the field is anything else (steps, "?", "L"...)
+function dreamParseWeekdays(field) {
+  const value = (text) => {
+    if (/^\d$/.test(text)) return Number(text);
+    const named = DREAM_WEEKDAY_NAMES.indexOf(text.toLowerCase());
+    return named < 0 ? null : named;
+  };
+  const days = new Set();
+  for (const part of field.split(",")) {
+    const match = /^([A-Za-z0-9]+)(?:-([A-Za-z0-9]+))?$/.exec(part);
+    if (!match) return null;
+    const first = value(match[1]);
+    const last = match[2] === undefined ? first : value(match[2]);
+    if (first === null || last === null || first > 7 || last > 7 || first > last) return null;
+    for (let day = first; day <= last; day += 1) days.add(day % 7);
+  }
+  return [...days].sort((a, b) => a - b);
+}
+
+// stored dream fields -> picker state {mode: manual|repeat|cron, n, unit: hours|days|weeks, time, weekdays, cron}
+function dreamPickerFromSchedule(dream) {
+  const picker = { mode: "manual", n: null, unit: "hours", time: "", weekdays: [], cron: "" };
+  if (dream.every_hours != null) {
+    const hours = dream.every_hours;
+    if (hours % 168 === 0) return { ...picker, mode: "repeat", unit: "weeks", n: hours / 168 };
+    if (hours % 24 === 0) return { ...picker, mode: "repeat", unit: "days", n: hours / 24 };
+    return { ...picker, mode: "repeat", unit: "hours", n: hours };
+  }
+  if (dream.daily_at != null) return { ...picker, mode: "repeat", unit: "days", n: 1, time: dream.daily_at };
+  if (dream.cron != null) {
+    const match = /^(\d{1,2}) (\d{1,2}) \* \* (\S+)$/.exec(dream.cron);
+    if (match && Number(match[1]) < 60 && Number(match[2]) < 24) {
+      const time = `${match[2].padStart(2, "0")}:${match[1].padStart(2, "0")}`;
+      if (match[3] === "*") return { ...picker, mode: "repeat", unit: "days", n: 1, time };
+      const weekdays = dreamParseWeekdays(match[3]);
+      if (weekdays) return { ...picker, mode: "repeat", unit: "weeks", n: 1, time, weekdays };
+    }
+    return { ...picker, mode: "cron", cron: dream.cron };
+  }
+  return picker;
+}
+
+// picker state -> {every_hours, daily_at, cron}; n may be null/NaN while the field is invalid (the form blocks saving)
+function dreamScheduleFromPicker(picker) {
+  const none = { every_hours: null, daily_at: null, cron: null };
+  if (picker.mode === "cron") return { ...none, cron: (picker.cron || "").trim() };
+  if (picker.mode !== "repeat") return none;
+  const n = picker.n;
+  const per = { hours: 1, days: 24, weeks: 168 }[picker.unit];
+  if (n === 1 && picker.unit === "days" && picker.time) return { ...none, daily_at: picker.time };
+  if (n === 1 && picker.unit === "weeks" && picker.weekdays.length && picker.time) {
+    const [hour, minute] = picker.time.split(":").map(Number);
+    if (picker.weekdays.length === 7) return { ...none, daily_at: picker.time };
+    return { ...none, cron: `${minute} ${hour} * * ${[...picker.weekdays].sort((a, b) => a - b).join(",")}` };
+  }
+  return { ...none, every_hours: n == null || Number.isNaN(n) ? n : n * per };
+}
 // ---- end settings helpers
 
 // ---- number fields and setting rows (DOM)
@@ -1150,7 +1213,8 @@ function translateInterface() {
     ["memory-entries-note", "Separate memory entries with a line holding only §."],
     ["dream-note", "In a dream the agent reviews its recent chats in the background and updates its own SOUL, memories, skills and notes. Nothing is sent to you during a dream."],
     ["dream-schedule-label", "Schedule"], ["dream-mode-manual-label", "Manual only"],
-    ["dream-mode-every-label", "Every"], ["dream-hours-label", "hours"], ["dream-mode-daily-label", "Daily at"],
+    ["dream-mode-repeat-label", "Repeat"], ["dream-repeat-every-label", "every"], ["dream-repeat-time-label", "At"],
+    ["dream-mode-cron-label", "Advanced: cron expression"], ["dream-cron-hint", "Cron: five fields (minute hour day month weekday) in local time, e.g. 0 22 * * thu is Thursdays at 22:00."],
     ["dream-enabled-label", "Schedule enabled"],
     ["dream-schedule-reset-label", "Reset the whole schedule"],
     ["dream-schedule-hint", "Scheduled sessions are skipped while no chat is pending. You can always start one by hand, from the Dream sessions tab or with /dream start in a chat."],
@@ -1201,6 +1265,10 @@ function translateInterface() {
   renderAgentAvatarField();
   refreshRows();
   $("dream-model").placeholder = tr("Your chat model");
+  for (const option of $("dream-repeat-unit").options) option.textContent = tr(option.value);
+  $("dream-repeat-unit").setAttribute("aria-label", tr("Unit"));
+  $("dream-weekdays").setAttribute("aria-label", tr("Days of the week"));
+  renderDreamWeekdays();
   $("chat-view").dataset.dropLabel = tr("Drop files to attach them");
   $("dream-delegate-model").placeholder = tr("The dream's model");
   $("agent-model").placeholder = tr("Your default model");
@@ -11920,22 +11988,96 @@ function dreamScheduleMode() {
   return document.querySelector('input[name="dream-mode"]:checked')?.value ?? "manual";
 }
 
+function dreamPickerState() {
+  return {
+    mode: dreamScheduleMode(), n: numberValue("dream-repeat-n"), unit: $("dream-repeat-unit").value,
+    time: $("dream-repeat-time").value,
+    weekdays: [...document.querySelectorAll("#dream-weekdays input:checked")].map((box) => Number(box.value)),
+    cron: $("dream-cron").value,
+  };
+}
+
+function setDreamPicker(picker) {
+  $(`dream-mode-${picker.mode}`).checked = true;
+  setNumberValue($("dream-repeat-n"), picker.n);
+  $("dream-repeat-unit").value = picker.unit;
+  $("dream-repeat-time").value = picker.time;
+  for (const box of document.querySelectorAll("#dream-weekdays input")) box.checked = picker.weekdays.includes(Number(box.value));
+  $("dream-cron").value = picker.cron;
+}
+
+function renderDreamWeekdays() {
+  const holder = $("dream-weekdays");
+  const chosen = new Set([...holder.querySelectorAll("input:checked")].map((box) => box.value));
+  holder.replaceChildren();
+  for (const day of [1, 2, 3, 4, 5, 6, 0]) {
+    const label = document.createElement("label");
+    label.className = "model-filter";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.value = String(day);
+    box.checked = chosen.has(box.value);
+    const text = document.createElement("span");
+    text.textContent = new Intl.DateTimeFormat(uiLanguage(), { weekday: "short" }).format(new Date(2024, 0, 7 + day));  // 2024-01-07 is a Sunday
+    label.append(box, text);
+    holder.append(label);
+  }
+}
+
 function syncDreamScheduleInputs() {
   const mode = dreamScheduleMode();
-  $("dream-every-hours").disabled = mode !== "every";
-  $("dream-daily-at").disabled = mode !== "daily";
+  const picker = dreamPickerState();
+  const repeat = mode === "repeat";
+  const exact = repeat && picker.n === 1;  // a time of day and weekdays only mean something for "every 1 day/week"
+  $("dream-repeat-n").disabled = !repeat;
+  $("dream-repeat-unit").disabled = !repeat;
+  $("dream-repeat-extra").hidden = !(repeat && picker.n === 1 && picker.unit !== "hours");
+  $("dream-weekdays").hidden = !(exact && picker.unit === "weeks");
+  $("dream-repeat-time").disabled = !(exact && picker.unit !== "hours");
+  $("dream-repeat-time").required = exact && picker.unit === "weeks" && picker.weekdays.length > 0;
+  $("dream-cron").disabled = mode !== "cron";
   $("dream-enabled").disabled = mode === "manual";
-  $("dream-every-hours").required = mode === "every";
-  $("dream-daily-at").required = mode === "daily";
+  $("dream-repeat-n").required = repeat;
+  $("dream-cron").required = mode === "cron";
+  $("dream-repeat-hint").textContent = !repeat ? "" : picker.unit === "hours" ? tr("Counted from the start of the last dream.")
+    : picker.n !== 1 ? tr("Counted from the start of the last dream; a time of day is only offered for every 1 day or week.")
+    : picker.unit === "days" ? tr("Optional time of day (local). Empty counts 24 hours from the last dream.")
+    : tr("Pick the days and a time (local). With no day chosen it counts 7 days from the last dream.");
   refreshNumberFields();
+  scheduleDreamPreview();
+}
+
+let dreamPreviewTimer = null;
+let dreamPreviewSeq = 0;  // only the newest preview answer is shown
+function scheduleDreamPreview() {
+  clearTimeout(dreamPreviewTimer);
+  dreamPreviewTimer = setTimeout(refreshDreamPreview, 250);
+}
+
+async function refreshDreamPreview() {
+  const element = $("dream-next-preview");
+  const seq = ++dreamPreviewSeq;
+  const session = state.session;
+  const token = state.dream.token;
+  const mode = dreamScheduleMode();
+  const picker = dreamPickerState();
+  const incomplete = mode === "manual" || (mode === "repeat" && (!picker.n || Number.isNaN(picker.n)
+    || (picker.n === 1 && picker.unit === "weeks" && picker.weekdays.length > 0 && !picker.time)))
+    || (mode === "cron" && !picker.cron.trim()) || !state.dream.agentId;
+  if (incomplete) { element.textContent = ""; return; }
+  try {
+    const body = JSON.stringify({ dream: dreamSettingsBody().dream });
+    const result = await api(dreamUrl("/dream/schedule-preview"), { method: "POST", body });
+    if (!dreamCurrent(session, token) || seq !== dreamPreviewSeq) return;
+    element.textContent = result.next_run ? tr("Next run: {date}.", { date: formatDate(result.next_run) }) : "";
+  } catch (err) {
+    if (dreamCurrent(session, token) && seq === dreamPreviewSeq) element.textContent = err.message;
+  }
 }
 
 function fillDreamSettings(settings) {
   const dream = settings.dream;
-  const mode = dream.every_hours != null ? "every" : dream.daily_at != null ? "daily" : "manual";
-  $(`dream-mode-${mode}`).checked = true;
-  setNumberValue($("dream-every-hours"), dream.every_hours);
-  $("dream-daily-at").value = dream.daily_at ?? "";
+  setDreamPicker(dreamPickerFromSchedule(dream));
   $("dream-enabled").checked = dream.enabled;
   $("dream-model").value = dream.model ?? "";
   $("dream-effort").value = dream.reasoning_effort ?? "";
@@ -11973,8 +12115,7 @@ function dreamSettingsBody() {
   return {
     dream: {
       enabled: mode !== "manual" && $("dream-enabled").checked,
-      every_hours: mode === "every" ? numberValue("dream-every-hours") : null,
-      daily_at: mode === "daily" ? $("dream-daily-at").value : null,
+      ...dreamScheduleFromPicker(dreamPickerState()),
       model: $("dream-model").value.trim() || null,
       reasoning_effort: $("dream-effort").value || null,
       max_tokens: numberValue("dream-max-tokens"),
@@ -12026,9 +12167,10 @@ async function saveDreamSettings(event) {
 // ---- status, start and polling
 
 function scheduleText(schedule) {
-  if (schedule.every_hours == null && schedule.daily_at == null) return tr("Manual only");
+  if (schedule.every_hours == null && schedule.daily_at == null && schedule.cron == null) return tr("Manual only");
   const plan = schedule.every_hours != null
     ? tr("Every {hours} h", { hours: schedule.every_hours })
+    : schedule.cron != null ? tr("Cron {expr}", { expr: schedule.cron })
     : tr("Daily at {time}", { time: schedule.daily_at });
   return schedule.enabled ? plan : tr("{plan} (schedule disabled)", { plan });
 }
@@ -12507,13 +12649,20 @@ for (const [target, id] of Object.entries(MEMORY_IDS)) {
 for (const radio of document.querySelectorAll('input[name="dream-mode"]')) {
   radio.addEventListener("change", syncDreamScheduleInputs);
 }
-// typing a value in a schedule field selects that schedule
-$("dream-every-hours").closest("label").addEventListener("click", () => {
-  if (!$("dream-mode-every").checked) { $("dream-mode-every").checked = true; syncDreamScheduleInputs(); }
+// touching a schedule field selects that schedule
+$("dream-repeat-block").addEventListener("input", () => {
+  if (!$("dream-mode-repeat").checked) $("dream-mode-repeat").checked = true;
+  syncDreamScheduleInputs();
 });
-$("dream-daily-at").closest("label").addEventListener("click", () => {
-  if (!$("dream-mode-daily").checked) { $("dream-mode-daily").checked = true; syncDreamScheduleInputs(); }
+$("dream-repeat-block").addEventListener("change", () => {
+  if (!$("dream-mode-repeat").checked) $("dream-mode-repeat").checked = true;
+  syncDreamScheduleInputs();
 });
+$("dream-cron").addEventListener("input", () => {
+  if (!$("dream-mode-cron").checked) $("dream-mode-cron").checked = true;
+  syncDreamScheduleInputs();
+});
+renderDreamWeekdays();
 $("dream-prompt-copy").addEventListener("click", async () => {
   if ($("dream-prompt").value.trim() && !(await confirmDialog({
     title: tr("Replace prompt"), message: tr("Replace the current prompt with the default one?"), confirmLabel: tr("Replace prompt"), danger: true,
@@ -12686,18 +12835,18 @@ registerRow("dream-delegate-model", {
 selectRow("dream-effort", dreamDefault("reasoning_effort"));
 numberRow("dream-max-tokens", () => agentDefaultSpec("dream.max_tokens"), () => "", { zeroText: () => tr("no limit") });
 numberRow("dream-max-minutes", () => agentDefaultSpec("dream.max_minutes"), () => "");
-numberSpecs.set("dream-every-hours", () => agentDefaultSpec("dream.every_hours"));
+numberSpecs.set("dream-repeat-n", () => ({ min: 1, max: null, default: null }));
 checkboxRow("dream-notify", dreamDefault("notify_telegram"));
 checkboxRow("dream-delegate", dreamDefault("delegate"));
 registerRow("dream-schedule-row", {
   // manual-only is the default whenever the model has neither an interval nor a time of day
   getDefault: () => (state.agentDefaults && agentDefault("dream.every_hours") == null && agentDefault("dream.daily_at") == null
+    && agentDefault("dream.cron") == null
     ? "manual" : undefined),
   describe: () => tr("Manual only"), read: () => dreamScheduleMode(),
   write: () => {
     $("dream-mode-manual").checked = true;
-    setNumberValue($("dream-every-hours"), null);
-    $("dream-daily-at").value = "";
+    setDreamPicker({ mode: "manual", n: null, unit: "hours", time: "", weekdays: [], cron: "" });
     $("dream-enabled").checked = false;
     syncDreamScheduleInputs();
   },
