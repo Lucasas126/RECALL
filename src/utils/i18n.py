@@ -1121,6 +1121,8 @@ _SPANISH = {
     "Sound": "Sonido",
     "Sound on": "Sonido activado",
     "Test sound": "Probar sonido",
+    "A pop-up when you are away from this page.": "Un aviso emergente cuando estás fuera de esta página.",
+    "A soft tone when a reply ends or an approval is needed.": "Un tono suave cuando termina una respuesta o hace falta una aprobación.",
     "This browser has no notifications.": "Este navegador no tiene notificaciones.",
     "Notifications on (only while this page is in the background)": "Notificaciones activadas (solo cuando esta página está en segundo plano)",
     "The browser blocked notifications for this site. Allow them in the browser settings.": "El navegador ha bloqueado las notificaciones de este sitio. Permítelas en los ajustes del navegador.",

@@ -1282,7 +1282,9 @@ function translateInterface() {
   }
   for (const [id, text] of [
     ["notify-browser-label", "Browser notifications"], ["notify-sound-label", "Sound"], ["notify-sound-test", "Test sound"],
-    ["notify-browser-note", "This browser has no notifications."],
+    ["notify-browser-note", "This browser has no notifications."], ["notify-menu-title", "Notifications"],
+    ["notify-browser-hint", "A pop-up when you are away from this page."],
+    ["notify-sound-hint", "A soft tone when a reply ends or an approval is needed."],
   ]) $(id).textContent = tr(text);
   renderNotifyBell();
   const kindLabels = { every: "Every N minutes", cron: "On a cron schedule", at: "Once, at a date and time", process_end: "When a background process ends" };

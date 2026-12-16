@@ -1835,8 +1835,21 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 #dream-next-preview { display: block; min-height: 1.2em; }
 .dream-repeat-extra[hidden], .dream-repeat-extra .model-capabilities[hidden] { display: none; }
 
-#notify-menu { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 30; display: flex; flex-direction: column; gap: 8px; width: 240px; max-width: calc(100vw - 2 * var(--gutter)); padding: 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--raised); box-shadow: 0 6px 24px rgba(0, 0, 0, .35); }
+#notify-menu { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 30; display: flex; flex-direction: column; gap: 2px; width: 290px; max-width: calc(100vw - 2 * var(--gutter)); max-height: calc(100dvh - 140px); overflow-y: auto; padding: 6px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--raised); box-shadow: 0 6px 24px rgba(0, 0, 0, .35); }
 #notify-menu[hidden] { display: none; }
-#notify-menu .notify-row { display: flex; align-items: center; gap: 8px; cursor: pointer; }
-#notify-menu .model-note { margin: 0; }
-#notify-sound-test { align-self: flex-start; }
+#notify-menu h2 { margin: 0; padding: 4px 8px 6px; border-bottom: 1px solid var(--line); font-size: .85em; font-weight: 600; letter-spacing: .02em; color: var(--muted); }
+#notify-menu .notify-row { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 10px; align-items: start; padding: 8px; border-radius: 6px; cursor: pointer; }
+#notify-menu .notify-row:hover { background: var(--bg); }
+#notify-menu .notify-row:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
+#notify-menu .notify-row input { margin: 1px 0 0; }
+#notify-menu .notify-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+#notify-menu .notify-name { color: var(--text); line-height: 1.3; }
+#notify-menu small { color: var(--muted); font-size: 11px; line-height: 1.35; }
+#notify-menu .notify-note { margin: 0; padding: 0 8px 4px 40px; color: var(--warn); font-size: 11px; }
+#notify-menu .notify-note[hidden] { display: none; }
+#notify-sound-test { align-self: flex-start; margin: 2px 0 4px 38px; }
+@media (max-width: 640px) {
+  #notify-menu { width: min(340px, calc(100vw - 2 * var(--gutter))); }
+  #notify-menu .notify-row { padding: 12px 8px; }
+  #notify-sound-test { min-height: 40px; margin-left: 40px; }
+}

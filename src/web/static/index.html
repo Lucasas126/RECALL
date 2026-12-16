@@ -66,10 +66,17 @@
         <button id="theme-toggle" type="button" class="icon-btn" title="Switch theme" aria-label="Switch theme"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></button>
         <button id="tasks-open" type="button" class="icon-btn" aria-haspopup="dialog" title="Automations" aria-label="Automations"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg></button>
         <button id="notify-toggle" type="button" class="icon-btn" aria-haspopup="true" aria-expanded="false" aria-controls="notify-menu" title="Notifications off" aria-label="Notifications off"></button>
-        <div id="notify-menu" role="group" aria-label="Notifications" hidden>
-          <label class="notify-row"><input id="notify-browser" type="checkbox"> <span id="notify-browser-label">Browser notifications</span></label>
-          <p id="notify-browser-note" class="model-note" hidden>This browser has no notifications.</p>
-          <label class="notify-row"><input id="notify-sound" type="checkbox"> <span id="notify-sound-label">Sound</span></label>
+        <div id="notify-menu" role="group" aria-labelledby="notify-menu-title" hidden>
+          <h2 id="notify-menu-title">Notifications</h2>
+          <label class="notify-row">
+            <input id="notify-browser" type="checkbox">
+            <span class="notify-text"><span id="notify-browser-label" class="notify-name">Browser notifications</span><small id="notify-browser-hint">A pop-up when you are away from this page.</small></span>
+          </label>
+          <p id="notify-browser-note" class="notify-note" hidden>This browser has no notifications.</p>
+          <label class="notify-row">
+            <input id="notify-sound" type="checkbox">
+            <span class="notify-text"><span id="notify-sound-label" class="notify-name">Sound</span><small id="notify-sound-hint">A soft tone when a reply ends or an approval is needed.</small></span>
+          </label>
           <button id="notify-sound-test" type="button">Test sound</button>
         </div>
         <button id="settings-open" type="button" class="icon-btn" aria-haspopup="dialog" title="Settings" aria-label="Settings"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>
