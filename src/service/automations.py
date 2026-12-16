@@ -33,6 +33,7 @@ from zoneinfo import ZoneInfo
 
 from croniter import croniter
 
+from src.utils.cron import normalize_cron
 from src.utils.files import atomic_write_text, exclusive_file_lock
 from src.utils.logger import get_logger
 
