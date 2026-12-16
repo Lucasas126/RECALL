@@ -222,6 +222,11 @@ class AutomationStore:
 CHAT_TITLE_CHARS = 60  # the longest chat title the conversations source stores
 
 
+def remembers(record: dict) -> bool:
+    """Whether the run may write the agent's memory: on unless the record says otherwise (older records have no field)."""
+    return record.get("remember") is not False
+
+
 def _report_title(record: dict, now: datetime) -> str:
     """`<automation title> - <date time>`: the name of the hidden chat that reports one run."""
     stamp = now.strftime("%Y-%m-%d %H:%M")
@@ -254,6 +259,7 @@ class AutomationService:
 
     def create(
         self, user_id: str, agent_id: str, instruction: str, trigger: dict, *, title: str = "", created_by: str = "",
+        remember: bool = True,
     ) -> dict:
         instruction = (instruction or "").strip()
         if not instruction:
@@ -273,7 +279,7 @@ class AutomationService:
             record = {
                 "id": secrets.token_hex(5), "user_id": user_id, "agent_id": agent_id,
                 "title": (title or instruction).strip().replace("\n", " ")[:MAX_TITLE_CHARS],
-                "instruction": instruction, "trigger": stored, "enabled": True, "status": "active",
+                "instruction": instruction, "trigger": stored, "enabled": True, "remember": bool(remember), "status": "active",
                 "created_at": _stamp(now), "created_by": created_by, "next_run": _stamp(due) if due else None,
                 "last_run": None, "runs": 0, "retries": 0, "history": [], "recent_runs": [],
             }
@@ -298,7 +304,7 @@ class AutomationService:
 
     def edit(
         self, user_id: str, automation_id: str, *, instruction: str | None = None, trigger: dict | None = None,
-        title: str | None = None,
+        title: str | None = None, remember: bool | None = None,
     ) -> dict:
         stored = normalize_trigger(trigger, now=self._deps.clock()) if trigger is not None else None
         if instruction is not None and not instruction.strip():
@@ -309,6 +315,8 @@ class AutomationService:
         def change(record: dict) -> bool:
             if instruction is not None:
                 record["instruction"] = instruction.strip()
+            if remember is not None:
+                record["remember"] = bool(remember)
             if title is not None:
                 record["title"] = title.strip().replace("\n", " ")[:MAX_TITLE_CHARS]
             if stored is not None:
@@ -378,7 +386,10 @@ class AutomationService:
             goal = f"Automation '{record['title']}' ({describe(record['trigger'])}; {reason}).\n\n{record['instruction']}"
             try:
                 title = _report_title(record, now)
-                live = self._deps.launch(user_id, record["agent_id"], goal, "", trigger="automation", report_title=title)
+                live = self._deps.launch(
+                    user_id, record["agent_id"], goal, "", trigger="automation", report_title=title,
+                    remember=remembers(record),
+                )
             except Exception as exc:  # the provider cooldown, task limits: try again next tick, a few times
                 return self._retry_or_skip(record, now, str(exc), goal=goal)
             self._finish(record, now, "started", launched=True, task_id=getattr(live, "task_id", None))

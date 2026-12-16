@@ -1296,6 +1296,7 @@ _SPANISH = {
     "Cron": "Cron",
     "Date and time": "Fecha y hora",
     "Process id": "Id del proceso",
+    "Can write its own memory": "Puede escribir en su propia memoria",
     "Times are in Europe/Madrid.": "Las horas son de Europe/Madrid.",
     "Save": "Guardar",
     "Cancel": "Cancelar",

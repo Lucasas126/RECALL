@@ -1031,10 +1031,12 @@ class ChatService:
                 return owner
         raise UnknownAutomation("unknown automation: {automation_id}", automation_id=automation_id)
 
-    def create_automation(self, user_id: str, agent_id: str, instruction: str, trigger: dict, title: str = "") -> dict:
+    def create_automation(
+        self, user_id: str, agent_id: str, instruction: str, trigger: dict, title: str = "", remember: bool = True,
+    ) -> dict:
         owner = self.agent_owner(user_id, agent_id)
         self._owned_agent(owner, agent_id)
-        return self._automations.create(owner, agent_id, instruction, trigger, title=title, created_by="web")
+        return self._automations.create(owner, agent_id, instruction, trigger, title=title, created_by="web", remember=remember)
 
     def edit_automation(self, user_id: str, automation_id: str, **changes) -> dict:
         return self._automations.edit(self._automation_owner(user_id, automation_id), automation_id, **changes)
@@ -2470,6 +2472,49 @@ class ChatService:
                 conversations.delete_chat(chat_id)
                 raise
         return chat_id
+
+    def adopt_automation_chat(
+        self, user_id: str, agent_id: str, chat_id: str, *, title: str, goal: str, answer: str, finished: bool, task_id: str = "",
+    ) -> None:
+        """Turn the task chat of an ended automation run into its report chat, in place (idempotent).
+
+        The chat keeps every step the run took. It becomes hidden (never unread), origin `automation`, titled, with the
+        instruction as its first turn (written only if the run never stored one). A run that ended well already has its
+        final message; one that did not (`finished` False, or no final message) gets `answer` as a last assistant turn,
+        once (marked `automation_report`). The task mark goes last: until then a retry starts again from the top and
+        finds everything done. Afterwards it is an ordinary chat with all of the agent's tools, and Dream and the index
+        treat it like any other.
+        """
+        slot = self._slot(user_id, agent_id)
+        conversations = self._conversations(user_id, agent_id)
+        for _ in range(100):  # the run's last reply may still be closing (at most ~5 s); the poller retries after that
+            with slot.state:
+                if not self._chat_busy(slot, chat_id):
+                    break
+            sleep(0.05)
+        with slot.state:
+            if self._chat_busy(slot, chat_id):
+                raise AgentBusy("the run is still writing in this chat")
+            with slot.lock:
+                if conversations.task_mark(chat_id) is None:
+                    return  # already converted (a retry after a crash, or the person went on talking in it)
+                turns = conversations.load(chat_id, light=True)
+                if not turns:  # the run never got to store its first message
+                    conversations.append(chat_id, "user", goal, source="automation", **({"task_ids": [task_id]} if task_id else {}))
+                    turns = conversations.load(chat_id, light=True)
+                last = turns[-1]
+                spoke = last.get("role") == "assistant" and not last.get("interrupted") and bool((last.get("content") or "").strip())
+                if not last.get("automation_report") and not (finished and spoke):
+                    conversations.append(chat_id, "assistant", answer, automation_report=True)
+                conversations.rename(chat_id, title)
+                conversations.set_origin(chat_id, AUTOMATION_ORIGIN)
+                conversations.set_hidden(chat_id, True)
+                conversations.clear_task_mark(chat_id)
+                self._drop_agent(slot, chat_id)
+        try:
+            self._agent_index(user_id, agent_id).reconcile()  # the chat is an ordinary one from now on
+        except Exception:  # the next reconcile applies it anyway
+            logger.warning("could not update the index after adopting chat %s/%s/%s", user_id, agent_id, chat_id, exc_info=True)
 
     @staticmethod
     @contextmanager

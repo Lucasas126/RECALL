@@ -13,7 +13,7 @@ from typing import Annotated, Callable, Optional
 
 from src.agent.tooling import tool
 from src.config.models import ResolvedAgent
-from src.service.automations import AutomationError, describe
+from src.service.automations import AutomationError, describe, remembers
 from src.terminal.context import current_run
 
 def _summary(record: dict) -> dict:
@@ -21,6 +21,7 @@ def _summary(record: dict) -> dict:
         "id": record["id"], "title": record["title"], "when": describe(record["trigger"]),
         "enabled": record["enabled"], "status": record["status"], "next_run": record.get("next_run"),
         "last_run": record.get("last_run"), "runs": record["runs"],
+        "remember": remembers(record),
         "last_outcome": (record["history"][-1]["outcome"] if record["history"] else None),
     }
 
@@ -36,6 +37,15 @@ def _trigger(at: str, every_minutes: int, cron: str, after_process: str) -> dict
     if cron:
         return {"kind": "cron", "cron": cron}
     return {"kind": "process_end", "process": after_process}
+
+
+def _flag(value: str) -> bool | None:
+    text = (value or "").strip().lower()
+    if not text:
+        return None
+    if text not in ("true", "false"):
+        raise AutomationError("remember must be 'true' or 'false'")
+    return text == "true"
 
 
 def build_automation_tools(config: ResolvedAgent) -> list[Callable[..., str]]:
@@ -62,11 +72,13 @@ def build_automation_tools(config: ResolvedAgent) -> list[Callable[..., str]]:
         every_minutes: Annotated[int, "run every this many minutes (5 or more)"] = 0,
         cron: Annotated[str, "run on this five-field cron schedule, like '30 8 * * mon-fri'"] = "",
         after_process: Annotated[str, "run once when this background process ends, like p1a2b3c4d"] = "",
+        remember: Annotated[bool, "true (default): the run may write your own memory (not SOUL or skills); false: it only reads"] = True,
     ) -> str:
         """Schedule something to do later without the user in the chat: a reminder, a daily summary, a follow-up when a
         background process ends. Set exactly one of at, every_minutes, cron or after_process. When it fires you run unattended
         with your own SOUL: nobody can approve anything, so what would ask is denied. You may use notify_telegram and send_file
-        then to tell the user. At most 50 automations per user; none runs more than 6 times an hour."""
+        then to tell the user. With `remember` (default) you also keep your memory write tools in the run (never SOUL or skills),
+        and the run's chat, steps included, becomes a hidden chat the user can open and continue. At most 50 automations per user; none runs more than 6 times an hour."""
         found = port()
         if isinstance(found, str):
             return found
@@ -74,6 +86,7 @@ def build_automation_tools(config: ResolvedAgent) -> list[Callable[..., str]]:
         try:
             record = service.create(
                 user_id, config.id, instruction, _trigger(at, every_minutes, cron, after_process), title=title, created_by=config.id,
+                remember=remember,
             )
         except AutomationError as exc:
             return f"error: {exc}"
@@ -98,6 +111,7 @@ def build_automation_tools(config: ResolvedAgent) -> list[Callable[..., str]]:
         every_minutes: Annotated[int, "a new interval in minutes (5 or more)"] = 0,
         cron: Annotated[str, "a new cron schedule"] = "",
         after_process: Annotated[str, "a new process to wait for"] = "",
+        remember: Annotated[str, "'true' or 'false' to change whether the run may write your memory; empty keeps it"] = "",
     ) -> str:
         """Change one of your automations. Give a new `when` (one of at, every_minutes, cron, after_process) only to change it."""
         found = port()
@@ -109,6 +123,7 @@ def build_automation_tools(config: ResolvedAgent) -> list[Callable[..., str]]:
             new_when = _trigger(at, every_minutes, cron, after_process) if any((at, every_minutes, cron, after_process)) else None
             record = service.edit(
                 user_id, automation_id, instruction=instruction or None, title=title or None, trigger=new_when,
+                remember=_flag(remember),
             )
         except AutomationError as exc:
             return f"error: {exc}"
