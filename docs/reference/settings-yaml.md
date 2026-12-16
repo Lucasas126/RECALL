@@ -354,7 +354,12 @@ required before a title is generated. Behavior:
 
 - the title is generated once, after the reply that reaches `min_messages`, and stored
   in `<chat_id>.title.json` next to the chat's other metadata; it is not regenerated
-- shorter chats keep the first user message as their title
+- shorter chats are named by an idle sweep: a chat with no title, at least one user and one assistant message and
+  no message for over an hour (fixed, not configurable) gets a title from the same model and rules, whatever its length.
+  The services check every 15 minutes. Task chats, disposable and hidden chats, automation reports, chats with a reply
+  running or queued and chats that already have a title (also a rename) are skipped; a chat written to again just
+  restarts the hour. Run it once by hand for old chats with `python -m src.admin name-stale-chats [--user U] [--agent A]
+  [--dry-run]` (`--dry-run` calls no model)
 - the model must call a `set_chat_title` tool; only a valid argument (one line, at most 35 characters, no
   "Title:" label) is stored, never plain text. An invalid answer is retried once; if it fails again
   nothing is stored and naming is tried again after the next reply

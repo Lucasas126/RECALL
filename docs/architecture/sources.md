@@ -35,7 +35,7 @@ Each chat may also have a `<chat_id>.model.json` sidecar, managed only through
 chat's policy differs from the user's `require_zdr`) separately from message
 history, so selecting a model does not add a turn or create another chat.
 A `<chat_id>.title.json` sidecar (`{"title": "..."}`) stores the chat title once the
-chat reaches `chat_naming.min_messages` or the user renames it (`rename`); `summary` uses it
+chat reaches `chat_naming.min_messages`, the idle sweep names it (no title, a user and an assistant message, quiet for an hour: `ChatService.name_stale_chats`) or the user renames it (`rename`); `summary` uses it
 instead of the first user message, and a generated title never replaces an existing one.
 The sidecar records `"generated": true` for generated titles so that rewinding the first
 message drops only those. `truncate_from` rewinds a chat (see
