@@ -12031,6 +12031,7 @@ function syncDreamScheduleInputs() {
 }
 
 let dreamPreviewTimer = null;
+let dreamPreviewSeq = 0;  // only the newest preview answer is shown
 function scheduleDreamPreview() {
   clearTimeout(dreamPreviewTimer);
   dreamPreviewTimer = setTimeout(refreshDreamPreview, 250);
@@ -12038,6 +12039,7 @@ function scheduleDreamPreview() {
 
 async function refreshDreamPreview() {
   const element = $("dream-next-preview");
+  const seq = ++dreamPreviewSeq;
   const session = state.session;
   const token = state.dream.token;
   const mode = dreamScheduleMode();
@@ -12049,10 +12051,10 @@ async function refreshDreamPreview() {
   try {
     const body = JSON.stringify({ dream: dreamSettingsBody().dream });
     const result = await api(dreamUrl("/dream/schedule-preview"), { method: "POST", body });
-    if (!dreamCurrent(session, token) || mode !== dreamScheduleMode()) return;
+    if (!dreamCurrent(session, token) || seq !== dreamPreviewSeq) return;
     element.textContent = result.next_run ? tr("Next run: {date}.", { date: formatDate(result.next_run) }) : "";
   } catch (err) {
-    if (dreamCurrent(session, token)) element.textContent = err.message;
+    if (dreamCurrent(session, token) && seq === dreamPreviewSeq) element.textContent = err.message;
   }
 }
 
