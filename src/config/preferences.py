@@ -126,6 +126,8 @@ class UserPreferences(BaseModel):
     usage_show_openrouter: bool = Field(default=False, strict=True)
     usage_show_claude: bool = Field(default=False, strict=True)
     usage_show_chatgpt: bool = Field(default=False, strict=True)
+    # soft sound when a reply ends, an approval is needed or an automation finishes (web UI; off by default, independent of the browser notification)
+    notify_sound: bool = Field(default=False, strict=True)
 
     @field_validator("approval_review_prompt", "stt_prompt")
     @classmethod

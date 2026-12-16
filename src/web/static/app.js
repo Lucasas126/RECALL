@@ -1275,11 +1275,20 @@ function translateInterface() {
   $("agent-delegation-model").placeholder = tr("The model of the chat");
   for (const [id, text] of [
     ["settings-open", "Settings"], ["pane-close", "Return to side list"], ["settings-close", "Close"], ["tasks-open", "Automations"], ["tasks-close", "Close"], ["assoc-close", "Close"],
-    ["logout", "Log out"], ["jump-latest", "Jump to latest"], ["composer-options", "Chat options"], ["claude-usage-toggle", "Subscription usage"], ["approval-mode-menu", "Approval mode"], ["claude-usage-body", "Subscription usage"], ["theme-toggle", "Switch theme"], ["header-resizer", "Resize the header"],
+    ["notify-menu", "Notifications"], ["logout", "Log out"], ["jump-latest", "Jump to latest"], ["composer-options", "Chat options"], ["claude-usage-toggle", "Subscription usage"], ["approval-mode-menu", "Approval mode"], ["claude-usage-body", "Subscription usage"], ["theme-toggle", "Switch theme"], ["header-resizer", "Resize the header"],
   ]) {
     $(id).title = tr(text);
     $(id).setAttribute("aria-label", tr(text));
   }
+  for (const [id, text] of [
+    ["notify-browser-label", "Browser notifications"], ["notify-sound-label", "Sound"], ["notify-sound-test", "Test sound"],
+    ["notify-browser-note", "This browser has no notifications."], ["notify-menu-title", "Notifications"],
+    ["notify-browser-hint", "A pop-up when you are away from this page."],
+    ["notify-sound-hint", "A soft tone when a reply ends or an approval is needed."],
+    ["notify-sound-test-hint", NOTIFY_TEST_TIP],
+  ]) $(id).textContent = tr(text);
+  $("notify-sound-test").title = tr(NOTIFY_TEST_TIP);
+  $("notify-sound-test").setAttribute("aria-label", tr("Test sound"));
   renderNotifyBell();
   const kindLabels = { every: "Every N minutes", cron: "On a cron schedule", at: "Once, at a date and time", process_end: "When a background process ends" };
   for (const [id, label] of [["automations-sort", "Sort by"], ["automations-filter-agent", "Filter by agent"], ["automations-filter-kind", "Filter by type"], ["automations-filter-state", "Filter by state"]]) {
@@ -1456,6 +1465,22 @@ function notifyChatChanges(seen, chats) {
   }
   return { events, next };
 }
+// The two sounds, as plain parameter objects (a sine that glides from `from` to `to` Hz, a soft attack, then an exponential
+// decay over `ms`). `away`: the event is for a chat you are not looking at. `here`: the chat that finished is the open one in
+// view, so it is shorter and quieter. To use recorded files instead, add a `url` here and play it in notifySoundPlay (the one
+// place that makes the sound); notifySoundPlan below only decides which sound, if any.
+const NOTIFY_SOUNDS = {
+  away: { from: 220, to: 180, ms: 150, gain: 0.15, attackMs: 12 },
+  here: { from: 200, to: 170, ms: 90, gain: 0.07, attackMs: 8 },
+};
+
+// Which sound an event gets: null (sound off or unknown trigger), "here" (its chat is open and in view) or "away".
+// `here` is true when the event is for the open chat; a hidden or unfocused page is never "in view".
+function notifySoundPlan({ kind, sound, here, hidden, focused }) {
+  if (!sound || !NOTIFY_KINDS.includes(kind)) return null;
+  return here && !hidden && focused ? "here" : "away";
+}
+
 // ---- end notifications: pure helpers
 
 // ------------------------------------------------------------------ login
@@ -11411,7 +11436,10 @@ async function streamReply(content, attachments, request, editIndex = null, reco
 // waits a moment. A reply that ends in another chat or a hidden tab stays unread.
 const REPLY_SEEN_DELAY_MS = 1500;
 function markReplySeen(request, watched) {
-  if (watched) setTimeout(() => markChatRead(request.agentId, request.chatId), REPLY_SEEN_DELAY_MS);
+  if (watched) {
+    setTimeout(() => markChatRead(request.agentId, request.chatId), REPLY_SEEN_DELAY_MS);
+    if (!(typeof IS_PANE !== "undefined" && IS_PANE)) notifySoundFor({ kind: "reply", agent_id: request.agentId, id: request.chatId }, true);
+  }
 }
 
 // Feeds the SSE frames of a response into the request's reply until the stream ends.
@@ -13970,6 +13998,51 @@ const NOTIFY_STORE = "notifyBell";
 const NOTIFY_POLL_MS = 20000;
 const notify = { seen: null, since: null, away: false, lastPoll: 0, hintTimer: null };
 
+const NOTIFY_TEST_TIP = "Plays two sounds in a row. The first is used when a reply ends in a chat you are not looking at (or the page is hidden); the second, softer and shorter, when a reply ends in the chat you have open.";
+function notifySoundOn() {
+  return state.preferences?.notify_sound === true;
+}
+let notifyAudio = null;
+// The browser only lets a page make sound after a user gesture: create or resume the context from one (the switch, the test
+// button, the first click or key press of a page that opens with the sound on).
+function notifyAudioUnlock() {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return null;
+    notifyAudio ??= new Ctx();
+    if (notifyAudio.state === "suspended") notifyAudio.resume().catch(() => {});
+  } catch { notifyAudio = null; }
+  return notifyAudio;
+}
+// The single place that makes a sound (see NOTIFY_SOUNDS).
+function notifySoundPlay(name) {
+  const params = NOTIFY_SOUNDS[name];
+  const ctx = notifyAudio;
+  if (!params || !ctx || ctx.state !== "running") return;
+  const t0 = ctx.currentTime;
+  const end = t0 + params.ms / 1000;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = "sine";
+  osc.frequency.setValueAtTime(params.from, t0);
+  osc.frequency.exponentialRampToValueAtTime(params.to, end);
+  gain.gain.setValueAtTime(0.0001, t0);
+  gain.gain.linearRampToValueAtTime(params.gain, t0 + params.attackMs / 1000);
+  gain.gain.exponentialRampToValueAtTime(0.0001, end);
+  osc.connect(gain).connect(ctx.destination);
+  osc.onended = () => { osc.disconnect(); gain.disconnect(); };
+  osc.start(t0);
+  osc.stop(end + 0.02);
+}
+function notifySoundFor(event, fromStream = false) {
+  const here = event.kind !== "automation" && event.agent_id === state.agentId && event.id === state.chatId;
+  const plan = notifySoundPlan({ kind: event.kind, sound: notifySoundOn(), here, hidden: document.hidden, focused: document.hasFocus() });
+  // a reply that ends in the chat being watched is sounded by the stream itself (markReplySeen): the list only sees it late
+  if (plan && (fromStream || !(plan === "here" && event.kind === "reply"))) notifySoundPlay(plan);
+}
+document.addEventListener("pointerdown", () => { if (notifySoundOn()) notifyAudioUnlock(); });
+document.addEventListener("keydown", () => { if (notifySoundOn()) notifyAudioUnlock(); });
+
 function notifyPermission() {
   return notifySupported(window) ? Notification.permission : "denied";
 }
@@ -13984,13 +14057,21 @@ function notifyPageAway() {
 }
 function renderNotifyBell() {
   const button = $("notify-toggle");
-  button.hidden = !notifySupported(window);
-  const on = notifyActive();
+  const browser = notifyActive();
+  $("notify-browser").disabled = !notifySupported(window);
+  $("notify-browser-note").hidden = notifySupported(window);
+  const on = browser || notifySoundOn();
   button.innerHTML = on ? ICONS.bell : ICONS.bellOff;
-  button.setAttribute("aria-pressed", String(on));
-  const label = tr(on ? "Notifications on (only while this page is in the background)" : "Notifications off");
+  button.setAttribute("aria-expanded", String(!$("notify-menu").hidden));
+  const label = tr(browser ? "Notifications on (only while this page is in the background)" : notifySoundOn() ? "Sound on" : "Notifications off");
   button.title = label;
   button.setAttribute("aria-label", label);
+  $("notify-browser").checked = browser;
+  $("notify-sound").checked = notifySoundOn();
+}
+function setNotifyMenuOpen(open) {
+  $("notify-menu").hidden = !open;
+  $("notify-toggle").setAttribute("aria-expanded", String(open));
 }
 function notifyHint(text) {
   const box = $("notify-hint");
@@ -14017,6 +14098,7 @@ async function notifyBellPressed() {
 
 async function notifyShow(event) {
   if (typeof IS_PANE !== "undefined" && IS_PANE) return;
+  notifySoundFor(event);  // independent of the browser permission
   if (!notifyShouldShow({
     kind: event.kind, bell: notifyActive(), supported: notifySupported(window), permission: notifyPermission(),
     hidden: document.hidden, focused: document.hasFocus(),
@@ -14057,7 +14139,7 @@ function notifyScan(chats) {
 
 // Automations run without any page: a page that is away asks the server what ended since its marker.
 async function notifyPoll() {
-  if (IS_PANE || !state.user || !notifyActive() || !notifyPageAway()) return;
+  if (IS_PANE || !state.user || !(notifyActive() || notifySoundOn()) || !notifyPageAway()) return;
   notify.lastPoll = Date.now();
   try {
     if (document.hidden) notifyScan(await fetchChatList());
@@ -14074,7 +14156,34 @@ function notifyAwayCheck() {
   notify.away = away;
   if (away && (notify.since === null || Date.now() - notify.lastPoll >= NOTIFY_POLL_MS)) notifyPoll();
 }
-$("notify-toggle").addEventListener("click", notifyBellPressed);
+$("notify-toggle").addEventListener("click", () => setNotifyMenuOpen($("notify-menu").hidden));
+$("notify-browser").addEventListener("change", notifyBellPressed);
+$("notify-sound").addEventListener("change", async () => {
+  const box = $("notify-sound");
+  const want = box.checked;
+  box.disabled = true;
+  if (want) notifyAudioUnlock();  // inside the click: the browser allows sound from now on
+  try {
+    const preferences = await api("/api/preferences", { method: "PATCH", body: JSON.stringify({ notify_sound: want }) });
+    state.preferences = { ...state.preferences, notify_sound: preferences.notify_sound };
+    notify.seen = null;
+  } catch (err) {
+    notifyHint(err.message);
+  } finally {
+    box.disabled = false;
+    renderNotifyBell();
+  }
+});
+$("notify-sound-test").addEventListener("click", () => {
+  notifyAudioUnlock();
+  setTimeout(() => { notifySoundPlay("away"); setTimeout(() => notifySoundPlay("here"), 500); }, 0);
+});
+document.addEventListener("pointerdown", (event) => {
+  if (!$("notify-menu").hidden && !$("notify-menu").contains(event.target) && !$("notify-toggle").contains(event.target)) setNotifyMenuOpen(false);
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !$("notify-menu").hidden) { setNotifyMenuOpen(false); $("notify-toggle").focus(); }
+});
 document.addEventListener("visibilitychange", notifyAwayCheck);
 window.addEventListener("blur", notifyAwayCheck);
 window.addEventListener("focus", notifyAwayCheck);
