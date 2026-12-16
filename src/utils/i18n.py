@@ -1316,6 +1316,7 @@ _SPANISH = {
     "active": "activa",
     "paused": "en pausa",
     "done": "hecha",
+    "Finished ({count})": "Terminadas ({count})",
     "Pause": "Pausar",
     "Resume": "Reanudar",
     "Edit": "Editar",

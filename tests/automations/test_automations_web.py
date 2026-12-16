@@ -129,6 +129,12 @@ class AutomationsPageTests(unittest.TestCase):
         for needle in ('api("/api/automations")', "/pause", "/resume", 'method: "DELETE"', 'method: "PATCH"', "function automationPanelRefresh"):
             self.assertIn(needle, self.script)
 
+    def test_finished_section_is_collapsed_by_default(self) -> None:
+        html = (Path(__file__).resolve().parents[2] / "src/web/static/index.html").read_text(encoding="utf-8")
+        self.assertRegex(html, r'<details id="automations-finished"(?![^>]*\bopen\b)[^>]*hidden')
+        self.assertIn('id="automations-finished-list"', html)
+        self.assertIn("automationFinished", self.script)
+
     def test_the_pure_helpers_work(self) -> None:
         start = self.script.index("// Pure: the trigger sentence shown in a row")
         end = self.script.index("function automationLocalTime")
@@ -143,6 +149,10 @@ class AutomationsPageTests(unittest.TestCase):
             "assert.strictEqual(automationBadge({status:'active',enabled:false}), 'paused');\n"
             "assert.strictEqual(automationBadge({status:'active',enabled:true}), 'active');\n"
             "assert.strictEqual(automationBadge({status:'done',enabled:true}), 'done');\n"
+            "assert.strictEqual(automationFinished({status:'done',enabled:true,next_run:null}), true);\n"
+            "assert.strictEqual(automationFinished({status:'active',enabled:false}), false);\n"
+            "assert.strictEqual(automationFinished({status:'failed',enabled:false}), false);\n"
+            "assert.strictEqual(automationFinished({status:'active',enabled:true}), false);\n"
             "assert.deepStrictEqual(automationTriggerFromForm({kind:'every',minutes:'30'}), {kind:'every',minutes:30});\n"
             "assert.deepStrictEqual(automationTriggerFromForm({kind:'cron',cron:' 0 8 * * * '}), {kind:'cron',cron:'0 8 * * *'});\n"
             "assert.deepStrictEqual(automationTriggerFromForm({kind:'at',at:'2026-11-20T09:00'}), {kind:'at',at:'2026-11-20T09:00'});\n"

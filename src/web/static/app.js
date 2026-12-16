@@ -8731,6 +8731,11 @@ function automationBadge(record) {
   return record.status;
 }
 
+// Pure: a finished automation (a one-shot that ran) never runs again; paused and failed ones stay with the active list.
+function automationFinished(record) {
+  return record.status === "done";
+}
+
 // Pure: the trigger object the API expects, from the form fields (the date-time input has no zone: it is Madrid time).
 function automationTriggerFromForm(fields) {
   if (fields.kind === "every") return { kind: "every", minutes: Number(fields.minutes) || 0 };
@@ -8795,7 +8800,12 @@ function automationRow(record) {
 
 function renderAutomationPanel() {
   const list = $("automations-list");
-  list.replaceChildren(...automationPanel.items.map(automationRow));
+  const finished = automationPanel.items.filter(automationFinished);
+  list.replaceChildren(...automationPanel.items.filter((record) => !automationFinished(record)).map(automationRow));
+  // The section is a native <details>: it starts closed and keeps its open state across the 10 s refresh (the node is reused).
+  $("automations-finished").hidden = finished.length === 0;
+  $("automations-finished-summary").textContent = tr("Finished ({count})", { count: finished.length });
+  $("automations-finished-list").replaceChildren(...finished.map(automationRow));
   $("automations-empty").hidden = automationPanel.items.length > 0 || !automationPanel.loaded;
 }
 
