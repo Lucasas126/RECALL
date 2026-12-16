@@ -5,6 +5,8 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Web: a queued message no longer waits for the whole reply to end. The running reply picks it up at the next safe boundary: right before the next model call (after all tools of a round finished, never between tools) or after a call that ended without tool calls, where the reply goes on for another call instead of stopping. The text so far is saved as its own turn, the message follows as a user turn, and the page shows it between two reply bubbles (new SSE event `queue_injected`). Nothing is cancelled. **Steer** and **Stop** still cut the reply at once; Telegram is unchanged.
+
 - Web: **Settings > Appearance > Background colour**. Ten presets (five dark, five light) or the same colour picker as the accent; pick a custom background and declare it a dark or a light base (the app cannot know); the base sets the text colour and the theme rules, and panels, side bar, code blocks and borders are derived from the colour. Live preview, Reset button, synced across devices as the new preferences `background_color` (`#rrggbb`) and `background_mode` (`dark`|`light`).
 
 ## 0.10.5 (15 December 2026)

@@ -50,7 +50,7 @@ Addresses are `source:path`. Sources: `mind_palace` (your notes, writable), `con
 
 ## Request flow of a chat message
 
-1. The channel authenticates the user. On web, sending during a reply stores the message in the chat's persistent queue. When the chat is idle, all queued items are sent as one turn. **Steer** sends that batch immediately, keeping the interrupted reply's partial text. **Stop** leaves unsent items queued; the web service recovers pending queues at startup. Slash commands go directly to the chat. Telegram still steers immediately on a new message.
+1. The channel authenticates the user. On web, sending during a reply stores the message in the chat's persistent queue. The running reply picks it up at the next safe boundary (before a model call, never between tools; or when a call ends without tool calls, the reply then goes on) and emits `queue_injected`; leftovers are sent as one turn when the chat is idle. **Steer** sends that batch immediately, keeping the interrupted reply's partial text. **Stop** leaves unsent items queued; the web service recovers pending queues at startup. Slash commands go directly to the chat. Telegram still steers immediately on a new message.
 2. At send time the service validates and converts attachments (audio is transcribed, video split into frames and audio, PDFs replaced by extracted text) and schedules the reply on the chat's worker.
 3. `Agent.from_config` loads the resolved agent (`src/config/loader.py`), builds the sources, and `load_profile` reads SOUL, memories, skills index and open `for_user.md` items into the system prompt.
 4. Per turn, associative memory (if enabled) searches the vector index for fragments; with `parallel` timing it runs beside the model call.
