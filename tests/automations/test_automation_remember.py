@@ -65,6 +65,7 @@ class RememberToolsTests(RememberFixture):
     def test_remember_only_gives_groups_the_agent_holds(self) -> None:
         self.target_groups = ["web", "memory_read", "notify"]
         record, _ = self.run_automation(remember=True)
+        self.wait_report(record["id"])  # let the report thread finish before the fixture is torn down
         self.assertEqual(set(record["grant"]["groups"]) & {"memory_read", "memory_edit", "self"}, {"memory_read"})
 
     def test_a_plain_scheduled_task_never_remembers(self) -> None:
