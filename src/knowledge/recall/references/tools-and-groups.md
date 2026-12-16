@@ -28,7 +28,7 @@ Addresses are `source:path`, e.g. `mind_palace:notes/pets.md`.
 | `web_search` | web | public web search (Tavily); 1-20 results, untrusted; never send secrets |
 | `automation_create` | automations | schedule something for later: exactly one of `at`, `every_minutes`, `cron`, `after_process`; runs unattended; level assistant |
 | `automation_list` | automations | list your own automations: id, title, when, state, next run, last outcome |
-| `automation_edit` | automations | change the brief, title or when of an automation, by id |
+| `automation_edit` | automations | change the brief, title, when or `remember` (may the run write your memory) of an automation, by id |
 | `automation_pause` | automations | pause an automation until resumed |
 | `automation_resume` | automations | resume a paused automation (missed runs are not replayed) |
 | `automation_delete` | automations | delete an automation |
