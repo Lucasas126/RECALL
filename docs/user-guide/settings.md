@@ -116,12 +116,16 @@ The session cookie is `SameSite=Lax` (so opening RECALL from a link in another a
 
 ### notifications (the bell)
 
-The bell button in the side panel footer shows browser notifications. It is stored **per device** (this browser only, never in your server preferences) and is off by default. The first press asks the browser for permission; if the browser has blocked it, a short hint says so. The button is hidden when the browser has no Notification API.
+The bell button in the side panel footer opens a small window with two independent switches, both off by default: **Browser notifications** and **Sound**.
+
+**Browser notifications** is stored **per device** (this browser only, never in your server preferences). Turning it on asks the browser for permission; if the browser has blocked it, a short hint says so. The switch is disabled when the browser has no Notification API.
 
 - A notification appears only while the page is **in the background** (tab hidden, another window focused). Nothing is shown while you are looking at the app.
 - Triggers: a reply finished (also in chats you have not opened), a tool waiting for your approval, and an automation run that finished. The text is generic ("Reply ready", "Approval needed", "Automation finished") plus the chat or automation title, never message content. Clicking it focuses the app and opens that chat, or the Automations dialog.
 - There is **no push**: no push service is involved. A closed or suspended app (a phone that put the page to sleep) gets nothing. On iPhone it is not verified that it works at all.
 - Automations keep notifying through Telegram exactly as before; the browser notification is an extra. A page that is in the background asks the server about finished automation runs every ~20 s (`GET /api/automations/events`).
+
+**Sound** is a quiet, short tone made by the browser itself (no audio file), saved in your preferences as `notify_sound` so it follows you across devices. It plays on the same triggers (reply finished, approval needed, automation finished) and needs no browser permission. Two variants: a low, soft ~150 ms tone when the event is for a chat you are not looking at (another chat, a hidden tab or an unfocused window), and an even shorter and quieter one when a reply ends in the chat you have open and in view. **Test sound** (hover it for the explanation) plays both, one after the other: the first is the normal one, the second the softer and shorter one. Browsers only allow sound after you have interacted with the page, so turning the switch on (or any click after a reload) enables it.
 
 ## users (administrators only)
 

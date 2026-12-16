@@ -12,6 +12,7 @@ function harness() {
   const timers = [];
   const context = vm.createContext({
     calls, markChatRead: (agent, chat) => calls.push(`${agent}/${chat}`),
+    sounds: [], notifySoundFor: (event, fromStream) => context.sounds.push([event.kind, event.id, fromStream]),
     setTimeout: (fn, ms) => timers.push({ fn, ms }), timers,
   });
   vm.runInContext(`const REPLY_SEEN_DELAY_MS = 1500;\n${grab("markReplySeen")}\nthis.markReplySeen = markReplySeen;`, context);
@@ -33,4 +34,12 @@ test("a reply that ended in another chat or a hidden tab stays unread", () => {
   context.markReplySeen({ agentId: "bot", chatId: "c1" }, false);
   assert.equal(timers.length, 0);
   assert.deepEqual(calls, []);
+});
+
+test("a reply watched to the end asks for the soft sound of the open chat; an unwatched one does not", () => {
+  const { context } = harness();
+  context.markReplySeen({ agentId: "bot", chatId: "c1" }, false);
+  assert.deepEqual([...context.sounds], []);
+  context.markReplySeen({ agentId: "bot", chatId: "c1" }, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(context.sounds)), [["reply", "c1", true]]);
 });
