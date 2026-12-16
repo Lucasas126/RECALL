@@ -1285,7 +1285,10 @@ function translateInterface() {
     ["notify-browser-note", "This browser has no notifications."], ["notify-menu-title", "Notifications"],
     ["notify-browser-hint", "A pop-up when you are away from this page."],
     ["notify-sound-hint", "A soft tone when a reply ends or an approval is needed."],
+    ["notify-sound-test-hint", NOTIFY_TEST_TIP],
   ]) $(id).textContent = tr(text);
+  $("notify-sound-test").title = tr(NOTIFY_TEST_TIP);
+  $("notify-sound-test").setAttribute("aria-label", tr("Test sound"));
   renderNotifyBell();
   const kindLabels = { every: "Every N minutes", cron: "On a cron schedule", at: "Once, at a date and time", process_end: "When a background process ends" };
   for (const [id, label] of [["automations-sort", "Sort by"], ["automations-filter-agent", "Filter by agent"], ["automations-filter-kind", "Filter by type"], ["automations-filter-state", "Filter by state"]]) {
@@ -13995,6 +13998,7 @@ const NOTIFY_STORE = "notifyBell";
 const NOTIFY_POLL_MS = 20000;
 const notify = { seen: null, since: null, away: false, lastPoll: 0, hintTimer: null };
 
+const NOTIFY_TEST_TIP = "Plays two sounds in a row. The first is used when a reply ends in a chat you are not looking at (or the page is hidden); the second, softer and shorter, when a reply ends in the chat you have open.";
 function notifySoundOn() {
   return state.preferences?.notify_sound === true;
 }

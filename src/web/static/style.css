@@ -1844,11 +1844,12 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 #notify-menu .notify-row input { margin: 1px 0 0; }
 #notify-menu .notify-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 #notify-menu .notify-name { color: var(--text); line-height: 1.3; }
+#notify-sound-test-hint { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 #notify-menu small { color: var(--muted); font-size: 11px; line-height: 1.35; }
 #notify-menu .notify-note { margin: 0; padding: 0 8px 4px 40px; color: var(--warn); font-size: 11px; }
 #notify-menu .notify-note[hidden] { display: none; }
-#notify-sound-test { align-self: flex-start; margin: 2px 0 4px 38px; }
+#notify-sound-test { align-self: center; margin: 4px 0 6px; }
 @media (max-width: 640px) {
   #notify-menu .notify-row { padding: 12px 8px; }
-  #notify-sound-test { min-height: 40px; margin-left: 40px; }
+  #notify-sound-test { min-height: 40px; }
 }

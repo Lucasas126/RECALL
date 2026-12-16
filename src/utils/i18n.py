@@ -1121,6 +1121,7 @@ _SPANISH = {
     "Sound": "Sonido",
     "Sound on": "Sonido activado",
     "Test sound": "Probar sonido",
+    "Plays two sounds in a row. The first is used when a reply ends in a chat you are not looking at (or the page is hidden); the second, softer and shorter, when a reply ends in the chat you have open.": "Reproduce dos sonidos seguidos. El primero se usa cuando termina una respuesta en un chat que no estás mirando (o la página está oculta); el segundo, más suave y corto, cuando termina en el chat que tienes abierto.",
     "A pop-up when you are away from this page.": "Un aviso emergente cuando estás fuera de esta página.",
     "A soft tone when a reply ends or an approval is needed.": "Un tono suave cuando termina una respuesta o hace falta una aprobación.",
     "This browser has no notifications.": "Este navegador no tiene notificaciones.",
