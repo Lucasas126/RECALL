@@ -276,6 +276,14 @@ class DreamManager:
             "pending_chats": len(ReviewQueue(sources.conversations(), state_source).pending()),
         }
 
+    def preview_schedule(self, user_id: str, agent_id: str, dream: DreamConfig) -> dict:
+        """When a draft schedule would next run (as if enabled), counted from the last session start or now."""
+        config = self._deps.resolve_agent(user_id, agent_id)
+        state = self._deps.registry(config).dream_state().state()
+        now = self._deps.clock().astimezone()
+        nxt = next_run(dream.model_copy(update={"enabled": True}), _parse_time(state["last_started_at"]), None, now)
+        return {"next_run": nxt.isoformat(timespec="seconds") if nxt else None}
+
     def sessions(self, user_id: str, agent_id: str) -> list[dict]:
         """Session summaries, newest first; sessions without a summary are running or were interrupted."""
         config = self._deps.resolve_agent(user_id, agent_id)

@@ -5179,6 +5179,11 @@ class ChatService:
         self._owned_agent(user_id, agent_id)
         return self._dream.status(user_id, agent_id)
 
+    def preview_dream_schedule(self, user_id: str, agent_id: str, dream: DreamConfig) -> dict:
+        """The next run of a draft schedule, for the Dream tab picker (nothing is saved)."""
+        self._owned_agent(user_id, agent_id)
+        return self._dream.preview_schedule(user_id, agent_id, dream)
+
     def start_dream(self, user_id: str, agent_id: str) -> dict:
         """Start a dream session in the background; returns at once with its status and id."""
         self._owned_agent(user_id, agent_id)

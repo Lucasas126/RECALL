@@ -668,17 +668,26 @@
               <fieldset class="settings-group-body agent-group-body">
               <label class="model-filter"><input id="dream-mode-manual" type="radio" name="dream-mode" value="manual">
                 <span id="dream-mode-manual-label">Manual only</span></label>
-              <label class="model-filter"><input id="dream-mode-every" type="radio" name="dream-mode" value="every">
-                <span id="dream-mode-every-label">Every</span>
-                <input id="dream-every-hours" type="text" inputmode="numeric" autocomplete="off" class="inline-number" data-number data-unit="" aria-labelledby="dream-mode-every-label dream-hours-label">
-                <span id="dream-hours-label">hours</span></label>
-              <label class="model-filter"><input id="dream-mode-daily" type="radio" name="dream-mode" value="daily">
-                <span id="dream-mode-daily-label">Daily at</span>
-                <input id="dream-daily-at" type="time" class="inline-number" aria-labelledby="dream-mode-daily-label"></label>
+              <div id="dream-repeat-block" class="dream-repeat">
+                <label class="model-filter"><input id="dream-mode-repeat" type="radio" name="dream-mode" value="repeat">
+                  <span id="dream-mode-repeat-label">Repeat</span>
+                  <span id="dream-repeat-every-label">every</span>
+                  <input id="dream-repeat-n" type="text" inputmode="numeric" autocomplete="off" class="inline-number" data-number data-unit="" aria-labelledby="dream-mode-repeat-label dream-repeat-every-label">
+                  <select id="dream-repeat-unit" aria-label="Unit">
+                    <option value="hours">hours</option><option value="days">days</option><option value="weeks">weeks</option>
+                  </select></label>
+                <div id="dream-repeat-extra" class="dream-repeat-extra">
+                  <div id="dream-weekdays" class="model-capabilities" role="group" aria-label="Days of the week"></div>
+                  <label class="model-filter"><span id="dream-repeat-time-label">At</span>
+                    <input id="dream-repeat-time" type="time" class="inline-number" aria-labelledby="dream-repeat-time-label"></label>
+                </div>
+                <span id="dream-repeat-hint" class="model-note"></span>
+              </div>
               <label class="model-filter"><input id="dream-mode-cron" type="radio" name="dream-mode" value="cron">
-                <span id="dream-mode-cron-label">Cron</span>
+                <span id="dream-mode-cron-label">Advanced: cron expression</span>
                 <input id="dream-cron" type="text" autocomplete="off" spellcheck="false" maxlength="120" placeholder="0 22 * * thu" aria-labelledby="dream-mode-cron-label"></label>
               <span id="dream-cron-hint" class="model-note">Cron: five fields (minute hour day month weekday) in local time, e.g. 0 22 * * thu is Thursdays at 22:00.</span>
+              <span id="dream-next-preview" class="model-note" aria-live="polite"></span>
               <label class="model-filter"><input id="dream-enabled" type="checkbox">
                 <span id="dream-enabled-label">Schedule enabled</span></label>
               <span id="dream-schedule-hint" class="model-note">Scheduled sessions are skipped while no chat is pending. You can always start one by hand, from the Dream sessions tab or with /dream start in a chat.</span>

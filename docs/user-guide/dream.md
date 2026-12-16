@@ -357,7 +357,7 @@ form (`src/web/static`):
   shown for a new agent: after the agent is created, the page writes that text
   with `PUT /api/agents/<id>/soul`. the agents API itself has no personality
   field, so saving the agent form never touches `SOUL.md`.
-- **Dream** (every number has a stepper, unit, allowed range, *Default: X* hint and a reset button, see [defaults and reset](agents.md#defaults-and-reset)): schedule (manual only, every N hours, daily at HH:MM or a cron expression such as `0 22 * * thu`, plus the
+- **Dream** (every number has a stepper, unit, allowed range, *Default: X* hint and a reset button, see [defaults and reset](agents.md#defaults-and-reset)): schedule (a picker: manual only; *Repeat every N hours / days / weeks*, where every 1 day takes an optional time of day and every 1 week takes weekday chips and a time, so "Thursdays at 22:00" is two clicks; or an advanced cron expression such as `0 22 * * thu`; a *Next run* preview updates as you pick; plus the
   enabled switch), model (free text or the model picker, whose provider tabs
   list OpenRouter, Ollama and Claude subscription models; empty = the
   agent's default chat model, else the user's; a `claude_subscription:<model>` reference uses the user's own
@@ -383,6 +383,17 @@ the `/dream` reply and the Telegram notification.
 
 `/dream` replies in the web chat are shown as a dashed "RECALL" notice instead
 of an agent message; like on the server, they are not kept in the chat.
+
+### How the schedule picker is stored
+
+The picker has no field of its own: it writes the existing `every_hours`, `daily_at` and `cron`, and only where the
+result is exact. Every N hours, days or weeks is `every_hours` (N, N x 24 or N x 168), an interval counted from the
+start of the last dream. Every 1 day at a time is `daily_at`. Every 1 week on chosen weekdays at a time is a cron
+expression (`0 22 * * 4`). Cron cannot say "every 2 weeks", so a time of day and weekdays are only offered for
+every 1 day or week. Configs written by hand load back into the picker: `every_hours: 48` shows as every 2 days,
+`daily_at` as every 1 day at that time, and a cron of the form `M H * * days` as weekly or daily; any other
+expression opens in the advanced cron mode untouched. The preview uses `POST /api/agents/<id>/dream/schedule-preview`
+with a draft `dream` block (nothing is saved).
 
 ## configuration
 

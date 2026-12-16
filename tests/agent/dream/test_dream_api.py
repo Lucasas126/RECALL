@@ -160,6 +160,19 @@ class DreamApiTests(unittest.TestCase):
         self.assertEqual((schedule["cron"], schedule["daily_at"]), ("0 22 * * thu", None))
         self.assertIsNotNone(schedule["next_run"])
 
+    def test_schedule_preview_is_not_saved(self) -> None:
+        saved = self.client.get(f"{self.base}/dream/settings").json()["dream"]
+        for fields in ({"every_hours": 6}, {"daily_at": "04:00"}, {"cron": "0 22 * * thu"}):
+            draft = {**saved, "enabled": False, "every_hours": None, "daily_at": None, "cron": None, **fields}
+            response = self.client.post(f"{self.base}/dream/schedule-preview", json={"dream": draft})
+            self.assertEqual(response.status_code, 200, fields)
+            self.assertIsNotNone(response.json()["next_run"], fields)
+        manual = {**saved, "every_hours": None, "daily_at": None, "cron": None}
+        self.assertIsNone(self.client.post(f"{self.base}/dream/schedule-preview", json={"dream": manual}).json()["next_run"])
+        bad = {**saved, "cron": "not a cron"}
+        self.assertEqual(self.client.post(f"{self.base}/dream/schedule-preview", json={"dream": bad}).status_code, 422)
+        self.assertEqual(self.client.get(f"{self.base}/dream/settings").json()["dream"], saved)
+
     def test_start_sessions_and_detail(self) -> None:
         chat = self.client.post(f"{self.base}/chats").json()["id"]
         conversations = SourceRegistry.for_agent("user-a", "aria").conversations()
