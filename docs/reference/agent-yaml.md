@@ -41,7 +41,8 @@ chat_config:
 dream:                               # background self-review sessions (see dream.md)
   enabled: false                     # runs the schedule; /dream start works either way
   every_hours: null                  # run every N hours, or
-  daily_at: "04:00"                  # once a day at this local time; setting both is invalid
+  daily_at: "04:00"                  # once a day at this local time, or
+  cron: null                         # five-field cron in local time, e.g. "0 22 * * thu"; set only one of the three schedules
   model: null                        # null = the user's chat model
   reasoning_effort: medium
   max_tokens: 500000                 # input + output tokens per session

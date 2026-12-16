@@ -468,6 +468,11 @@ class CreateChecks(AgentsFixture):
 
 
 class UpdateChecks(AgentsFixture):
+    def test_dream_cron_is_accepted_and_validated(self) -> None:
+        self.ok("agent_update", self.run_of(), agent_id="bot", settings={"dream": {"enabled": True, "cron": "0 22 * * thu"}})
+        config = load_agent_config("user-a", "bot")
+        self.assertEqual((config.dream.enabled, config.dream.cron), (True, "0 22 * * thu"))
+
     def test_plain_fields_and_settings_apply(self) -> None:
         with patch.object(type(self.service), "_check_agent_model", lambda s, user, config, current: config):
             self.ok("agent_update", self.run_of(), agent_id="bot", name="Robot", description="Fast", model="ollama:m2",

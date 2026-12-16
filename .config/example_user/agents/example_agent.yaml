@@ -10,7 +10,8 @@ chat_config:
 dream:                 # background self-review sessions (see docs/user-guide/dream.md); manual only by default
   enabled: false
   every_hours: null
-  daily_at: null       # e.g. "04:00" (local time); do not set it together with every_hours
+  daily_at: null       # e.g. "04:00" (local time); set only one of every_hours, daily_at, cron
+  cron: null           # e.g. "0 22 * * thu" (five fields, local time)
   max_minutes: 5       # wall-clock limit per session (1-120); the agent is told to wrap up 1 minute before
   tools: [folders]     # dreams read the user folders (never write them); needs a folder read group; `web` is opt-in
   notify_telegram: false

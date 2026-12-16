@@ -138,8 +138,11 @@ class AgentCliTests(AdminFixture):
         config = load_agent_config("user-a", "bot")
         self.assertFalse(config.chat_config.stream)
         self.assertEqual(config.description, "Helper")
+        code, out, _ = self.run_cli(["agent", "set", "--user", "user-a", "--agent", "bot", "--set", "dream.cron=0 22 * * thu"])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(load_agent_config("user-a", "bot").dream.cron, "0 22 * * thu")
         before = self.read("user-a/agents/bot.yaml")
-        for assignment in ("chat_config.tool_groups=[nope]", "name=''", "typo=1", "terminal.backends=[]", "dream.tools=[terminal]"):
+        for assignment in ("dream.cron=nope", "dream.daily_at='04:00'", "chat_config.tool_groups=[nope]", "name=''", "typo=1", "terminal.backends=[]", "dream.tools=[terminal]"):
             with self.subTest(assignment=assignment):
                 code, _, err = self.run_cli(["agent", "set", "--user", "user-a", "--agent", "bot", "--set", assignment])
                 self.assertEqual(code, 1)

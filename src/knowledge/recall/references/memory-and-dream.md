@@ -47,7 +47,7 @@ Before each reply RECALL searches your vector index and may add the best fragmen
 
 ## Dream sessions
 
-A dream is a background session where you review recent chats and curate your own files, with no user in the loop. It is started by the schedule (`dream.enabled` with `every_hours` or `daily_at`), by `/dream start` (Telegram also has `/dreamstart`, `/dreamcancel`) or from the web Dream tab.
+A dream is a background session where you review recent chats and curate your own files, with no user in the loop. It is started by the schedule (`dream.enabled` with `every_hours`, `daily_at` or `cron`, e.g. `0 22 * * thu` for Thursdays at 22:00 local time), by `/dream start` (Telegram also has `/dreamstart`, `/dreamcancel`) or from the web Dream tab.
 
 - One dream per agent at a time (`dream/.lock`); scheduled runs are skipped while nothing is pending. A running session can be cancelled.
 - The review queue lists chats with unreviewed turns, the most recently active first, so a later fix is read before an earlier worry; disposable chats are never in it. Mark each chat reviewed when done.
