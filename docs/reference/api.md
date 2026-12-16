@@ -215,6 +215,8 @@ and agent ownership checks as `/messages` (including shared agents).
 | `POST /queue/hold` | `{"hold": true}` keeps the queue from being sent, even when the reply has ended, while an item is edited; `{"hold": false}` releases it and sends the queue if the chat is idle. A hold lapses after 90 s unless renewed. |
 | `POST /queue/send` | **Steer**: sends all items as one turn, interrupting a running reply. Returns `200` with the same SSE format as `/messages`. |
 
+While a reply runs, queued items are committed into it at the next safe boundary (before a model call, never between the tools of a round, or when a call ends without tool calls). The SSE stream of that reply then carries `queue_injected` (`{"ids": [...], "text": "..."}`): the reply so far is already saved as its own turn, the merged user turn follows, and the next `reasoning`/`text` events belong to the continued reply. Steer and Stop keep their hard-cut behaviour.
+
 An item is `{"id": "<uuid hex>", "text": "...", "ts": "<ISO 8601>", "attachments": [...]}` plus
 `author` when a shared-agent member queued it. Attachment previews contain only `name`, `modality`,
 `mime_type` and `size` (decoded bytes); original data URLs stay on disk. A merged turn uses the

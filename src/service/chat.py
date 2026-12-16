@@ -463,7 +463,7 @@ class ChatEvent:
     carry a generation id so adapters can distinguish overlapping deliveries.
     """
 
-    kind: Literal["reasoning", "text", "tool_start", "tool", "usage", "interrupted", "memory", "notice", "approval", "approval_resolved", "approval_explanation", "task_started", "transcript", "speaker", "delivered"]
+    kind: Literal["reasoning", "text", "tool_start", "tool", "usage", "interrupted", "memory", "notice", "approval", "approval_resolved", "approval_explanation", "task_started", "transcript", "speaker", "delivered", "queue_injected"]
     text: str = ""
     data: Optional[dict] = None
     generation_id: str = ""
@@ -3166,6 +3166,43 @@ class ChatService:
         if items := conversations.queue_recover(chat_id):
             self._enqueue_batch(user_id, agent_id, slot, chat_id, items, steer=False)
 
+    def _steer_source(
+        self, user_id: str, agent_id: str, slot: _AgentSlot, run: _MessageRun,
+    ) -> Optional[Callable[[], Optional[dict]]]:
+        """What the running reply asks at its safe boundaries: the queued web messages, merged into one user turn.
+
+        Only a web reply steers; the agent commits the turn and clears the sidecar items together (`_queue_ids`).
+        """
+        if run.channel != "web" or run.compact is not None:
+            return None
+        conversations = self._conversations(user_id, agent_id)
+        chat_id = run.chat_id
+        if conversations.is_task_chat(chat_id):
+            return None
+
+        def steer() -> Optional[dict]:
+            with slot.state:
+                if run.keep_queue or chat_id in slot.queue_holds or run.cancellation.is_cancelled():
+                    return None  # a queued message is being edited, or the reply is ending
+                if not conversations.has_queue(chat_id):
+                    return None
+                items = conversations.queue_recover(chat_id)
+            if not items:
+                return None
+            ids = [item["id"] for item in items]
+            batch = _MessageRun(
+                chat_id, "\n\n".join(item["text"] for item in items if item["text"].strip()),
+                [attachment for item in items for attachment in item["attachments"]], True,
+            )
+            author = items[0].get("author")
+            self._prepare_message(
+                user_id, agent_id, conversations, chat_id, batch.text, batch.attachments, True,
+                "web", author, {"_queue_ids": ids}, run=batch,
+            )
+            return {"text": batch.text, "attachments": batch.attachments, "meta": batch.meta, "channel": "web", "author": author}
+
+        return steer
+
     def _try_drain_queue(self, user_id: str, agent_id: str, slot: _AgentSlot, chat_id: str) -> None:
         try:
             self._drain_queue(user_id, agent_id, slot, chat_id)
@@ -4714,6 +4751,7 @@ class ChatService:
                     continuation=run.continuation, attachments=run.attachments, meta=run.meta, channel=run.channel,
                     author=run.author,
                     speaker=run.speaker or run.author,
+                    steer=self._steer_source(user_id, agent_id, slot, run),
                 )
             finally:
                 if run.queue_ids:
@@ -4733,6 +4771,11 @@ class ChatService:
                     for kind, chunk in chunks:
                         if kind in ("tool_start", "tool", "memory") and isinstance(chunk, dict):
                             yield ChatEvent(kind, data=chunk, generation_id=run.generation_id)
+                        elif kind == "steered" and isinstance(chunk, dict):
+                            # the queued message was written to the chat in the middle of the reply
+                            self.changes.publish(user_id, agent_id, run.chat_id, "queue")
+                            self.changes.publish(user_id, agent_id, run.chat_id, "turn")
+                            yield ChatEvent("queue_injected", data=chunk, generation_id=run.generation_id)
                         elif kind in ("reasoning", "content") and isinstance(chunk, str):
                             yield ChatEvent(
                                 "reasoning" if kind == "reasoning" else "text",

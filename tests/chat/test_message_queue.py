@@ -84,6 +84,27 @@ class MessageQueueTests(SteeringFixture):
         self.assertEqual([p["image_url"]["url"] for p in merged[1:]], [one["data_url"], two["data_url"]])
         self.assertEqual(len(list((self.service._uploads.folder(self.key[0]) / self.chat).iterdir())), 2)
 
+    def test_a_queued_message_joins_the_running_reply_at_the_boundary(self) -> None:
+        started, release = self._gate("Original")
+        events = self.service.send(*self.key[:2], self.chat, "Original", stream=True, channel="web")
+        self.assertTrue(started.wait(2))
+        self.service.queue_add(*self.key, "Second", author="user-one")
+        self.service.queue_add(*self.key, "Third")
+        release.set()
+        kinds = [event.kind for event in events]
+        self._finish_workers()
+        self.assertEqual(kinds.count("queue_injected"), 1)
+        self.assertNotIn("interrupted", kinds)
+        turns = self.source.load(self.chat)
+        self.assertEqual([t["role"] for t in turns], ["user", "assistant", "user", "assistant"])
+        self.assertEqual(turns[1]["content"], "PartialAnswer: Original")
+        self.assertEqual(turns[2]["content"], "Second\n\nThird")
+        self.assertEqual(turns[2]["channel"], "web")
+        self.assertEqual(turns[2]["author"], "user-one")
+        self.assertEqual(sum(1 for t in turns if t.get("_queue_ids")), 1)
+        self.assertFalse(self.source.has_queue(self.chat))
+        self.assertEqual(len(self.calls[self.key[:2]]), 2)  # one more model call in the same reply
+
     def _recording(self, name: str = "note.webm") -> dict:
         data = base64.b64encode(name.encode()).decode()
         return {"name": name, "modality": "audio", "mime_type": "audio/webm", "format": "webm",
