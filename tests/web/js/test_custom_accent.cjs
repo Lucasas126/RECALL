@@ -141,7 +141,7 @@ test("recallAppearance applies the server's accent, keeps a local copy and repor
   const ctx = load({ accent: "blue" });
   const { root, store, properties } = ctx;
   const api = ctx.context.recallAppearance;
-  assert.equal(JSON.stringify(api.snapshot()), JSON.stringify({ accent: "blue", accent_color: null }));
+  assert.equal(JSON.stringify(api.snapshot()), JSON.stringify({ accent: "blue", accent_color: null, background_color: null, background_mode: null }));
   api.apply({ accent: "custom", accent_color: "#12AB56" });
   assert.equal(root.dataset.accent, "custom");
   assert.equal(store["recall.accent"], "custom");
@@ -152,4 +152,108 @@ test("recallAppearance applies the server's accent, keeps a local copy and repor
   api.apply({ accent: "gold" });
   assert.equal(root.dataset.accent, "gold");
   assert.equal(properties["--accent"], undefined);
+});
+
+// ---- custom background colour
+const BG_KEYS = ["--bg", "--panel", "--raised", "--side", "--code-bg", "--line", "--line-strong", "--text", "--muted"];
+function loadBgStore({ theme, color, mode, themeStore } = {}) {
+  const store = { ...(color ? { "recall.bgColor": color } : {}), ...(mode ? { "recall.bgMode": mode } : {}), ...(themeStore ? { theme: themeStore } : {}) };
+  const properties = {};
+  const root = { dataset: theme ? { theme } : {}, style: { setProperty: (n, v) => { properties[n] = v; }, removeProperty: (n) => { delete properties[n]; } } };
+  const context = vm.createContext({
+    document: { documentElement: root, addEventListener() {} },
+    localStorage: { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; }, removeItem: (k) => { delete store[k]; } },
+    matchMedia: () => ({ matches: false, addEventListener() {} }), MutationObserver: class { observe() {} },
+  });
+  vm.runInContext(source, context);
+  return { root, properties, store, api: context.recallAppearance };
+}
+
+test("no background set: no inline surface variables and the theme is untouched", () => {
+  const { root, properties } = loadBgStore({ theme: "light" });
+  assert.deepEqual(Object.keys(properties), []);
+  assert.equal(root.dataset.theme, "light");
+  assert.equal(root.dataset.bg, undefined);
+});
+
+test("a dark base sets the dark theme, light text and a readable derived surface set", () => {
+  const { root, properties } = loadBgStore({ theme: "light", color: "#1a2b3c", mode: "dark" });
+  assert.equal(root.dataset.theme, "dark");
+  assert.equal(root.dataset.bg, "dark");
+  for (const key of BG_KEYS) assert.match(properties[key], /^#[0-9a-f]{6}$/, key);
+  assert.equal(properties["--bg"], "#1a2b3c");
+  for (const surface of ["--bg", "--panel", "--raised", "--side"]) {
+    assert.ok(contrast(properties["--text"], properties[surface]) >= 7, `text on ${surface}`);
+    assert.ok(contrast(properties["--muted"], properties[surface]) >= 4.5, `muted on ${surface}`);
+  }
+});
+
+test("a light base sets the light theme and dark text, even on a mid colour", () => {
+  for (const color of ["#f5e6c8", "#ffffff", "#d9e8ff", "#cccccc"]) {
+    const { root, properties } = loadBgStore({ theme: "dark", color, mode: "light" });
+    assert.equal(root.dataset.theme, "light");
+    for (const surface of ["--bg", "--panel", "--raised", "--side"]) {
+      assert.ok(contrast(properties["--text"], properties[surface]) >= 7, `${color} text on ${surface}`);
+      assert.ok(contrast(properties["--muted"], properties[surface]) >= 4.5, `${color} muted on ${surface}`);
+    }
+  }
+});
+
+test("a custom accent stays readable on the custom background", () => {
+  const store = { "recall.accent": "custom", "recall.accentColor": "#ff6b9d", "recall.bgColor": "#2a0f3a", "recall.bgMode": "dark" };
+  const properties = {};
+  const root = { dataset: {}, style: { setProperty: (n, v) => { properties[n] = v; }, removeProperty: (n) => { delete properties[n]; } } };
+  const context = vm.createContext({
+    document: { documentElement: root, addEventListener() {} },
+    localStorage: { getItem: (k) => store[k] ?? null, setItem() {}, removeItem() {} },
+    matchMedia: () => ({ matches: false, addEventListener() {} }), MutationObserver: class { observe() {} },
+  });
+  vm.runInContext(source, context);
+  for (const surface of ["--bg", "--panel", "--raised"]) assert.ok(contrast(properties["--accent"], properties[surface]) >= 4.5, surface);
+});
+
+test("a bad stored background is ignored; apply sets, replaces and resets it and keeps the stored theme", () => {
+  assert.deepEqual(Object.keys(loadBgStore({ theme: "dark", color: "javascript:1", mode: "dark" }).properties), []);
+  const { root, properties, store, api } = loadBgStore({ theme: "dark", themeStore: "dark" });
+  api.apply({ background_color: "#FFF4E0", background_mode: "light" });
+  assert.equal(store["recall.bgColor"], "#fff4e0");
+  assert.equal(store["recall.bgMode"], "light");
+  assert.equal(root.dataset.theme, "light");
+  assert.equal(properties["--bg"], "#fff4e0");
+  assert.equal(JSON.stringify(api.snapshot()), JSON.stringify({ accent: null, accent_color: null, background_color: "#fff4e0", background_mode: "light" }));
+  api.apply({ background_color: "#101820", background_mode: "bogus" }, { background: true });   // invalid base: guessed from the colour
+  assert.equal(root.dataset.theme, "dark");
+  api.apply({ background_color: null, background_mode: null }, { background: true });
+  assert.deepEqual(Object.keys(properties), []);
+  assert.equal(root.dataset.theme, "dark");   // back to the stored theme
+  assert.equal(root.dataset.bg, undefined);
+  assert.equal(store["recall.bgColor"], undefined);
+});
+
+test("every variable the background sets is one the stylesheet defines", () => {
+  for (const key of BG_KEYS) assert.ok(css.includes(`${key}:`), key);
+});
+
+test("the ten background presets are five dark and five light and each one is readable", () => {
+  const presets = loadBgStore().api.presets;
+  assert.equal(presets.length, 10);
+  assert.equal(presets.filter((p) => p.mode === "dark").length, 5);
+  assert.equal(presets.filter((p) => p.mode === "light").length, 5);
+  assert.equal(new Set(presets.map((p) => p.color)).size, 10);
+  for (const { color, mode } of presets) {
+    const { root, properties } = loadBgStore({ theme: mode === "dark" ? "light" : "dark", color, mode });
+    assert.equal(root.dataset.theme, mode, color);
+    for (const surface of ["--bg", "--panel", "--raised", "--side"]) {
+      assert.ok(contrast(properties["--text"], properties[surface]) >= 7, `${color} text on ${surface}`);
+      assert.ok(contrast(properties["--muted"], properties[surface]) >= 4.5, `${color} muted on ${surface}`);
+    }
+    assert.equal(properties["--bg"], color);
+  }
+});
+
+test("the page has the preset box and one picker per colour with the ids the script expects", () => {
+  const html = readFileSync(path.join(__dirname, "../../../src/web/static/index.html"), "utf8");
+  for (const id of ["background-presets", "appearance-background-color", "background-panel", "background-sv", "background-sv-thumb", "background-hue", "background-hex", "background-preview", "background-reset", "background-warning"]) {
+    assert.ok(html.includes(`id="${id}"`), id);
+  }
 });

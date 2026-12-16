@@ -1113,6 +1113,17 @@ select.warning { border-color: var(--warn); color: var(--warn); }
 .accent-row { display: flex; align-items: center; gap: 8px; }
 .accent-preview { flex: none; width: 28px; height: 28px; border: 1px solid var(--line-strong); border-radius: 6px; }
 .accent-hex { flex: 1; min-width: 0; height: 32px; min-height: 0; padding: 0 8px; border-radius: 6px; font: 500 .85rem/1 var(--mono); text-transform: lowercase; }
+.ap-background .ap-swatches, .bg-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.bg-preset { flex: none; width: 32px; height: 32px; min-height: 0; padding: 0; border: 2px solid var(--line-strong); border-radius: 8px; cursor: pointer; }
+.bg-preset:hover { border-color: var(--accent); }
+.bg-preset.active { border-color: var(--accent); box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
+.bg-preset:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ap-background { border: 0; margin: 10px 0 0; padding: 0; min-width: 0; }
+.ap-background legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
+.ap-background .model-note { margin: 0 0 6px; }
+.ap-background .model-note:empty { display: none; }
+.bg-mode { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; cursor: pointer; }
+.bg-mode input { width: auto; min-height: 0; margin: 0; }
 .accent-panel .model-note { margin: 0; }
 .accent-panel .model-note:empty { display: none; }
 .sw .dot::after { content: ""; position: absolute; left: 7px; top: 3px; width: 6px; height: 11px; border: solid #0f0f14; border-width: 0 2px 2px 0; transform: rotate(45deg); opacity: 0; }

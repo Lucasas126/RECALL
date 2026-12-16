@@ -80,7 +80,7 @@ function pushAppearance(changes) {
   if (state.preferences) Object.assign(state.preferences, changes);
   api("/api/preferences", { method: "PATCH", body: JSON.stringify(changes) }).catch(() => {});
 }
-globalThis.recallAppearance?.onChange(({ accent, accent_color }) => pushAppearance({ accent, accent_color }));
+globalThis.recallAppearance?.onChange(({ accent, accent_color, background_color, background_mode }) => pushAppearance({ accent, accent_color, background_color, background_mode }));
 
 // On start: server values win over the local copy; values the server lacks are uploaded once per browser (afterwards a
 // missing server value means "no choice", e.g. theme back to system, and clears the local one).
@@ -90,7 +90,7 @@ function syncAppearance(preferences) {
   const local = { theme: localStorage.getItem("theme"), ...appearance.snapshot() };
   const upload = {};
   const seeded = localStorage.getItem("recall.appearanceSynced") === "1";
-  for (const key of ["theme", "accent", "accent_color"]) {
+  for (const key of ["theme", "accent", "accent_color", "background_color", "background_mode"]) {
     if (preferences[key] == null && local[key] != null && !seeded) upload[key] = local[key];
   }
   if (preferences.theme !== (local.theme ?? null) && (preferences.theme != null || seeded)) {
@@ -100,6 +100,13 @@ function syncAppearance(preferences) {
   if ((preferences.accent != null && preferences.accent !== local.accent)
     || (preferences.accent_color != null && preferences.accent_color !== local.accent_color)) {
     appearance.apply({ accent: preferences.accent, accent_color: preferences.accent_color });
+  }
+  // the background is replaced as a whole: the server's pair (or none) wins once this browser has synced before
+  if ((preferences.background_color ?? null) !== (local.background_color ?? null) || (preferences.background_mode ?? null) !== (local.background_mode ?? null)) {
+    if (preferences.background_color != null || seeded) {
+      appearance.apply({ background_color: preferences.background_color, background_mode: preferences.background_mode }, { background: true });
+      delete upload.background_color; delete upload.background_mode;
+    }
   }
   try { localStorage.setItem("recall.appearanceSynced", "1"); } catch { /* private mode */ }
   if (Object.keys(upload).length) pushAppearance(upload);
