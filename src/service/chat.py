@@ -463,7 +463,7 @@ class ChatEvent:
     carry a generation id so adapters can distinguish overlapping deliveries.
     """
 
-    kind: Literal["reasoning", "text", "tool_start", "tool", "usage", "interrupted", "memory", "notice", "approval", "approval_resolved", "approval_explanation", "task_started", "transcript", "speaker", "delivered"]
+    kind: Literal["reasoning", "text", "tool_start", "tool", "usage", "interrupted", "memory", "notice", "approval", "approval_resolved", "approval_explanation", "task_started", "transcript", "speaker", "delivered", "queue_injected"]
     text: str = ""
     data: Optional[dict] = None
     generation_id: str = ""
@@ -1031,10 +1031,12 @@ class ChatService:
                 return owner
         raise UnknownAutomation("unknown automation: {automation_id}", automation_id=automation_id)
 
-    def create_automation(self, user_id: str, agent_id: str, instruction: str, trigger: dict, title: str = "") -> dict:
+    def create_automation(
+        self, user_id: str, agent_id: str, instruction: str, trigger: dict, title: str = "", remember: bool = True,
+    ) -> dict:
         owner = self.agent_owner(user_id, agent_id)
         self._owned_agent(owner, agent_id)
-        return self._automations.create(owner, agent_id, instruction, trigger, title=title, created_by="web")
+        return self._automations.create(owner, agent_id, instruction, trigger, title=title, created_by="web", remember=remember)
 
     def edit_automation(self, user_id: str, automation_id: str, **changes) -> dict:
         return self._automations.edit(self._automation_owner(user_id, automation_id), automation_id, **changes)
@@ -2471,6 +2473,49 @@ class ChatService:
                 raise
         return chat_id
 
+    def adopt_automation_chat(
+        self, user_id: str, agent_id: str, chat_id: str, *, title: str, goal: str, answer: str, finished: bool, task_id: str = "",
+    ) -> None:
+        """Turn the task chat of an ended automation run into its report chat, in place (idempotent).
+
+        The chat keeps every step the run took. It becomes hidden (never unread), origin `automation`, titled, with the
+        instruction as its first turn (written only if the run never stored one). A run that ended well already has its
+        final message; one that did not (`finished` False, or no final message) gets `answer` as a last assistant turn,
+        once (marked `automation_report`). The task mark goes last: until then a retry starts again from the top and
+        finds everything done. Afterwards it is an ordinary chat with all of the agent's tools, and Dream and the index
+        treat it like any other.
+        """
+        slot = self._slot(user_id, agent_id)
+        conversations = self._conversations(user_id, agent_id)
+        for _ in range(100):  # the run's last reply may still be closing (at most ~5 s); the poller retries after that
+            with slot.state:
+                if not self._chat_busy(slot, chat_id):
+                    break
+            sleep(0.05)
+        with slot.state:
+            if self._chat_busy(slot, chat_id):
+                raise AgentBusy("the run is still writing in this chat")
+            with slot.lock:
+                if conversations.task_mark(chat_id) is None:
+                    return  # already converted (a retry after a crash, or the person went on talking in it)
+                turns = conversations.load(chat_id, light=True)
+                if not turns:  # the run never got to store its first message
+                    conversations.append(chat_id, "user", goal, source="automation", **({"task_ids": [task_id]} if task_id else {}))
+                    turns = conversations.load(chat_id, light=True)
+                last = turns[-1]
+                spoke = last.get("role") == "assistant" and not last.get("interrupted") and bool((last.get("content") or "").strip())
+                if not last.get("automation_report") and not (finished and spoke):
+                    conversations.append(chat_id, "assistant", answer, automation_report=True)
+                conversations.rename(chat_id, title)
+                conversations.set_origin(chat_id, AUTOMATION_ORIGIN)
+                conversations.set_hidden(chat_id, True)
+                conversations.clear_task_mark(chat_id)
+                self._drop_agent(slot, chat_id)
+        try:
+            self._agent_index(user_id, agent_id).reconcile()  # the chat is an ordinary one from now on
+        except Exception:  # the next reconcile applies it anyway
+            logger.warning("could not update the index after adopting chat %s/%s/%s", user_id, agent_id, chat_id, exc_info=True)
+
     @staticmethod
     @contextmanager
     def _held(slot: _AgentSlot, chat_id: str, *, locked: bool = False) -> Iterator[None]:
@@ -3165,6 +3210,43 @@ class ChatService:
             return
         if items := conversations.queue_recover(chat_id):
             self._enqueue_batch(user_id, agent_id, slot, chat_id, items, steer=False)
+
+    def _steer_source(
+        self, user_id: str, agent_id: str, slot: _AgentSlot, run: _MessageRun,
+    ) -> Optional[Callable[[], Optional[dict]]]:
+        """What the running reply asks at its safe boundaries: the queued web messages, merged into one user turn.
+
+        Only a web reply steers; the agent commits the turn and clears the sidecar items together (`_queue_ids`).
+        """
+        if run.channel != "web" or run.compact is not None:
+            return None
+        conversations = self._conversations(user_id, agent_id)
+        chat_id = run.chat_id
+        if conversations.is_task_chat(chat_id):
+            return None
+
+        def steer() -> Optional[dict]:
+            with slot.state:
+                if run.keep_queue or chat_id in slot.queue_holds or run.cancellation.is_cancelled():
+                    return None  # a queued message is being edited, or the reply is ending
+                if not conversations.has_queue(chat_id):
+                    return None
+                items = conversations.queue_recover(chat_id)
+            if not items:
+                return None
+            ids = [item["id"] for item in items]
+            batch = _MessageRun(
+                chat_id, "\n\n".join(item["text"] for item in items if item["text"].strip()),
+                [attachment for item in items for attachment in item["attachments"]], True,
+            )
+            author = items[0].get("author")
+            self._prepare_message(
+                user_id, agent_id, conversations, chat_id, batch.text, batch.attachments, True,
+                "web", author, {"_queue_ids": ids}, run=batch,
+            )
+            return {"text": batch.text, "attachments": batch.attachments, "meta": batch.meta, "channel": "web", "author": author}
+
+        return steer
 
     def _try_drain_queue(self, user_id: str, agent_id: str, slot: _AgentSlot, chat_id: str) -> None:
         try:
@@ -4714,6 +4796,7 @@ class ChatService:
                     continuation=run.continuation, attachments=run.attachments, meta=run.meta, channel=run.channel,
                     author=run.author,
                     speaker=run.speaker or run.author,
+                    steer=self._steer_source(user_id, agent_id, slot, run),
                 )
             finally:
                 if run.queue_ids:
@@ -4733,6 +4816,11 @@ class ChatService:
                     for kind, chunk in chunks:
                         if kind in ("tool_start", "tool", "memory") and isinstance(chunk, dict):
                             yield ChatEvent(kind, data=chunk, generation_id=run.generation_id)
+                        elif kind == "steered" and isinstance(chunk, dict):
+                            # the queued message was written to the chat in the middle of the reply
+                            self.changes.publish(user_id, agent_id, run.chat_id, "queue")
+                            self.changes.publish(user_id, agent_id, run.chat_id, "turn")
+                            yield ChatEvent("queue_injected", data=chunk, generation_id=run.generation_id)
                         elif kind in ("reasoning", "content") and isinstance(chunk, str):
                             yield ChatEvent(
                                 "reasoning" if kind == "reasoning" else "text",

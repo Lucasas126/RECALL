@@ -196,9 +196,16 @@ and video attachments.
 ### web message queue and steering
 
 The composer stays enabled during a reply. Sending normally queues the message
-without interrupting the reply. Once the chat has no active or pending reply,
-its queued messages go out as one new turn, in order, with a blank line between
-texts and attachments kept in order. **Steer** sends the queue immediately and
+without interrupting the reply. A running web reply picks the queue up at the next
+safe boundary: right before a model call (so after every tool of a round has
+finished, never between tools), or after a call that ended without tool calls, in
+which case the reply goes on for one more call instead of ending. The assistant
+text so far is written as its own turn, then the queued messages as one user turn
+(in order, a blank line between texts, attachments kept in order), and the stream
+sends a `queue_injected` event (`ids`, `text`). Nothing is cancelled and the
+model's reasoning of a call in progress is never cut. Items that arrive after the
+last boundary go out as one new turn once the chat has no active or pending reply.
+**Steer** sends the queue immediately and
 interrupts the current reply, keeping the partial answer. **Stop** interrupts the
 reply but leaves the message queue untouched. Messages can also be removed from
 the queue individually. Slash commands such as `/compact`, `/dream` and `/usage`

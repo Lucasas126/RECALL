@@ -819,7 +819,7 @@ class TaskManager:
     def launch_unattended(
         self, user_id: str, agent_id: str, goal: str, context: str = "", *, trigger: str = "schedule",
         notify_chat: tuple[str, str] | None = None, instructions: str = "", groups: list[str] | None = None,
-        model: str = "", timeout_s: int = 0, report_title: str = "",
+        model: str = "", timeout_s: int = 0, report_title: str = "", remember: bool = False,
     ) -> _LiveTask:
         """Start a task WITHOUT a parent run (phase 7: the entry point a scheduler will call; nothing calls it yet but the admin CLI).
 
@@ -832,6 +832,10 @@ class TaskManager:
         result is delivered there as a wake (the normal path); without it the result only stays in the record and the
         task panel. With `report_title` the end of the run (result, failure or timeout) is also written, without a model
         call, into a NEW hidden but ordinary chat of `agent_id` with that title, which the person can open and answer.
+        For an automation (`trigger="automation"`) the run chat itself becomes that report chat (see `_deliver_report`).
+        `remember` (automations that run as the agent itself only) lets the run keep the agent's memory tools
+        (`memory_read`, `memory_edit` and `self`, the last without `soul_edit` and `skill_manage`), only those the agent holds
+        and its level allows; the chat is then an ordinary one, not disposable.
         Raises TaskError when it cannot start.
         """
         service = self._service
@@ -883,6 +887,10 @@ class TaskManager:
         if trigger == "automation":  # the owner is away: the task may tell them (only if the agent holds the group)
             held = set(self._agent_groups(user_id, agent_id))
             grant.extend(g for g in AUTOMATION_EXTRA_GROUPS if g in held and group_allowed(own, g) and g not in grant)
+            if remember and target is not None:  # memory tools, only the agent's own and within its level (SOUL and skills stay out)
+                grant.extend(g for g in MEMORY_GROUPS if g in held and group_allowed(own, g) and g not in grant)
+        remember = bool(remember and trigger == "automation" and target is not None)
+        convert = remember
         if (until := self.store.blocked_until(user_id)) is not None:
             raise TaskError(f"rate limit: the provider's plan limit was reached; no new tasks until {until:%H:%M}")
 
@@ -891,7 +899,7 @@ class TaskManager:
         record = {
             "id": task_id, "user_id": user_id, "parent": dict(parent), "depth": 1,
             "target": (
-                {"kind": "agent", "agent_id": target["id"], "name": target["name"], "remember": False}
+                {"kind": "agent", "agent_id": target["id"], "name": target["name"], "remember": remember}
                 if target is not None else {"kind": "ephemeral", "agent_id": agent_id}
             ),
             "child": {"agent_id": agent_id, "chat_id": None},
@@ -916,10 +924,11 @@ class TaskManager:
             mark = ChatTask(
                 task_id=task_id, parent_agent_id=parent["agent_id"], parent_chat_id=parent["chat_id"], depth=1,
                 groups=grant, instructions=instructions, created_at=_now(), backends=backends, title=record["title"],
-                unattended=True, kind="agent" if target is not None else "ephemeral", remember=False, level=own,
+                unattended=True, kind="agent" if target is not None else "ephemeral", remember=remember, level=own,
                 automation=trigger == "automation",
             )
-            chat_id = conversations.create(origin=_CHILD_ORIGIN, task=mark)
+            # a remembering automation's chat becomes its report chat: hidden from the start, so it is never marked unread
+            chat_id = conversations.create(origin=_CHILD_ORIGIN, task=mark, hidden=convert)
             try:
                 if target is None and model.strip():
                     service.set_chat_model(user_id, agent_id, chat_id, model.strip())
@@ -937,7 +946,7 @@ class TaskManager:
         def attach(r: dict) -> None:
             r["child"]["chat_id"], r["model"] = chat_id, used
             if report_title:  # set only now: a launch that fails before this point is reported by the caller, never twice
-                r["report"] = {"state": "pending", "title": report_title}
+                r["report"] = {"state": "pending", "title": report_title, **({"chat": True} if convert else {})}
 
         self.store.update(user_id, task_id, attach)
         with self._guard:
@@ -948,7 +957,10 @@ class TaskManager:
         self._emit("task_started", user_id, task_id=task_id, agent_id=parent["agent_id"], chat_id=parent["chat_id"], status="running")
         brief = {"task_id": task_id, "from": "", "user": user_id, "goal": goal, "context": context,
                  "instructions_present": bool(instructions), "trigger": trigger}
-        self._start_threads(live, text, {"task_brief": brief})
+        meta: dict = {"task_brief": brief}
+        if convert:  # the first turn of the report chat: the instruction as a collapsed `automation` note
+            text, meta = goal, {"source": "automation", "task_ids": [task_id]}
+        self._start_threads(live, text, meta)
         return live
 
     def wait_for(self, live: _LiveTask, timeout: float | None = None) -> dict | None:
@@ -1410,10 +1422,18 @@ class TaskManager:
             return
         record = claimed[0]
         try:
-            chat_id = self._service.write_automation_report(
-                user_id, record["child"]["agent_id"], title=record["report"]["title"], goal=record["goal"],
-                answer=report_text(record), task_id=task_id,
-            )
+            chat_id = record["child"].get("chat_id") or ""
+            if record["report"].get("chat") and chat_id and self._service._conversations(user_id, record["child"]["agent_id"]).exists_chat(chat_id):
+                # the run chat itself is the report chat
+                self._service.adopt_automation_chat(
+                    user_id, record["child"]["agent_id"], chat_id, title=record["report"]["title"], goal=record["goal"],
+                    answer=report_text(record), finished=record["status"] == "done" and not record.get("error"), task_id=task_id,
+                )
+            else:
+                chat_id = self._service.write_automation_report(
+                    user_id, record["child"]["agent_id"], title=record["report"]["title"], goal=record["goal"],
+                    answer=report_text(record), task_id=task_id,
+                )
         except Exception:
             logger.warning("could not write the report chat of task %s", task_id, exc_info=True)
             attempts = int(record["report"].get("attempts") or 0) + 1
@@ -1632,7 +1652,9 @@ class TaskManager:
                 if ended > cutoff:
                     continue
                 child = record.get("child") or {}
-                if child.get("chat_id"):
+                if child.get("chat_id") and (record.get("report") or {}).get("chat") and (record.get("report") or {}).get("state") == "done":
+                    pass  # the run chat became an ordinary report chat of the person: it is not the task's to delete
+                elif child.get("chat_id"):
                     try:
                         if self._service._conversations(user_id, child["agent_id"]).exists_chat(child["chat_id"]):
                             self._service._remove_task_chat(user_id, child["agent_id"], child["chat_id"])
@@ -1974,6 +1996,8 @@ class TaskManager:
                     "start a new task"
                 )
         conversations = self._service._conversations(user_id, agent_id)
+        if (record.get("report") or {}).get("state") == "done" and (record.get("report") or {}).get("chat"):
+            raise TaskError(f"task {record['id']} became a normal chat; talk to the agent there instead")
         try:
             turns = conversations.load(chat_id)
         except (FileNotFoundError, ValueError):

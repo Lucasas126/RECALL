@@ -134,6 +134,7 @@ class AutomationIn(BaseModel):
     instruction: str = Field(max_length=4000)
     title: str = Field(default="", max_length=80)
     trigger: AutomationTriggerIn
+    remember: bool = Field(default=True, strict=True)  # may the run write the agent's own memory
 
 
 class AutomationEditIn(BaseModel):
@@ -142,6 +143,7 @@ class AutomationEditIn(BaseModel):
     instruction: Optional[str] = Field(default=None, max_length=4000)
     title: Optional[str] = Field(default=None, max_length=80)
     trigger: Optional[AutomationTriggerIn] = None
+    remember: Optional[bool] = Field(default=None, strict=True)
 
 
 class McpTokenIn(BaseModel):
@@ -333,7 +335,7 @@ def _event_stream(events, language: str, user_id: str, agent_id: str, chat_id: s
                 data = {"content": event.text, **(event.data or {})}
             else:
                 data = (
-                    event.data if event.kind in ("tool_start", "tool", "memory", "approval", "approval_resolved", "approval_explanation", "speaker", "task_started", "transcript", "delivered")
+                    event.data if event.kind in ("tool_start", "tool", "memory", "approval", "approval_resolved", "approval_explanation", "speaker", "task_started", "transcript", "delivered", "queue_injected")
                     else event.text
                 )
             yield _sse(event.kind, data, generation_id)
@@ -1223,12 +1225,12 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
 
     @app.post("/api/automations", status_code=201)
     def create_automation(body: AutomationIn, user_id: str = Depends(current_user)):
-        return service.create_automation(user_id, body.agent_id, body.instruction, body.trigger.stored(), body.title)
+        return service.create_automation(user_id, body.agent_id, body.instruction, body.trigger.stored(), body.title, body.remember)
 
     @app.patch("/api/automations/{automation_id}")
     def edit_automation(automation_id: str, body: AutomationEditIn, user_id: str = Depends(current_user)):
         trigger = body.trigger.stored() if body.trigger is not None else None
-        return service.edit_automation(user_id, automation_id, instruction=body.instruction, title=body.title, trigger=trigger)
+        return service.edit_automation(user_id, automation_id, instruction=body.instruction, title=body.title, trigger=trigger, remember=body.remember)
 
     @app.post("/api/automations/{automation_id}/pause")
     def pause_automation(automation_id: str, user_id: str = Depends(current_user)):

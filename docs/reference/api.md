@@ -215,6 +215,8 @@ and agent ownership checks as `/messages` (including shared agents).
 | `POST /queue/hold` | `{"hold": true}` keeps the queue from being sent, even when the reply has ended, while an item is edited; `{"hold": false}` releases it and sends the queue if the chat is idle. A hold lapses after 90 s unless renewed. |
 | `POST /queue/send` | **Steer**: sends all items as one turn, interrupting a running reply. Returns `200` with the same SSE format as `/messages`. |
 
+While a reply runs, queued items are committed into it at the next safe boundary (before a model call, never between the tools of a round, or when a call ends without tool calls). The SSE stream of that reply then carries `queue_injected` (`{"ids": [...], "text": "..."}`): the reply so far is already saved as its own turn, the merged user turn follows, and the next `reasoning`/`text` events belong to the continued reply. Steer and Stop keep their hard-cut behaviour.
+
 An item is `{"id": "<uuid hex>", "text": "...", "ts": "<ISO 8601>", "attachments": [...]}` plus
 `author` when a shared-agent member queued it. Attachment previews contain only `name`, `modality`,
 `mime_type` and `size` (decoded bytes); original data URLs stay on disk. A merged turn uses the
@@ -376,9 +378,9 @@ All routes need the session and only ever see the session user's automations; an
 
 | route | what it does |
 | --- | --- |
-| `GET /api/automations` | `{automations: [...]}`, newest first; each record has `id`, `agent_id`, `agent_name`, `title`, `instruction`, `trigger`, `enabled`, `status` (`active`, `done`, `failed`), `next_run`, `last_run`, `runs` and the last 20 `history` entries |
-| `POST /api/automations` | create (`201`): `{agent_id, instruction, title?, trigger: {kind, at \| minutes \| cron \| process}}`; the agent must be the user's own |
-| `PATCH /api/automations/<id>` | change `instruction`, `title` and/or `trigger` |
+| `GET /api/automations` | `{automations: [...]}`, newest first; each record has `id`, `agent_id`, `agent_name`, `title`, `instruction`, `trigger`, `enabled`, `status` (`active`, `done`, `failed`), `next_run`, `last_run`, `runs`, `remember` (may the run write the agent's memory; absent in old records means true) and the last 20 `history` entries |
+| `POST /api/automations` | create (`201`): `{agent_id, instruction, title?, remember? (default true), trigger: {kind, at \| minutes \| cron \| process}}`; the agent must be the user's own |
+| `PATCH /api/automations/<id>` | change `instruction`, `title`, `remember` and/or `trigger` |
 | `POST /api/automations/<id>/pause`, `.../resume` | pause or resume (resuming never replays what was missed) |
 | `DELETE /api/automations/<id>` | delete (`204`) |
 
