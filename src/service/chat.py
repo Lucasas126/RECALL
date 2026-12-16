@@ -5099,7 +5099,7 @@ class ChatService:
             if summary:
                 lines.append(summary if len(summary) <= 300 else summary[:299] + "…")
         schedule = status["schedule"]
-        if schedule["every_hours"] is None and schedule["daily_at"] is None:
+        if schedule["every_hours"] is None and schedule["daily_at"] is None and schedule["cron"] is None:
             lines.append(message(language, "Schedule: none (manual only)."))
         elif not schedule["enabled"]:
             lines.append(message(language, "Schedule: off (dream mode is disabled)."))
@@ -5107,6 +5107,11 @@ class ChatService:
             lines.append(message(
                 language, "Schedule: every {hours} h; next run {next}.",
                 hours=schedule["every_hours"], next=format_local_time(schedule["next_run"]),
+            ))
+        elif schedule["cron"] is not None:
+            lines.append(message(
+                language, "Schedule: cron '{cron}'; next run {next}.",
+                cron=schedule["cron"], next=format_local_time(schedule["next_run"]),
             ))
         else:
             lines.append(message(
@@ -5142,7 +5147,7 @@ class ChatService:
             when = f" ({message(language, 'started {when}', when=format_local_time(status['last_started_at']))})" if status["last_started_at"] else ""
             lines.append(f"**🔄 {message(language, 'Running')}:** {message(language, 'yes')}{when}")
         schedule = status["schedule"]
-        if schedule["every_hours"] is None and schedule["daily_at"] is None:
+        if schedule["every_hours"] is None and schedule["daily_at"] is None and schedule["cron"] is None:
             value = message(language, "none (manual only)")
         elif not schedule["enabled"]:
             value = message(language, "off (dream mode is disabled)")
@@ -5150,6 +5155,11 @@ class ChatService:
             value = message(
                 language, "every {hours} h · next run {next}",
                 hours=schedule["every_hours"], next=format_local_time(schedule["next_run"]),
+            )
+        elif schedule["cron"] is not None:
+            value = message(
+                language, "cron '{cron}' · next run {next}",
+                cron=schedule["cron"], next=format_local_time(schedule["next_run"]),
             )
         else:
             value = message(

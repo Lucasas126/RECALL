@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 
 from src.agent.tool_groups import validate_tool_groups
 from src.config.levels import LevelField
+from src.utils.cron import normalize_cron
 from src.terminal.rules import ApprovalRuleList
 from src.config.model_refs import (
     CAPABILITIES, MAIN_PROVIDERS, OPENROUTER, SUBSCRIPTION_PROVIDERS, prefix_of, validate_reference,
@@ -909,6 +910,7 @@ class DreamConfig(BaseModel):
     enabled: bool = Field(default=False, strict=True)  # runs the schedule; manual sessions work either way
     every_hours: Optional[int] = Field(default=None, ge=1, strict=True)
     daily_at: Optional[str] = Field(default=None, pattern=_DAILY_AT)
+    cron: Optional[str] = Field(default=None, strict=True)  # five-field cron expression, local time
     model: Optional[str] = Field(default=None, strict=True, min_length=1, max_length=256)  # None = user's chat model
     reasoning_effort: Optional[ReasoningEffort] = "medium"  # None sends no reasoning request
     max_tokens: int = Field(default=500_000, ge=0, strict=True)  # input + output per session; 0 = no cap
@@ -942,10 +944,20 @@ class DreamConfig(BaseModel):
             raise ValueError("dream tool groups must not contain duplicates")
         return value
 
+    @field_validator("cron")
+    @classmethod
+    def _valid_cron(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        expression = normalize_cron(value)
+        if expression is None:
+            raise ValueError("dream.cron must be a valid five-field cron expression, e.g. '0 22 * * thu'")
+        return expression
+
     @model_validator(mode="after")
     def _one_schedule(self) -> "DreamConfig":
-        if self.every_hours is not None and self.daily_at is not None:
-            raise ValueError("set either dream.every_hours or dream.daily_at, not both")
+        if sum(item is not None for item in (self.every_hours, self.daily_at, self.cron)) > 1:
+            raise ValueError("set only one of dream.every_hours, dream.daily_at and dream.cron")
         return self
 
 

@@ -173,6 +173,28 @@ class LockAndScheduleTests(DreamFixture):
         early = datetime(2026, 11, 3, 2, 0).astimezone()
         self.assertEqual(next_run(dream, None, early, early).replace(tzinfo=None), datetime(2026, 11, 3, 4, 0))
 
+    def test_cron_is_the_first_matching_minute_after_the_anchor(self) -> None:
+        dream = DreamConfig(enabled=True, cron="0 22 * * thu")
+        self.assertEqual(dream.cron, "0 22 * * thu")
+        wed = datetime(2026, 11, 4, 12, 0).astimezone()  # a Wednesday
+        self.assertEqual(next_run(dream, None, wed, wed).replace(tzinfo=None), datetime(2026, 11, 5, 22, 0))
+        last = datetime(2026, 11, 5, 22, 0, 30).astimezone()  # started in the matching minute: next week
+        self.assertEqual(next_run(dream, last, None, last).replace(tzinfo=None), datetime(2026, 11, 12, 22, 0))
+
+    def test_cron_validation_and_exclusivity(self) -> None:
+        self.assertEqual(DreamConfig(cron="  30  8 * * mon-fri ").cron, "30 8 * * mon-fri")
+        self.assertEqual(DreamConfig(cron="* * * * *").cron, "* * * * *")  # no artificial frequency limit
+        for bad in ("", "0 22 * *", "0 22 * * * *", "61 22 * * *", "0 22 * * funday", "daily"):
+            with self.assertRaises(ValidationError, msg=bad):
+                DreamConfig(cron=bad)
+        with self.assertRaisesRegex(ValidationError, "five-field cron"):
+            DreamConfig(cron="nope")
+        for other in ({"every_hours": 6}, {"daily_at": "04:00"}):
+            with self.assertRaises(ValidationError):
+                DreamConfig(cron="0 22 * * thu", **other)
+        with self.assertRaises(ValidationError):
+            AgentConfig(id="a", name="A", dream={"cron": "0 1 * * *", "daily_at": "01:00"})
+
     def test_schedule_off_and_validation(self) -> None:
         now = datetime.now().astimezone()
         self.assertIsNone(next_run(DreamConfig(enabled=True), None, None, now))
@@ -485,6 +507,50 @@ class DreamManagerTests(DreamFixture):
         self.assertEqual(user_id, "u")
         self.assertIn("Dream session completed for Aria.", text)
         self.assertIn("Agents → Aria → Dream sessions → 2026-11-03 04:01", text)
+
+    def _cron_manager(self, clock: dict, **config) -> DreamManager:
+        return self.manager(
+            ScriptedProvider([{"response": "ok"}, {"response": "ok"}]),
+            _config(enabled=True, cron="0 22 * * thu", **config), clock=lambda: clock["now"],
+        )
+
+    def test_cron_tick_fires_on_the_matching_minute_only_once(self) -> None:
+        self.chat("hello")
+        clock = {"now": datetime(2026, 11, 5, 21, 59, 0).astimezone()}  # Thursday
+        manager = self._cron_manager(clock)
+        self.assertEqual(manager.tick(), [])  # first sight anchors the schedule
+        clock["now"] = datetime(2026, 11, 5, 21, 59, 50).astimezone()
+        self.assertEqual(manager.tick(), [])  # not yet
+        clock["now"] = datetime(2026, 11, 5, 22, 0, 10).astimezone()
+        started = manager.tick()
+        self.assertEqual([item[2]["status"] for item in started], ["started"])
+        manager.wait("u", "a", 5)
+        clock["now"] = datetime(2026, 11, 5, 22, 0, 50).astimezone()
+        self.assertEqual(manager.tick(), [])  # same minute again: nothing
+        clock["now"] = datetime(2026, 11, 6, 22, 0).astimezone()  # Friday: no match
+        self.assertEqual(manager.tick(), [])
+
+    def test_cron_missed_tick_runs_once_after_a_restart(self) -> None:
+        self.chat("hello")
+        clock = {"now": datetime(2026, 11, 5, 21, 0).astimezone()}
+        self.assertEqual(self._cron_manager(clock).tick(), [])
+        clock["now"] = datetime(2026, 11, 5, 23, 30).astimezone()  # the process was down at 22:00
+        restarted = self._cron_manager(clock)
+        self.assertEqual([item[2]["status"] for item in restarted.tick()], ["started"])
+        restarted.wait("u", "a", 5)
+        self.assertEqual(restarted.tick(), [])
+
+    def test_cron_tick_skips_without_pending_chats_or_while_locked(self) -> None:
+        clock = {"now": datetime(2026, 11, 5, 21, 0).astimezone()}
+        manager = self._cron_manager(clock)
+        manager.tick()
+        clock["now"] = datetime(2026, 11, 5, 22, 1).astimezone()
+        self.assertEqual([item[2]["status"] for item in manager.tick()], ["nothing_pending"])
+        self.chat("hello")
+        lock = self.state.run_lock()
+        self.assertTrue(lock.acquire())
+        self.addCleanup(lock.release)
+        self.assertEqual([item[2]["status"] for item in manager.tick()], ["already_running"])
 
     def test_notification_failures_are_logged_not_raised(self) -> None:
         self.chat("hello")

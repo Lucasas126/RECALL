@@ -111,8 +111,8 @@ def normalize_trigger(trigger: dict, *, now: datetime | None = None) -> dict:
             raise AutomationError(f"trigger.minutes must be at least {MIN_INTERVAL_MINUTES}")
         return {"kind": "every", "minutes": minutes, "timezone": tz.key}
     if kind == "cron":
-        expression = " ".join(str(trigger.get("cron") or "").split())
-        if len(expression.split()) != 5 or not croniter.is_valid(expression):
+        expression = normalize_cron(trigger.get("cron"))
+        if expression is None:
             raise AutomationError("trigger.cron must be a valid five-field cron expression, e.g. '30 8 * * mon-fri'")
         first = croniter(expression, now).get_next(datetime)
         second = croniter(expression, first).get_next(datetime)

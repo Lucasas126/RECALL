@@ -1151,6 +1151,7 @@ function translateInterface() {
     ["dream-note", "In a dream the agent reviews its recent chats in the background and updates its own SOUL, memories, skills and notes. Nothing is sent to you during a dream."],
     ["dream-schedule-label", "Schedule"], ["dream-mode-manual-label", "Manual only"],
     ["dream-mode-every-label", "Every"], ["dream-hours-label", "hours"], ["dream-mode-daily-label", "Daily at"],
+    ["dream-mode-cron-label", "Cron"], ["dream-cron-hint", "Cron: five fields (minute hour day month weekday) in local time, e.g. 0 22 * * thu is Thursdays at 22:00."],
     ["dream-enabled-label", "Schedule enabled"],
     ["dream-schedule-reset-label", "Reset the whole schedule"],
     ["dream-schedule-hint", "Scheduled sessions are skipped while no chat is pending. You can always start one by hand, from the Dream sessions tab or with /dream start in a chat."],
@@ -11907,18 +11908,21 @@ function syncDreamScheduleInputs() {
   const mode = dreamScheduleMode();
   $("dream-every-hours").disabled = mode !== "every";
   $("dream-daily-at").disabled = mode !== "daily";
+  $("dream-cron").disabled = mode !== "cron";
   $("dream-enabled").disabled = mode === "manual";
   $("dream-every-hours").required = mode === "every";
   $("dream-daily-at").required = mode === "daily";
+  $("dream-cron").required = mode === "cron";
   refreshNumberFields();
 }
 
 function fillDreamSettings(settings) {
   const dream = settings.dream;
-  const mode = dream.every_hours != null ? "every" : dream.daily_at != null ? "daily" : "manual";
+  const mode = dream.every_hours != null ? "every" : dream.daily_at != null ? "daily" : dream.cron != null ? "cron" : "manual";
   $(`dream-mode-${mode}`).checked = true;
   setNumberValue($("dream-every-hours"), dream.every_hours);
   $("dream-daily-at").value = dream.daily_at ?? "";
+  $("dream-cron").value = dream.cron ?? "";
   $("dream-enabled").checked = dream.enabled;
   $("dream-model").value = dream.model ?? "";
   $("dream-effort").value = dream.reasoning_effort ?? "";
@@ -11958,6 +11962,7 @@ function dreamSettingsBody() {
       enabled: mode !== "manual" && $("dream-enabled").checked,
       every_hours: mode === "every" ? numberValue("dream-every-hours") : null,
       daily_at: mode === "daily" ? $("dream-daily-at").value : null,
+      cron: mode === "cron" ? $("dream-cron").value.trim() : null,
       model: $("dream-model").value.trim() || null,
       reasoning_effort: $("dream-effort").value || null,
       max_tokens: numberValue("dream-max-tokens"),
@@ -12009,9 +12014,10 @@ async function saveDreamSettings(event) {
 // ---- status, start and polling
 
 function scheduleText(schedule) {
-  if (schedule.every_hours == null && schedule.daily_at == null) return tr("Manual only");
+  if (schedule.every_hours == null && schedule.daily_at == null && schedule.cron == null) return tr("Manual only");
   const plan = schedule.every_hours != null
     ? tr("Every {hours} h", { hours: schedule.every_hours })
+    : schedule.cron != null ? tr("Cron {expr}", { expr: schedule.cron })
     : tr("Daily at {time}", { time: schedule.daily_at });
   return schedule.enabled ? plan : tr("{plan} (schedule disabled)", { plan });
 }
@@ -12497,6 +12503,9 @@ $("dream-every-hours").closest("label").addEventListener("click", () => {
 $("dream-daily-at").closest("label").addEventListener("click", () => {
   if (!$("dream-mode-daily").checked) { $("dream-mode-daily").checked = true; syncDreamScheduleInputs(); }
 });
+$("dream-cron").closest("label").addEventListener("click", () => {
+  if (!$("dream-mode-cron").checked) { $("dream-mode-cron").checked = true; syncDreamScheduleInputs(); }
+});
 $("dream-prompt-copy").addEventListener("click", async () => {
   if ($("dream-prompt").value.trim() && !(await confirmDialog({
     title: tr("Replace prompt"), message: tr("Replace the current prompt with the default one?"), confirmLabel: tr("Replace prompt"), danger: true,
@@ -12675,12 +12684,14 @@ checkboxRow("dream-delegate", dreamDefault("delegate"));
 registerRow("dream-schedule-row", {
   // manual-only is the default whenever the model has neither an interval nor a time of day
   getDefault: () => (state.agentDefaults && agentDefault("dream.every_hours") == null && agentDefault("dream.daily_at") == null
+    && agentDefault("dream.cron") == null
     ? "manual" : undefined),
   describe: () => tr("Manual only"), read: () => dreamScheduleMode(),
   write: () => {
     $("dream-mode-manual").checked = true;
     setNumberValue($("dream-every-hours"), null);
     $("dream-daily-at").value = "";
+    $("dream-cron").value = "";
     $("dream-enabled").checked = false;
     syncDreamScheduleInputs();
   },

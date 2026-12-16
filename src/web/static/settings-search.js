@@ -338,6 +338,8 @@ const KIND_FACTOR = { field: 1, group: 1.25, tab: 0.7 };
     "dream-mode-every": "interval hours repeat periodic cada intervalo horas repetir periodico",
     "dream-mode-daily": "once a day time night at hora diario noche una vez al dia",
     "dream-every-hours": "interval repeat periodic hours intervalo repetir periodico horas",
+    "dream-mode-cron": "cron expression weekday schedule custom expresion cron dia semana programacion",
+    "dream-cron": "cron expression minute hour weekday expresion minuto hora dia semana",
     "dream-daily-at": "time clock night hour hora reloj noche",
     "dream-enabled": "turn on off schedule automatic nightly activar desactivar horario automatico nocturno",
     "dream-model": "llm engine dream consolidation modelo motor sueno consolidacion",
