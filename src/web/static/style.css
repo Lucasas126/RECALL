@@ -1048,7 +1048,8 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 .approval-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .approval-detail { display: flex; flex-direction: column; gap: 8px; }
 .approval-card.collapsed .approval-detail { display: none; }
-.approval-card.collapsed { padding: 2px 8px; margin-bottom: 3px; border-left-width: 3px; border-radius: 6px; }
+.approval-card.collapsed { padding: 6px 10px; margin: 10px 0 3px; border-left-width: 3px; border-radius: 6px; }   /* room around the one-line row; the top margin keeps it off the text above */
+.approval-card.collapsed + .approval-card.collapsed { margin-top: 0; }   /* a run of folded cards keeps the tight gap between them */
 .approval-card.collapsed:has(+ .approval-card.collapsed) { margin-bottom: 2px; }
 #approval-pending { align-self: center; margin: 6px 0 12px; padding: 6px 14px; border: 1px solid var(--accent); border-radius: 999px; background: var(--accent-soft); color: var(--text); font-weight: 600; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
 #approval-pending[hidden] { display: none; }

@@ -3,6 +3,10 @@
 The notes of each release are on the GitHub Releases page. This file groups what changed by topic, starting with 0.4.0, which
 sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases between 5 and 15 November.
 
+## Unreleased
+
+- Web: a folded approval card (the one-line "approved: ..." row) is a little taller and sits clear of the reply text above it; consecutive folded cards keep a tight gap between them.
+
 ## 0.10.5 (15 December 2026)
 
 - Associative memory: configurable selection rules, on by default. At most `max_per_address` chunks (default 1) of one file or chat per hint, and a per-source table `source_rules` (`max_per_hint`, `min_score`; default: conversations and folders named `obsidian*` get 1 chunk and similarity 0.50). Based on 548 real turns: fewer fragments (3.8 to 1.8 per turn) and more of them used (6.4% to 10.8%). The previous behaviour is `max_per_address: 0` and `source_rules: {}`. New `usage_log` (default on): each turn with fragments stores `associative_usage` (`{address, read, cited}` per fragment), for measurement only.
