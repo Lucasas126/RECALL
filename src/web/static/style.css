@@ -10,7 +10,7 @@
   --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: "Geist Mono", ui-monospace, "SF Mono", Consolas, monospace;
   /* modular scale 1.2 on a 16px root; --read is the one reading size (16px on phones, 17px on desktop) */
-  --step-size: .9375rem;   /* reasoning, tool steps and approval cards share this size */
+  --step-size: .875rem;   /* reasoning, tool steps and approval cards share this size */
   --s-2: .694rem; --s-1: .833rem; --s0: 1rem; --s1: 1.2rem; --s2: 1.44rem; --s3: 1.728rem; --s4: 2.074rem;
   --read: clamp(1rem, .955rem + .2vw, 1.0625rem);
   --lh: 1.65;
@@ -427,7 +427,7 @@ html[data-theme="light"] { --tok-keyword: #a21b57; --tok-string: #1f6f3d; --tok-
 .body th, .body td { border: 1px solid var(--line); padding: 4px 10px; }
 .body hr { border: none; border-top: 1px solid var(--line); }
 :root { --tool-block-max: 240px; }
-details.thinking { color: var(--muted); margin-bottom: 6px; min-width: 0; font-size: var(--thinking-size, .93em); line-height: 1.45; }
+details.thinking { color: var(--muted); margin-bottom: 6px; min-width: 0; font-size: var(--thinking-size, .89em); line-height: 1.45; }
 details.thinking > summary { cursor: pointer; display: flex; gap: 6px; align-items: baseline; min-width: 0; white-space: nowrap; overflow: hidden; }
 details.thinking > summary::-webkit-details-marker { display: none; }
 details.thinking > summary::before { content: "\25B8"; font-style: normal; flex: none; }
@@ -466,7 +466,7 @@ details.action.failed .action-mcp { color: var(--danger); background: color-mix(
 .action-args { flex: 1 1 12rem; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; font: 400 .75rem/1.4 var(--mono); }
 .action-block { margin: 6px 0 0 20px; }
 .action-label { font: 600 .6875rem/1 var(--sans); letter-spacing: .12em; text-transform: uppercase; margin-bottom: 4px; }
-details.action pre { margin: 0; padding: 10px 12px; background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; white-space: pre-wrap; word-break: break-word; font: 400 .85rem/1.6 var(--mono); max-height: var(--tool-block-max); overflow: auto; }
+details.action pre { margin: 0; padding: 10px 12px; background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; white-space: pre-wrap; word-break: break-word; font: 400 .8rem/1.6 var(--mono); max-height: var(--tool-block-max); overflow: auto; }
 /* subagent task cards, wake bubbles and the worker-chat dialog */
 .task-card > summary { gap: 8px; }
 .task-card > summary .task-title { flex: 1 1 12rem; min-width: min(12rem, 100%); overflow: hidden; text-overflow: ellipsis; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }  /* a long goal takes its own line (two at most) instead of breaking into one word per line */

@@ -21,7 +21,7 @@ class ApprovalCardSpacingTests(unittest.TestCase):
         self.assertIn(".approval-card + .approval-card { margin-top: 0; }", CSS)
 
     def test_steps_and_cards_share_one_font_size(self) -> None:
-        self.assertIn("--step-size: .9375rem;", CSS)
+        self.assertIn("--step-size: .875rem;", CSS)
         for selector in ("details.action {", "details.steps-group {", ".approval-card {"):
             line = next(l for l in CSS.splitlines() if l.startswith(selector))
             self.assertIn("var(--step-size)", line, selector)
