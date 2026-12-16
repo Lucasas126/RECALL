@@ -8,7 +8,7 @@ const vm = require("node:vm");
 const source = readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", "app.js"), "utf8");
 const code = source.slice(source.indexOf("// ---- notifications: pure helpers"), source.indexOf("// ---- end notifications: pure helpers"));
 const context = vm.createContext({});
-vm.runInContext(`${code}\nObject.assign(this, { notifySupported, notifyBellOn, notifyBellClick, notifyShouldShow, notifyContent, notifyChatChanges, notifySoundPlan, NOTIFY_SOUNDS });`, context);
+vm.runInContext(`${code}\nObject.assign(this, { notifySupported, notifyBellOn, notifyBellClick, notifyShouldShow, notifyContent, notifyChatChanges, notifySoundPlan, notifySoundIsDuplicate, NOTIFY_SOUNDS });`, context);
 const plain = (value) => JSON.parse(JSON.stringify(value));
 const base = { kind: "reply", bell: true, supported: true, permission: "granted", hidden: true, focused: false };
 
@@ -97,4 +97,13 @@ test("both sounds are plain parameter objects, the second shorter and quieter", 
   assert.deepEqual(Object.keys(away).sort(), Object.keys(here).sort());
   assert.ok(here.ms < away.ms && here.gain < away.gain);
   assert.ok(away.from > away.to && away.gain <= 0.15 && away.ms <= 150);
+});
+
+test("the chat list stays silent for a reply the stream already sounded, even when the window has no focus", () => {
+  const open = { kind: "reply", here: true, hidden: false, fromStream: false };
+  assert.equal(context.notifySoundIsDuplicate(open), true);
+  assert.equal(context.notifySoundIsDuplicate({ ...open, fromStream: true }), false);
+  assert.equal(context.notifySoundIsDuplicate({ ...open, here: false }), false);
+  assert.equal(context.notifySoundIsDuplicate({ ...open, hidden: true }), false);
+  assert.equal(context.notifySoundIsDuplicate({ ...open, kind: "approval" }), false);
 });
