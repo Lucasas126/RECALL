@@ -18,6 +18,8 @@ const ICONS = {
   sun: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><circle cx=\"12\" cy=\"12\" r=\"4\"/><path d=\"M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41\"/></svg>",
   eye: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/></svg>",
   eyeOff: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24\"/><path d=\"M1 1l22 22\"/></svg>",
+  pause: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M8 5v14M16 5v14\"/></svg>",
+  play: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M7 4.5v15l12-7.5z\"/></svg>",
   moon: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z\"/></svg>",
 };
 // a split-view pane: an iframe of this page that shows one chat (see splitview.js); index.html sets the class before first paint
@@ -965,7 +967,7 @@ function translateInterface() {
     ["settings-title", "User settings"], ["settings-save", "Save settings"],
     ["tasks-title", "Automations"],
     ["automations-hint", "Things an agent does later. Ask an agent that has the Automations tool group, or create one here."],
-    ["automation-new", "New automation"], ["automations-empty", "No automations yet."],
+    ["automation-new-label", "New automation"], ["automations-empty", "No automations yet."],
     ["automation-agent-label", "Agent"], ["automation-title-label", "Title"], ["automation-instruction-label", "Instruction"],
     ["automation-kind-label", "When"], ["automation-minutes-label", "Minutes"], ["automation-cron-label", "Cron"],
     ["automation-at-label", "Date and time"], ["automation-process-label", "Process id"],
@@ -1205,6 +1207,12 @@ function translateInterface() {
   }
   renderNotifyBell();
   const kindLabels = { every: "Every N minutes", cron: "On a cron schedule", at: "Once, at a date and time", process_end: "When a background process ends" };
+  for (const [id, label] of [["automations-sort", "Sort by"], ["automations-filter-agent", "Filter by agent"], ["automations-filter-kind", "Filter by type"], ["automations-filter-state", "Filter by state"]]) {
+    $(id).title = tr(label);
+    $(id).setAttribute("aria-label", tr(label));
+  }
+  $("automations-nomatch").textContent = tr("No automation matches the filters.");
+  if ($("tasks-dialog").open) renderAutomationPanel();
   for (const option of $("automation-kind").options) option.textContent = tr(kindLabels[option.value]);
   $("automation-title").placeholder = tr("Short name (optional)");
   $("automation-instruction").placeholder = tr("What the agent must do when it fires. It will not have this screen: be specific.");
@@ -8736,6 +8744,41 @@ function automationFinished(record) {
   return record.status === "done";
 }
 
+// Pure: one-shot triggers fire once (at, process_end); every and cron repeat.
+function automationKindGroup(record) {
+  return record.trigger?.kind === "at" || record.trigger?.kind === "process_end" ? "once" : "recurring";
+}
+
+// Pure: does the record pass the toolbar filters? view = { agent, kind, state }, "" = no filter.
+function automationMatches(record, view) {
+  if (view.agent && record.agent_id !== view.agent) return false;
+  if (view.kind && automationKindGroup(record) !== view.kind) return false;
+  if (view.state) {
+    const wanted = view.state === "finished" ? "done" : view.state;
+    if (automationBadge(record) !== wanted) return false;
+  }
+  return true;
+}
+
+// Pure: a sorted copy. "next": soonest next run first, the ones without a next run last (most recent run first);
+// "last": most recent run first, never-run last; "title": A-Z.
+function automationSorted(records, sort) {
+  const text = (record) => record.title || "";
+  const byTitle = (a, b) => text(a).localeCompare(text(b));
+  const latestFirst = (a, b) => (b.last_run || "").localeCompare(a.last_run || "") || byTitle(a, b);
+  const order = {
+    title: byTitle,
+    last: (a, b) => (!a.last_run - !b.last_run) || latestFirst(a, b),
+    next: (a, b) => {
+      const soon = (r) => (r.status === "active" && r.enabled ? r.next_run : null);
+      const x = soon(a), y = soon(b);
+      if (x && y) return x.localeCompare(y) || byTitle(a, b);
+      return (!x - !y) || latestFirst(a, b);
+    },
+  };
+  return [...records].sort(order[sort] ?? order.next);
+}
+
 // Pure: the trigger object the API expects, from the form fields (the date-time input has no zone: it is Madrid time).
 function automationTriggerFromForm(fields) {
   if (fields.kind === "every") return { kind: "every", minutes: Number(fields.minutes) || 0 };
@@ -8750,9 +8793,21 @@ function automationLocalTime(value) {
   return Number.isNaN(when.getTime()) ? value : when.toLocaleString(state.preferences?.language === "es" ? "es-ES" : undefined, { dateStyle: "short", timeStyle: "short" });
 }
 
+// The agent's round picture (or its initial), drawn by the same helper as the switcher; the name is the tooltip and label.
+function automationAvatar(record) {
+  const agent = state.user?.agents?.find((candidate) => candidate.id === record.agent_id);
+  const name = record.agent_name || agent?.name || record.agent_id || "";
+  const node = element("span", { className: "automation-avatar", title: name });
+  node.setAttribute("role", "img");
+  node.setAttribute("aria-label", name);
+  renderAvatar(node, agent?.avatar, name);
+  return node;
+}
+
 function automationRow(record) {
   const badge = element("span", { className: `task-badge ${automationBadge(record)}`, textContent: tr(automationBadge(record)) });
   const title = element("strong", { className: "tasks-row-title", textContent: record.title });
+  const picture = automationAvatar(record);
   const bits = [record.agent_name, automationWhen(record.trigger)];
   if (record.next_run && record.enabled && record.status === "active") bits.push(tr("next {when}", { when: automationLocalTime(record.next_run) }));
   if (record.last_run) bits.push(tr("last {when}", { when: automationLocalTime(record.last_run) }));
@@ -8760,8 +8815,10 @@ function automationRow(record) {
   const meta = element("div", { className: "tasks-row-meta" }, element("span", { textContent: bits.join(" · ") }));
   const error = element("div", { className: "task-error", hidden: true });
   error.setAttribute("role", "alert");
-  const button = (text, handler) => {
-    const node = element("button", { type: "button", className: "secondary", textContent: text });
+  const button = (text, icon, handler) => {
+    const node = element("button", { type: "button", className: "icon-btn automation-action", title: text });
+    node.setAttribute("aria-label", text);
+    node.innerHTML = ICONS[icon];
     node.addEventListener("click", handler);
     return node;
   };
@@ -8770,20 +8827,20 @@ function automationRow(record) {
     try { await api(`/api/automations/${record.id}${path}`, options); } catch (err) { showTaskError(error, err); return; }
     automationPanelRefresh();
   };
-  const actions = element("div", { className: "task-actions" });
+  const actions = element("div", { className: "automation-actions" });
   if (record.status === "active") {
-    actions.append(record.enabled ? button(tr("Pause"), act("/pause")) : button(tr("Resume"), act("/resume")));
+    actions.append(record.enabled ? button(tr("Pause"), "pause", act("/pause")) : button(tr("Resume"), "play", act("/resume")));
   }
   actions.append(
-    button(tr("Edit"), () => automationFormOpen(record)),
-    button(tr("Delete"), async () => {
+    button(tr("Edit"), "pencil", () => automationFormOpen(record)),
+    button(tr("Delete"), "trash", async () => {
       const ok = await confirmDialog({
         title: tr("Delete automation"), message: tr("Delete this automation?"), confirmLabel: tr("Delete automation"), danger: true,
       });
       if (ok) act("", { method: "DELETE" })();
     }),
   );
-  const row = element("li", { className: "tasks-row automation-row" }, element("div", { className: "tasks-row-head" }, badge, title), meta, actions, error);
+  const row = element("li", { className: "tasks-row automation-row" }, element("div", { className: "tasks-row-head" }, picture, badge, title, actions), meta, error);
   row.dataset.enabled = String(record.enabled);
   row.dataset.id = record.id;
   if (record.history?.length) {
@@ -8798,15 +8855,56 @@ function automationRow(record) {
   return row;
 }
 
+const AUTOMATION_VIEW_KEY = "recall.automationsView";
+function automationViewLoad() {
+  try {
+    const value = JSON.parse(localStorage.getItem(AUTOMATION_VIEW_KEY) || "{}");
+    return { sort: ["next", "last", "title"].includes(value.sort) ? value.sort : "next", agent: "", kind: ["once", "recurring"].includes(value.kind) ? value.kind : "", state: ["active", "paused", "failed", "finished"].includes(value.state) ? value.state : "" };
+  } catch { return { sort: "next", agent: "", kind: "", state: "" }; }
+}
+automationPanel.view = automationViewLoad();
+function automationViewSave() {
+  try { localStorage.setItem(AUTOMATION_VIEW_KEY, JSON.stringify(automationPanel.view)); } catch { /* private mode */ }
+}
+
 function renderAutomationPanel() {
   const list = $("automations-list");
-  const finished = automationPanel.items.filter(automationFinished);
-  list.replaceChildren(...automationPanel.items.filter((record) => !automationFinished(record)).map(automationRow));
+  const view = automationPanel.view;
+  const shown = automationSorted(automationPanel.items.filter((record) => automationMatches(record, view)), view.sort);
+  const finished = shown.filter(automationFinished);
+  automationToolbarRender();
+  list.replaceChildren(...shown.filter((record) => !automationFinished(record)).map(automationRow));
   // The section is a native <details>: it starts closed and keeps its open state across the 10 s refresh (the node is reused).
   $("automations-finished").hidden = finished.length === 0;
   $("automations-finished-summary").textContent = tr("Finished ({count})", { count: finished.length });
   $("automations-finished-list").replaceChildren(...finished.map(automationRow));
   $("automations-empty").hidden = automationPanel.items.length > 0 || !automationPanel.loaded;
+  $("automations-nomatch").hidden = !(automationPanel.items.length > 0 && shown.length === 0);
+}
+
+// The toolbar: sort and three filters. The agent options come from the automations themselves.
+function automationToolbarRender() {
+  const view = automationPanel.view;
+  $("automations-toolbar").hidden = automationPanel.items.length === 0;
+  const agents = new Map(automationPanel.items.map((record) => [record.agent_id, record.agent_name || record.agent_id]));
+  if (view.agent && !agents.has(view.agent)) view.agent = "";
+  const fill = (id, options, value) => {
+    const select = $(id);
+    select.replaceChildren(...options.map(([key, label]) => element("option", { value: key, textContent: label })));
+    select.value = value;
+  };
+  fill("automations-sort", [["next", tr("Next run")], ["last", tr("Last run")], ["title", tr("Title")]], view.sort);
+  fill("automations-filter-agent", [["", tr("All agents")], ...[...agents].sort((a, b) => a[1].localeCompare(b[1]))], view.agent);
+  fill("automations-filter-kind", [["", tr("All types")], ["once", tr("One-shot")], ["recurring", tr("Recurring")]], view.kind);
+  fill("automations-filter-state", [["", tr("All states")], ["active", tr("active")], ["paused", tr("paused")], ["failed", tr("failed")], ["finished", tr("Finished")]], view.state);
+}
+
+for (const [id, key] of [["automations-sort", "sort"], ["automations-filter-agent", "agent"], ["automations-filter-kind", "kind"], ["automations-filter-state", "state"]]) {
+  $(id).addEventListener("change", () => {
+    automationPanel.view[key] = $(id).value;
+    automationViewSave();
+    renderAutomationPanel();
+  });
 }
 
 async function automationPanelRefresh() {

@@ -1509,7 +1509,7 @@
     <div id="automations-pane">
       <div class="automations-bar">
         <p id="automations-hint" class="model-note">Things an agent does later. Ask an agent that has the Automations tool group, or create one here.</p>
-        <button id="automation-new" type="button" class="primary">New automation</button>
+        <button id="automation-new" type="button" class="primary"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg> <span id="automation-new-label">New automation</span></button>
       </div>
       <form id="automation-form" hidden>
         <label><span id="automation-agent-label">Agent</span> <select id="automation-agent"></select></label>
@@ -1534,7 +1534,14 @@
           <button id="automation-cancel" type="button" class="secondary">Cancel</button>
         </div>
       </form>
+      <div id="automations-toolbar" hidden>
+        <select id="automations-sort"></select>
+        <select id="automations-filter-agent"></select>
+        <select id="automations-filter-kind"></select>
+        <select id="automations-filter-state"></select>
+      </div>
       <p id="automations-empty" class="model-note" hidden>No automations yet.</p>
+      <p id="automations-nomatch" class="model-note" hidden>No automation matches the filters.</p>
       <ul id="automations-list"></ul>
       <details id="automations-finished" hidden>
         <summary id="automations-finished-summary">Finished</summary>

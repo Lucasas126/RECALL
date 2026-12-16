@@ -135,6 +135,13 @@ class AutomationsPageTests(unittest.TestCase):
         self.assertIn('id="automations-finished-list"', html)
         self.assertIn("automationFinished", self.script)
 
+    def test_rows_show_the_agent_avatar(self) -> None:
+        self.assertIn("function automationAvatar(record)", self.script)
+        self.assertIn("renderAvatar(node, agent?.avatar, name)", self.script)
+        self.assertIn("picture, badge, title, actions", self.script)
+        css = (Path(__file__).resolve().parents[2] / "src/web/static/style.css").read_text(encoding="utf-8")
+        self.assertIn(".automation-avatar {", css)
+
     def test_the_pure_helpers_work(self) -> None:
         start = self.script.index("// Pure: the trigger sentence shown in a row")
         end = self.script.index("function automationLocalTime")
@@ -153,6 +160,20 @@ class AutomationsPageTests(unittest.TestCase):
             "assert.strictEqual(automationFinished({status:'active',enabled:false}), false);\n"
             "assert.strictEqual(automationFinished({status:'failed',enabled:false}), false);\n"
             "assert.strictEqual(automationFinished({status:'active',enabled:true}), false);\n"
+            "const R=(o)=>Object.assign({title:'t',status:'active',enabled:true,next_run:null,last_run:null,agent_id:'a',trigger:{kind:'every'}},o);\n"
+            "const names=(l,s)=>automationSorted(l,s).map(r=>r.title).join(',');\n"
+            "const L=[R({title:'none'}),R({title:'late',next_run:'2026-02-01T00:00'}),R({title:'soon',next_run:'2026-01-01T00:00'}),R({title:'paused',enabled:false,next_run:'2025-01-01T00:00'}),R({title:'old',status:'done',last_run:'2025-05-01T00:00',trigger:{kind:'at'}})];\n"
+            "assert.strictEqual(names(L,'next'),'soon,late,old,none,paused');\n"
+            "assert.strictEqual(names(L,'title'),'late,none,old,paused,soon');\n"
+            "assert.strictEqual(names([R({title:'a'}),R({title:'b',last_run:'2025-01-01T00:00'})],'last'),'b,a');\n"
+            "assert.strictEqual(automationKindGroup(R({trigger:{kind:'process_end'}})),'once');\n"
+            "assert.strictEqual(automationKindGroup(R({trigger:{kind:'cron'}})),'recurring');\n"
+            "const V=(o)=>Object.assign({agent:'',kind:'',state:''},o);\n"
+            "assert.strictEqual(L.filter(r=>automationMatches(r,V({kind:'once'}))).length,1);\n"
+            "assert.strictEqual(L.filter(r=>automationMatches(r,V({state:'paused'}))).length,1);\n"
+            "assert.strictEqual(L.filter(r=>automationMatches(r,V({state:'finished'}))).length,1);\n"
+            "assert.strictEqual(L.filter(r=>automationMatches(r,V({agent:'zzz'}))).length,0);\n"
+            "assert.strictEqual(L.filter(r=>automationMatches(r,V())).length,5);\n"
             "assert.deepStrictEqual(automationTriggerFromForm({kind:'every',minutes:'30'}), {kind:'every',minutes:30});\n"
             "assert.deepStrictEqual(automationTriggerFromForm({kind:'cron',cron:' 0 8 * * * '}), {kind:'cron',cron:'0 8 * * *'});\n"
             "assert.deepStrictEqual(automationTriggerFromForm({kind:'at',at:'2026-11-20T09:00'}), {kind:'at',at:'2026-11-20T09:00'});\n"

@@ -5,7 +5,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
-- Web: the Automations panel puts finished automations (one-shot runs that already happened and will never run again) in a separate "Finished (N)" section, collapsed by default. Active, paused and failed ones stay in the main list.
+- Web: Automations panel polish. Finished automations (one-shot runs that already happened) go in a separate "Finished (N)" section, collapsed by default; paused and failed ones stay in the main list. Rows show the agent's avatar and icon buttons (pause/resume, edit, delete) with tooltips. "New automation" fits on one line, also on phones. A small toolbar sorts (next run, last run, title) and filters (agent, one-shot or recurring, state); the choice is remembered in this browser. Default order is now soonest next run first.
 
 ## 0.10.5 (15 December 2026)
 
