@@ -6943,7 +6943,7 @@ const FILE_GLYPHS = {  // one icon per kind of file (AttachmentCards.fileKind), 
 };
 function fillFileCard(item, label, note = "", mime = "") {
   item.classList.add("file-card");
-  const kind = globalThis.AttachmentCards?.fileKind(label, mime) || "file";
+  const kind = globalThis.AttachmentCards.fileKind(label, mime);
   item.classList.add(`file-kind-${kind}`);
   const glyph = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   glyph.setAttribute("class", "icon"); glyph.setAttribute("viewBox", "0 0 24 24"); glyph.setAttribute("aria-hidden", "true");
@@ -7017,7 +7017,7 @@ function attachmentView(attachment) {
     item.textContent = label;
     if (CARDLESS_MODALITIES.includes(attachment.modality)) return item;  // an old turn without its data: a plain chip
     if (attachment.modality === "data") fillDataFileCard(item, label);  // styled like the cards of files an agent hands over
-    else fillFileCard(item, label, globalThis.AttachmentCards?.formatBytes(attachment.size) || "", attachment.mime_type);
+    else fillFileCard(item, label, globalThis.FilePanel.formatSize(attachment.size), attachment.mime_type);
     if (download) { item.href = source; item.download = label; item.title = tr("Download"); }
     return item;
   }
@@ -10516,7 +10516,6 @@ function renderPendingAttachments() {
     const item = document.createElement("span");
     item.className = "pending-attachment";
     item.textContent = attachment.name;
-    const cards = globalThis.AttachmentCards;
     if (attachment.modality === "data") fillDataFileCard(item, attachment.name);
     else if (attachment.modality === "image") {
       // a rounded thumbnail; the larger picture shows on hover or focus, and a click opens the viewer
@@ -10528,14 +10527,14 @@ function renderPendingAttachments() {
       open.title = attachment.name; open.setAttribute("aria-label", tr("Open {name}", { name: attachment.name }));
       open.append(thumb);
       open.addEventListener("click", () => openViewer({ kind: "image", src: attachment.data_url, name: attachment.name }));
-      cards.attachPreview(open, attachment.data_url, attachment.name);
+      globalThis.AttachmentCards.attachPreview(open, attachment.data_url, attachment.name);
       item.replaceChildren(open);
     } else if (attachment.modality === "audio") {
       // listen before sending: recordings pile up here and all look alike
       item.classList.add("with-player");
       item.replaceChildren(audioPlayerFor(attachment, attachment.data_url).element);
       if (attachment.early) item.append(earlyTranscriptionView(attachment));
-    } else if (!CARDLESS_MODALITIES.includes(attachment.modality)) fillFileCard(item, attachment.name, cards?.formatBytes(attachment.size) || "", attachment.mime_type);
+    } else if (!CARDLESS_MODALITIES.includes(attachment.modality)) fillFileCard(item, attachment.name, globalThis.FilePanel.formatSize(attachment.size), attachment.mime_type);
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "pending-remove";

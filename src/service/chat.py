@@ -3405,14 +3405,15 @@ class ChatService:
     ) -> _MessageRun:
         """Prepare user input, saving and converting attachments only when a turn is sent."""
         saved_lines = self._save_uploads(user_id, conversations, chat_id, attachments)  # the originals, before any conversion
-        new_media = [  # audio, video and PDFs are turned into text and frames for the model: keep the originals on the turn
-            {k: a[k] for k in ("name", "modality", "mime_type", "data_url")}  # so the person can play or open them back
-            for a in attachments if a["modality"] in ("audio", "video", "document")
-        ]
-        for entry, a in zip(new_media, [a for a in attachments if a["modality"] in ("audio", "video", "document")]):
+        def kept_media(a: dict) -> dict:  # the original, so the person can play or open it back
+            entry = {k: a[k] for k in ("name", "modality", "mime_type", "data_url")}
             if a["modality"] == "audio" and a.get("duration_seconds"):
-                entry["duration_seconds"] = round(float(a["duration_seconds"]), 2)  # so the player knows the length without decoding
-        new_media += [  # a data file is only a name on the turn: it lives in the uploads folder
+                entry["duration_seconds"] = round(float(a["duration_seconds"]), 2)  # the player knows the length without decoding
+            return entry
+
+        new_media = [  # audio, video and PDFs are turned into text and frames for the model: keep the originals on the turn
+            kept_media(a) for a in attachments if a["modality"] in ("audio", "video", "document")
+        ] + [  # a data file is only a name on the turn: it lives in the uploads folder
             {k: a[k] for k in ("name", "modality", "mime_type")} for a in attachments if a["modality"] == "data"
         ]
         media = list(new_media)

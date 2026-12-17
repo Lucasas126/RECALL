@@ -20,11 +20,7 @@ test("a voice note is the recorder's name; an uploaded file is not", () => {
   assert.equal(cards.voiceNoteSeconds("my-voice-12s.webm"), null);
 });
 
-test("sizes and kinds", () => {
-  assert.equal(cards.formatBytes(0), "");
-  assert.equal(cards.formatBytes(900), "900 B");
-  assert.equal(cards.formatBytes(2048), "2 KB");
-  assert.equal(cards.formatBytes(3 * 1024 * 1024), "3.0 MB");
+test("kinds", () => {
   assert.equal(cards.fileKind("a.PDF"), "pdf");
   assert.equal(cards.fileKind("x", "application/pdf"), "pdf");
   assert.equal(cards.fileKind("sales.csv"), "table");
@@ -32,6 +28,8 @@ test("sizes and kinds", () => {
   assert.equal(cards.fileKind("a.py"), "code");
   assert.equal(cards.fileKind("notes.md"), "text");
   assert.equal(cards.fileKind("README"), "file");
+  assert.equal(cards.fileKind("book.xlsx"), "table");
+  assert.equal(cards.fileKind("page.html"), "code");
 });
 
 test("peaks: fixed count, loudest slice is full height, silence is a flat minimum", () => {

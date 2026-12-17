@@ -1900,7 +1900,12 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 .pending-attachment .pending-open { display: block; padding: 0; border: 0; background: transparent; border-radius: var(--radius); cursor: zoom-in; }
 .pending-attachment .pending-open img { display: block; width: 64px; height: 64px; object-fit: cover; border-radius: var(--radius); border: 1px solid var(--line); }
 /* the cross is a fixed circle: the generic button sizing (min-height, padding) must not stretch it; the tap area is larger than the circle */
-#pending-attachments .pending-attachment > button.pending-remove { position: absolute; top: -7px; right: -7px; display: grid; place-items: center; box-sizing: border-box; flex: none; width: 22px; height: 22px; min-width: 22px; min-height: 22px; max-width: 22px; max-height: 22px; aspect-ratio: 1; padding: 0; margin: 0; border-radius: 50%; border: 2px solid var(--bg); background: var(--text); color: var(--bg); box-shadow: 0 1px 4px #0006; line-height: 0; cursor: pointer; opacity: 1; }   /* inverted solid disc with a ring in the page colour: one of the two always stands out, over a white, black or transparent picture and over any theme */
+/* inverted solid disc with a ring in the page colour: one of the two always stands out, over a white, black or transparent picture and over any theme */
+#pending-attachments .pending-attachment > button.pending-remove {
+  position: absolute; top: -7px; right: -7px; display: grid; place-items: center; box-sizing: border-box;
+  width: 22px; height: 22px; min-width: 0; min-height: 0; padding: 0; margin: 0; border-radius: 50%;
+  border: 2px solid var(--bg); background: var(--text); color: var(--bg); box-shadow: 0 1px 4px #0006; line-height: 0; cursor: pointer;
+}
 #pending-attachments .pending-attachment > button.pending-remove::after { content: ""; position: absolute; inset: -8px; border-radius: 50%; }
 @media (pointer: coarse) { #pending-attachments .pending-attachment > button.pending-remove::after { inset: -11px; } }   /* 44px tap area on touch */
 #pending-attachments .pending-attachment > button.pending-remove .icon { width: 12px; height: 12px; stroke-width: 2.4; color: inherit; pointer-events: none; }   /* not the file card's accent */

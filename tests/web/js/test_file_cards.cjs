@@ -22,6 +22,8 @@ class Node {
   replaceChildren(...n) { this.text = ""; this.children = n; }
   find(cls) { return this.children.flatMap((c) => [c, ...c.children]).find((c) => c.classes.has(cls)); }
 }
+globalThis.AttachmentCards = require(path.join(__dirname, "..", "..", "..", "src", "web", "static", "attachments.js"));
+globalThis.FilePanel = require(path.join(__dirname, "..", "..", "..", "src", "web", "static", "filepanel.js"));
 const document = { createElement: (t) => new Node(t), createElementNS: (_, t) => new Node(t) };
 const tr = (s) => s;
 const { attachmentView } = new Function("document", "tr",

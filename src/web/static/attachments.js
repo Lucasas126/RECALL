@@ -10,6 +10,8 @@
   const SEEK_STEP = 5;                      // seconds per arrow key
   const DECODE_MAX_BYTES = 12 * 1024 * 1024;  // a larger file is not decoded: no waveform, duration by seeking
   const SEEK_PROBE_MS = 4000;
+  const MIN_BAR = 0.1;                      // the shortest waveform bar
+  const panel = () => root.FilePanel || require("./filepanel.js");  // the file explorer's helpers (loaded before this file)
 
   // ------------------------------------------------------------------ pure helpers
   function formatClock(seconds) {
@@ -27,22 +29,15 @@
     return match ? Number(match[1]) : null;
   }
 
-  function formatBytes(bytes) {
-    if (!Number.isFinite(bytes) || bytes <= 0) return "";
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  }
-
-  // The look of a file card: pdf, table, archive, code, text or plain document.
+  // The look of a file card, from the explorer's guess (FilePanel.guessKind): pdf, table, archive, code or text; "file" for a
+  // name with no extension. The explorer's binary kind (archives, office files, media) shows the archive glyph, as it does there.
+  const TABLE_EXT = /\.(xlsx?|ods|parquet|tsv)$/i;
+  const GLYPH_OF_KIND = { pdf: "pdf", csv: "table", binary: "archive", code: "code", html: "code", text: "text", markdown: "text" };
   function fileKind(name, mime = "") {
-    const extension = (/\.([^.]+)$/.exec(String(name ?? ""))?.[1] || "").toLowerCase();
-    if (extension === "pdf" || mime === "application/pdf") return "pdf";
-    if (["csv", "tsv", "xls", "xlsx", "ods", "parquet"].includes(extension)) return "table";
-    if (["zip", "tar", "gz", "tgz", "7z", "rar", "bz2", "xz"].includes(extension)) return "archive";
-    if (["py", "js", "ts", "json", "html", "css", "sh", "rs", "go", "java", "c", "cpp", "yaml", "yml", "toml", "xml", "sql"].includes(extension)) return "code";
-    if (["txt", "md", "log", "rtf"].includes(extension)) return "text";
-    return "file";
+    if (mime === "application/pdf") return "pdf";
+    if (!/\.[^.]+$/.test(String(name ?? ""))) return "file";
+    if (TABLE_EXT.test(name)) return "table";
+    return GLYPH_OF_KIND[panel().guessKind(name)] || "file";
   }
 
   // `bars` heights between 0.08 and 1 from the samples of one channel: the largest absolute value of each slice, scaled so
@@ -60,7 +55,6 @@
     const loudest = Math.max(...peaks);
     return peaks.map((p) => (loudest > 0 ? Math.max(MIN_BAR, Math.sqrt(p / loudest)) : MIN_BAR));
   }
-  const MIN_BAR = 0.1;
 
   // The order cards are shown in: pictures, then video, audio, documents, data files; largest first inside a kind, and the
   // original order between equals. Returns the indexes of `attachments`; the list itself is never reordered.
@@ -77,6 +71,16 @@
   // the audio (which also gives the waveform), or, for a file too large to decode, by seeking far past the end. Cached by
   // source so a chat that draws the same file again does not read it twice.
   const infoCache = new Map();
+  const CACHE_MAX = 200;
+  // The cache key: the URL itself, or for a data URL (the composer, megabytes long) its length and a hash of evenly spaced
+  // characters, so the cache never holds the file's text.
+  function cacheKey(src) {
+    if (!src.startsWith("data:")) return src;
+    let hash = 2166136261;
+    const step = Math.max(1, Math.floor(src.length / 4096));
+    for (let i = 0; i < src.length; i += step) hash = Math.imul(hash ^ src.charCodeAt(i), 16777619) >>> 0;
+    return `data:${src.length}:${hash}`;
+  }
 
   function defaultDeps() {
     return {
@@ -110,8 +114,10 @@
 
   // `{ duration, peaks }`; either is null when it could not be read. Never throws: an unreadable file simply has no length.
   function audioInfo(src, deps = defaultDeps()) {
-    if (!infoCache.has(src)) {
-      infoCache.set(src, (async () => {
+    const key = cacheKey(src);
+    if (!infoCache.has(key)) {
+      if (infoCache.size >= CACHE_MAX) infoCache.delete(infoCache.keys().next().value);  // the oldest goes: the cache cannot grow with the page
+      infoCache.set(key, (async () => {
         try {
           const bytes = await deps.fetchBytes(src, DECODE_MAX_BYTES);
           if (bytes) {
@@ -122,7 +128,7 @@
         try { return { duration: await deps.probeDuration(src), peaks: null }; } catch { return { duration: null, peaks: null }; }
       })());
     }
-    return infoCache.get(src);
+    return infoCache.get(key);
   }
 
   // ------------------------------------------------------------------ the player
@@ -168,12 +174,11 @@
 
     const total = () => length ?? hint ?? (audio && Number.isFinite(audio.duration) ? audio.duration : null);
     const current = () => (audio ? audio.currentTime : pendingSeek ?? 0);
-    
+    const flat = Array.from({ length: BARS }, (_, i) => 0.25 + 0.2 * Math.abs(Math.sin(i * 0.9)));  // before the waveform is read
     function paintBars() {
       const heights = peaks || flat;
       bars.forEach((bar, i) => { bar.style.height = `${Math.round(heights[i] * 100)}%`; });
     }
-    const flat = Array.from({ length: BARS }, (_, i) => 0.25 + 0.2 * Math.abs(Math.sin(i * 0.9)));  // before the waveform is read
     function paint() {
       const span = total();
       const at = current();
@@ -319,7 +324,7 @@
     anchor.addEventListener("click", hidePreview);
   }
 
-  const api = { BARS, SPEEDS, formatClock, formatBytes, voiceNoteSeconds, fileKind, computePeaks, displayOrder, audioInfo, buildAudioPlayer, attachPreview, _clearCache: () => infoCache.clear() };
+  const api = { BARS, SPEEDS, formatClock, voiceNoteSeconds, fileKind, computePeaks, displayOrder, audioInfo, buildAudioPlayer, attachPreview, cacheKey, _clearCache: () => infoCache.clear() };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.AttachmentCards = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);
