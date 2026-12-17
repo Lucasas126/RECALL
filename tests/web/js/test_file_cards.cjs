@@ -66,5 +66,5 @@ const img = attachmentView(att("image", "a.png"));
 assert(img.classes.has("attachment-image") && !img.classes.has("file-card"));
 
 // the composer chip uses the same helper
-assert(/else if \(!CARDLESS_MODALITIES\.includes\(attachment\.modality\)\) fillFileCard\(item, attachment\.name\)/.test(src));
+assert(/else if \(!CARDLESS_MODALITIES\.includes\(attachment\.modality\)\) fillFileCard\(item, attachment\.name, /.test(src));
 console.log("ok");

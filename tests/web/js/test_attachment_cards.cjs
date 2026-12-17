@@ -1,0 +1,76 @@
+// attachments.js: clock, sizes, file kinds, waveform peaks, and the reliable duration of a recording (decode, else seek
+// probe, cached). Runs without a browser: the decoding steps are passed in.
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { test } = require("node:test");
+
+const cards = require(path.join(__dirname, "..", "..", "..", "src", "web", "static", "attachments.js"));
+
+test("the clock never shows NaN or Infinity", () => {
+  assert.equal(cards.formatClock(5), "0:05");
+  assert.equal(cards.formatClock(65.4), "1:05");
+  assert.equal(cards.formatClock(3725), "1:02:05");
+  for (const bad of [NaN, Infinity, -1, undefined, null]) assert.equal(cards.formatClock(bad), "0:00");
+});
+
+test("a voice note is the recorder's name; an uploaded file is not", () => {
+  assert.equal(cards.voiceNoteSeconds("voice-12s.webm"), 12);
+  assert.equal(cards.voiceNoteSeconds("voice-1s.mp4"), 1);
+  assert.equal(cards.voiceNoteSeconds("interview.webm"), null);
+  assert.equal(cards.voiceNoteSeconds("my-voice-12s.webm"), null);
+});
+
+test("sizes and kinds", () => {
+  assert.equal(cards.formatBytes(0), "");
+  assert.equal(cards.formatBytes(900), "900 B");
+  assert.equal(cards.formatBytes(2048), "2 KB");
+  assert.equal(cards.formatBytes(3 * 1024 * 1024), "3.0 MB");
+  assert.equal(cards.fileKind("a.PDF"), "pdf");
+  assert.equal(cards.fileKind("x", "application/pdf"), "pdf");
+  assert.equal(cards.fileKind("sales.csv"), "table");
+  assert.equal(cards.fileKind("a.zip"), "archive");
+  assert.equal(cards.fileKind("a.py"), "code");
+  assert.equal(cards.fileKind("notes.md"), "text");
+  assert.equal(cards.fileKind("README"), "file");
+});
+
+test("peaks: fixed count, loudest slice is full height, silence is a flat minimum", () => {
+  const samples = new Float32Array(4400);
+  samples[2200] = -0.5;
+  const peaks = cards.computePeaks(samples, cards.BARS);
+  assert.equal(peaks.length, cards.BARS);
+  assert.equal(Math.max(...peaks), 1);
+  assert.equal(peaks.filter((p) => p === 1).length, 1);
+  assert.ok(cards.computePeaks(new Float32Array(100)).every((p) => p === 0.08));
+  assert.ok(cards.computePeaks(new Float32Array(0)).every((p) => p === 0.08));
+});
+
+test("duration comes from decoding; the result is cached by source", async () => {
+  cards._clearCache();
+  let fetches = 0;
+  const deps = {
+    fetchBytes: async () => { fetches++; return new ArrayBuffer(8); },
+    decode: async () => ({ duration: 7.5, getChannelData: () => new Float32Array([0.1, 0.9, 0.2, 0.3]) }),
+    probeDuration: async () => { throw new Error("not needed"); },
+  };
+  const first = await cards.audioInfo("blob:a", deps);
+  assert.equal(first.duration, 7.5);
+  assert.equal(first.peaks.length, cards.BARS);
+  await cards.audioInfo("blob:a", deps);
+  assert.equal(fetches, 1);
+});
+
+test("a file too large to decode, or one that cannot be decoded, falls back to the seek probe, without a waveform", async () => {
+  cards._clearCache();
+  const probe = async () => 42;
+  const large = await cards.audioInfo("blob:big", { fetchBytes: async () => null, decode: async () => { throw new Error("no"); }, probeDuration: probe });
+  assert.deepEqual(large, { duration: 42, peaks: null });
+  const broken = await cards.audioInfo("blob:bad", { fetchBytes: async () => new ArrayBuffer(1), decode: async () => { throw new Error("bad data"); }, probeDuration: probe });
+  assert.deepEqual(broken, { duration: 42, peaks: null });
+});
+
+test("a file that cannot be read at all has no length and no error", async () => {
+  cards._clearCache();
+  const none = await cards.audioInfo("blob:none", { fetchBytes: async () => { throw new Error("offline"); }, decode: async () => {}, probeDuration: async () => { throw new Error("x"); } });
+  assert.deepEqual(none, { duration: null, peaks: null });
+});
