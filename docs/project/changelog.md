@@ -6,6 +6,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 ## Unreleased
 
 - Dream: a new trigger by activity. `dream.every_chats` or `dream.every_messages` start a session after N chats (with a user message) or N user messages since the last dream started, instead of by the clock; exclusive with the other three schedules, no numeric ceiling. Every kind of chat counts (also hidden, automation and task chats, so agents that only work through tasks dream too); dream sessions never count, never trigger themselves and never stack. The counter is kept in the dream state and survives restarts; any session start zeroes it. Settings > Dream has an "After N chats / messages" option; `GET /dream/status` shows `activity`.
+- Web: a dream that is running shows in the sidebar footer (agent avatar and name, open the session, stop). It rides on the chat list poll through the `X-Running-Dreams` header, so it adds no requests.
 
 ## 0.11.2 (17 December 2026)
 

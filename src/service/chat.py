@@ -5301,17 +5301,22 @@ class ChatService:
         return "\n".join(lines)
 
     def running_dreams(self, user_id: str) -> list[dict]:
-        """The dream sessions running now for the person's agents (and their spaces'), for the footer indicator."""
+        """The dream sessions running now for the person's agents (and their spaces'), for the footer indicator.
+
+        Polled with the chat list, so it stays cheap: a running session is found in memory or through the lock file,
+        and the agent's name and avatar are only built for agents that have one.
+        """
         items = []
-        for owner, space_id in self._owners_of(user_id):
-            for agent in self._own_agents(owner, space_id):
+        for owner, _space_id in self._owners_of(user_id):
+            for agent_id in self._user(owner).agents:
                 try:
-                    found = self._dream.running(owner, agent["id"])
+                    found = self._dream.running(owner, agent_id)
+                    if found is None:
+                        continue
+                    cfg = self._agent_config(owner, agent_id)
+                    items.append({"agent_id": cfg.id, "agent_name": cfg.name, "avatar": self._agent_avatar_view(owner, cfg), **found})
                 except Exception:  # one unreadable agent must not hide the others' dreams
-                    logger.exception("running dream check failed for %s/%s", owner, agent["id"])
-                    continue
-                if found is not None:
-                    items.append({"agent_id": agent["id"], "agent_name": agent["name"], "avatar": agent["avatar"], **found})
+                    logger.exception("running dream check failed for %s/%s", owner, agent_id)
         return items
 
     def dream_status(self, user_id: str, agent_id: str) -> dict:

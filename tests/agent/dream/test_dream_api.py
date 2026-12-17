@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import unittest
+from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
@@ -200,6 +201,40 @@ class DreamApiTests(unittest.TestCase):
         self.assertEqual(self.client.put(f"{self.base}/dream/settings", json=body).json()["dream"]["max_minutes"], 12)
         body["dream"]["max_minutes"] = 0
         self.assertEqual(self.client.put(f"{self.base}/dream/settings", json=body).status_code, 422)
+
+    def test_running_dream_rides_on_the_chat_list_header(self) -> None:
+        from tests.agent.dream.test_dream_limits import BlockingProvider
+
+        def running() -> list[dict]:
+            return json.loads(self.client.get("/api/chats").headers["X-Running-Dreams"])
+
+        self.assertEqual(running(), [])
+        blocking = BlockingProvider(honour_token=True)
+        self.addCleanup(blocking.release.set)
+        self.dream._deps.provider = lambda _: blocking
+        started = self.client.post(f"{self.base}/dream/start").json()
+        self.assertTrue(blocking.entered.wait(5))
+        found = running()
+        self.assertEqual([(d["agent_id"], d["agent_name"], d["session_id"], d["cancelling"]) for d in found],
+                         [("aria", "Aria", started["session_id"], False)])
+        self.assertEqual(self.service.running_dreams("user-a"), found)
+        self.client.post(f"{self.base}/dream/cancel")
+        self.assertTrue(self.dream.wait("user-a", "aria", 5))
+        self.assertEqual(running(), [])
+
+    def test_running_dream_of_another_process_is_found_through_the_lock(self) -> None:
+        state = SourceRegistry.for_agent("user-a", "aria").dream_state()
+        self.assertIsNone(self.dream.running("user-a", "aria"))
+        session_id = state.new_session_id(datetime.now())
+        state.append_event(session_id, {"type": "start"})  # a trace without a summary: still running
+        self.assertIsNone(self.dream.running("user-a", "aria"))  # nobody holds the lock yet
+        lock = state.run_lock()
+        self.assertTrue(lock.acquire())
+        self.addCleanup(lock.release)
+        found = self.dream.running("user-a", "aria")
+        self.assertEqual((found["session_id"], found["cancelling"]), (session_id, False))
+        state.request_cancel(session_id)
+        self.assertTrue(self.dream.running("user-a", "aria")["cancelling"])
 
     def test_cancel_route_stops_the_running_session(self) -> None:
         from tests.agent.dream.test_dream_limits import BlockingProvider
