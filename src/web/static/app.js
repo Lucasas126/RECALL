@@ -6802,11 +6802,22 @@ function activateView(container) {
 // The card of a file, the same before sending (composer) and after (message), from a person or an agent: icon, name,
 // optional note and the extension tag. Only real data files carry the "not processed directly" note.
 const CARDLESS_MODALITIES = ["image", "audio", "video"];  // shown as a picture or a player, not as a card
-function fillFileCard(item, label, note = "") {
+const FILE_GLYPHS = {  // one icon per kind of file (AttachmentCards.fileKind), all on the same page outline
+  file: "",
+  pdf: '<path d="M8.5 15.5h1.2a1.2 1.2 0 0 0 0-2.4H8.5V17M13 13v4h1a2 2 0 0 0 0-4z"/>',
+  table: '<path d="M8 12h8M8 15.5h8M12 12v6"/>',
+  archive: '<path d="M11 8h2M11 11h2M11 14h2"/><rect x="10" y="16" width="4" height="3" rx=".6"/>',
+  code: '<path d="m10 13-2 2 2 2M14 13l2 2-2 2"/>',
+  text: '<path d="M8.5 12h7M8.5 15h7M8.5 18h4"/>',
+};
+function fillFileCard(item, label, note = "", mime = "") {
   item.classList.add("file-card");
+  const kind = globalThis.AttachmentCards?.fileKind(label, mime) || "file";
+  item.classList.add(`file-kind-${kind}`);
   const glyph = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   glyph.setAttribute("class", "icon"); glyph.setAttribute("viewBox", "0 0 24 24"); glyph.setAttribute("aria-hidden", "true");
-  glyph.innerHTML = '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>';
+  glyph.innerHTML = '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>' + (FILE_GLYPHS[kind] || "");
+  item.title = label;  // the name is cut on a narrow card: the whole of it is in the tooltip
   const text = document.createElement("span");
   text.className = "file-card-text";
   const name = document.createElement("span");
@@ -6829,8 +6840,8 @@ function fillFileCard(item, label, note = "") {
 // A data file: the card plus the note and tooltip that say the model does not read it.
 function fillDataFileCard(item, label) {
   item.classList.add("data-file");
-  item.title = tr("Data file: saved on the server and passed to the agent as a path, not processed directly");
   fillFileCard(item, label, tr("Data file, not processed directly"));
+  item.title = tr("Data file: saved on the server and passed to the agent as a path, not processed directly");
 }
 
 // ---- chat media
@@ -6848,6 +6859,19 @@ function mediaSource(attachment, agentId, chatId) {
 }
 // ---- end chat media
 
+// The player of a recording or an audio file, in a sent message and in the composer. A voice note is the file the recorder
+// named after its length; its length is the one measured while recording, else read from the file by the player.
+function isVoiceNote(attachment) {
+  return globalThis.AttachmentCards.voiceNoteSeconds(attachment.name) !== null;
+}
+function audioPlayerFor(attachment, source) {
+  const voice = isVoiceNote(attachment);
+  return globalThis.AttachmentCards.buildAudioPlayer({
+    src: source, voice, title: attachment.name || "audio", duration: attachment.duration_seconds || null,
+    labels: { title: voice ? tr("Voice note") : attachment.name || "audio", play: tr("Play"), pause: tr("Pause"), seek: tr("Seek"), speed: tr("Playback speed") },
+  });
+}
+
 // One attachment of a sent message. `data_url` or `ref` (kept on the turn) lets the person see or hear what was sent.
 function attachmentView(attachment) {
   const label = attachment.name || attachment.modality || "attachment";
@@ -6862,8 +6886,14 @@ function attachmentView(attachment) {
     item.textContent = label;
     if (CARDLESS_MODALITIES.includes(attachment.modality)) return item;  // an old turn without its data: a plain chip
     if (attachment.modality === "data") fillDataFileCard(item, label);  // styled like the cards of files an agent hands over
-    else fillFileCard(item, label);
+    else fillFileCard(item, label, globalThis.AttachmentCards?.formatBytes(attachment.size) || "", attachment.mime_type);
     if (download) { item.href = source; item.download = label; item.title = tr("Download"); }
+    return item;
+  }
+  if (kind === "audio") {  // the custom player: a voice note shows "Voice note · 0:05", an uploaded file keeps its name
+    const player = audioPlayerFor(attachment, source);
+    item.classList.add("audio-card");
+    item.append(player.element);
     return item;
   }
   const media = document.createElement(kind === "image" ? "img" : kind);
@@ -10352,22 +10382,32 @@ function renderPendingAttachments() {
     const item = document.createElement("span");
     item.className = "pending-attachment";
     item.textContent = attachment.name;
+    const cards = globalThis.AttachmentCards;
     if (attachment.modality === "data") fillDataFileCard(item, attachment.name);
-    else if (!CARDLESS_MODALITIES.includes(attachment.modality)) fillFileCard(item, attachment.name);
-    if (attachment.modality === "audio") {
+    else if (attachment.modality === "image") {
+      // a rounded thumbnail; the larger picture shows on hover or focus, and a click opens the viewer
+      item.classList.add("pending-image");
+      const thumb = document.createElement("img");
+      thumb.src = attachment.data_url; thumb.alt = attachment.name;
+      const open = document.createElement("button");
+      open.type = "button"; open.className = "pending-open";
+      open.title = attachment.name; open.setAttribute("aria-label", tr("Open {name}", { name: attachment.name }));
+      open.append(thumb);
+      open.addEventListener("click", () => openViewer({ kind: "image", src: attachment.data_url, name: attachment.name }));
+      cards.attachPreview(open, attachment.data_url, attachment.name);
+      item.replaceChildren(open);
+    } else if (attachment.modality === "audio") {
       // listen before sending: recordings pile up here and all look alike
       item.classList.add("with-player");
-      const player = document.createElement("audio");
-      player.controls = true;
-      player.preload = "metadata";
-      player.src = attachment.data_url;
-      item.prepend(player);
+      item.replaceChildren(audioPlayerFor(attachment, attachment.data_url).element);
       if (attachment.early) item.append(earlyTranscriptionView(attachment));
-    }
+    } else if (!CARDLESS_MODALITIES.includes(attachment.modality)) fillFileCard(item, attachment.name, cards?.formatBytes(attachment.size) || "", attachment.mime_type);
     const remove = document.createElement("button");
     remove.type = "button";
+    remove.className = "pending-remove";
     remove.textContent = "×";
-    remove.title = `Remove ${attachment.name}`;
+    remove.title = tr("Remove {name}", { name: attachment.name });
+    remove.setAttribute("aria-label", remove.title);
     remove.addEventListener("click", () => {
       cancelEarlyTranscription(attachment);
       state.attachments.splice(index, 1);
@@ -10606,6 +10646,7 @@ async function voiceStart() {
       const total = state.attachments.filter((item) => item.modality !== "data").reduce((sum, item) => sum + item.size, 0) + file.size;
       if (total > MAX_TOTAL_FILE_BYTES) throw new Error(tr("Attachments exceed the 25 MB total limit"));
       const attachment = await readAttachment(file);
+      attachment.duration_seconds = Math.round(duration / 10) / 100;  // measured here: the header of the file has no length
       state.attachments.push(attachment);
       if (state.preferences?.early_voice_transcription === true && state.agentId) void startEarlyTranscription(attachment, file, state.agentId);
       renderPendingAttachments();
