@@ -291,6 +291,26 @@ class DreamManager:
             "pending_chats": len(ReviewQueue(sources.conversations(), state_source).pending()),
         }
 
+    def running(self, user_id: str, agent_id: str) -> dict | None:
+        """`{session_id, started_at, cancelling}` of the agent's running session, or None. Cheap enough for a list poll.
+
+        A session of another process is found through the run lock, which is only probed when its file exists.
+        """
+        with self._guard:
+            local = self._running.get((user_id, agent_id))
+        if local is not None:
+            return {
+                "session_id": local.session_id, "started_at": local.started_at,
+                "cancelling": local.runner.stop_reason == "cancelled",
+            }
+        state = self._deps.registry(self._deps.resolve_agent(user_id, agent_id)).dream_state()
+        if not state.resolve(".lock").exists() or not state.is_running():
+            return None
+        session_id = next((sid for sid in state.session_ids() if state.summary(sid) is None), None)
+        if session_id is None:
+            return None
+        return {"session_id": session_id, "started_at": state.state()["last_started_at"], "cancelling": state.pending_cancel() is not None}
+
     def preview_schedule(self, user_id: str, agent_id: str, dream: DreamConfig) -> dict:
         """When a draft schedule would next run (as if enabled), counted from the last session start or now."""
         config = self._deps.resolve_agent(user_id, agent_id)

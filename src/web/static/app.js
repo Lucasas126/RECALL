@@ -5257,12 +5257,66 @@ function paintNavAttention(chats = state.navChats ?? []) {
 // The chat list with the user's chosen limit; the server keeps chats needing attention beyond it and says the total.
 async function fetchChatList() {
   let total = null;
+  let dreams = null;
   const chats = await api(`/api/chats${chatListQuery(state.chatId, state.showHiddenChats, state.chatLimit, PAGE_ID)}`, {
-    onResponse: (res) => { total = Number(res.headers?.get("X-Total-Chats")); },
+    onResponse: (res) => { total = Number(res.headers?.get("X-Total-Chats")); dreams = res.headers?.get("X-Running-Dreams"); },
     signal: AbortSignal.timeout(POLL_TIMEOUT_MS),
   });
   state.chatTotal = Number.isFinite(total) && total > 0 ? total : chats.length;
+  if (dreams !== null && !IS_PANE) renderRunningDreams(parseRunningDreams(dreams));
   return chats;
+}
+
+// ---- running dreams in the sidebar footer: they ride on the chat list poll (header X-Running-Dreams), no request of their own
+// Pure: the header's JSON as a list of {agent_id, agent_name, avatar, session_id, cancelling}; anything else is no dream.
+function parseRunningDreams(text) {
+  try {
+    const items = JSON.parse(text ?? "[]");
+    return Array.isArray(items) ? items.filter((item) => item && typeof item.agent_id === "string" && typeof item.session_id === "string") : [];
+  } catch { return []; }
+}
+
+// the address of a dream session in the Agents view
+function dreamSessionHash(item) {
+  return `#agents/${encodeURIComponent(item.agent_id)}/dreams/${encodeURIComponent(item.session_id)}`;
+}
+
+let runningDreamsKey = "";
+function renderRunningDreams(items) {
+  const holder = $("dream-running");
+  const key = JSON.stringify(items.map((item) => [item.agent_id, item.session_id, item.cancelling, item.agent_name, item.avatar?.version ?? ""]));
+  if (key === runningDreamsKey) return;  // unchanged: leave the DOM (and a focused button) alone
+  runningDreamsKey = key;
+  holder.hidden = items.length === 0;
+  holder.replaceChildren(...items.map((item) => {
+    const avatar = element("span", { className: "dream-running-avatar" });
+    avatar.setAttribute("aria-hidden", "true");
+    renderAvatar(avatar, item.avatar, item.agent_name);
+    avatar.classList.add("agent-avatar-mini");
+    const text = element("span", { className: "dream-running-text" },
+      element("span", { className: "dream-running-name", textContent: item.agent_name, title: item.agent_name }),
+      element("span", { className: "dream-running-state", textContent: item.cancelling ? tr("Stopping the dream…") : tr("Dreaming…") }));
+    const open = element("button", { type: "button", className: "icon-btn", title: tr("Open the dream session"), textContent: "↗" });
+    open.setAttribute("aria-label", tr("Open the dream session of {agent}", { agent: item.agent_name }));
+    open.addEventListener("click", () => { location.hash = dreamSessionHash(item); });
+    const stop = element("button", { type: "button", className: "icon-btn", title: tr("Stop the dream"), textContent: "■", disabled: Boolean(item.cancelling) });
+    stop.setAttribute("aria-label", tr("Stop the dream of {agent}", { agent: item.agent_name }));
+    stop.addEventListener("click", () => stopRunningDream(item));
+    return element("div", { className: "dream-running-row" }, avatar, text, open, stop);
+  }));
+}
+
+async function stopRunningDream(item) {
+  if (!(await confirmDialog({
+    title: tr("Cancel dream session"), message: tr("Cancel the running dream session? A tool call in progress finishes first; chats it has not marked reviewed stay pending."),
+    confirmLabel: tr("Cancel session"), cancelLabel: tr("Keep running"), danger: true,
+  }))) return;
+  try {
+    await api(`/api/agents/${encodeURIComponent(item.agent_id)}/dream/cancel`, { method: "POST" });
+  } catch (err) {
+    console.error(err);
+  }
+  refreshChats().catch(() => {});
 }
 
 // One list request at a time: a poll that finds one in flight shares it (a slow server must not pile requests up), and one

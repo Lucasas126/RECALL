@@ -814,6 +814,16 @@ details.thinking { border-left: 2px solid var(--line); padding-left: 10px; displ
 .brand { font: 500 var(--s0)/1 var(--serif); letter-spacing: .2em; display: inline-flex; align-items: center; gap: 12px; }
 /* 32x27 = the logo's own pixel grid at 1:1, so every cell is a whole number of screen pixels */
 .brand-logo { width: 32px; height: 27px; flex: none; image-rendering: pixelated; }   /* the 32x27 sprite at 1 CSS px per art px */
+/* A running dream: one row per agent above the account row (avatar, name, open and stop) */
+#dream-running { display: flex; flex-direction: column; gap: 4px; padding: 8px 0 0; }
+.dream-running-row { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 6px; border: 1px solid var(--line); border-radius: 8px; font-size: var(--s-1, 13px); }
+.dream-running-row .dream-running-avatar { flex: none; width: 22px; height: 22px; }
+.dream-running-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
+.dream-running-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.dream-running-state { color: var(--ok); font-size: 12px; }
+.dream-running-state::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; background: var(--ok); animation: dream-pulse 1.6s ease-in-out infinite; }
+@keyframes dream-pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .dream-running-state::before { animation: none; } }
 .sidebar-footer { position: relative; display: flex; align-items: center; gap: 2px; padding-top: 10px; border-top: 1px solid var(--line); }
 #user-avatar { margin-right: 10px; }   /* shape and colours shared with #agent-avatar */
 .sidebar-footer #user-name { flex: 1; min-width: 0; margin-right: 4px; }
