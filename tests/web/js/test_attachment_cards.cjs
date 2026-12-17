@@ -41,8 +41,8 @@ test("peaks: fixed count, loudest slice is full height, silence is a flat minimu
   assert.equal(peaks.length, cards.BARS);
   assert.equal(Math.max(...peaks), 1);
   assert.equal(peaks.filter((p) => p === 1).length, 1);
-  assert.ok(cards.computePeaks(new Float32Array(100)).every((p) => p === 0.08));
-  assert.ok(cards.computePeaks(new Float32Array(0)).every((p) => p === 0.08));
+  assert.ok(cards.computePeaks(new Float32Array(100)).every((p) => p === 0.1));
+  assert.ok(cards.computePeaks(new Float32Array(0)).every((p) => p === 0.1));
 });
 
 test("duration comes from decoding; the result is cached by source", async () => {
@@ -73,4 +73,60 @@ test("a file that cannot be read at all has no length and no error", async () =>
   cards._clearCache();
   const none = await cards.audioInfo("blob:none", { fetchBytes: async () => { throw new Error("offline"); }, decode: async () => {}, probeDuration: async () => { throw new Error("x"); } });
   assert.deepEqual(none, { duration: null, peaks: null });
+});
+
+test("display order: pictures, video, audio, documents, data; largest first; stable; the list is not reordered", () => {
+  const list = [
+    { modality: "document", name: "small.pdf", size: 10 },
+    { modality: "audio", name: "a.webm", size: 5 },
+    { modality: "image", name: "small.png", size: 1 },
+    { modality: "document", name: "big.pdf", size: 900 },
+    { modality: "image", name: "big.png", size: 50 },
+    { modality: "data", name: "d.csv" },
+    { modality: "document", name: "same1.txt", size: 10 },
+  ];
+  const copy = JSON.stringify(list);
+  assert.deepEqual(cards.displayOrder(list).map((i) => list[i].name), ["big.png", "small.png", "a.webm", "big.pdf", "small.pdf", "same1.txt", "d.csv"]);
+  assert.equal(JSON.stringify(list), copy);
+});
+
+// A tiny DOM stand-in: enough for the player to be built and driven.
+function fakeDom() {
+  class Node {
+    constructor(tag) { this.tag = tag; this.children = []; this.style = {}; this.attrs = {}; this.listeners = {}; this.classList = { toggle() {}, add() {} }; this.textContent = ""; this.replaced = 0; }
+    append(...c) { this.children.push(...c); }
+    replaceChildren(...c) { this.children = c; this.replaced++; }
+    setAttribute(k, v) { this.attrs[k] = v; }
+    addEventListener(t, f) { (this.listeners[t] ||= []).push(f); }
+    getBoundingClientRect() { return { left: 0, width: 100 }; }
+    set innerHTML(v) {}
+  }
+  global.document = { createElement: (t) => new Node(t), createElementNS: (_, t) => new Node(t) };
+  const audios = [];
+  global.Audio = class extends Node {
+    constructor() { super("audio"); this.paused = true; this.currentTime = 0; this.duration = NaN; this.readyState = 0; audios.push(this); }
+    play() { this.paused = false; (this.listeners.play || []).forEach((f) => f()); return Promise.resolve(); }
+    pause() { this.paused = true; (this.listeners.pause || []).forEach((f) => f()); }
+  };
+  global.requestAnimationFrame = () => 1;
+  return audios;
+}
+
+test("pause stops playback and the play button is not rebuilt while the state is unchanged", () => {
+  const audios = fakeDom();
+  const player = cards.buildAudioPlayer({ src: "blob:p", title: "x.webm", duration: 10, labels: { title: "x.webm", play: "Play", pause: "Pause", seek: "Seek", speed: "Speed" }, deps: { fetchBytes: async () => null, decode: async () => {}, probeDuration: async () => null } });
+  const play = player.element.children[0];
+  const click = () => play.listeners.click.forEach((f) => f());
+  click();
+  assert.equal(audios[0].paused, false);
+  assert.equal(play.attrs["aria-label"], "Pause");
+  const rebuilt = play.replaced;
+  for (let i = 0; i < 5; i++) audios[0].listeners.timeupdate?.forEach((f) => f());  // frames while playing
+  player.setDuration(10);
+  assert.equal(play.replaced, rebuilt, "the icon must not be replaced on every frame: a click spanning frames would be lost");
+  click();
+  assert.equal(audios[0].paused, true);
+  assert.equal(play.attrs["aria-label"], "Play");
+  click();
+  assert.equal(audios[0].paused, false, "play works again after a pause");
 });

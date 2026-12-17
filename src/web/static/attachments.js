@@ -58,9 +58,19 @@
       peaks[i] = peak;
     }
     const loudest = Math.max(...peaks);
-    return peaks.map((p) => (loudest > 0 ? Math.max(MIN_BAR, p / loudest) : MIN_BAR));
+    return peaks.map((p) => (loudest > 0 ? Math.max(MIN_BAR, Math.sqrt(p / loudest)) : MIN_BAR));
   }
-  const MIN_BAR = 0.08;
+  const MIN_BAR = 0.1;
+
+  // The order cards are shown in: pictures, then video, audio, documents, data files; largest first inside a kind, and the
+  // original order between equals. Returns the indexes of `attachments`; the list itself is never reordered.
+  const KIND_RANK = { image: 0, video: 1, audio: 2, document: 3, data: 4 };
+  function displayOrder(attachments) {
+    return attachments.map((a, i) => i).sort((x, y) => {
+      const a = attachments[x], b = attachments[y];
+      return (KIND_RANK[a.modality] ?? 5) - (KIND_RANK[b.modality] ?? 5) || (Number(b.size) || 0) - (Number(a.size) || 0) || x - y;
+    });
+  }
 
   // ------------------------------------------------------------------ duration and waveform
   // MediaRecorder files carry no duration in their header: a player shows 0:00 or Infinity. The length is read by decoding
@@ -132,7 +142,7 @@
   function buildAudioPlayer({ src, labels, title, voice = false, duration = null, deps = null }) {
     const hint = voice ? voiceNoteSeconds(title) : null;
     let length = duration ?? null;
-    let peaks = null, filled = -1, speedIndex = 0, audio = null, pendingSeek = null, frame = 0, dragging = false;
+    let peaks = null, filled = -1, shownPlaying = null, speedIndex = 0, audio = null, pendingSeek = null, frame = 0, dragging = false;
 
     const root_ = document.createElement("div");
     root_.className = "audio-player";
@@ -174,17 +184,25 @@
       const fraction = span ? Math.min(1, at / span) : 0;
       const on = Math.round(fraction * BARS);
       if (on !== filled) { bars.forEach((bar, i) => bar.classList.toggle("on", i < on)); filled = on; }
-      time.textContent = audio && !audio.paused || at > 0 ? `${formatClock(at)} / ${formatClock(span)}` : formatClock(span);
+      time.textContent = `${formatClock(at)} / ${formatClock(span)}`;
       caption.textContent = voice ? labels.title : title;
       wave.setAttribute("aria-valuemax", String(Math.round(span || 0)));
       wave.setAttribute("aria-valuenow", String(Math.round(at)));
       wave.setAttribute("aria-valuetext", `${formatClock(at)} / ${formatClock(span)}`);
       root_.setAttribute("aria-label", voice ? `${labels.title} ${formatClock(span)}` : title);
       const isPlaying = !!audio && !audio.paused;
-      play.setAttribute("aria-label", isPlaying ? labels.pause : labels.play);
-      play.replaceChildren(svg(isPlaying ? PAUSE_PATH : PLAY_PATH));
-      speed.textContent = `${SPEEDS[speedIndex]}x`;
-      speed.setAttribute("aria-label", `${labels.speed}: ${SPEEDS[speedIndex]}x`);
+      // Rebuilt only when the state changes: replacing the icon on every frame while playing swallowed a click that lasts
+      // longer than one frame (the node under the pointer was gone before the button was released), so pause did nothing.
+      if (shownPlaying !== isPlaying) {
+        shownPlaying = isPlaying;
+        play.setAttribute("aria-label", isPlaying ? labels.pause : labels.play);
+        play.replaceChildren(svg(isPlaying ? PAUSE_PATH : PLAY_PATH));
+      }
+      const speedText = `${SPEEDS[speedIndex]}x`;
+      if (speed.textContent !== speedText) {
+        speed.textContent = speedText;
+        speed.setAttribute("aria-label", `${labels.speed}: ${speedText}`);
+      }
     }
     function tick() { paint(); frame = audio && !audio.paused ? requestAnimationFrame(tick) : 0; }
 
@@ -305,7 +323,7 @@
     anchor.addEventListener("click", hidePreview);
   }
 
-  const api = { BARS, SPEEDS, formatClock, formatBytes, voiceNoteSeconds, fileKind, computePeaks, audioInfo, buildAudioPlayer, attachPreview, _clearCache: () => infoCache.clear() };
+  const api = { BARS, SPEEDS, formatClock, formatBytes, voiceNoteSeconds, fileKind, computePeaks, displayOrder, audioInfo, buildAudioPlayer, attachPreview, _clearCache: () => infoCache.clear() };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.AttachmentCards = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);
