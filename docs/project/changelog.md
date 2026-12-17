@@ -3,6 +3,11 @@
 The notes of each release are on the GitHub Releases page. This file groups what changed by topic, starting with 0.4.0, which
 sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases between 5 and 15 November.
 
+## Unreleased
+
+- Web: attachments have a new look, before sending and in the sent message. Voice notes and audio files use a custom player (round accent play button, waveform that fills while playing, click or drag to seek, arrow keys, speed 1x / 1.5x / 2x); a voice note reads "Voice note" with its length, an uploaded audio file keeps its name. Pictures are rounded thumbnails (a larger preview on hover in the composer, click opens the viewer). Documents and data files share one card with an icon by type, the name and the size. In the composer the cards scroll sideways, show the remove cross on hover (always on touch screens) and audio plays on click.
+- Web: the length of a recording is now reliable. Browser recordings have no length in the file header, so players showed 0:00. The length measured while recording is stored on the turn (`duration_seconds` on an audio attachment); other and older files are decoded once in the browser (small files only, waiting until the card is near the screen) and, if that is not possible, read by seeking.
+
 ## 0.11.2 (17 December 2026)
 
 - Web: a reply that ends no longer moves the keyboard focus. With two chats side by side, when the reply in one pane finished, the text cursor jumped from the box you were typing in to the pane that had just finished. Now the box only gets the focus back when this page is the one in use and nothing else holds the focus (after your own send in the pane you are in, as before); a background reload of a chat never takes it.
