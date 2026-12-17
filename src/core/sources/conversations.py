@@ -579,6 +579,24 @@ class ConversationsSource(Source):
             self._write_queue(chat_id, items)
             return items
 
+    def queue_note_transcript(self, chat_id: str, data_url: str, text: str) -> bool:
+        """Keep what speech-to-text heard on the queued recording with these bytes, so the queue can show it.
+
+        Display only: the turn still transcribes (or reuses the early result) when it is sent. False when no queued
+        recording matches (sent or discarded meanwhile) or it already has a text."""
+        with self._queue_lock(chat_id):
+            items = self.queue_items(chat_id)
+            changed = False
+            for item in items:
+                for attachment in item["attachments"]:
+                    if attachment.get("modality") == "audio" and attachment.get("data_url") == data_url \
+                            and not (attachment.get("transcript") or "").strip():
+                        attachment["transcript"] = text
+                        changed = True
+            if changed:
+                self._write_queue(chat_id, items)
+            return changed
+
     def queue_clear(self, chat_id: str) -> None:
         """Remove the chat's persisted queue."""
         with self._queue_lock(chat_id):

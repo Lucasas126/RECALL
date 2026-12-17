@@ -5,7 +5,7 @@ const fs = require("fs");
 const path = require("path");
 
 const src = fs.readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", "app.js"), "utf8");
-const start = src.indexOf("function visibleUserText(text, media)");
+const start = src.indexOf("function visibleUserText(text, media");
 const end = src.indexOf("\n}\n", start) + 3;
 assert(start > 0 && end > start, "visibleUserText not found in app.js");
 const visibleUserText = new Function(src.slice(start, end) + "; return visibleUserText;")();
@@ -36,4 +36,10 @@ const mixed = [{ type: "text", text: `[AUDIO] Audio transcription:\nHello there\
 const cleaned = visibleUserText(mixed, [{ modality: "image" }, ...audio]);
 assert.strictEqual(cleaned[0].text, "Hello there");
 assert.strictEqual(cleaned[1], image);
+// a turn just written by the server (a queued message that joined the running reply) has no stored media yet: its
+// text is cleaned the same way, and the "[AUDIO]" heading goes so the heard text shows as plain text
+const live = `typed\n\n[AUDIO] Audio transcription:\nHello there\n\n${note}`;
+assert.strictEqual(visibleUserText(live, [{ modality: "audio" }], true), "typed\n\nHello there");
+assert.strictEqual(visibleUserText(live, [{ modality: "audio" }]), `typed\n\n[AUDIO] Audio transcription:\nHello there`);
+assert(src.includes("visibleUserText(payload.text, merged.attachments, true)"), "an injected queued turn must show the cleaned server text");
 console.log("ok");

@@ -3018,9 +3018,11 @@ class ChatService:
                 continue
             data = attachment["data_url"].partition(",")[2]
             padding = 2 if data.endswith("==") else int(data.endswith("="))
+            heard = (attachment.get("transcript") or "").strip() if attachment["modality"] == "audio" else ""
             attachments.append({
                 **{k: attachment[k] for k in ("name", "modality", "mime_type")},
                 "size": len(data) * 3 // 4 - padding,
+                **({"transcript": heard} if heard else {}),  # what was heard, so the queue shows it
             })
         return dict(item, attachments=attachments)
 
@@ -4575,11 +4577,25 @@ class ChatService:
             encoded = attachment["data_url"].partition(",")[2]
             if not encoded:
                 continue
-            self._early_transcripts.start(
-                _EarlyTranscripts.key(user_id, encoded, model, language, zdr, prompt),
-                lambda encoded=encoded, fmt=attachment["format"]: OpenRouterProvider(api_key=api_key).transcribe(
-                    encoded, fmt, model=model, language=language, prompt=prompt, zdr=zdr),
-            )
+            def work(attachment=attachment, encoded=encoded) -> str:
+                heard = OpenRouterProvider(api_key=api_key).transcribe(
+                    encoded, attachment["format"], model=model, language=language, prompt=prompt, zdr=zdr)
+                self._show_queued_transcript(user_id, agent_id, chat_id, attachment["data_url"], heard)
+                return heard
+
+            self._early_transcripts.start(_EarlyTranscripts.key(user_id, encoded, model, language, zdr, prompt), work)
+
+    def _show_queued_transcript(self, user_id: str, agent_id: str, chat_id: str, data_url: str, heard: str) -> None:
+        """Put what a queued recording sounded like on its queue item and tell the open pages (best effort)."""
+        if not (heard or "").strip():
+            return
+        try:
+            slot = self._slot(user_id, agent_id)
+            with slot.state:
+                if self._conversations(user_id, agent_id).queue_note_transcript(chat_id, data_url, heard.strip()):
+                    self.changes.publish(user_id, agent_id, chat_id, "queue")
+        except Exception:
+            logger.debug("could not show the transcript of a queued recording in %s/%s/%s", user_id, agent_id, chat_id, exc_info=True)
 
     @staticmethod
     def _extract_documents(text: str, attachments: list[dict]) -> tuple[str, list[dict]]:

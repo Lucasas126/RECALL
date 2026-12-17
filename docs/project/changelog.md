@@ -3,6 +3,11 @@
 The notes of each release are on the GitHub Releases page. This file groups what changed by topic, starting with 0.4.0, which
 sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases between 5 and 15 November.
 
+## Unreleased
+
+- Web: a message that joins the running reply from the queue no longer shows the notes written for the model (`[FILE] Original of ...`, the `[AUDIO]` heading); it shows the typed text and what was heard, as the saved chat does.
+- Web: a queued recording shows what was heard as soon as the speech-to-text finishes, without reloading the page (the queue list items carry `transcript` on a recording, and the queue change event fires again).
+
 ## 0.11.1 (16 December 2026)
 
 - Web: the notification sound no longer plays twice for a reply that ends in the open chat. The stream sounded it, and about a second later the chat list saw the same reply as unread and sounded it again whenever the window had no focus (another window or monitor, DevTools). The list now stays silent for the open chat in a visible tab, focused or not. Replies in other chats, approvals and automations sound as before.
