@@ -90,6 +90,28 @@ class DreamStateSource(Source):
             atomic_write_text(self.resolve(REVIEW_STATE_FILE), json.dumps(state, ensure_ascii=False, indent=2) + "\n")
             return state
 
+    # ------------------------------------------------------------------ activity counter
+
+    def record_activity(self, chat_id: str) -> None:
+        """Count one user message of `chat_id` toward the activity trigger (`dream.every_chats` / `every_messages`)."""
+        def count(state: dict) -> None:
+            activity = state["activity"]
+            activity["messages"] = int(activity.get("messages", 0)) + 1
+            if chat_id not in activity["chats"]:
+                activity["chats"].append(chat_id)
+
+        self.update_state(count)
+
+    def activity(self) -> dict:
+        """User messages and distinct chats counted since the last session started: `{"messages": n, "chats": n}`."""
+        activity = self.state()["activity"]
+        return {"messages": int(activity.get("messages", 0)), "chats": len(activity.get("chats", []))}
+
+    @staticmethod
+    def reset_activity(state: dict) -> None:
+        """Zero the activity counter inside an `update_state` change."""
+        state["activity"] = {"messages": 0, "chats": []}
+
     # ------------------------------------------------------------------ sessions
 
     def new_session_id(self, now: datetime) -> str:
@@ -141,4 +163,7 @@ class DreamStateSource(Source):
 
 
 def _empty_state() -> dict:
-    return {"chats": {}, "last_started_at": None, "last_finished_at": None, "scheduled_since": None}
+    return {
+        "chats": {}, "last_started_at": None, "last_finished_at": None, "scheduled_since": None,
+        "activity": {"messages": 0, "chats": []},
+    }

@@ -2471,6 +2471,7 @@ class ChatService:
             except BaseException:
                 conversations.delete_chat(chat_id)
                 raise
+        self._dream.note_activity(user_id, agent_id, chat_id)
         return chat_id
 
     def adopt_automation_chat(
@@ -5203,10 +5204,21 @@ class ChatService:
             if summary:
                 lines.append(summary if len(summary) <= 300 else summary[:299] + "…")
         schedule = status["schedule"]
-        if schedule["every_hours"] is None and schedule["daily_at"] is None and schedule["cron"] is None:
+        activity = status["activity"]
+        if schedule["every_hours"] is None and schedule["daily_at"] is None and schedule["cron"] is None and not (
+            schedule["every_chats"] or schedule["every_messages"]
+        ):
             lines.append(message(language, "Schedule: none (manual only)."))
         elif not schedule["enabled"]:
             lines.append(message(language, "Schedule: off (dream mode is disabled)."))
+        elif schedule["every_chats"] is not None:
+            lines.append(message(
+                language, "Schedule: every {count} chats ({done} so far).", count=schedule["every_chats"], done=activity["chats"],
+            ))
+        elif schedule["every_messages"] is not None:
+            lines.append(message(
+                language, "Schedule: every {count} messages ({done} so far).", count=schedule["every_messages"], done=activity["messages"],
+            ))
         elif schedule["every_hours"] is not None:
             lines.append(message(
                 language, "Schedule: every {hours} h; next run {next}.",
@@ -5251,10 +5263,19 @@ class ChatService:
             when = f" ({message(language, 'started {when}', when=format_local_time(status['last_started_at']))})" if status["last_started_at"] else ""
             lines.append(f"**🔄 {message(language, 'Running')}:** {message(language, 'yes')}{when}")
         schedule = status["schedule"]
-        if schedule["every_hours"] is None and schedule["daily_at"] is None and schedule["cron"] is None:
+        activity = status["activity"]
+        if schedule["every_hours"] is None and schedule["daily_at"] is None and schedule["cron"] is None and not (
+            schedule["every_chats"] or schedule["every_messages"]
+        ):
             value = message(language, "none (manual only)")
         elif not schedule["enabled"]:
             value = message(language, "off (dream mode is disabled)")
+        elif schedule["every_chats"] is not None:
+            value = message(language, "every {count} chats · {done} so far", count=schedule["every_chats"], done=activity["chats"])
+        elif schedule["every_messages"] is not None:
+            value = message(
+                language, "every {count} messages · {done} so far", count=schedule["every_messages"], done=activity["messages"],
+            )
         elif schedule["every_hours"] is not None:
             value = message(
                 language, "every {hours} h · next run {next}",

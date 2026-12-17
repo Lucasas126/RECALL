@@ -911,6 +911,8 @@ class DreamConfig(BaseModel):
     every_hours: Optional[int] = Field(default=None, ge=1, strict=True)
     daily_at: Optional[str] = Field(default=None, pattern=_DAILY_AT)
     cron: Optional[str] = Field(default=None, strict=True)  # five-field cron expression, local time
+    every_chats: Optional[int] = Field(default=None, ge=1, strict=True)  # a session after N chats had user messages since the last one
+    every_messages: Optional[int] = Field(default=None, ge=1, strict=True)  # a session after N user messages since the last one
     model: Optional[str] = Field(default=None, strict=True, min_length=1, max_length=256)  # None = user's chat model
     reasoning_effort: Optional[ReasoningEffort] = "medium"  # None sends no reasoning request
     max_tokens: int = Field(default=500_000, ge=0, strict=True)  # input + output per session; 0 = no cap
@@ -956,9 +958,17 @@ class DreamConfig(BaseModel):
 
     @model_validator(mode="after")
     def _one_schedule(self) -> "DreamConfig":
-        if sum(item is not None for item in (self.every_hours, self.daily_at, self.cron)) > 1:
-            raise ValueError("set only one of dream.every_hours, dream.daily_at and dream.cron")
+        triggers = (self.every_hours, self.daily_at, self.cron, self.every_chats, self.every_messages)
+        if sum(item is not None for item in triggers) > 1:
+            raise ValueError(
+                "set only one of dream.every_hours, dream.daily_at, dream.cron, dream.every_chats and dream.every_messages"
+            )
         return self
+
+    @property
+    def activity_trigger(self) -> bool:
+        """Whether sessions are launched by chat activity (`every_chats` / `every_messages`) instead of the clock."""
+        return self.every_chats is not None or self.every_messages is not None
 
 
 SoulChars = Annotated[int, Field(ge=1, strict=True)]
