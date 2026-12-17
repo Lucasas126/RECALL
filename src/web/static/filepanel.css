@@ -177,20 +177,17 @@ button.attachment-open:not(.icon-btn):not(.link):not(.primary) { min-height: 0; 
 
 /* In a media attachment the open button shares a row instead of adding one: a player has it on its right, a picture or video
    on the right of its label. */
-.attachment-image:has(> .attachment-open), .attachment-video:has(> .attachment-open) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
-.attachment-image:has(> .attachment-open) > img, .attachment-video:has(> .attachment-open) > video { grid-column: 1 / -1; }
-.attachment-audio:has(> .attachment-open) { display: grid; grid-template-columns: clamp(150px, calc(100vw - 150px), 300px) auto; align-items: center; column-gap: 4px; }
-.attachment-audio:has(> .attachment-open) > audio { width: 100%; }
-.attachment-audio:has(> .attachment-open) > .attachment-label { grid-column: 1 / -1; }
-.attachment-audio:has(> .attachment-open) > audio { grid-column: 1; grid-row: 1; }
-.attachment-audio:has(> .attachment-open) > .attachment-open { grid-column: 2; grid-row: 1; }
-.attachment-audio:has(> .attachment-open) > .attachment-label { grid-row: 2; }
+.attachment-video:has(> .attachment-open) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.attachment-video:has(> .attachment-open) > video { grid-column: 1 / -1; }
 /* Both header buttons push to the right with an auto margin; side by side they would split the free space and drift apart. */
 #chat-make-disposable:not([hidden]) + #filepanel-toggle { margin-left: 0; }
-.attachment-name.file-card, .pending-attachment.file-card { border-radius: var(--radius); padding: 8px 12px; font-size: 1em; gap: 10px; cursor: default; }
+.attachment-name.file-card, .pending-attachment.file-card { border-radius: var(--radius); padding: 5px 10px; font-size: .93em; gap: 8px; cursor: default; }
+.attachment-name.file-card > .icon, .pending-attachment.file-card > .icon { width: 18px; height: 18px; flex: none; }
 a.attachment-name.file-card { color: var(--text); text-decoration: none; cursor: pointer; }
 a.attachment-name.file-card:hover { border-color: var(--accent); }
-.attachment-name.file-card .attachment-open { flex-shrink: 0; }
+.attachment-name.file-card .attachment-open { flex-shrink: 0; margin-left: auto; }   /* far right, on every card */
+.attachment-audio.file-card { flex-direction: row; padding: 4px 10px 4px 6px; }   /* beats the column of the old media box: the open button sits at the right of the player */
+.attachment-audio.file-card > .audio-player { flex: 1 1 auto; width: auto; min-width: 280px; }
 .pending-attachment.file-card button { margin-left: 2px; color: var(--muted); font-size: 1.1em; }
 .pending-attachment.file-card button:hover { color: var(--text); }
 

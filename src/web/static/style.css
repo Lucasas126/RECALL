@@ -475,7 +475,7 @@ details.action pre { margin: 0; padding: 10px 12px; background: var(--code-bg); 
 .task-badge.stopped { color: var(--muted); }
 @media (max-width: 800px) {
   /* the tokens drop to a second line instead of being cut */
-  .task-card > summary { flex-wrap: wrap; row-gap: 2px; }
+  .task-card > summary { flex-wrap: wrap; row-gap: 0; }
   .task-card > summary .task-tokens { flex-basis: 100%; padding-left: 22px; }
 }
 .task-badge { flex: none; font-size: .85em; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--text); }
@@ -769,7 +769,6 @@ details.thinking { border-left: 2px solid var(--line); padding-left: 10px; displ
 .msg.editing .message-attachments { display: none; }  /* the chips of the editor stand in for them */
 .attachment-image, .attachment-audio, .attachment-video { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 6px; border-radius: 8px; max-width: min(100%, 360px); }
 .attachment-image img, .attachment-video video { max-width: min(320px, 70vw); max-height: 220px; border-radius: 6px; display: block; }   /* not a percentage: a percentage makes the bubble size itself from the picture's full width and leaves empty space on the right */
-.attachment-audio audio { width: min(300px, 70vw); height: 36px; }   /* not a percentage: the box shrinks to its content, so a percentage collapsed the player to a few pixels */
 .attachment-label { font-size: .8em; color: var(--muted); }
 .agent-files { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; }
 .icon-btn:hover:not(:disabled) { color: var(--text); background: var(--raised); border-color: transparent; }
@@ -1697,10 +1696,9 @@ select option { background: var(--panel); color: var(--text); }
 #composer:has(#mic.starting), #composer:has(#mic.starting):focus-within { border-color: #c0392b; box-shadow: 0 0 0 1px #c0392b; }
 #mic.starting .mic-wait { display: inline-block; order: -1; }
 @keyframes mic-spin { to { transform: rotate(360deg); } }
-.pending-attachment.with-player { flex: 0 1 auto; max-width: 100%; padding: 3px 6px 3px 4px; white-space: nowrap; }
 .pending-attachment .early-transcript { min-width: 12em; max-width: 100%; font: inherit; white-space: normal; resize: vertical; }
 .pending-attachment .early-transcript-status { white-space: normal; }
-.pending-attachment audio { flex: 0 1 120px; width: 120px; min-width: 0; height: 30px; }
+
 /* while waiting, a flat line between the spinner and the microphone: the level meter with no sound yet */
 #mic.starting::after { content: ""; order: 0; flex: 1 1 auto; height: 2px; border-radius: 1px; background: currentColor; opacity: .7; }
 #mic .mic-cancel { display: none; }
@@ -1872,4 +1870,63 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 @media (max-width: 640px) {
   #notify-menu .notify-row { padding: 12px 8px; }
   #notify-sound-test { min-height: 40px; }
+}
+
+/* ---- attachment cards: custom audio player, picture thumbnails, composer row (see attachments.js) */
+.audio-player { display: grid; grid-template-columns: auto minmax(48px, 1fr) auto auto; grid-template-areas: "play wave time speed"; align-items: center; column-gap: 8px; width: min(340px, 100%); min-width: 0; }
+.audio-player.named { grid-template-areas: "play title title title" "play wave time speed"; row-gap: 2px; }
+.audio-player button.ap-play:not(.icon-btn):not(.link):not(.primary) { grid-area: play; display: grid; place-items: center; box-sizing: border-box; width: 28px; height: 28px; min-width: 28px; min-height: 28px; aspect-ratio: 1; padding: 0; border-radius: 50%; background: var(--accent); border-color: var(--accent); color: var(--on-accent); cursor: pointer; }
+.audio-player button.ap-play:hover:not(:disabled) { background: var(--accent-strong); border-color: var(--accent-strong); }
+.audio-player .ap-play .icon { width: 14px; height: 14px; fill: currentColor; stroke: none; color: inherit; display: block; }
+.audio-player .ap-wave { grid-area: wave; display: flex; align-items: center; gap: 1px; height: 16px; min-width: 0; overflow: hidden; cursor: pointer; touch-action: none; }
+.audio-player .ap-wave i { flex: 1 1 0; min-width: 0; border-radius: 99px; background: var(--muted); opacity: .4; transition: background var(--ease), opacity var(--ease); }
+.audio-player .ap-wave i.on { background: var(--accent); opacity: 1; }
+.audio-player .ap-title { grid-area: title; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--s-2); font-weight: 600; }
+.audio-player .ap-time { grid-area: time; font-size: var(--s-2); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.audio-player button.ap-speed:not(.icon-btn):not(.link):not(.primary) { grid-area: speed; min-height: 0; padding: 0 6px; border-radius: 999px; font-size: var(--s-2); font-variant-numeric: tabular-nums; cursor: pointer; background: transparent; color: var(--muted); }
+.attachment-image { position: relative; display: inline-block; padding: 0; border: 0; background: transparent; }
+.attachment-image img { border-radius: var(--radius); }
+.attachment-image .attachment-label { display: none; }   /* the name is the alt text and shows in the viewer */
+
+/* composer: one scrolling row of cards, each kind with its own shape */
+#pending-attachments { flex-wrap: wrap; align-content: flex-start; overflow-y: auto; max-height: var(--pending-rows-h, 168px); align-items: center; gap: 12px 8px; scrollbar-width: thin; padding: 10px 10px 6px 4px; }   /* cards wrap; two rows show before the column scrolls. The room at the top and right is for the cross, which overhangs its card and would be clipped by the scrolling box */
+.pending-attachment { position: relative; flex: none; max-width: min(78vw, 340px); border-radius: var(--radius); }
+.pending-attachment.with-player { flex-wrap: wrap; max-width: 100%; width: min(240px, 78vw); padding: 4px 10px 4px 6px; white-space: normal; }
+.pending-attachment.with-player .audio-player { width: 100%; }
+.pending-attachment.with-player .early-transcript, .pending-attachment.with-player .early-transcript-status { flex: 1 1 100%; }
+.pending-attachment.file-card { max-width: min(78vw, 260px); }
+.pending-attachment .file-card-text { max-width: 180px; }
+.pending-attachment.pending-image { padding: 0; border: 0; background: transparent; }
+.pending-attachment .pending-open { display: block; padding: 0; border: 0; background: transparent; border-radius: var(--radius); cursor: zoom-in; }
+.pending-attachment .pending-open img { display: block; width: 64px; height: 64px; object-fit: cover; border-radius: var(--radius); border: 1px solid var(--line); }
+/* the cross is a fixed circle: the generic button sizing (min-height, padding) must not stretch it; the tap area is larger than the circle */
+/* inverted solid disc with a ring in the page colour: one of the two always stands out, over a white, black or transparent picture and over any theme */
+#pending-attachments .pending-attachment > button.pending-remove {
+  position: absolute; top: -7px; right: -7px; display: grid; place-items: center; box-sizing: border-box;
+  width: 22px; height: 22px; min-width: 0; min-height: 0; padding: 0; margin: 0; border-radius: 50%;
+  border: 2px solid var(--bg); background: var(--text); color: var(--bg); box-shadow: 0 1px 4px #0006; line-height: 0; cursor: pointer;
+}
+#pending-attachments .pending-attachment > button.pending-remove::after { content: ""; position: absolute; inset: -8px; border-radius: 50%; }
+@media (pointer: coarse) { #pending-attachments .pending-attachment > button.pending-remove::after { inset: -11px; } }   /* 44px tap area on touch */
+#pending-attachments .pending-attachment > button.pending-remove .icon { width: 12px; height: 12px; stroke-width: 2.4; color: inherit; pointer-events: none; }   /* not the file card's accent */
+#pending-attachments .pending-attachment > button.pending-remove:hover, #pending-attachments .pending-attachment > button.pending-remove:focus-visible { background: var(--danger); color: var(--on-danger); }
+@media (hover: hover) and (pointer: fine) {
+  #pending-attachments .pending-attachment > button.pending-remove { opacity: 0; transition: opacity var(--ease), background var(--ease); }   /* touch screens have no hover: there the cross always shows */
+  #pending-attachments .pending-attachment:hover > button.pending-remove, #pending-attachments .pending-attachment:focus-within > button.pending-remove { opacity: 1; }
+}
+.image-preview { position: fixed; z-index: 60; padding: 4px; border-radius: var(--radius); background: var(--raised); border: 1px solid var(--line-strong); box-shadow: var(--shadow); pointer-events: none; }
+.image-preview[hidden] { display: none; }
+.image-preview img { display: block; max-width: 100%; max-height: 300px; border-radius: calc(var(--radius) - 3px); }
+
+/* the open-in-panel button on the media cards: beside the player, and on the corner of a picture */
+.attachment-image > .attachment-open { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; margin: 0; background: var(--raised); color: var(--text); border: 1px solid var(--line-strong); opacity: 0; transition: opacity var(--ease); }
+.attachment-image:hover > .attachment-open, .attachment-image > .attachment-open:focus-visible { opacity: 1; }
+@media (hover: none) { .attachment-image > .attachment-open { opacity: .9; } }   /* touch screens have no hover */
+.attachment-image > .attachment-open:hover { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+/* touch: the small round buttons keep their look but get a 44px tap area around them */
+@media (pointer: coarse) {
+  .attachment-open, .audio-player .ap-play, .audio-player button.ap-speed:not(.icon-btn):not(.link):not(.primary) { position: relative; }
+  .attachment-open::after, .audio-player .ap-play::after, .audio-player button.ap-speed::after { content: ""; position: absolute; inset: -9px; }
+  .audio-player button.ap-speed { z-index: 1; }   /* above the composer cross's tap area, which reaches over the right of the pill */
+  .audio-player button.ap-speed::after { inset: -13px -3px -13px -9px; }   /* little to the right: the cross of a composer card is just there */
 }

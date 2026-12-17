@@ -429,12 +429,16 @@ class ChatAttachment(BaseModel):
     transcript_id: str = Field(default="", pattern=r"^(?:[A-Za-z0-9_-]{8,64})?$")
     # recordings only, with `transcript_id`: the heard text as the person left it (they may correct it before sending)
     transcript: str = Field(default="", max_length=100_000)
+    # recordings only: the length measured while recording (the file header of a browser recording has none); 0 = unknown
+    duration_seconds: float = Field(default=0, ge=0, le=86_400)
 
     @model_validator(mode="after")
     def _body_or_reference(self) -> "ChatAttachment":
         """A data file is a reference to a stored upload; every other kind carries its bytes as a data URL."""
         if (self.transcript_id or self.transcript) and self.modality != "audio":
             raise ValueError("only a recording can carry a transcription")
+        if self.duration_seconds and self.modality != "audio":
+            raise ValueError("only a recording can carry a duration")
         if self.modality == "data":
             if self.data_url or not self.upload or data_extension(self.name) is None:
                 raise ValueError("a data file needs an upload reference and a data file name")
@@ -3027,6 +3031,7 @@ class ChatService:
                 **{k: attachment[k] for k in ("name", "modality", "mime_type")},
                 "size": len(data) * 3 // 4 - padding,
                 **({"transcript": heard} if heard else {}),  # what was heard, so the queue shows it
+                **({"duration_seconds": attachment["duration_seconds"]} if attachment.get("duration_seconds") else {}),
             })
         return dict(item, attachments=attachments)
 
@@ -3400,9 +3405,14 @@ class ChatService:
     ) -> _MessageRun:
         """Prepare user input, saving and converting attachments only when a turn is sent."""
         saved_lines = self._save_uploads(user_id, conversations, chat_id, attachments)  # the originals, before any conversion
+        def kept_media(a: dict) -> dict:  # the original, so the person can play or open it back
+            entry = {k: a[k] for k in ("name", "modality", "mime_type", "data_url")}
+            if a["modality"] == "audio" and a.get("duration_seconds"):
+                entry["duration_seconds"] = round(float(a["duration_seconds"]), 2)  # the player knows the length without decoding
+            return entry
+
         new_media = [  # audio, video and PDFs are turned into text and frames for the model: keep the originals on the turn
-            {k: a[k] for k in ("name", "modality", "mime_type", "data_url")}  # so the person can play or open them back
-            for a in attachments if a["modality"] in ("audio", "video", "document")
+            kept_media(a) for a in attachments if a["modality"] in ("audio", "video", "document")
         ] + [  # a data file is only a name on the turn: it lives in the uploads folder
             {k: a[k] for k in ("name", "modality", "mime_type")} for a in attachments if a["modality"] == "data"
         ]

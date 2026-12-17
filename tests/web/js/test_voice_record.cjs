@@ -17,4 +17,4 @@ assert.strictEqual(VOICE_HOLD_MS, 500);
 assert.strictEqual(isVoiceHold(499), false);
 assert.strictEqual(isVoiceHold(500), true);
 // pending audio attachments get a player
-assert(src.includes('document.createElement("audio")'), "pending audio must have a player");
+assert(src.includes("audioPlayerFor(attachment, attachment.data_url)"), "pending audio must have a player");
