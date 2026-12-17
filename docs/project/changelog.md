@@ -3,6 +3,10 @@
 The notes of each release are on the GitHub Releases page. This file groups what changed by topic, starting with 0.4.0, which
 sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases between 5 and 15 November.
 
+## Unreleased
+
+- Web: "Open chat with this agent" in the agents tab now works with a split view open: the new chat takes the focused pane instead of staying hidden behind the panes.
+
 ## 0.11.2 (17 December 2026)
 
 - Web: a reply that ends no longer moves the keyboard focus. With two chats side by side, when the reply in one pane finished, the text cursor jumped from the box you were typing in to the pane that had just finished. Now the box only gets the focus back when this page is the one in use and nothing else holds the focus (after your own send in the pane you are in, as before); a background reload of a chat never takes it.

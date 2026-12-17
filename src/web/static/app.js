@@ -2300,6 +2300,8 @@ $("agent-open-chat").addEventListener("click", async () => {
   if (!agentId || state.agentForm.busy || state.modelBusy || state.settingsBusy) return;
   await showTab("chats");
   await switchAgent(agentId);
+  // in a split view the new chat takes the focused pane (the single-chat view is hidden behind the panes)
+  if (state.agentId === agentId && state.chatId) SplitView.showInFocusedPane?.(agentId, state.chatId);
 });
 
 function fillAgentForm(agent) {
