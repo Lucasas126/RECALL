@@ -12,8 +12,8 @@ vm.runInContext(`${code}
 this.api = { dreamPickerFromSchedule, dreamScheduleFromPicker, dreamParseWeekdays };`, context);
 const api = context.api;
 const plain = (value) => JSON.parse(JSON.stringify(value));
-const stored = (fields) => ({ every_hours: null, daily_at: null, cron: null, ...fields });
-const picker = (fields) => ({ mode: "repeat", n: 1, unit: "hours", time: "", weekdays: [], cron: "", ...fields });
+const stored = (fields) => ({ every_hours: null, daily_at: null, cron: null, every_chats: null, every_messages: null, ...fields });
+const picker = (fields) => ({ mode: "repeat", n: 1, unit: "hours", time: "", weekdays: [], cron: "", count: null, per: "chats", ...fields });
 
 test("existing configs load into the picker", () => {
   assert.deepEqual(plain(api.dreamPickerFromSchedule(stored({}))), picker({ mode: "manual", n: null }));
@@ -56,4 +56,11 @@ test("stored -> picker -> stored is stable", () => {
   }
   // equivalent spellings normalise: they keep their meaning
   assert.deepEqual(plain(api.dreamScheduleFromPicker(api.dreamPickerFromSchedule(stored({ cron: "0 22 * * thu" })))), stored({ cron: "0 22 * * 4" }));
+});
+
+test("the activity trigger loads and compiles both ways", () => {
+  assert.deepEqual(plain(api.dreamPickerFromSchedule(stored({ every_chats: 5 }))), picker({ mode: "activity", n: null, count: 5, per: "chats" }));
+  assert.deepEqual(plain(api.dreamPickerFromSchedule(stored({ every_messages: 40 }))), picker({ mode: "activity", n: null, count: 40, per: "messages" }));
+  assert.deepEqual(plain(api.dreamScheduleFromPicker(picker({ mode: "activity", count: 5, per: "chats" }))), stored({ every_chats: 5 }));
+  assert.deepEqual(plain(api.dreamScheduleFromPicker(picker({ mode: "activity", count: 40, per: "messages" }))), stored({ every_messages: 40 }));
 });

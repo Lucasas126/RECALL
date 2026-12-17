@@ -697,6 +697,15 @@
                 </div>
                 <span id="dream-repeat-hint" class="model-note"></span>
               </div>
+              <div id="dream-activity-block" class="dream-repeat">
+                <label class="model-filter"><input id="dream-mode-activity" type="radio" name="dream-mode" value="activity">
+                  <span id="dream-mode-activity-label">After</span>
+                  <input id="dream-activity-n" type="text" inputmode="numeric" autocomplete="off" class="inline-number" data-number data-unit="" aria-labelledby="dream-mode-activity-label">
+                  <select id="dream-activity-unit" aria-label="Unit">
+                    <option value="chats">chats</option><option value="messages">messages</option>
+                  </select></label>
+                <span id="dream-activity-hint" class="model-note">Counts chats or messages of any kind (also automation and task chats) since the last dream started. Dream sessions are not counted and never start while another runs.</span>
+              </div>
               <label class="model-filter"><input id="dream-mode-cron" type="radio" name="dream-mode" value="cron">
                 <span id="dream-mode-cron-label">Advanced: cron expression</span>
                 <input id="dream-cron" type="text" autocomplete="off" spellcheck="false" maxlength="120" placeholder="0 22 * * thu" aria-labelledby="dream-mode-cron-label"></label>
