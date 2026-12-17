@@ -20,6 +20,7 @@ const ICONS = {
   eyeOff: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24\"/><path d=\"M1 1l22 22\"/></svg>",
   pause: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M8 5v14M16 5v14\"/></svg>",
   play: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M7 4.5v15l12-7.5z\"/></svg>",
+  open: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M7 17 17 7\"/><path d=\"M8 7h9v9\"/></svg>",
   moon: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z\"/></svg>",
 };
 // a split-view pane: an iframe of this page that shows one chat (see splitview.js); index.html sets the class before first paint
@@ -5316,7 +5317,7 @@ function renderRunningDreams(items) {
     : items.length === 1 ? `${items[0].agent_name}: ${dreamRemaining(items[0], now)}` : tr("Dreams");
   $("dream-running-label").textContent = label;
   $("dream-running-body").replaceChildren(...items.map((item) => {
-    const avatar = element("span", { className: "dream-running-avatar" });
+    const avatar = element("span", { className: "automation-avatar", title: item.agent_name });   // the automations panel's round picture, drawn by the same helper
     avatar.setAttribute("aria-hidden", "true");
     renderAvatar(avatar, item.avatar, item.agent_name);
     const state = item.running ? (item.running.cancelling ? tr("Stopping the dream…") : tr("Dreaming…")) : dreamRemaining(item, now);
@@ -5325,11 +5326,13 @@ function renderRunningDreams(items) {
       element("span", { className: item.running ? "dream-running-state running" : "dream-running-state", textContent: state }));
     const row = element("div", { className: "dream-running-row" }, avatar, text);
     if (item.running) {
-      const open = element("button", { type: "button", className: "icon-btn", title: tr("Open the dream session"), textContent: "↗" });
+      const open = element("button", { type: "button", className: "icon-btn automation-action", title: tr("Open the dream session") });
       open.setAttribute("aria-label", tr("Open the dream session of {agent}", { agent: item.agent_name }));
+      open.innerHTML = ICONS.open;
       open.addEventListener("click", () => { $("dream-running-body").hidden = true; location.hash = dreamSessionHash(item); });
-      const stop = element("button", { type: "button", className: "icon-btn", title: tr("Stop the dream"), textContent: "■", disabled: Boolean(item.running.cancelling) });
+      const stop = element("button", { type: "button", className: "icon-btn automation-action", title: tr("Stop the dream"), disabled: Boolean(item.running.cancelling) });
       stop.setAttribute("aria-label", tr("Stop the dream of {agent}", { agent: item.agent_name }));
+      stop.innerHTML = ICONS.stop;
       stop.addEventListener("click", () => stopRunningDream(item));
       row.append(open, stop);
     }
