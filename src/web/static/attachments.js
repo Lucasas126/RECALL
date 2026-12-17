@@ -314,7 +314,7 @@
   function attachPreview(anchor, src, name) {
     anchor.addEventListener("pointerenter", (event) => { if (event.pointerType !== "touch") showPreview(anchor, src, name); });
     anchor.addEventListener("pointerleave", hidePreview);
-    anchor.addEventListener("focus", () => showPreview(anchor, src, name));
+    anchor.addEventListener("focus", () => { if (anchor.matches(":focus-visible")) showPreview(anchor, src, name); });   // a tap focuses too (and the viewer gives the focus back on closing): only the keyboard shows it
     anchor.addEventListener("blur", hidePreview);
     anchor.addEventListener("click", hidePreview);
   }

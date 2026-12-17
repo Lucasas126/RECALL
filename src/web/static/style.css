@@ -1898,3 +1898,9 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 .attachment-image:hover > .attachment-open, .attachment-image > .attachment-open:focus-visible { opacity: 1; }
 @media (hover: none) { .attachment-image > .attachment-open { opacity: .9; } }   /* touch screens have no hover */
 .attachment-image > .attachment-open:hover { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+/* touch: the small round buttons keep their look but get a 44px tap area around them */
+@media (pointer: coarse) {
+  .attachment-open, .audio-player .ap-play, .audio-player button.ap-speed:not(.icon-btn):not(.link):not(.primary) { position: relative; }
+  .attachment-open::after, .audio-player .ap-play::after, .audio-player button.ap-speed::after { content: ""; position: absolute; inset: -9px; }
+  .audio-player button.ap-speed::after { inset: -13px -9px; }
+}
