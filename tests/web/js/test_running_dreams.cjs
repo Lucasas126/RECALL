@@ -13,12 +13,12 @@ const plain = (value) => JSON.parse(JSON.stringify(value));
 const NOW = Date.parse("2026-12-17T10:00:00+00:00");
 const at = (minutes) => new Date(NOW + minutes * 60000).toISOString();
 
-test("the header is parsed and malformed items are dropped", () => {
+test("the response is parsed and malformed items are dropped", () => {
   const item = { agent_id: "atlas", agent_name: "Atlas", avatar: null, running: null, trigger: "chats", left: 3 };
-  assert.deepEqual(plain(context.api.parseDreams(JSON.stringify([item, { agent_id: 3 }, null]))), [item]);
-  assert.deepEqual(plain(context.api.parseDreams("[]")), []);
-  assert.deepEqual(plain(context.api.parseDreams("not json")), []);
-  assert.deepEqual(plain(context.api.parseDreams('{"a":1}')), []);
+  assert.deepEqual(plain(context.api.parseDreams([item, { agent_id: 3 }, null])), [item]);
+  assert.deepEqual(plain(context.api.parseDreams([])), []);
+  assert.deepEqual(plain(context.api.parseDreams("not a list")), []);
+  assert.deepEqual(plain(context.api.parseDreams({ a: 1 })), []);
 });
 
 test("the session link addresses the agent's dream", () => {

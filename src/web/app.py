@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import os
@@ -267,6 +268,11 @@ def _avatar_response(request: Request, avatar, content: bytes) -> Response:
     if avatar.etag in (tag.strip() for tag in request.headers.get("if-none-match", "").split(",")):
         return Response(status_code=304, headers=headers)
     return Response(content, media_type=avatar.media_type, headers=headers)
+
+
+def _dreams_revision(items: list) -> str:
+    """A short digest of the footer's dream overview: the page refetches the overview only when it changes."""
+    return hashlib.sha1(json.dumps(items, sort_keys=True).encode()).hexdigest()[:12]
 
 
 def _sse(event: str, data, generation_id: str = "") -> str:
@@ -729,9 +735,15 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
         # Always a plain list. With `limit` it holds the newest chats plus those needing attention; the header has the total.
         chats, total = service.list_all_chats_page(user_id, keep, include_hidden, limit, page)
         response.headers["X-Total-Chats"] = str(total)
-        # the footer's dream indicator (running sessions, what is left until the next) rides on this poll (ASCII JSON)
-        response.headers["X-Dreams"] = json.dumps(service.running_dreams(user_id))
+        # the footer's dream indicator rides on this poll as a short digest; the page fetches /api/dreams only when it changes
+        # (a header with a row per agent could pass a proxy's header limit)
+        response.headers["X-Dreams-Rev"] = _dreams_revision(service.running_dreams(user_id))
         return chats
+
+    @app.get("/api/dreams")
+    def dreams_overview(user_id: str = Depends(current_user)):
+        """Running dream sessions and what is left until the next automatic one, per agent (the footer indicator)."""
+        return service.running_dreams(user_id)
 
     @app.get("/api/agents/{agent_id}/chats")
     def list_chats(

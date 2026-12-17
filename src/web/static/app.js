@@ -5257,24 +5257,30 @@ function paintNavAttention(chats = state.navChats ?? []) {
 // The chat list with the user's chosen limit; the server keeps chats needing attention beyond it and says the total.
 async function fetchChatList() {
   let total = null;
-  let dreams = null;
+  let dreamsRev = null;
   const chats = await api(`/api/chats${chatListQuery(state.chatId, state.showHiddenChats, state.chatLimit, PAGE_ID)}`, {
-    onResponse: (res) => { total = Number(res.headers?.get("X-Total-Chats")); dreams = res.headers?.get("X-Dreams"); },
+    onResponse: (res) => { total = Number(res.headers?.get("X-Total-Chats")); dreamsRev = res.headers?.get("X-Dreams-Rev"); },
     signal: AbortSignal.timeout(POLL_TIMEOUT_MS),
   });
   state.chatTotal = Number.isFinite(total) && total > 0 ? total : chats.length;
-  if (dreams !== null && !IS_PANE) renderRunningDreams(parseDreams(dreams));
+  if (dreamsRev && !IS_PANE) refreshDreams(dreamsRev);
   return chats;
 }
 
 // ---- dreams in the footer strip (left of the usage selector): running sessions and what is left until the next one.
-// They ride on the chat list poll (header X-Dreams), no request of their own.
-// Pure: the header's JSON as a list of {agent_id, agent_name, avatar, running, trigger, next_run, left, every}.
-function parseDreams(text) {
+// The chat list poll carries a short digest (header X-Dreams-Rev); GET /api/dreams is fetched only when it changes.
+// Pure: the response as a list of {agent_id, agent_name, avatar, running, trigger, next_run, left, every}.
+function parseDreams(items) {
+  return Array.isArray(items) ? items.filter((item) => item && typeof item.agent_id === "string") : [];
+}
+
+let dreamsRevSeen = null;
+async function refreshDreams(rev) {
+  if (rev === dreamsRevSeen) { renderRunningDreams(dreamItems); return; }  // same data: only the "in 3 h" texts may age
   try {
-    const items = JSON.parse(text ?? "[]");
-    return Array.isArray(items) ? items.filter((item) => item && typeof item.agent_id === "string") : [];
-  } catch { return []; }
+    renderRunningDreams(parseDreams(await api("/api/dreams", { signal: AbortSignal.timeout(POLL_TIMEOUT_MS) })));
+    dreamsRevSeen = rev;
+  } catch (err) { console.error(err); }
 }
 
 // the address of a dream session in the Agents view

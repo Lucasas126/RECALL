@@ -2471,7 +2471,10 @@ class ChatService:
             except BaseException:
                 conversations.delete_chat(chat_id)
                 raise
-        self._dream.note_activity(user_id, agent_id, chat_id)
+        try:
+            self._dream.note_activity(user_id, agent_id, chat_id)
+        except Exception:  # the report is written; a counter that cannot be updated must not fail the run
+            logger.exception("dream activity not counted for %s/%s", user_id, agent_id)
         return chat_id
 
     def adopt_automation_chat(

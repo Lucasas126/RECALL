@@ -202,13 +202,15 @@ class DreamApiTests(unittest.TestCase):
         body["dream"]["max_minutes"] = 0
         self.assertEqual(self.client.put(f"{self.base}/dream/settings", json=body).status_code, 422)
 
-    def test_running_dream_rides_on_the_chat_list_header(self) -> None:
+    def test_running_dream_is_listed_and_the_poll_carries_a_digest(self) -> None:
         from tests.agent.dream.test_dream_limits import BlockingProvider
 
         def running() -> list[dict]:
-            return [d for d in json.loads(self.client.get("/api/chats").headers["X-Dreams"]) if d["running"]]
+            return [d for d in self.client.get("/api/dreams").json() if d["running"]]
 
         self.assertEqual(running(), [])
+        quiet = self.client.get("/api/chats").headers["X-Dreams-Rev"]
+        self.assertEqual(self.client.get("/api/chats").headers["X-Dreams-Rev"], quiet)
         blocking = BlockingProvider(honour_token=True)
         self.addCleanup(blocking.release.set)
         self.dream._deps.provider = lambda _: blocking
@@ -218,6 +220,7 @@ class DreamApiTests(unittest.TestCase):
         self.assertEqual([(d["agent_id"], d["agent_name"], d["running"]["session_id"], d["running"]["cancelling"]) for d in found],
                          [("aria", "Aria", started["session_id"], False)])
         self.assertEqual(self.service.running_dreams("user-a"), found)
+        self.assertNotEqual(self.client.get("/api/chats").headers["X-Dreams-Rev"], quiet)  # the page refetches when it changes
         self.client.post(f"{self.base}/dream/cancel")
         self.assertTrue(self.dream.wait("user-a", "aria", 5))
         self.assertEqual(running(), [])
