@@ -9843,8 +9843,10 @@ function addMessage(role, parent = state.view ?? $("messages"), author = null) {
       const open = stored && globalThis.FilePanel?.attachmentButton({ name: stored.name, file: stored.file }, state.chatId);
       if (open) item.append(open);  // opens the upload in the file panel
     });
-    if (replace) attachmentBox.replaceChildren(...items);
-    else attachmentBox.append(...items);
+    // shown by kind, then size (the stored order is untouched; the buttons above were matched to it first)
+    const shown = globalThis.AttachmentCards.displayOrder(attachments).map((i) => items[i]);
+    if (replace) attachmentBox.replaceChildren(...shown);
+    else attachmentBox.append(...shown);
   }
   // Files the agent hands over (`send_file`) sit in their own box at the very end of the turn: later steps and text are
   // added above it, so it never scrolls out of sight. A person's own attachments stay above the message instead.
@@ -10378,7 +10380,8 @@ function renderPendingAttachments() {
     box.id = "pending-attachments";
     $("composer").insertBefore(box, $("input"));
   }
-  box.replaceChildren(...state.attachments.map((attachment, index) => {
+  box.replaceChildren(...globalThis.AttachmentCards.displayOrder(state.attachments).map((index) => {
+    const attachment = state.attachments[index];
     const item = document.createElement("span");
     item.className = "pending-attachment";
     item.textContent = attachment.name;
