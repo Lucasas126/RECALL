@@ -73,23 +73,21 @@ def conversation_key(messages: list[dict]) -> str | None:
 def convert_messages(messages: list[dict]) -> tuple[str, list[dict]]:
     """`(instructions, input items)` for a chat history.
 
-    The system messages before the first conversation item become `instructions`; later ones (hints, notes) stay in
-    place as `developer` messages, so `instructions` is the same on every request of a conversation.
-    tool results become `function_call_output` items keyed by call id.
+    System messages become `developer` messages of `input`, each where it stands, and `instructions` is always the
+    same short text. The backend does not cache the top-level `instructions` of the newer models (the Codex CLI
+    sends none either), so a long system prompt kept there would never be a cache hit; in `input` it is.
+    Tool results become `function_call_output` items keyed by call id.
     Encrypted reasoning is replayed on every assistant turn that has it, so the prefix of the input only grows
     between requests (a changing history prefix would miss the prompt cache).
     """
-    instructions: list[str] = []
     items: list[dict] = []
     for message in messages:
         role = message.get("role")
         content = message.get("content")
         if role in ("system", "developer"):
             text = _text_of(content)
-            if text and items:  # a note inside the history stays where it is: `instructions` must not change
+            if text:
                 items.append({"type": "message", "role": "developer", "content": [{"type": "input_text", "text": text}]})
-            elif text:
-                instructions.append(text)
         elif role == "user":
             items.append({"type": "message", "role": "user", "content": _user_parts(content)})
         elif role == "assistant":
@@ -108,7 +106,7 @@ def convert_messages(messages: list[dict]) -> tuple[str, list[dict]]:
             items.append({"type": "function_call_output", "call_id": message["tool_call_id"], "output": _text_of(content)})
         else:
             raise ValueError(f"unsupported message role {role!r}")
-    return "\n\n".join(instructions) or DEFAULT_INSTRUCTIONS, items
+    return DEFAULT_INSTRUCTIONS, items
 
 
 def convert_tools(tools: list[dict] | None) -> list[dict]:

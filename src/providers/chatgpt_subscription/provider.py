@@ -173,7 +173,9 @@ class ChatGPTSubscriptionProvider(LLMProvider):
         payload = self._payload(messages, model, reasoning, effort, tools)
         headers = {**request_headers(self.credentials.current()), "Accept": "text/event-stream"}
         if "prompt_cache_key" in payload:
-            headers["session_id"] = payload["prompt_cache_key"]
+            # the backend derives its cache affinity from this header (the Codex CLI sends the same id as the key)
+            headers["session-id"] = payload["prompt_cache_key"]
+            headers["x-client-request-id"] = payload["prompt_cache_key"]
         logger.debug("request model=%s reasoning=%s msgs=%d tools=%d", model, reasoning, len(messages), len(tools or []))
         text, thinking = "", ""
         calls: list[dict] = []

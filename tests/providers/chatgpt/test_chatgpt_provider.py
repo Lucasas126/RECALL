@@ -76,7 +76,7 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(payload["model"], "gpt-5.5")
         self.assertIs(payload["store"], False)
         self.assertIs(payload["stream"], True)
-        self.assertEqual(payload["instructions"], "sys")
+        self.assertEqual(payload["input"][0]["content"][0]["text"], "sys")
 
     def test_completed_summary_fallback_is_independent_of_answer_streaming(self):
         output = [{"type": "reasoning", "encrypted_content": "opaque-payload", "summary": [
@@ -142,8 +142,9 @@ class ProviderTests(unittest.TestCase):
         self.assertNotEqual(p1["prompt_cache_key"], p3["prompt_cache_key"])
         self.assertEqual(p2["input"][: len(p1["input"])], p1["input"])
         self.assertEqual(p1["instructions"], p2["instructions"])
-        self.assertEqual(h1.get("session_id"), p1["prompt_cache_key"])
-        self.assertEqual(h2.get("session_id"), h1.get("session_id"))
+        self.assertEqual(h1.get("session-id"), p1["prompt_cache_key"])
+        self.assertEqual(h2.get("session-id"), h1.get("session-id"))
+        self.assertEqual(h1.get("x-client-request-id"), p1["prompt_cache_key"])
 
     def test_cached_tokens_are_reported(self):
         usage = {"input_tokens": 100, "output_tokens": 5, "input_tokens_details": {"cached_tokens": 80}}

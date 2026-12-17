@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from src.providers.chatgpt_subscription.convert import REASONING_KEY, convert_messages, convert_tools, reasoning_effort
+from src.providers.chatgpt_subscription.convert import DEFAULT_INSTRUCTIONS, REASONING_KEY, convert_messages, convert_tools, reasoning_effort
 
 
 class ConvertTests(unittest.TestCase):
@@ -13,16 +13,17 @@ class ConvertTests(unittest.TestCase):
             {"role": "assistant", "content": "ok", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "f", "arguments": "{}"}}]},
             {"role": "tool", "tool_call_id": "c1", "content": "result"},
         ])
-        self.assertEqual(instructions, "be brief")
-        self.assertEqual(items[0]["content"][0], {"type": "input_text", "text": "look"})
-        self.assertEqual(items[0]["content"][1]["type"], "input_image")
-        self.assertEqual(items[0]["content"][1]["image_url"], "data:image/png;base64,AAAA")
-        self.assertEqual(items[1]["content"][0]["type"], "output_text")
-        self.assertEqual(items[2], {"type": "function_call", "call_id": "c1", "name": "f", "arguments": "{}"})
-        self.assertEqual(items[3], {"type": "function_call_output", "call_id": "c1", "output": "result"})
+        self.assertEqual(instructions, DEFAULT_INSTRUCTIONS)
+        self.assertEqual(items[0], {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "be brief"}]})
+        self.assertEqual(items[1]["content"][0], {"type": "input_text", "text": "look"})
+        self.assertEqual(items[1]["content"][1]["type"], "input_image")
+        self.assertEqual(items[1]["content"][1]["image_url"], "data:image/png;base64,AAAA")
+        self.assertEqual(items[2]["content"][0]["type"], "output_text")
+        self.assertEqual(items[3], {"type": "function_call", "call_id": "c1", "name": "f", "arguments": "{}"})
+        self.assertEqual(items[4], {"type": "function_call_output", "call_id": "c1", "output": "result"})
 
     def test_default_instructions_and_bad_role(self):
-        self.assertTrue(convert_messages([{"role": "user", "content": "x"}])[0])
+        self.assertEqual(convert_messages([{"role": "user", "content": "x"}])[0], DEFAULT_INSTRUCTIONS)
         with self.assertRaises(ValueError):
             convert_messages([{"role": "weird", "content": "x"}])
 
@@ -36,11 +37,12 @@ class ConvertTests(unittest.TestCase):
         self.assertEqual([i.get("id") for i in items2 if i.get("type") == "reasoning"], ["r1", "r2"])
         self.assertEqual(items2[: len(items1)], items1)
 
-    def test_mid_history_system_notes_do_not_change_instructions(self):
+    def test_system_text_goes_to_input_not_to_instructions(self):
         base = [{"role": "system", "content": "sys"}, {"role": "user", "content": "q"}]
         hinted = [*base, {"role": "system", "content": "hint"}]
         self.assertEqual(convert_messages(base)[0], convert_messages(hinted)[0])
         _, items = convert_messages(hinted)
+        self.assertEqual(items[0]["content"][0]["text"], "sys")
         self.assertEqual(items[-1]["role"], "developer")
         self.assertEqual(items[-1]["content"][0]["text"], "hint")
 
