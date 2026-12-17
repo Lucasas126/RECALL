@@ -801,6 +801,8 @@
       fine.addEventListener?.("change", recheck);
 
       api.sync = sync;
+      // a chat opened from outside the sidebar (the agent editor): in a split view it replaces the focused pane
+      api.showInFocusedPane = (agentId, chatId) => { if (!visibleSplit()) return false; showInFocused(agentId, chatId); return true; };
       api.pushLayout = () => pushLayout();
       api.decorate = decorate;
       api.relabel = relabel;
