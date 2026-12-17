@@ -10405,7 +10405,10 @@ function renderPendingAttachments() {
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "pending-remove";
-    remove.textContent = "×";
+    const cross = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    cross.setAttribute("class", "icon"); cross.setAttribute("viewBox", "0 0 24 24"); cross.setAttribute("aria-hidden", "true");
+    cross.innerHTML = '<path d="M6 6l12 12M18 6 6 18"/>';
+    remove.append(cross);
     remove.title = tr("Remove {name}", { name: attachment.name });
     remove.setAttribute("aria-label", remove.title);
     remove.addEventListener("click", () => {
