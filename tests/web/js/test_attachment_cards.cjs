@@ -95,6 +95,7 @@ function fakeDom() {
   class Node {
     constructor(tag) { this.tag = tag; this.children = []; this.style = {}; this.attrs = {}; this.listeners = {}; this.classList = { toggle() {}, add() {} }; this.textContent = ""; this.replaced = 0; }
     append(...c) { this.children.push(...c); }
+    prepend(...c) { this.children.unshift(...c); }
     replaceChildren(...c) { this.children = c; this.replaced++; }
     setAttribute(k, v) { this.attrs[k] = v; }
     addEventListener(t, f) { (this.listeners[t] ||= []).push(f); }
@@ -115,7 +116,7 @@ function fakeDom() {
 test("pause stops playback and the play button is not rebuilt while the state is unchanged", () => {
   const audios = fakeDom();
   const player = cards.buildAudioPlayer({ src: "blob:p", title: "x.webm", duration: 10, labels: { title: "x.webm", play: "Play", pause: "Pause", seek: "Seek", speed: "Speed" }, deps: { fetchBytes: async () => null, decode: async () => {}, probeDuration: async () => null } });
-  const play = player.element.children[0];
+  const play = player.element.children.find((c) => c.tag === "button" && c.className === "ap-play");
   const click = () => play.listeners.click.forEach((f) => f());
   click();
   assert.equal(audios[0].paused, false);
