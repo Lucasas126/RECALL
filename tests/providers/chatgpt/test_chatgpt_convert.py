@@ -26,12 +26,23 @@ class ConvertTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             convert_messages([{"role": "weird", "content": "x"}])
 
-    def test_reasoning_replayed_on_newest_only(self):
-        item = {"type": "reasoning", "id": "r", "encrypted_content": "e"}
-        msgs = [{"role": "assistant", "content": "a", REASONING_KEY: [item]}, {"role": "user", "content": "q"},
-                {"role": "assistant", "content": "b", REASONING_KEY: [item]}]
-        _, items = convert_messages(msgs)
-        self.assertEqual(sum(1 for i in items if i.get("type") == "reasoning"), 1)
+    def test_reasoning_replayed_on_every_turn_so_the_prefix_is_stable(self):
+        first = {"type": "reasoning", "id": "r1", "encrypted_content": "e1"}
+        second = {"type": "reasoning", "id": "r2", "encrypted_content": "e2"}
+        turn1 = [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a", REASONING_KEY: [first]}]
+        turn2 = [*turn1, {"role": "user", "content": "q2"}, {"role": "assistant", "content": "b", REASONING_KEY: [second]}]
+        _, items1 = convert_messages(turn1)
+        _, items2 = convert_messages(turn2)
+        self.assertEqual([i.get("id") for i in items2 if i.get("type") == "reasoning"], ["r1", "r2"])
+        self.assertEqual(items2[: len(items1)], items1)
+
+    def test_mid_history_system_notes_do_not_change_instructions(self):
+        base = [{"role": "system", "content": "sys"}, {"role": "user", "content": "q"}]
+        hinted = [*base, {"role": "system", "content": "hint"}]
+        self.assertEqual(convert_messages(base)[0], convert_messages(hinted)[0])
+        _, items = convert_messages(hinted)
+        self.assertEqual(items[-1]["role"], "developer")
+        self.assertEqual(items[-1]["content"][0]["text"], "hint")
 
     def test_tools_and_effort(self):
         tool = convert_tools([{"type": "function", "function": {"name": "f", "description": "d", "parameters": {"type": "object"}}}])[0]

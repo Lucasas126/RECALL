@@ -1,7 +1,9 @@
 """Chat messages and tools (OpenAI chat shape) -> Responses API `instructions`, `input` items and tools."""
 from __future__ import annotations
 
+import hashlib
 import json
+import uuid
 from typing import Any
 
 from src.providers.provider import UnsupportedModalityError
@@ -55,36 +57,43 @@ def _user_parts(content: Any) -> list[dict]:
     return parts
 
 
-def _newest_reasoning_index(messages: list[dict]) -> int | None:
-    """Index of the newest assistant message carrying encrypted reasoning; older turns are not replayed."""
-    for index in range(len(messages) - 1, -1, -1):
-        message = messages[index]
-        if message.get("role") == "assistant" and message.get(REASONING_KEY):
-            return index
+def conversation_key(messages: list[dict]) -> str | None:
+    """A stable id of the conversation: a UUID derived from its first user message (None when there is none).
+
+    The Codex backend routes requests to a prompt cache by this key, so every request of one conversation must send
+    the same one. The first user message survives later turns, system-prompt edits and hints; compaction changes it.
+    """
+    for message in messages:
+        if message.get("role") == "user":
+            digest = hashlib.sha256(json.dumps(message.get("content"), sort_keys=True).encode()).hexdigest()
+            return str(uuid.UUID(digest[:32]))
     return None
 
 
 def convert_messages(messages: list[dict]) -> tuple[str, list[dict]]:
     """`(instructions, input items)` for a chat history.
 
-    System messages become `instructions`; tool results become `function_call_output` items keyed by call id.
-    Encrypted reasoning is replayed on the newest assistant turn only.
+    The system messages before the first conversation item become `instructions`; later ones (hints, notes) stay in
+    place as `developer` messages, so `instructions` is the same on every request of a conversation.
+    tool results become `function_call_output` items keyed by call id.
+    Encrypted reasoning is replayed on every assistant turn that has it, so the prefix of the input only grows
+    between requests (a changing history prefix would miss the prompt cache).
     """
     instructions: list[str] = []
     items: list[dict] = []
-    replay = _newest_reasoning_index(messages)
-    for index, message in enumerate(messages):
+    for message in messages:
         role = message.get("role")
         content = message.get("content")
         if role in ("system", "developer"):
             text = _text_of(content)
-            if text:
+            if text and items:  # a note inside the history stays where it is: `instructions` must not change
+                items.append({"type": "message", "role": "developer", "content": [{"type": "input_text", "text": text}]})
+            elif text:
                 instructions.append(text)
         elif role == "user":
             items.append({"type": "message", "role": "user", "content": _user_parts(content)})
         elif role == "assistant":
-            if index == replay:
-                items.extend(dict(item) for item in message[REASONING_KEY])
+            items.extend(dict(item) for item in message.get(REASONING_KEY) or [])
             text = _text_of(content)
             if text:
                 items.append({"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": text}]})

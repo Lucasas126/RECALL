@@ -128,6 +128,28 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(len(events), 1)
         self.assertEqual(events[-1]["reasoning"], "")
 
+    def test_same_conversation_shares_prefix_and_cache_key(self):
+        done = sse({"type": "response.completed", "response": {"output": []}})
+        turn1 = [{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"}]
+        turn2 = [*turn1, {"role": "assistant", "content": "hello"}, {"role": "user", "content": "more"}]
+        other = [{"role": "system", "content": "sys"}, {"role": "user", "content": "different start"}]
+        for messages in (turn1, turn2, other):
+            Handler.body, Handler.status = done, 200
+            list(self.provider.invoke(messages, "chatgpt_subscription:gpt-5.5"))
+        (_, h1, p1), (_, h2, p2), (_, h3, p3) = Handler.seen
+        self.assertTrue(p1["prompt_cache_key"])
+        self.assertEqual(p1["prompt_cache_key"], p2["prompt_cache_key"])
+        self.assertNotEqual(p1["prompt_cache_key"], p3["prompt_cache_key"])
+        self.assertEqual(p2["input"][: len(p1["input"])], p1["input"])
+        self.assertEqual(p1["instructions"], p2["instructions"])
+        self.assertEqual(h1.get("session_id"), p1["prompt_cache_key"])
+        self.assertEqual(h2.get("session_id"), h1.get("session_id"))
+
+    def test_cached_tokens_are_reported(self):
+        usage = {"input_tokens": 100, "output_tokens": 5, "input_tokens_details": {"cached_tokens": 80}}
+        out = self.run_chat(sse({"type": "response.completed", "response": {"output": [], "usage": usage}}))
+        self.assertEqual(out[-1]["usage"]["prompt_tokens_details"], {"cached_tokens": 80})
+
     def test_non_stream_returns_final(self):
         Handler.body = sse({"type": "response.output_text.delta", "delta": "x"}, {"type": "response.completed", "response": {}})
         final = self.provider.invoke([{"role": "user", "content": "hi"}], "gpt-5.5", stream=False)

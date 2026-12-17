@@ -11,7 +11,7 @@ from src.config.model_refs import chatgpt_model
 from src.providers.cancellation import CancellationToken
 from src.providers.chatgpt_subscription import catalog
 from src.providers.chatgpt_subscription.convert import (
-    REASONING_KEY, convert_messages, convert_tools, reasoning_effort as codex_effort,
+    REASONING_KEY, conversation_key, convert_messages, convert_tools, reasoning_effort as codex_effort,
 )
 from src.providers.chatgpt_subscription.errors import (
     SIGN_IN_AGAIN, AccessDenied, BackendUnreachable, ChatGPTSubscriptionError, NotSignedIn, ResponseFailed,
@@ -154,6 +154,9 @@ class ChatGPTSubscriptionProvider(LLMProvider):
     def _payload(self, messages: list[dict], model: str, reasoning: bool, effort: str | None, tools: list[dict] | None) -> dict:
         instructions, items = convert_messages(messages)
         payload: dict = {"model": model, "instructions": instructions, "input": items, "store": False, "stream": True}
+        key = conversation_key(messages)
+        if key:
+            payload["prompt_cache_key"] = key
         if tools:
             payload.update(tools=convert_tools(tools), tool_choice="auto", parallel_tool_calls=True)
         if reasoning:
@@ -169,6 +172,8 @@ class ChatGPTSubscriptionProvider(LLMProvider):
             raise ValueError("a ChatGPT subscription model name is required")
         payload = self._payload(messages, model, reasoning, effort, tools)
         headers = {**request_headers(self.credentials.current()), "Accept": "text/event-stream"}
+        if "prompt_cache_key" in payload:
+            headers["session_id"] = payload["prompt_cache_key"]
         logger.debug("request model=%s reasoning=%s msgs=%d tools=%d", model, reasoning, len(messages), len(tools or []))
         text, thinking = "", ""
         calls: list[dict] = []
