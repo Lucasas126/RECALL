@@ -6892,7 +6892,7 @@ function attachmentView(attachment) {
   }
   if (kind === "audio") {  // the custom player: a voice note shows "Voice note · 0:05", an uploaded file keeps its name
     const player = audioPlayerFor(attachment, source);
-    item.classList.add("audio-card");
+    item.classList.add("file-card");  // the same card shell as a document: the open button lands in the same place
     item.append(player.element);
     return item;
   }

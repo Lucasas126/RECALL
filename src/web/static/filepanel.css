@@ -179,13 +179,14 @@ button.attachment-open:not(.icon-btn):not(.link):not(.primary) { min-height: 0; 
    on the right of its label. */
 .attachment-video:has(> .attachment-open) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
 .attachment-video:has(> .attachment-open) > video { grid-column: 1 / -1; }
-.attachment-audio.audio-card { display: flex; align-items: center; gap: 4px; }   /* the custom player, then the open button */
 /* Both header buttons push to the right with an auto margin; side by side they would split the free space and drift apart. */
 #chat-make-disposable:not([hidden]) + #filepanel-toggle { margin-left: 0; }
 .attachment-name.file-card, .pending-attachment.file-card { border-radius: var(--radius); padding: 8px 12px; font-size: 1em; gap: 10px; cursor: default; }
 a.attachment-name.file-card { color: var(--text); text-decoration: none; cursor: pointer; }
 a.attachment-name.file-card:hover { border-color: var(--accent); }
-.attachment-name.file-card .attachment-open { flex-shrink: 0; }
+.attachment-name.file-card .attachment-open { flex-shrink: 0; margin-left: auto; }   /* far right, on every card */
+.attachment-audio.file-card { flex-direction: row; padding: 6px 10px 6px 8px; }   /* beats the column of the old media box: the open button sits at the right of the player */
+.attachment-audio.file-card > .audio-player { flex: 1 1 auto; width: auto; min-width: 300px; }
 .pending-attachment.file-card button { margin-left: 2px; color: var(--muted); font-size: 1.1em; }
 .pending-attachment.file-card button:hover { color: var(--text); }
 

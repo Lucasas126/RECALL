@@ -134,8 +134,9 @@
     node.innerHTML = path;
     return node;
   }
-  const PLAY_PATH = '<path d="M8 5v14l11-7z" fill="currentColor" stroke="none"/>';
-  const PAUSE_PATH = '<path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" fill="currentColor" stroke="none"/>';
+  // the triangle's centre of mass sits on the middle of the button (its bounding box would look pushed to the right)
+  const PLAY_PATH = '<path d="M8.7 5v14l10-7z"/>';
+  const PAUSE_PATH = '<path d="M7.5 5h3.2v14H7.5zM13.3 5h3.2v14h-3.2z"/>';
 
   // labels: { play, pause, seek, speed, title }; title is the text under the wave (the name, or "Voice note"), `duration`
   // the length already known (measured while recording), `voice` whether to append the clock to the title.
@@ -159,20 +160,15 @@
     caption.className = "ap-title";
     const time = document.createElement("span");
     time.className = "ap-time";
-    const meta = document.createElement("div");
-    meta.className = "ap-meta";
-    meta.append(caption, time);
-    const main = document.createElement("div");
-    main.className = "ap-main";
-    main.append(wave, meta);
     const speed = document.createElement("button");
     speed.type = "button"; speed.className = "ap-speed";
-    root_.append(play, main, speed);
+    // one slim row; an uploaded file also shows its name above it (a voice note is already named by the recorder)
+    root_.append(play, wave, time, speed);
+    if (!voice) { root_.classList.add("named"); root_.prepend(caption); }
 
     const total = () => length ?? hint ?? (audio && Number.isFinite(audio.duration) ? audio.duration : null);
     const current = () => (audio ? audio.currentTime : pendingSeek ?? 0);
-    const label = () => (voice ? `${labels.title} · ${formatClock(total())}` : labels.title);
-
+    
     function paintBars() {
       const heights = peaks || flat;
       bars.forEach((bar, i) => { bar.style.height = `${Math.round(heights[i] * 100)}%`; });
@@ -185,11 +181,12 @@
       const on = Math.round(fraction * BARS);
       if (on !== filled) { bars.forEach((bar, i) => bar.classList.toggle("on", i < on)); filled = on; }
       time.textContent = `${formatClock(at)} / ${formatClock(span)}`;
-      caption.textContent = voice ? labels.title : title;
+      caption.textContent = title;
       wave.setAttribute("aria-valuemax", String(Math.round(span || 0)));
       wave.setAttribute("aria-valuenow", String(Math.round(at)));
       wave.setAttribute("aria-valuetext", `${formatClock(at)} / ${formatClock(span)}`);
       root_.setAttribute("aria-label", voice ? `${labels.title} ${formatClock(span)}` : title);
+      root_.title = voice ? labels.title : title;
       const isPlaying = !!audio && !audio.paused;
       // Rebuilt only when the state changes: replacing the icon on every frame while playing swallowed a click that lasts
       // longer than one frame (the node under the pointer was gone before the button was released), so pause did nothing.
