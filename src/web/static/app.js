@@ -5947,7 +5947,8 @@ async function openChatNow(chatId, { keepPosition = false } = {}) {
   syncApprovals(agentId, chatId);
   ensureTaskPolling();  // task cards and wake replies of this chat
   startProcessPolling();
-  focusComposer();
+  if (keepPosition) restoreComposerFocus();  // a background reload (a reply that ended elsewhere) never takes the focus
+  else focusComposer();
   // the sidebar already lists this chat: mark it as the open one where it is instead of asking the server for the whole
   // list again (the slowest request of a switch); the periodic refresh keeps titles and dots current. A chat the list does
   // not show yet (just created) brings the list in the background, without holding the switch.
@@ -11147,7 +11148,7 @@ async function dispatchMessage(content, attachments, edit = null) {
       }
       updateBusy();
       if (!isGenerating(request.agentId, request.chatId)) {
-        if (isCurrent(request)) focusComposer();
+        if (isCurrent(request)) restoreComposerFocus();
         try {
           await refreshChats();
           if (isCurrent(request)) {
@@ -11379,6 +11380,13 @@ function focusComposer() {
   if (!touchKeyboard.matches) $("input").focus();
 }
 
+// A reply ending must never take the focus: it goes back to the box only while this page (a pane, in a split view) is the
+// one the user is in and nothing else holds the focus. A reply that ends in a pane the user left keeps the other pane's caret.
+function restoreComposerFocus() {
+  const held = document.activeElement;
+  if (document.hasFocus() && (!held || held === document.body || held === $("input"))) focusComposer();
+}
+
 // Touch screens have no Shift key: there Enter writes a new line and the Send button sends.
 const touchKeyboard = window.matchMedia("(pointer: coarse)");
 function enterSends(event, touch = touchKeyboard.matches) {
@@ -11581,7 +11589,7 @@ async function followReply(agentId, chatId, attempt = 0, { sendNow = null } = {}
     else {
       updateBusy();
       syncApprovals(agentId, chatId);
-      focusComposer();
+      restoreComposerFocus();
     }
   } catch (err) {
     if (isCurrent(request)) reply.error(err);
