@@ -45,3 +45,10 @@ test("the popover reuses the avatar renderer and the icon buttons of the automat
   assert.match(block, /ICONS\.open/);
   assert.match(block, /ICONS\.stop/);
 });
+
+test("the popover is redrawn when the agent's picture style changes, so the circle setting shows at once", () => {
+  const source = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "..", "..", "src", "web", "static", "app.js"), "utf8");
+  const block = source.slice(source.indexOf("function renderRunningDreams"), source.indexOf('$("dream-running-toggle").addEventListener'));
+  assert.match(block, /item\.avatar\?\.style \?\? ""/);   // part of the render key next to the picture version
+  assert.match(block, /renderAvatar\(avatar, item\.avatar/);   // renderAvatar sets data-avatar-style="free", styled by .automation-avatar[data-avatar-style="free"]
+});

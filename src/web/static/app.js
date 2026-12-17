@@ -5307,7 +5307,7 @@ function renderRunningDreams(items) {
   dreamItems = items;
   const holder = $("dream-running");
   const now = Date.now();
-  const key = JSON.stringify(items.map((item) => [item.agent_id, item.agent_name, item.avatar?.version ?? "", item.running?.session_id ?? "", item.running?.cancelling ?? "", dreamRemaining(item, now)]));
+  const key = JSON.stringify(items.map((item) => [item.agent_id, item.agent_name, item.avatar?.version ?? "", item.avatar?.style ?? "", item.running?.session_id ?? "", item.running?.cancelling ?? "", dreamRemaining(item, now)]));
   if (key === dreamsKey) return;  // unchanged: leave the DOM (and a focused button) alone
   dreamsKey = key;
   holder.hidden = items.length === 0;
