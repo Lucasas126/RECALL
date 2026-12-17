@@ -50,6 +50,13 @@ class ServiceWorkerFileTests(unittest.TestCase):
         for path in re.findall(r'"(/static/[^"]+)"', shell):
             self.assertTrue((SW.parent / path.removeprefix("/")).is_file(), path)
 
+    def test_shell_caches_the_attachment_cards_script_after_the_file_panel(self) -> None:
+        shell = re.search(r"const SHELL = \[(.*?)\];", self.source, re.S).group(1)
+        self.assertLess(shell.index("/static/filepanel.js"), shell.index("/static/attachments.js"))
+        index = (SW.parent / "static" / "index.html").read_text(encoding="utf-8")
+        self.assertLess(index.index("/static/filepanel.js"), index.index("/static/attachments.js"))
+        self.assertLess(index.index("/static/attachments.js"), index.index("/static/app.js"))
+
 
 class PwaFixture(steering.SteeringFixture):
     def setUp(self) -> None:

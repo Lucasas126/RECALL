@@ -70,3 +70,11 @@ assert(img.classes.has("attachment-image") && !img.classes.has("file-card"));
 // the composer chip uses the same helper
 assert(/else if \(!CARDLESS_MODALITIES\.includes\(attachment\.modality\)\) fillFileCard\(item, attachment\.name, /.test(src));
 console.log("ok");
+
+// the composer's remove cross: a named, labelled icon button (not a text "×"), and every card kind is ordered through displayOrder
+assert(/remove\.className = "pending-remove"/.test(src) && /remove\.setAttribute\("aria-label", remove\.title\)/.test(src));
+assert(!/remove\.textContent = "×"/.test(src.slice(src.indexOf("function renderPendingAttachments"))), "the composer cross is an icon");
+assert(/displayOrder\(attachments\)\.map\(\(i\) => items\[i\]\)/.test(src), "sent attachments are shown by kind then size");
+// the open-in-panel button is added to each item by its stored position before the display order is applied
+assert(src.indexOf("item.append(open)") < src.indexOf("displayOrder(attachments)"));
+console.log("ok static");

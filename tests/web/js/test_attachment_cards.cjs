@@ -129,3 +129,82 @@ test("pause stops playback and the play button is not rebuilt while the state is
   click();
   assert.equal(audios[0].paused, false, "play works again after a pause");
 });
+
+function player(extra = {}, shared = null) {
+  const audios = shared || fakeDom();
+  const labels = { title: "x.webm", play: "Play", pause: "Pause", seek: "Seek", speed: "Speed" };
+  const built = cards.buildAudioPlayer({ src: "blob:q", title: "x.webm", duration: 10, labels, deps: { fetchBytes: async () => null, decode: async () => {}, probeDuration: async () => null }, ...extra });
+  const part = (cls) => built.element.children.find((c) => c.className === cls);
+  return { built, audios, part, fire: (node, type, event = {}) => node.listeners[type].forEach((f) => f(event)) };
+}
+
+test("speed cycles 1x, 1.5x, 2x and back, and reaches the audio element", () => {
+  const { built, audios, part, fire } = player();
+  const speed = part("ap-speed");
+  assert.equal(speed.textContent, "1x");
+  built.toggle();
+  const seen = [];
+  for (let i = 0; i < 4; i++) { fire(speed, "click"); seen.push(speed.textContent + "/" + audios[0].playbackRate); }
+  assert.deepEqual(seen, ["1.5x/1.5", "2x/2", "1x/1", "1.5x/1.5"]);
+  assert.equal(speed.attrs["aria-label"], "Speed: 1.5x");
+});
+
+test("seeking before the file is loaded is kept and applied on load; after, it moves the audio", () => {
+  const { built, audios, part, fire } = player();
+  built.seek(4);
+  assert.equal(audios[0].currentTime, 0);  // not loaded yet: remembered
+  audios[0].readyState = 1;
+  fire(audios[0], "loadedmetadata");
+  assert.equal(audios[0].currentTime, 4);
+  built.seek(99);
+  assert.equal(audios[0].currentTime, 10, "never past the end");
+  built.seek(-3);
+  assert.equal(audios[0].currentTime, 0);
+  const wave = part("ap-wave");
+  fire(wave, "keydown", { key: "ArrowRight", preventDefault() {} });
+  assert.equal(audios[0].currentTime, 5);
+  fire(wave, "keydown", { key: "End", preventDefault() {} });
+  assert.equal(audios[0].currentTime, 10);
+  fire(wave, "keydown", { key: "Home", preventDefault() {} });
+  assert.equal(audios[0].currentTime, 0);
+});
+
+test("a click on the wave seeks to that fraction of the length", () => {
+  const { audios, part, fire, built } = player();
+  built.seek(0);
+  audios[0].readyState = 1;
+  fire(part("ap-wave"), "pointerdown", { clientX: 25, pointerId: 1 });
+  assert.equal(audios[0].currentTime, 2.5);
+});
+
+test("the clock shows the length given, or the one in a voice note's name, before anything is read", () => {
+  assert.equal(player().part("ap-time").textContent, "0:00 / 0:10");
+  const voice = player({ title: "voice-42s.webm", voice: true, duration: null });
+  assert.equal(voice.part("ap-time").textContent, "0:00 / 0:42");
+  voice.built.setDuration(50);
+  assert.equal(voice.part("ap-time").textContent, "0:00 / 0:50");
+});
+
+test("only one player plays at a time", () => {
+  const first = player();
+  const second = player({}, first.audios);
+  first.built.toggle();
+  second.built.toggle();
+  assert.equal(first.audios[0].paused, true, "starting the second pauses the first");
+  assert.equal(first.audios[1].paused, false);
+  second.built.toggle();
+  assert.equal(first.audios[1].paused, true);
+});
+
+test("the info cache key never holds a data URL and the cache is bounded", async () => {
+  cards._clearCache();
+  const big = "data:audio/webm;base64," + "A".repeat(2_000_000);
+  assert.ok(cards.cacheKey(big).length < 40);
+  assert.equal(cards.cacheKey("/api/x/media/a.webm"), "/api/x/media/a.webm");
+  assert.notEqual(cards.cacheKey(big), cards.cacheKey(big + "B"));
+  const deps = { fetchBytes: async () => null, decode: async () => {}, probeDuration: async () => 1 };
+  for (let i = 0; i < 260; i++) await cards.audioInfo(`/m/${i}.webm`, deps);
+  let probes = 0;
+  await cards.audioInfo("/m/0.webm", { ...deps, probeDuration: async () => { probes++; return 1; } });
+  assert.equal(probes, 1, "the oldest entries were evicted");
+});

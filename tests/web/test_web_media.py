@@ -38,6 +38,21 @@ class VoiceMessageServiceTests(models_tests.ModelFixture):
         })
         self.assertEqual(self._stored_data_url(entry), _AUDIO["data_url"])
 
+    def test_the_recorded_length_is_kept_on_the_turn_and_read_back(self) -> None:
+        resolved = Mock(provider_name="openrouter", api_key="test")
+        transcriber = Mock()
+        transcriber.transcribe.return_value = "Hello"
+        with patch("src.service.chat.load_agent", return_value=resolved), \
+                patch("src.service.chat.OpenRouterProvider", return_value=transcriber):
+            list(self.service.send("user-one", "agent-one", self.chat, "", attachments=[dict(_AUDIO, duration_seconds=4.567)]))
+        turn = self.service.get_chat("user-one", "agent-one", self.chat)["messages"][0]
+        self.assertEqual(turn["media"][0]["duration_seconds"], 4.57)
+
+    def test_a_turn_stored_without_a_length_still_reads_back(self) -> None:
+        self._send_audio("Hello there")  # no duration_seconds: as every chat saved before the player existed
+        turn = self.service.get_chat("user-one", "agent-one", self.chat)["messages"][0]
+        self.assertNotIn("duration_seconds", turn["media"][0])
+
     def test_transcript_survives_reloading_the_chat(self) -> None:
         self._send_audio("Hola qué tal")
         reloaded = self.service.get_chat("user-one", "agent-one", self.chat)["messages"][0]

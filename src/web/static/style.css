@@ -1927,5 +1927,6 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 @media (pointer: coarse) {
   .attachment-open, .audio-player .ap-play, .audio-player button.ap-speed:not(.icon-btn):not(.link):not(.primary) { position: relative; }
   .attachment-open::after, .audio-player .ap-play::after, .audio-player button.ap-speed::after { content: ""; position: absolute; inset: -9px; }
-  .audio-player button.ap-speed::after { inset: -13px -9px; }
+  .audio-player button.ap-speed { z-index: 1; }   /* above the composer cross's tap area, which reaches over the right of the pill */
+  .audio-player button.ap-speed::after { inset: -13px -3px -13px -9px; }   /* little to the right: the cross of a composer card is just there */
 }
