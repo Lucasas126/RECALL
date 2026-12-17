@@ -257,3 +257,46 @@ test("the page has the preset box and one picker per colour with the ids the scr
     assert.ok(html.includes(`id="${id}"`), id);
   }
 });
+
+// ---- another document of the app (a split-view pane, another tab) changes the choice: the storage event applies it here
+function loadWithEvents(initial = {}) {
+  const store = { ...initial };
+  const properties = {};
+  const root = { dataset: {}, style: { setProperty: (n, v) => { properties[n] = v; }, removeProperty: (n) => { delete properties[n]; } } };
+  const events = {};
+  const context = vm.createContext({
+    document: { documentElement: root, addEventListener() {} },
+    addEventListener: (name, fn) => { events[name] = fn; },
+    localStorage: { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; }, removeItem: (k) => { delete store[k]; } },
+    matchMedia: () => ({ matches: false, addEventListener() {} }), MutationObserver: class { observe() {} },
+  });
+  vm.runInContext(source, context);
+  return { root, properties, store, fire: (key) => events.storage({ key }) };
+}
+
+test("a background picked in another pane is applied here when the storage event arrives, and reset too", () => {
+  const { root, properties, store, fire } = loadWithEvents();
+  assert.equal(properties["--bg"], undefined);
+  store["recall.bgColor"] = "#1b2a41"; store["recall.bgMode"] = "dark";   // what the other pane wrote
+  fire("recall.bgColor");
+  assert.equal(properties["--bg"], "#1b2a41");
+  assert.equal(root.dataset.bg, "dark");
+  delete store["recall.bgColor"]; delete store["recall.bgMode"];
+  fire("recall.bgColor");
+  assert.equal(properties["--bg"], undefined);
+  assert.equal(root.dataset.bg, undefined);
+});
+
+test("an accent picked in another pane is applied here, the custom colour too, and unrelated keys are ignored", () => {
+  const { root, properties, store, fire } = loadWithEvents({ "recall.accent": "pink" });
+  store["recall.accent"] = "blue";
+  fire("recall.accent");
+  assert.equal(root.dataset.accent, "blue");
+  store["recall.accent"] = "custom"; store["recall.accentColor"] = "#12ab56";
+  fire("recall.accentColor");
+  assert.equal(root.dataset.accent, "custom");
+  assert.ok(properties["--accent"]);
+  store["recall.accent"] = "gold";
+  fire("something.else");
+  assert.equal(root.dataset.accent, "custom");
+});

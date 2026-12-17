@@ -77,6 +77,18 @@ function applyTheme(theme, sync = true) {
   if (sync) pushAppearance({ theme: theme === "light" || theme === "dark" ? theme : null });
 }
 
+// The theme lives in localStorage like the accent and the background: another document of the app on the same origin (a
+// split-view pane, another tab) that changes it fires a storage event here, so every open pane follows without a reload.
+addEventListener("storage", (event) => {
+  if (event.key !== null && event.key !== "theme") return;
+  const stored = localStorage.getItem("theme");
+  if (stored === "light" || stored === "dark") document.documentElement.dataset.theme = stored;
+  else delete document.documentElement.dataset.theme;
+  renderThemeToggle();
+  const select = $("settings-theme");
+  if (select) select.value = stored ?? "system";
+});
+
 // Best effort: a failed save is silent, the local copy still applies and the next start uploads or reconciles it.
 function pushAppearance(changes) {
   if (state.preferences) Object.assign(state.preferences, changes);

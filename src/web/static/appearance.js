@@ -194,6 +194,19 @@
     },
   };
 
+  // Another document of this app on the same origin (a split-view pane, another tab) changed the choice: the storage event fires
+  // here, not there, so take the new values from the local copy and apply them at once, without a reload.
+  const STORED_KEYS = [ACCENT_KEY, CUSTOM_KEY, BG_COLOR_KEY, BG_MODE_KEY];
+  try {
+    addEventListener("storage", (event) => {
+      if (event.key !== null && !STORED_KEYS.includes(event.key)) return;
+      custom = validColour(read(CUSTOM_KEY)) ?? DEFAULT_CUSTOM;
+      setBackground(read(BG_COLOR_KEY), read(BG_MODE_KEY));
+      setAccent(read(ACCENT_KEY));
+      repaint();
+    });
+  } catch { /* no window events: the next load applies it */ }
+
   // the derived variables depend on the theme: recompute when it changes (the toggle, or the system setting when automatic)
   const retheme = () => {
     // a custom background decides the theme: undo a change of data-theme made while it is on
