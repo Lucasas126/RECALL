@@ -1677,7 +1677,6 @@ select option { background: var(--panel); color: var(--text); }
 #composer:has(#mic.starting), #composer:has(#mic.starting):focus-within { border-color: #c0392b; box-shadow: 0 0 0 1px #c0392b; }
 #mic.starting .mic-wait { display: inline-block; order: -1; }
 @keyframes mic-spin { to { transform: rotate(360deg); } }
-.pending-attachment.with-player { flex: 0 1 auto; max-width: 100%; padding: 3px 6px 3px 4px; white-space: nowrap; }
 .pending-attachment .early-transcript { min-width: 12em; max-width: 100%; font: inherit; white-space: normal; resize: vertical; }
 .pending-attachment .early-transcript-status { white-space: normal; }
 
@@ -1865,14 +1864,14 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 .audio-player .ap-title { grid-area: title; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--s-2); font-weight: 600; }
 .audio-player .ap-time { grid-area: time; font-size: var(--s-2); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .audio-player button.ap-speed:not(.icon-btn):not(.link):not(.primary) { grid-area: speed; min-height: 0; padding: 1px 7px; border-radius: 999px; font-size: var(--s-2); font-variant-numeric: tabular-nums; cursor: pointer; background: transparent; color: var(--muted); }
-.attachment-image { padding: 0; border: 0; background: transparent; }
+.attachment-image { position: relative; display: inline-block; padding: 0; border: 0; background: transparent; }
 .attachment-image img { border-radius: var(--radius); }
 .attachment-image .attachment-label { display: none; }   /* the name is the alt text and shows in the viewer */
 
 /* composer: one scrolling row of cards, each kind with its own shape */
 #pending-attachments { flex-wrap: nowrap; overflow-x: auto; align-items: center; scrollbar-width: thin; padding-bottom: 6px; }
 .pending-attachment { position: relative; flex: none; max-width: min(78vw, 340px); border-radius: var(--radius); }
-.pending-attachment.with-player { flex-wrap: wrap; width: min(380px, 78vw); padding: 6px 12px 6px 8px; white-space: normal; }
+.pending-attachment.with-player { flex-wrap: wrap; max-width: 100%; width: min(380px, 78vw); padding: 6px 12px 6px 8px; white-space: normal; }
 .pending-attachment.with-player .audio-player { width: 100%; }
 .pending-attachment.with-player .early-transcript, .pending-attachment.with-player .early-transcript-status { flex: 1 1 100%; }
 .pending-attachment.file-card { max-width: min(78vw, 280px); padding-right: 28px; }
@@ -1894,7 +1893,6 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 .image-preview img { display: block; max-width: 100%; max-height: 300px; border-radius: calc(var(--radius) - 3px); }
 
 /* the open-in-panel button on the media cards: beside the player, and on the corner of a picture */
-.attachment-image { position: relative; display: inline-block; }
 .attachment-image > .attachment-open { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; margin: 0; background: rgba(0, 0, 0, .55); color: #fff; opacity: 0; transition: opacity var(--ease); }
 .attachment-image:hover > .attachment-open, .attachment-image > .attachment-open:focus-visible { opacity: 1; }
 @media (hover: none) { .attachment-image > .attachment-open { opacity: .9; } }   /* touch screens have no hover */

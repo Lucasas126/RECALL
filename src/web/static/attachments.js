@@ -237,7 +237,6 @@
       seek: seekTo,
       setDuration(seconds) { if (Number.isFinite(seconds) && seconds > 0) { length = seconds; paint(); } },
       setPeaks(values) { peaks = values; paintBars(); },
-      _info: null,
     };
 
     play.addEventListener("click", () => api.toggle());
