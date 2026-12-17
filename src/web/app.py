@@ -729,8 +729,8 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
         # Always a plain list. With `limit` it holds the newest chats plus those needing attention; the header has the total.
         chats, total = service.list_all_chats_page(user_id, keep, include_hidden, limit, page)
         response.headers["X-Total-Chats"] = str(total)
-        # the footer's dream indicator rides on this poll instead of one of its own (ASCII JSON: header safe)
-        response.headers["X-Running-Dreams"] = json.dumps(service.running_dreams(user_id))
+        # the footer's dream indicator (running sessions, what is left until the next) rides on this poll (ASCII JSON)
+        response.headers["X-Dreams"] = json.dumps(service.running_dreams(user_id))
         return chats
 
     @app.get("/api/agents/{agent_id}/chats")

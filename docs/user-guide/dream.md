@@ -405,8 +405,9 @@ must be on; the picker's "After N chats / messages" mode writes them; no numeric
   task result, a process end) are user turns too. Dream sessions are not chats and are never counted.
 - `every_chats` counts distinct chats with at least one counted message; `every_messages` counts messages.
 - The counter lives in `dream/review_state.json` (`activity: {messages, chats: [ids]}`), so it survives restarts. It is
-  zeroed whenever a session starts (by activity, schedule, `/dream start` or the web button), so a dream never
-  triggers itself and messages that arrive while it runs count toward the next one.
+  zeroed when a session starts by activity or by hand (`/dream start`, the web button); sessions started by the clock
+  (hours, daily time, cron) leave it alone. A dream never triggers itself, and messages that arrive while it runs count
+  toward the next one.
 - The scheduler checks every minute. It never starts a session while `dream/.lock` is held. If nothing is pending
   review the count is spent without a session (like a skipped scheduled run).
 - `GET /dream/status` returns `activity: {messages, chats}` and the settings `schedule` carries both keys; `/dream`

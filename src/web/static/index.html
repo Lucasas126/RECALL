@@ -60,7 +60,6 @@
       <ul id="chat-list"></ul>
       <ul id="agent-list" hidden></ul>
       <p id="notify-hint" class="model-note" role="status" hidden></p>
-      <div id="dream-running" role="status" aria-live="polite" hidden></div>
       <div class="sidebar-footer">
         <span id="user-avatar" aria-hidden="true"></span>
         <strong id="user-name"></strong>
@@ -160,6 +159,13 @@
       </form>
       </div>
       <div id="under-composer">
+        <div id="dream-running" role="group" aria-label="Dreams" hidden>
+          <button id="dream-running-toggle" type="button" aria-expanded="false" aria-controls="dream-running-body" aria-haspopup="true" title="Dreams">
+            <i id="dream-running-dot" class="dream-running-dot" aria-hidden="true" hidden></i>
+            <span id="dream-running-label"></span>
+          </button>
+          <div id="dream-running-body" role="dialog" aria-label="Dreams" hidden></div>
+        </div>
         <div id="approval-mode" role="group" aria-label="Approval mode">
           <button id="approval-mode-toggle" type="button" aria-expanded="false" aria-controls="approval-mode-menu" aria-haspopup="true" title="Approval mode" disabled>
             <span id="approval-mode-icon" class="approval-mode-icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"/></svg></span>

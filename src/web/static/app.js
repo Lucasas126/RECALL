@@ -5259,52 +5259,88 @@ async function fetchChatList() {
   let total = null;
   let dreams = null;
   const chats = await api(`/api/chats${chatListQuery(state.chatId, state.showHiddenChats, state.chatLimit, PAGE_ID)}`, {
-    onResponse: (res) => { total = Number(res.headers?.get("X-Total-Chats")); dreams = res.headers?.get("X-Running-Dreams"); },
+    onResponse: (res) => { total = Number(res.headers?.get("X-Total-Chats")); dreams = res.headers?.get("X-Dreams"); },
     signal: AbortSignal.timeout(POLL_TIMEOUT_MS),
   });
   state.chatTotal = Number.isFinite(total) && total > 0 ? total : chats.length;
-  if (dreams !== null && !IS_PANE) renderRunningDreams(parseRunningDreams(dreams));
+  if (dreams !== null && !IS_PANE) renderRunningDreams(parseDreams(dreams));
   return chats;
 }
 
-// ---- running dreams in the sidebar footer: they ride on the chat list poll (header X-Running-Dreams), no request of their own
-// Pure: the header's JSON as a list of {agent_id, agent_name, avatar, session_id, cancelling}; anything else is no dream.
-function parseRunningDreams(text) {
+// ---- dreams in the footer strip (left of the usage selector): running sessions and what is left until the next one.
+// They ride on the chat list poll (header X-Dreams), no request of their own.
+// Pure: the header's JSON as a list of {agent_id, agent_name, avatar, running, trigger, next_run, left, every}.
+function parseDreams(text) {
   try {
     const items = JSON.parse(text ?? "[]");
-    return Array.isArray(items) ? items.filter((item) => item && typeof item.agent_id === "string" && typeof item.session_id === "string") : [];
+    return Array.isArray(items) ? items.filter((item) => item && typeof item.agent_id === "string") : [];
   } catch { return []; }
 }
 
 // the address of a dream session in the Agents view
 function dreamSessionHash(item) {
-  return `#agents/${encodeURIComponent(item.agent_id)}/dreams/${encodeURIComponent(item.session_id)}`;
+  return `#agents/${encodeURIComponent(item.agent_id)}/dreams/${encodeURIComponent(item.running.session_id)}`;
 }
 
-let runningDreamsKey = "";
+// Pure: what is left until the agent's next automatic dream, e.g. "12 chats left", "in 3 h", "" when nothing is scheduled
+function dreamRemaining(item, nowMs) {
+  if (item.trigger === "chats") return tr("{count} chats left", { count: item.left });
+  if (item.trigger === "messages") return tr("{count} messages left", { count: item.left });
+  if (!item.next_run) return "";
+  const minutes = Math.max(0, Math.ceil((Date.parse(item.next_run) - nowMs) / 60000));
+  if (minutes < 1) return tr("any moment now");
+  if (minutes < 60) return tr("in {n} min", { n: minutes });
+  if (minutes < 2880) return tr("in {n} h", { n: Math.round(minutes / 60) });
+  return tr("in {n} d", { n: Math.round(minutes / 1440) });
+}
+
+let dreamsKey = "";
+let dreamItems = [];
 function renderRunningDreams(items) {
+  dreamItems = items;
   const holder = $("dream-running");
-  const key = JSON.stringify(items.map((item) => [item.agent_id, item.session_id, item.cancelling, item.agent_name, item.avatar?.version ?? ""]));
-  if (key === runningDreamsKey) return;  // unchanged: leave the DOM (and a focused button) alone
-  runningDreamsKey = key;
+  const now = Date.now();
+  const key = JSON.stringify(items.map((item) => [item.agent_id, item.agent_name, item.avatar?.version ?? "", item.running?.session_id ?? "", item.running?.cancelling ?? "", dreamRemaining(item, now)]));
+  if (key === dreamsKey) return;  // unchanged: leave the DOM (and a focused button) alone
+  dreamsKey = key;
   holder.hidden = items.length === 0;
-  holder.replaceChildren(...items.map((item) => {
+  const running = items.filter((item) => item.running);
+  $("dream-running-dot").hidden = running.length === 0;
+  const label = running.length ? (running.length === 1 ? tr("Dreaming: {agent}", { agent: running[0].agent_name }) : tr("{count} dreaming", { count: running.length }))
+    : items.length === 1 ? `${items[0].agent_name}: ${dreamRemaining(items[0], now)}` : tr("Dreams");
+  $("dream-running-label").textContent = label;
+  $("dream-running-body").replaceChildren(...items.map((item) => {
     const avatar = element("span", { className: "dream-running-avatar" });
     avatar.setAttribute("aria-hidden", "true");
     renderAvatar(avatar, item.avatar, item.agent_name);
-    avatar.classList.add("agent-avatar-mini");
+    const state = item.running ? (item.running.cancelling ? tr("Stopping the dream…") : tr("Dreaming…")) : dreamRemaining(item, now);
     const text = element("span", { className: "dream-running-text" },
       element("span", { className: "dream-running-name", textContent: item.agent_name, title: item.agent_name }),
-      element("span", { className: "dream-running-state", textContent: item.cancelling ? tr("Stopping the dream…") : tr("Dreaming…") }));
-    const open = element("button", { type: "button", className: "icon-btn", title: tr("Open the dream session"), textContent: "↗" });
-    open.setAttribute("aria-label", tr("Open the dream session of {agent}", { agent: item.agent_name }));
-    open.addEventListener("click", () => { location.hash = dreamSessionHash(item); });
-    const stop = element("button", { type: "button", className: "icon-btn", title: tr("Stop the dream"), textContent: "■", disabled: Boolean(item.cancelling) });
-    stop.setAttribute("aria-label", tr("Stop the dream of {agent}", { agent: item.agent_name }));
-    stop.addEventListener("click", () => stopRunningDream(item));
-    return element("div", { className: "dream-running-row" }, avatar, text, open, stop);
+      element("span", { className: item.running ? "dream-running-state running" : "dream-running-state", textContent: state }));
+    const row = element("div", { className: "dream-running-row" }, avatar, text);
+    if (item.running) {
+      const open = element("button", { type: "button", className: "icon-btn", title: tr("Open the dream session"), textContent: "↗" });
+      open.setAttribute("aria-label", tr("Open the dream session of {agent}", { agent: item.agent_name }));
+      open.addEventListener("click", () => { $("dream-running-body").hidden = true; location.hash = dreamSessionHash(item); });
+      const stop = element("button", { type: "button", className: "icon-btn", title: tr("Stop the dream"), textContent: "■", disabled: Boolean(item.running.cancelling) });
+      stop.setAttribute("aria-label", tr("Stop the dream of {agent}", { agent: item.agent_name }));
+      stop.addEventListener("click", () => stopRunningDream(item));
+      row.append(open, stop);
+    }
+    return row;
   }));
 }
+
+$("dream-running-toggle").addEventListener("click", () => {
+  const body = $("dream-running-body");
+  body.hidden = !body.hidden;
+  $("dream-running-toggle").setAttribute("aria-expanded", String(!body.hidden));
+});
+document.addEventListener("click", (event) => {
+  if ($("dream-running-body").hidden || $("dream-running").contains(event.target)) return;
+  $("dream-running-body").hidden = true;
+  $("dream-running-toggle").setAttribute("aria-expanded", "false");
+});
 
 async function stopRunningDream(item) {
   if (!(await confirmDialog({

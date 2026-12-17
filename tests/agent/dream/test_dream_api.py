@@ -206,7 +206,7 @@ class DreamApiTests(unittest.TestCase):
         from tests.agent.dream.test_dream_limits import BlockingProvider
 
         def running() -> list[dict]:
-            return json.loads(self.client.get("/api/chats").headers["X-Running-Dreams"])
+            return [d for d in json.loads(self.client.get("/api/chats").headers["X-Dreams"]) if d["running"]]
 
         self.assertEqual(running(), [])
         blocking = BlockingProvider(honour_token=True)
@@ -215,12 +215,32 @@ class DreamApiTests(unittest.TestCase):
         started = self.client.post(f"{self.base}/dream/start").json()
         self.assertTrue(blocking.entered.wait(5))
         found = running()
-        self.assertEqual([(d["agent_id"], d["agent_name"], d["session_id"], d["cancelling"]) for d in found],
+        self.assertEqual([(d["agent_id"], d["agent_name"], d["running"]["session_id"], d["running"]["cancelling"]) for d in found],
                          [("aria", "Aria", started["session_id"], False)])
         self.assertEqual(self.service.running_dreams("user-a"), found)
         self.client.post(f"{self.base}/dream/cancel")
         self.assertTrue(self.dream.wait("user-a", "aria", 5))
         self.assertEqual(running(), [])
+
+    def test_footer_data_says_what_is_left_for_each_trigger(self) -> None:
+        def overview() -> dict:
+            return {d["agent_id"]: d for d in self.service.running_dreams("user-a")}
+
+        self.assertEqual(overview(), {})  # manual only and nothing running: nothing to show
+        settings = self.client.get(f"{self.base}/dream/settings").json()["dream"]
+        for fields, trigger in (({"every_hours": 6}, "hours"), ({"daily_at": "04:00"}, "daily"), ({"cron": "0 22 * * thu"}, "cron")):
+            body = {"dream": {**settings, "enabled": True, "every_hours": None, "daily_at": None, "cron": None, **fields}}
+            self.assertEqual(self.client.put(f"{self.base}/dream/settings", json=body).status_code, 200)
+            found = overview()["aria"]
+            self.assertEqual((found["trigger"], found["left"], found["running"]), (trigger, None, None))
+            self.assertIsNotNone(found["next_run"])
+        body = {"dream": {**settings, "enabled": True, "every_hours": None, "daily_at": None, "cron": None, "every_chats": 5}}
+        self.assertEqual(self.client.put(f"{self.base}/dream/settings", json=body).status_code, 200)
+        state = SourceRegistry.for_agent("user-a", "aria").dream_state()
+        state.record_activity("c1")
+        state.record_activity("c2")
+        found = overview()["aria"]
+        self.assertEqual((found["trigger"], found["every"], found["left"], found["next_run"]), ("chats", 5, 3, None))
 
     def test_running_dream_of_another_process_is_found_through_the_lock(self) -> None:
         state = SourceRegistry.for_agent("user-a", "aria").dream_state()

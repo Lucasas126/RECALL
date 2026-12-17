@@ -156,6 +156,13 @@ class ActivityTriggerTests(DreamFixture):
         manager.wait("u", "a", 5)
         self.assertEqual(self.state.activity(), {"messages": 0, "chats": 0})
 
+    def test_clock_driven_starts_keep_the_count(self) -> None:
+        manager, _ = self._stage(every_hours=1)
+        self.state.record_activity("c1")
+        manager.start("u", "a", trigger="schedule")
+        manager.wait("u", "a", 5)
+        self.assertEqual(self.state.activity(), {"messages": 1, "chats": 1})
+
     def test_nothing_pending_spends_the_count_without_a_session(self) -> None:
         manager = self.manager(ScriptedProvider([]), _config(enabled=True, every_messages=1))
         self.state.record_activity("c1")
