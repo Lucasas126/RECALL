@@ -13,3 +13,12 @@ test("the split footer pads with a fixed edge, not the centred --gutter of the s
   assert.doesNotMatch(rule[0], /var\(--gutter\)/);
   assert.match(rule[0], /padding:\s*2px 16px/);
 });
+
+test("the dreams indicator is one global block: it moves to the split footer next to the usage meter and back", () => {
+  const split = readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", "splitview.js"), "utf8");
+  assert.match(split, /footer\.prepend\(dreamBox\)/);
+  assert.match(split, /underComposer\.prepend\(dreamBox\)/);
+  assert.match(css, /^#split-footer #dream-running \{ margin-right: auto; \}/m);
+  // alone in the single-chat strip it must not push the approval mode to the middle
+  assert.doesNotMatch(css.match(/^#dream-running \{[^}]*\}/m)[0], /margin-(left|right):\s*auto/);
+});

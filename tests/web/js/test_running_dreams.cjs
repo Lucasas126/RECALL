@@ -35,3 +35,13 @@ test("what is left reads for every trigger", () => {
   assert.equal(left({ trigger: "cron", next_run: at(60 * 24 * 5) }), "in 5 d");
   assert.equal(left({ trigger: null, next_run: null }), "");
 });
+
+test("the popover reuses the avatar renderer and the icon buttons of the automations panel", () => {
+  const source = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "..", "..", "src", "web", "static", "app.js"), "utf8");
+  const block = source.slice(source.indexOf("function renderRunningDreams"), source.indexOf('$("dream-running-toggle").addEventListener'));
+  assert.match(block, /className: "automation-avatar"/);
+  assert.match(block, /renderAvatar\(avatar, item\.avatar, item\.agent_name\)/);
+  assert.equal((block.match(/icon-btn automation-action/g) || []).length, 2);
+  assert.match(block, /ICONS\.open/);
+  assert.match(block, /ICONS\.stop/);
+});
