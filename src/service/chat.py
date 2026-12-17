@@ -2475,6 +2475,10 @@ class ChatService:
             except BaseException:
                 conversations.delete_chat(chat_id)
                 raise
+        try:
+            self._dream.note_activity(user_id, agent_id, chat_id)
+        except Exception:  # the report is written; a counter that cannot be updated must not fail the run
+            logger.exception("dream activity not counted for %s/%s", user_id, agent_id)
         return chat_id
 
     def adopt_automation_chat(
@@ -5212,10 +5216,21 @@ class ChatService:
             if summary:
                 lines.append(summary if len(summary) <= 300 else summary[:299] + "…")
         schedule = status["schedule"]
-        if schedule["every_hours"] is None and schedule["daily_at"] is None and schedule["cron"] is None:
+        activity = status["activity"]
+        if schedule["every_hours"] is None and schedule["daily_at"] is None and schedule["cron"] is None and not (
+            schedule["every_chats"] or schedule["every_messages"]
+        ):
             lines.append(message(language, "Schedule: none (manual only)."))
         elif not schedule["enabled"]:
             lines.append(message(language, "Schedule: off (dream mode is disabled)."))
+        elif schedule["every_chats"] is not None:
+            lines.append(message(
+                language, "Schedule: every {count} chats ({done} so far).", count=schedule["every_chats"], done=activity["chats"],
+            ))
+        elif schedule["every_messages"] is not None:
+            lines.append(message(
+                language, "Schedule: every {count} messages ({done} so far).", count=schedule["every_messages"], done=activity["messages"],
+            ))
         elif schedule["every_hours"] is not None:
             lines.append(message(
                 language, "Schedule: every {hours} h; next run {next}.",
@@ -5260,10 +5275,19 @@ class ChatService:
             when = f" ({message(language, 'started {when}', when=format_local_time(status['last_started_at']))})" if status["last_started_at"] else ""
             lines.append(f"**🔄 {message(language, 'Running')}:** {message(language, 'yes')}{when}")
         schedule = status["schedule"]
-        if schedule["every_hours"] is None and schedule["daily_at"] is None and schedule["cron"] is None:
+        activity = status["activity"]
+        if schedule["every_hours"] is None and schedule["daily_at"] is None and schedule["cron"] is None and not (
+            schedule["every_chats"] or schedule["every_messages"]
+        ):
             value = message(language, "none (manual only)")
         elif not schedule["enabled"]:
             value = message(language, "off (dream mode is disabled)")
+        elif schedule["every_chats"] is not None:
+            value = message(language, "every {count} chats · {done} so far", count=schedule["every_chats"], done=activity["chats"])
+        elif schedule["every_messages"] is not None:
+            value = message(
+                language, "every {count} messages · {done} so far", count=schedule["every_messages"], done=activity["messages"],
+            )
         elif schedule["every_hours"] is not None:
             value = message(
                 language, "every {hours} h · next run {next}",
@@ -5287,6 +5311,25 @@ class ChatService:
         hint = "Use /dreamcancel to stop the running session." if status["running"] else "Use /dreamstart to start a new session."
         lines += ["", f"_{message(language, hint)}_"]
         return "\n".join(lines)
+
+    def running_dreams(self, user_id: str) -> list[dict]:
+        """Per agent of the person (and their spaces') with a running dream or an automatic trigger: for the footer.
+
+        Polled with the chat list, so it stays cheap: `DreamManager.overview` only reads a few small files, and the
+        agent's name and avatar are built only for the agents that appear.
+        """
+        items = []
+        for owner, _space_id in self._owners_of(user_id):
+            for agent_id in self._user(owner).agents:
+                try:
+                    found = self._dream.overview(owner, agent_id)
+                    if found is None:
+                        continue
+                    cfg = self._agent_config(owner, agent_id)
+                    items.append({"agent_id": cfg.id, "agent_name": cfg.name, "avatar": self._agent_avatar_view(owner, cfg), **found})
+                except Exception:  # one unreadable agent must not hide the others
+                    logger.exception("dream overview failed for %s/%s", owner, agent_id)
+        return items
 
     def dream_status(self, user_id: str, agent_id: str) -> dict:
         self._owned_agent(user_id, agent_id)

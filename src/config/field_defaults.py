@@ -44,7 +44,7 @@ def agent_defaults(
             "model", "recall_knowledge",
         )),
         "dream": _specs(DreamConfig, (
-            "enabled", "every_hours", "daily_at", "cron", "model", "reasoning_effort", "max_tokens",
+            "enabled", "every_hours", "daily_at", "cron", "every_chats", "every_messages", "model", "reasoning_effort", "max_tokens",
             "max_minutes", "notify_telegram", "delegate", "delegate_model",
         )),
         "compaction": _specs(CompactionConfig, ("enabled", "mode", "trigger", "keep_recent", "model")),

@@ -354,6 +354,7 @@
       footer.id = "split-footer";   // the one subscription usage bar of the whole split lives here while it is on screen
       view.append(hint, row, footer);
       const usageBox = $("claude-usage");
+      const dreamBox = $("dream-running");   // the dreams indicator is global as well: one instance, in the strip under all columns
       const underComposer = $("under-composer");
 
       const drop = document.createElement("div");
@@ -512,9 +513,11 @@
         document.documentElement.classList.toggle("split-on", visible);
         view.hidden = !visible;
         chatView.style.display = visible ? "none" : "";
-        // the subscription usage is one block: it moves to the strip under all columns and goes back when the split closes
+        // the subscription usage and the dreams indicator are one block each: they move to the strip under all columns and goes back when the split closes
         if (visible && usageBox.parentNode !== footer) footer.append(usageBox);
         else if (!visible && usageBox.parentNode === footer) underComposer.append(usageBox);
+        if (visible && dreamBox.parentNode !== footer) footer.prepend(dreamBox);
+        else if (!visible && dreamBox.parentNode === footer) underComposer.prepend(dreamBox);
         if (want) render();
         decorate();
         relabel();
@@ -801,6 +804,8 @@
       fine.addEventListener?.("change", recheck);
 
       api.sync = sync;
+      // a chat opened from outside the sidebar (the agent editor): in a split view it replaces the focused pane
+      api.showInFocusedPane = (agentId, chatId) => { if (!visibleSplit()) return false; showInFocused(agentId, chatId); return true; };
       api.pushLayout = () => pushLayout();
       api.decorate = decorate;
       api.relabel = relabel;

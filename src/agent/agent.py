@@ -1236,6 +1236,14 @@ class Agent:
         if replaces:
             self._checkpointed = False
         self.sources.conversations().append(self.chat_id, role, content, drop_checkpoint=replaces, **extra)
+        if role == "user":
+            self._count_dream_activity()
+
+    def _count_dream_activity(self) -> None:
+        """Count a stored user turn toward the dream activity trigger (every kind of chat counts; dream sessions are no chats)."""
+        dream = self.config.dream
+        if dream.enabled and dream.activity_trigger and self.config.has_memory:
+            self.sources.dream_state().record_activity(self.chat_id)
 
     # ------------------------------------------------------------------ context window
 

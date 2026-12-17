@@ -20,6 +20,7 @@ const ICONS = {
   eyeOff: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24\"/><path d=\"M1 1l22 22\"/></svg>",
   pause: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M8 5v14M16 5v14\"/></svg>",
   play: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M7 4.5v15l12-7.5z\"/></svg>",
+  open: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M7 17 17 7\"/><path d=\"M8 7h9v9\"/></svg>",
   moon: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z\"/></svg>",
 };
 // a split-view pane: an iframe of this page that shows one chat (see splitview.js); index.html sets the class before first paint
@@ -726,9 +727,12 @@ function dreamParseWeekdays(field) {
   return [...days].sort((a, b) => a - b);
 }
 
-// stored dream fields -> picker state {mode: manual|repeat|cron, n, unit: hours|days|weeks, time, weekdays, cron}
+// stored dream fields -> picker state {mode: manual|repeat|activity|cron, n, unit: hours|days|weeks, time, weekdays, cron,
+// count, per: chats|messages}; `activity` launches a session after `count` chats or messages instead of by the clock
 function dreamPickerFromSchedule(dream) {
-  const picker = { mode: "manual", n: null, unit: "hours", time: "", weekdays: [], cron: "" };
+  const picker = { mode: "manual", n: null, unit: "hours", time: "", weekdays: [], cron: "", count: null, per: "chats" };
+  if (dream.every_chats != null) return { ...picker, mode: "activity", count: dream.every_chats, per: "chats" };
+  if (dream.every_messages != null) return { ...picker, mode: "activity", count: dream.every_messages, per: "messages" };
   if (dream.every_hours != null) {
     const hours = dream.every_hours;
     if (hours % 168 === 0) return { ...picker, mode: "repeat", unit: "weeks", n: hours / 168 };
@@ -749,9 +753,10 @@ function dreamPickerFromSchedule(dream) {
   return picker;
 }
 
-// picker state -> {every_hours, daily_at, cron}; n may be null/NaN while the field is invalid (the form blocks saving)
+// picker state -> {every_hours, daily_at, cron, every_chats, every_messages}; n may be null/NaN while the field is invalid (the form blocks saving)
 function dreamScheduleFromPicker(picker) {
-  const none = { every_hours: null, daily_at: null, cron: null };
+  const none = { every_hours: null, daily_at: null, cron: null, every_chats: null, every_messages: null };
+  if (picker.mode === "activity") return { ...none, [picker.per === "messages" ? "every_messages" : "every_chats"]: picker.count };
   if (picker.mode === "cron") return { ...none, cron: (picker.cron || "").trim() };
   if (picker.mode !== "repeat") return none;
   const n = picker.n;
@@ -1226,6 +1231,7 @@ function translateInterface() {
     ["dream-note", "In a dream the agent reviews its recent chats in the background and updates its own SOUL, memories, skills and notes. Nothing is sent to you during a dream."],
     ["dream-schedule-label", "Schedule"], ["dream-mode-manual-label", "Manual only"],
     ["dream-mode-repeat-label", "Repeat"], ["dream-repeat-every-label", "every"], ["dream-repeat-time-label", "At"],
+    ["dream-mode-activity-label", "After"], ["dream-activity-hint", "Counts chats or messages of any kind (also automation and task chats) since the last dream started. Dream sessions are not counted and never start while another runs."],
     ["dream-mode-cron-label", "Advanced: cron expression"], ["dream-cron-hint", "Cron: five fields (minute hour day month weekday) in local time, e.g. 0 22 * * thu is Thursdays at 22:00."],
     ["dream-enabled-label", "Schedule enabled"],
     ["dream-schedule-reset-label", "Reset the whole schedule"],
@@ -1279,6 +1285,7 @@ function translateInterface() {
   $("dream-model").placeholder = tr("Your chat model");
   for (const option of $("dream-repeat-unit").options) option.textContent = tr(option.value);
   $("dream-repeat-unit").setAttribute("aria-label", tr("Unit"));
+  for (const option of $("dream-activity-unit").options) option.textContent = tr(option.value);
   $("dream-weekdays").setAttribute("aria-label", tr("Days of the week"));
   renderDreamWeekdays();
   $("chat-view").dataset.dropLabel = tr("Drop files to attach them");
@@ -2300,6 +2307,8 @@ $("agent-open-chat").addEventListener("click", async () => {
   if (!agentId || state.agentForm.busy || state.modelBusy || state.settingsBusy) return;
   await showTab("chats");
   await switchAgent(agentId);
+  // in a split view the new chat takes the focused pane (the single-chat view is hidden behind the panes)
+  if (state.agentId === agentId && state.chatId) SplitView.showInFocusedPane?.(agentId, state.chatId);
 });
 
 function fillAgentForm(agent) {
@@ -5251,12 +5260,134 @@ function paintNavAttention(chats = state.navChats ?? []) {
 // The chat list with the user's chosen limit; the server keeps chats needing attention beyond it and says the total.
 async function fetchChatList() {
   let total = null;
+  let dreamsRev = null;
   const chats = await api(`/api/chats${chatListQuery(state.chatId, state.showHiddenChats, state.chatLimit, PAGE_ID)}`, {
-    onResponse: (res) => { total = Number(res.headers?.get("X-Total-Chats")); },
+    onResponse: (res) => { total = Number(res.headers?.get("X-Total-Chats")); dreamsRev = res.headers?.get("X-Dreams-Rev"); },
     signal: AbortSignal.timeout(POLL_TIMEOUT_MS),
   });
   state.chatTotal = Number.isFinite(total) && total > 0 ? total : chats.length;
+  if (dreamsRev && !IS_PANE) refreshDreams(dreamsRev);
   return chats;
+}
+
+// ---- dreams in the footer strip (left of the usage selector): running sessions and what is left until the next one.
+// The chat list poll carries a short digest (header X-Dreams-Rev); GET /api/dreams is fetched only when it changes.
+// Pure: the response as a list of {agent_id, agent_name, avatar, running, trigger, next_run, left, every}.
+function parseDreams(items) {
+  return Array.isArray(items) ? items.filter((item) => item && typeof item.agent_id === "string") : [];
+}
+
+let dreamsRevSeen = null;
+async function refreshDreams(rev) {
+  if (rev === dreamsRevSeen) { renderRunningDreams(dreamItems); return; }  // same data: only the "in 3 h" texts may age
+  try {
+    renderRunningDreams(parseDreams(await api("/api/dreams", { signal: AbortSignal.timeout(POLL_TIMEOUT_MS) })));
+    dreamsRevSeen = rev;
+  } catch (err) { console.error(err); }
+}
+
+// the address of a dream session in the Agents view
+function dreamSessionHash(item) {
+  return `#agents/${encodeURIComponent(item.agent_id)}/dreams/${encodeURIComponent(item.running.session_id)}`;
+}
+
+// Pure: what is left until the agent's next automatic dream, e.g. "12 chats left", "in 3 h", "" when nothing is scheduled
+function dreamRemaining(item, nowMs) {
+  if (item.trigger === "chats") return tr("{count} chats left", { count: item.left });
+  if (item.trigger === "messages") return tr("{count} messages left", { count: item.left });
+  if (!item.next_run) return "";
+  const minutes = Math.max(0, Math.ceil((Date.parse(item.next_run) - nowMs) / 60000));
+  if (minutes < 1) return tr("any moment now");
+  if (minutes < 60) return tr("in {n} min", { n: minutes });
+  if (minutes < 2880) return tr("in {n} h", { n: Math.round(minutes / 60) });
+  return tr("in {n} d", { n: Math.round(minutes / 1440) });
+}
+
+let dreamsKey = "";
+let dreamItems = [];
+function renderRunningDreams(items) {
+  dreamItems = items;
+  const holder = $("dream-running");
+  const now = Date.now();
+  const key = JSON.stringify(items.map((item) => [item.agent_id, item.agent_name, item.avatar?.version ?? "", item.avatar?.style ?? "", item.running?.session_id ?? "", item.running?.cancelling ?? "", dreamRemaining(item, now)]));
+  if (key === dreamsKey) return;  // unchanged: leave the DOM (and a focused button) alone
+  dreamsKey = key;
+  holder.hidden = items.length === 0;
+  const running = items.filter((item) => item.running);
+  $("dream-running-dot").hidden = running.length === 0;
+  const label = running.length ? (running.length === 1 ? tr("Dreaming: {agent}", { agent: running[0].agent_name }) : tr("{count} dreaming", { count: running.length }))
+    : items.length === 1 ? `${items[0].agent_name}: ${dreamRemaining(items[0], now)}` : tr("Dreams");
+  $("dream-running-label").textContent = label;
+  $("dream-running-body").replaceChildren(...items.map((item) => {
+    const avatar = element("span", { className: "automation-avatar", title: item.agent_name });   // the automations panel's round picture, drawn by the same helper
+    avatar.setAttribute("aria-hidden", "true");
+    renderAvatar(avatar, item.avatar, item.agent_name);
+    const state = item.running ? (item.running.cancelling ? tr("Stopping the dream…") : tr("Dreaming…")) : dreamRemaining(item, now);
+    const text = element("span", { className: "dream-running-text" },
+      element("span", { className: "dream-running-name", textContent: item.agent_name, title: item.agent_name }),
+      element("span", { className: item.running ? "dream-running-state running" : "dream-running-state", textContent: state }));
+    const actions = element("span", { className: "dream-running-actions" });   // one column on the right: the same width on every row
+    const row = element("div", { className: "dream-running-row" }, avatar, text, actions);
+    const button = (title, label, icon, onClick, disabled = false) => {
+      const node = element("button", { type: "button", className: "icon-btn automation-action", title, disabled });
+      node.setAttribute("aria-label", label);
+      node.innerHTML = icon;
+      node.addEventListener("click", onClick);
+      return node;
+    };
+    if (item.running) {
+      actions.append(
+        button(tr("Open the dream session"), tr("Open the dream session of {agent}", { agent: item.agent_name }), ICONS.open,
+          () => { $("dream-running-body").hidden = true; location.hash = dreamSessionHash(item); }),
+        button(tr("Stop the dream"), tr("Stop the dream of {agent}", { agent: item.agent_name }), ICONS.stop, () => stopRunningDream(item), Boolean(item.running.cancelling)));
+    } else {
+      actions.append(button(tr("Start dream"), tr("Start a dream of {agent}", { agent: item.agent_name }), ICONS.play,
+        () => startRunningDream(item, text.lastChild)));
+    }
+    return row;
+  }));
+}
+
+$("dream-running-toggle").addEventListener("click", () => {
+  const body = $("dream-running-body");
+  body.hidden = !body.hidden;
+  $("dream-running-toggle").setAttribute("aria-expanded", String(!body.hidden));
+});
+document.addEventListener("click", (event) => {
+  if ($("dream-running-body").hidden || $("dream-running").contains(event.target)) return;
+  $("dream-running-body").hidden = true;
+  $("dream-running-toggle").setAttribute("aria-expanded", "false");
+});
+
+// The manual start of the Dream panel (POST dream/start, no confirmation there): same answers, shown in the row's second line.
+async function startRunningDream(item, line) {
+  line.textContent = "";
+  try {
+    const result = await api(`/api/agents/${encodeURIComponent(item.agent_id)}/dream/start`, { method: "POST" });
+    line.textContent = {
+      started: tr("Dream session started."),
+      started_nothing_pending: tr("Nothing is pending; starting a dream session anyway."),
+      already_running: tr("A dream session is already running for this agent."),
+    }[result.status] ?? result.status;
+  } catch (err) {
+    console.error(err);
+    line.textContent = err.message;
+  }
+  dreamsRevSeen = null;   // the next poll refetches: a started dream shows as running, its counters are back to zero
+  refreshChats().catch(() => {});
+}
+
+async function stopRunningDream(item) {
+  if (!(await confirmDialog({
+    title: tr("Cancel dream session"), message: tr("Cancel the running dream session? A tool call in progress finishes first; chats it has not marked reviewed stay pending."),
+    confirmLabel: tr("Cancel session"), cancelLabel: tr("Keep running"), danger: true,
+  }))) return;
+  try {
+    await api(`/api/agents/${encodeURIComponent(item.agent_id)}/dream/cancel`, { method: "POST" });
+  } catch (err) {
+    console.error(err);
+  }
+  refreshChats().catch(() => {});
 }
 
 // One list request at a time: a poll that finds one in flight shares it (a slow server must not pile requests up), and one
@@ -12105,6 +12236,7 @@ function dreamPickerState() {
     time: $("dream-repeat-time").value,
     weekdays: [...document.querySelectorAll("#dream-weekdays input:checked")].map((box) => Number(box.value)),
     cron: $("dream-cron").value,
+    count: numberValue("dream-activity-n"), per: $("dream-activity-unit").value,
   };
 }
 
@@ -12115,6 +12247,8 @@ function setDreamPicker(picker) {
   $("dream-repeat-time").value = picker.time;
   for (const box of document.querySelectorAll("#dream-weekdays input")) box.checked = picker.weekdays.includes(Number(box.value));
   $("dream-cron").value = picker.cron;
+  setNumberValue($("dream-activity-n"), picker.count);
+  $("dream-activity-unit").value = picker.per;
 }
 
 function renderDreamWeekdays() {
@@ -12147,6 +12281,9 @@ function syncDreamScheduleInputs() {
   $("dream-repeat-time").disabled = !(exact && picker.unit !== "hours");
   $("dream-repeat-time").required = exact && picker.unit === "weeks" && picker.weekdays.length > 0;
   $("dream-cron").disabled = mode !== "cron";
+  $("dream-activity-n").disabled = mode !== "activity";
+  $("dream-activity-unit").disabled = mode !== "activity";
+  $("dream-activity-n").required = mode === "activity";
   $("dream-enabled").disabled = mode === "manual";
   $("dream-repeat-n").required = repeat;
   $("dream-cron").required = mode === "cron";
@@ -12172,7 +12309,7 @@ async function refreshDreamPreview() {
   const token = state.dream.token;
   const mode = dreamScheduleMode();
   const picker = dreamPickerState();
-  const incomplete = mode === "manual" || (mode === "repeat" && (!picker.n || Number.isNaN(picker.n)
+  const incomplete = mode === "manual" || mode === "activity" || (mode === "repeat" && (!picker.n || Number.isNaN(picker.n)
     || (picker.n === 1 && picker.unit === "weeks" && picker.weekdays.length > 0 && !picker.time)))
     || (mode === "cron" && !picker.cron.trim()) || !state.dream.agentId;
   if (incomplete) { element.textContent = ""; return; }
@@ -12278,8 +12415,11 @@ async function saveDreamSettings(event) {
 // ---- status, start and polling
 
 function scheduleText(schedule) {
-  if (schedule.every_hours == null && schedule.daily_at == null && schedule.cron == null) return tr("Manual only");
-  const plan = schedule.every_hours != null
+  if (schedule.every_hours == null && schedule.daily_at == null && schedule.cron == null
+    && schedule.every_chats == null && schedule.every_messages == null) return tr("Manual only");
+  const plan = schedule.every_chats != null ? tr("Every {count} chats", { count: schedule.every_chats })
+    : schedule.every_messages != null ? tr("Every {count} messages", { count: schedule.every_messages })
+    : schedule.every_hours != null
     ? tr("Every {hours} h", { hours: schedule.every_hours })
     : schedule.cron != null ? tr("Cron {expr}", { expr: schedule.cron })
     : tr("Daily at {time}", { time: schedule.daily_at });
@@ -12769,6 +12909,12 @@ $("dream-repeat-block").addEventListener("change", () => {
   if (!$("dream-mode-repeat").checked) $("dream-mode-repeat").checked = true;
   syncDreamScheduleInputs();
 });
+for (const type of ["input", "change"]) {
+  $("dream-activity-block").addEventListener(type, () => {
+    if (!$("dream-mode-activity").checked) $("dream-mode-activity").checked = true;
+    syncDreamScheduleInputs();
+  });
+}
 $("dream-cron").addEventListener("input", () => {
   if (!$("dream-mode-cron").checked) $("dream-mode-cron").checked = true;
   syncDreamScheduleInputs();
@@ -12947,17 +13093,18 @@ selectRow("dream-effort", dreamDefault("reasoning_effort"));
 numberRow("dream-max-tokens", () => agentDefaultSpec("dream.max_tokens"), () => "", { zeroText: () => tr("no limit") });
 numberRow("dream-max-minutes", () => agentDefaultSpec("dream.max_minutes"), () => "");
 numberSpecs.set("dream-repeat-n", () => ({ min: 1, max: null, default: null }));
+numberSpecs.set("dream-activity-n", () => ({ min: 1, max: null, default: null }));
 checkboxRow("dream-notify", dreamDefault("notify_telegram"));
 checkboxRow("dream-delegate", dreamDefault("delegate"));
 registerRow("dream-schedule-row", {
   // manual-only is the default whenever the model has neither an interval nor a time of day
   getDefault: () => (state.agentDefaults && agentDefault("dream.every_hours") == null && agentDefault("dream.daily_at") == null
-    && agentDefault("dream.cron") == null
+    && agentDefault("dream.cron") == null && agentDefault("dream.every_chats") == null && agentDefault("dream.every_messages") == null
     ? "manual" : undefined),
   describe: () => tr("Manual only"), read: () => dreamScheduleMode(),
   write: () => {
     $("dream-mode-manual").checked = true;
-    setDreamPicker({ mode: "manual", n: null, unit: "hours", time: "", weekdays: [], cron: "" });
+    setDreamPicker({ mode: "manual", n: null, unit: "hours", time: "", weekdays: [], cron: "", count: null, per: "chats" });
     $("dream-enabled").checked = false;
     syncDreamScheduleInputs();
   },

@@ -59,10 +59,10 @@ test("a process poll is dropped while one is in flight and idle chats are looked
   await running;
 });
 
-test("the three background polls carry a request timeout", () => {
+test("the background polls carry a request timeout", () => {
   assert.match(source, /const POLL_TIMEOUT_MS = 15000;/);
   const calls = source.match(/signal: AbortSignal\.timeout\(POLL_TIMEOUT_MS\)/g) || [];
-  assert.equal(calls.length, 3);  // chat list, invitations, process panel
+  assert.equal(calls.length, 4);  // chat list, invitations, process panel, dreams overview
   for (const anchor of ["const chats = await api(`/api/chats", 'await api("/api/invitations"', "/processes`"]) {
     const at = source.indexOf(anchor);
     assert.ok(at > 0, anchor);

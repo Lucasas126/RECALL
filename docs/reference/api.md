@@ -158,7 +158,7 @@ resumes chats whose origin is `telegram`; the API always creates `web` chats.
 - `keep=<chat_id>`: the chat the page has open. The list never prunes it as an empty chat. Naming it also holds it for **120 seconds** (a lease the next list request renews), even without `page`; the lease is held per `page` id, or, without one, per kept chat.
 - `page=<id>` (up to 64 characters): who is asking (a split-view pane, a browser tab, a device). A page holds one chat at a time: naming another `keep` releases the previous one, and chats that no page names any more are pruned again once their lease lapses. This lets several pages list at once without one deleting the empty chat another is showing.
 - `include_hidden=true`: also lists hidden chats.
-- `limit=<n>` (only `GET /api/chats`): summarise only the `n` newest chats plus those needing attention and `keep`; the total is in the `X-Total-Chats` header.
+- `limit=<n>` (only `GET /api/chats`): summarise only the `n` newest chats plus those needing attention and `keep`; the total is in the `X-Total-Chats` header. `GET /api/chats` also carries `X-Dreams-Rev`, a short digest of the dream overview. `GET /api/dreams` returns the overview itself: one item per agent that has a running dream or an automatic trigger, with `agent_id`, `agent_name`, `avatar`, `running` (`{session_id, started_at, cancelling}` or null), `trigger` (`hours`, `daily`, `cron`, `chats`, `messages`), `next_run` (clock triggers) and `every` / `left` (activity triggers). The strip under the composer fetches it only when the digest changes (running sessions with open and stop, `POST /api/agents/<id>/dream/cancel`, and what is left until the next one), so it adds no poll of its own.
 
 ## Hidden chats
 
