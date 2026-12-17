@@ -1853,12 +1853,12 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 }
 
 /* ---- attachment cards: custom audio player, picture thumbnails, composer row (see attachments.js) */
-.audio-player { display: grid; grid-template-columns: auto minmax(110px, 1fr) auto auto; grid-template-areas: "play wave time speed"; align-items: center; column-gap: 8px; width: min(340px, 100%); min-width: 0; }
+.audio-player { display: grid; grid-template-columns: auto minmax(48px, 1fr) auto auto; grid-template-areas: "play wave time speed"; align-items: center; column-gap: 8px; width: min(340px, 100%); min-width: 0; }
 .audio-player.named { grid-template-areas: "play title title title" "play wave time speed"; row-gap: 2px; }
 .audio-player button.ap-play:not(.icon-btn):not(.link):not(.primary) { grid-area: play; display: grid; place-items: center; box-sizing: border-box; width: 28px; height: 28px; min-width: 28px; min-height: 28px; aspect-ratio: 1; padding: 0; border-radius: 50%; background: var(--accent); border-color: var(--accent); color: var(--on-accent); cursor: pointer; }
 .audio-player button.ap-play:hover:not(:disabled) { background: var(--accent-strong); border-color: var(--accent-strong); }
 .audio-player .ap-play .icon { width: 14px; height: 14px; fill: currentColor; stroke: none; color: inherit; display: block; }
-.audio-player .ap-wave { grid-area: wave; display: flex; align-items: center; gap: 2px; height: 16px; min-width: 0; overflow: hidden; cursor: pointer; touch-action: none; }
+.audio-player .ap-wave { grid-area: wave; display: flex; align-items: center; gap: 1px; height: 16px; min-width: 0; overflow: hidden; cursor: pointer; touch-action: none; }
 .audio-player .ap-wave i { flex: 1 1 0; min-width: 0; border-radius: 99px; background: var(--muted); opacity: .4; transition: background var(--ease), opacity var(--ease); }
 .audio-player .ap-wave i.on { background: var(--accent); opacity: 1; }
 .audio-player .ap-title { grid-area: title; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--s-2); font-weight: 600; }
@@ -1869,9 +1869,9 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 .attachment-image .attachment-label { display: none; }   /* the name is the alt text and shows in the viewer */
 
 /* composer: one scrolling row of cards, each kind with its own shape */
-#pending-attachments { flex-wrap: nowrap; overflow-x: auto; align-items: center; scrollbar-width: thin; padding: 10px 10px 6px 4px; }   /* the room at the top and right is for the cross, which overhangs its card and would be clipped by the scrolling row */
+#pending-attachments { flex-wrap: wrap; align-content: flex-start; overflow-y: auto; max-height: var(--pending-rows-h, 168px); align-items: center; gap: 12px 8px; scrollbar-width: thin; padding: 10px 10px 6px 4px; }   /* cards wrap; two rows show before the column scrolls. The room at the top and right is for the cross, which overhangs its card and would be clipped by the scrolling box */
 .pending-attachment { position: relative; flex: none; max-width: min(78vw, 340px); border-radius: var(--radius); }
-.pending-attachment.with-player { flex-wrap: wrap; max-width: 100%; width: min(360px, 78vw); padding: 4px 10px 4px 6px; white-space: normal; }
+.pending-attachment.with-player { flex-wrap: wrap; max-width: 100%; width: min(240px, 78vw); padding: 4px 10px 4px 6px; white-space: normal; }
 .pending-attachment.with-player .audio-player { width: 100%; }
 .pending-attachment.with-player .early-transcript, .pending-attachment.with-player .early-transcript-status { flex: 1 1 100%; }
 .pending-attachment.file-card { max-width: min(78vw, 260px); }
