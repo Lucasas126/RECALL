@@ -134,6 +134,24 @@ class MessageQueueTests(SteeringFixture):
         self.assertEqual(transcriber.transcribe.call_count, 1, "the turn reuses what was heard while it waited")
         self.assertIn("What I said", self._texts()[-1])
 
+    def test_a_queued_recording_shows_its_transcript_as_soon_as_it_is_heard(self) -> None:
+        events, release = self._blocked_reply()
+        transcriber = Mock()
+        transcriber.transcribe.return_value = "What I said"
+        load, provider = self._speech(transcriber)
+        changes, unsubscribe = self.service.watch(*self.key)
+        self.addCleanup(unsubscribe)
+        with load, provider:
+            self.service.queue_add(*self.key, "", [self._recording()])
+            for _ in range(2):  # the add itself, then the transcript
+                self.assertEqual(changes.get(timeout=3), "queue")
+            shown = self.service.queue_list(*self.key)["items"][0]["attachments"][0]
+            self.assertEqual(shown["transcript"], "What I said")
+            release.set()
+            self._finish_workers()
+        self.assertEqual(transcriber.transcribe.call_count, 1)
+        self.assertIn("What I said", self._texts()[-1])
+
     def test_a_failed_early_transcription_is_done_again_when_the_turn_is_sent(self) -> None:
         events, release = self._blocked_reply()
         transcriber = Mock()

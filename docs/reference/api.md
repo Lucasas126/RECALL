@@ -209,7 +209,7 @@ and agent ownership checks as `/messages` (including shared agents).
 | Method and path | Request and response |
 | --- | --- |
 | `POST /queue` | `{"content": "", "attachments": []}` (both fields optional; attachments use the `/messages` schema). Returns `202` with `{"status":"queued","item":{...},"queue":[...]}` while busy, or `{"status":"sent"}` if idle. |
-| `GET /queue` | `200 {"items":[...]}` in arrival order. |
+| `GET /queue` | `200 {"items":[...]}` in arrival order. A queued recording carries `transcript` once speech-to-text has heard it (the `queue` change event fires again when it does). |
 | `DELETE /queue/<item_id>` | Removes one item and returns `200 {"items":[...]}`. |
 | `PUT /queue/<item_id>` | `{"content": "..."}`: replaces the text of an unsent item (attachments stay) and returns `200 {"items":[...]}`. |
 | `POST /queue/hold` | `{"hold": true}` keeps the queue from being sent, even when the reply has ended, while an item is edited; `{"hold": false}` releases it and sends the queue if the chat is idle. A hold lapses after 90 s unless renewed. |

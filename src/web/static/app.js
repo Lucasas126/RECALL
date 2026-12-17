@@ -10900,6 +10900,10 @@ function renderMessageQueue() {
     }
     if (item.attachments?.length) body.append(element("span", { className: "queue-attachments" },
       ...item.attachments.map(({ name }) => element("span", { className: "attachment-name", textContent: name }))));
+    // what speech-to-text heard in a queued recording, as soon as it is known (the server keeps it on the item)
+    for (const heard of (item.attachments ?? []).map((a) => a.transcript).filter(Boolean)) {
+      body.append(element("span", { className: "queue-text queue-heard", textContent: heard }));
+    }
     const steer = element("button", { type: "button", className: "queue-steer", title: sendLabel });
     steer.innerHTML = ICONS.send;   // the same arrow as the send button
     steer.setAttribute("aria-label", sendLabel);
