@@ -7,6 +7,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 - Web: a message that joins the running reply from the queue no longer shows the notes written for the model (`[FILE] Original of ...`, the `[AUDIO]` heading); it shows the typed text and what was heard, as the saved chat does.
 - Web: a queued recording shows what was heard as soon as the speech-to-text finishes, without reloading the page (the queue list items carry `transcript` on a recording, and the queue change event fires again).
+- Web: the theme, accent colour and background colour changed in one pane of the split view (or in another tab) now apply at once in every other open pane, instead of only after a reload. The panes are separate documents of the app, and each one only read the stored choice when it started; now it listens for the storage event.
 
 ## 0.11.1 (16 December 2026)
 
