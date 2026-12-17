@@ -386,7 +386,7 @@ of an agent message; like on the server, they are not kept in the chat.
 
 ### How the schedule picker is stored
 
-The picker has no field of its own: it writes the existing `every_hours`, `daily_at` and `cron`, and only where the
+The picker has no field of its own: it writes the existing `every_hours`, `daily_at`, `cron` (or `every_chats` / `every_messages` in its "After N chats / messages" mode), and only where the
 result is exact. Every N hours, days or weeks is `every_hours` (N, N x 24 or N x 168), an interval counted from the
 start of the last dream. Every 1 day at a time is `daily_at`. Every 1 week on chosen weekdays at a time is a cron
 expression (`0 22 * * 4`). Cron cannot say "every 2 weeks", so a time of day and weekdays are only offered for
@@ -394,6 +394,24 @@ every 1 day or week. Configs written by hand load back into the picker: `every_h
 `daily_at` as every 1 day at that time, and a cron of the form `M H * * days` as weekly or daily; any other
 expression opens in the advanced cron mode untouched. The preview uses `POST /api/agents/<id>/dream/schedule-preview`
 with a draft `dream` block (nothing is saved).
+
+### activity trigger (every N chats or messages)
+
+`every_chats` or `every_messages` launch a session as the agent is used, instead of by the clock (`dream.enabled`
+must be on; the picker's "After N chats / messages" mode writes them; no numeric ceiling). Counting rules:
+
+- Every user turn stored in a chat of the agent counts as one message, in any kind of chat: ordinary, hidden, disposable,
+  automation report and subagent task chats (so an agent that only works through tasks still dreams). Wake turns (a
+  task result, a process end) are user turns too. Dream sessions are not chats and are never counted.
+- `every_chats` counts distinct chats with at least one counted message; `every_messages` counts messages.
+- The counter lives in `dream/review_state.json` (`activity: {messages, chats: [ids]}`), so it survives restarts. It is
+  zeroed when a session starts by activity or by hand (`/dream start`, the web button); sessions started by the clock
+  (hours, daily time, cron) leave it alone. A dream never triggers itself, and messages that arrive while it runs count
+  toward the next one.
+- The scheduler checks every minute. It never starts a session while `dream/.lock` is held. If nothing is pending
+  review the count is spent without a session (like a skipped scheduled run).
+- `GET /dream/status` returns `activity: {messages, chats}` and the settings `schedule` carries both keys; `/dream`
+  shows "every N chats (M so far)". Sessions started this way have trigger `activity`.
 
 ## configuration
 
@@ -405,6 +423,8 @@ dream:
   every_hours: null          # run every N hours, or
   daily_at: "04:00"          # run once a day at this local time (HH:MM), or
   cron: null                 # a five-field cron expression in local time, e.g. "0 22 * * thu" (Thursdays 22:00)
+  every_chats: null          # after N chats had user messages since the last dream started, or
+  every_messages: null       # after N user messages since the last dream started
                              # all null = manual only; setting more than one is invalid
   model: null                # null = the agent's default chat model, else the user's
   reasoning_effort: medium
@@ -441,8 +461,8 @@ routes (`404` for agents the user does not own):
 | method | route | result |
 | --- | --- | --- |
 | `GET` | `/api/agents/<id>/dream/settings` | `{dream, default_prompt}` |
-| `PUT` | `/api/agents/<id>/dream/settings` | saves `{dream}`; `422` for both schedules or an unknown dream tool group |
-| `GET` | `/api/agents/<id>/dream/status` | `{running, cancelling, current_session_id, last_session, schedule: {enabled, every_hours, daily_at, cron, next_run}, last_started_at, last_finished_at, pending_chats}` |
+| `PUT` | `/api/agents/<id>/dream/settings` | saves `{dream}`; `422` for two triggers or an unknown dream tool group |
+| `GET` | `/api/agents/<id>/dream/status` | `{running, cancelling, current_session_id, last_session, schedule: {enabled, every_hours, daily_at, cron, every_chats, every_messages, next_run}, activity: {messages, chats}, last_started_at, last_finished_at, pending_chats}` |
 | `POST` | `/api/agents/<id>/dream/start` | `202` with `{status: started \| started_nothing_pending \| already_running, session_id, pending}` |
 | `POST` | `/api/agents/<id>/dream/cancel` | `202` with `{status: cancelling \| not_running, session_id}`; returns at once, the session ends after its running tool call (see [time limit and cancel](#time-limit-and-cancel)) |
 | `GET` | `/api/agents/<id>/dream/sessions` | summaries, newest first, without `diffs`; a session without summary is `running` or `interrupted` |

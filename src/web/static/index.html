@@ -159,6 +159,13 @@
       </form>
       </div>
       <div id="under-composer">
+        <div id="dream-running" role="group" aria-label="Dreams" hidden>
+          <button id="dream-running-toggle" type="button" aria-expanded="false" aria-controls="dream-running-body" aria-haspopup="true" title="Dreams">
+            <i id="dream-running-dot" class="dream-running-dot" aria-hidden="true" hidden></i>
+            <span id="dream-running-label"></span>
+          </button>
+          <div id="dream-running-body" role="dialog" aria-label="Dreams" hidden></div>
+        </div>
         <div id="approval-mode" role="group" aria-label="Approval mode">
           <button id="approval-mode-toggle" type="button" aria-expanded="false" aria-controls="approval-mode-menu" aria-haspopup="true" title="Approval mode" disabled>
             <span id="approval-mode-icon" class="approval-mode-icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"/></svg></span>
@@ -696,6 +703,15 @@
                     <input id="dream-repeat-time" type="time" class="inline-number" aria-labelledby="dream-repeat-time-label"></label>
                 </div>
                 <span id="dream-repeat-hint" class="model-note"></span>
+              </div>
+              <div id="dream-activity-block" class="dream-repeat">
+                <label class="model-filter"><input id="dream-mode-activity" type="radio" name="dream-mode" value="activity">
+                  <span id="dream-mode-activity-label">After</span>
+                  <input id="dream-activity-n" type="text" inputmode="numeric" autocomplete="off" class="inline-number" data-number data-unit="" aria-labelledby="dream-mode-activity-label">
+                  <select id="dream-activity-unit" aria-label="Unit">
+                    <option value="chats">chats</option><option value="messages">messages</option>
+                  </select></label>
+                <span id="dream-activity-hint" class="model-note">Counts chats or messages of any kind (also automation and task chats) since the last dream started. Dream sessions are not counted and never start while another runs.</span>
               </div>
               <label class="model-filter"><input id="dream-mode-cron" type="radio" name="dream-mode" value="cron">
                 <span id="dream-mode-cron-label">Advanced: cron expression</span>

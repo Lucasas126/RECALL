@@ -65,6 +65,10 @@ def session_link(public_url: str | None, agent_id: str, session_id: str) -> str 
     return f"{public_url.rstrip('/')}/#agents/{quote(agent_id, safe='')}/dreams/{quote(session_id, safe='')}"
 
 
+# starts that zero the activity counters; clock-driven starts (hours, daily time, cron) leave them alone
+RESETS_ACTIVITY = ("manual", "activity")
+
+
 def next_run(
     dream: DreamConfig, last_started_at: datetime | None, scheduled_since: datetime | None, now: datetime,
 ) -> datetime | None:
@@ -74,7 +78,7 @@ def next_run(
     enabling a schedule never starts a session at once. `daily_at` and `cron` are local wall-clock time.
     """
     if not dream.enabled or (dream.every_hours is None and dream.daily_at is None and dream.cron is None):
-        return None
+        return None  # off, manual only or an activity trigger (no clock time)
     anchor = (last_started_at or scheduled_since or now).astimezone()
     if dream.every_hours is not None:
         return anchor + timedelta(hours=dream.every_hours)
@@ -146,13 +150,20 @@ class DreamManager:
                 return {"status": "already_running", "session_id": None}
             try:
                 pending = ReviewQueue(sources.conversations(), state).pending()
-                if trigger == "schedule" and not pending and not _has_dream_tasks(sources):
+                if trigger in ("schedule", "activity") and not pending and not _has_dream_tasks(sources):
+                    if trigger == "activity":
+                        state.update_state(state.reset_activity)  # the count is spent: the next one starts from zero
                     lock.release()
                     return {"status": "nothing_pending", "session_id": None, "pending": 0}
                 now = self._deps.clock()
                 session_id = state.new_session_id(now)
                 started_at = now.astimezone().isoformat(timespec="seconds")
-                state.update_state(lambda data: data.update(last_started_at=started_at))
+                def mark_started(data: dict) -> None:
+                    data.update(last_started_at=started_at)
+                    if trigger in RESETS_ACTIVITY:
+                        state.reset_activity(data)
+
+                state.update_state(mark_started)
                 state.clear_cancel()  # a stale request from a session that ended without clearing it
                 runner = DreamRunner(
                     config, self._deps.provider(config), sources, session_id=session_id, trigger=trigger,
@@ -174,6 +185,12 @@ class DreamManager:
                 raise
         status = "started" if pending else "started_nothing_pending"
         return {"status": status, "session_id": session_id, "pending": len(pending)}
+
+    def note_activity(self, user_id: str, agent_id: str, chat_id: str) -> None:
+        """Count a user turn written outside an agent run (an automation report) toward the activity trigger."""
+        config = self._deps.resolve_agent(user_id, agent_id)
+        if config.dream.enabled and config.dream.activity_trigger and config.has_memory:
+            self._deps.registry(config).dream_state().record_activity(chat_id)
 
     def _run(self, key: tuple[str, str], config: ResolvedAgent, runner: DreamRunner, lock) -> None:
         summary: dict | None = None
@@ -269,12 +286,67 @@ class DreamManager:
                 "every_hours": dream.every_hours,
                 "daily_at": dream.daily_at,
                 "cron": dream.cron,
+                "every_chats": dream.every_chats,
+                "every_messages": dream.every_messages,
                 "next_run": nxt.isoformat(timespec="seconds") if nxt else None,
             },
+            "activity": state_source.activity(),
             "last_started_at": state["last_started_at"],
             "last_finished_at": state["last_finished_at"],
             "pending_chats": len(ReviewQueue(sources.conversations(), state_source).pending()),
         }
+
+    def running(self, user_id: str, agent_id: str) -> dict | None:
+        """`{session_id, started_at, cancelling}` of the agent's running session, or None. Cheap enough for a list poll.
+
+        A session of another process is found through the run lock, which is only probed when its file exists.
+        """
+        with self._guard:
+            local = self._running.get((user_id, agent_id))
+        if local is not None:
+            return {
+                "session_id": local.session_id, "started_at": local.started_at,
+                "cancelling": local.runner.stop_reason == "cancelled",
+            }
+        state = self._deps.registry(self._deps.resolve_agent(user_id, agent_id)).dream_state()
+        if not state.resolve(".lock").exists() or not state.is_running():
+            return None
+        session_id = next((sid for sid in state.session_ids() if state.summary(sid) is None), None)
+        if session_id is None:
+            return None
+        return {"session_id": session_id, "started_at": state.state()["last_started_at"], "cancelling": state.pending_cancel() is not None}
+
+    def overview(self, user_id: str, agent_id: str) -> dict | None:
+        """What the footer shows of one agent: a running session and/or what is left until the next one.
+
+        `{"running": {...}|None, "trigger": hours|daily|cron|chats|messages, "next_run": iso|None, "left": n|None,
+        "every": n|None}`, or None when the agent has no running session and no automatic trigger. Cheap (a few small
+        file reads), because it is built on every chat list poll.
+        """
+        running = self.running(user_id, agent_id)
+        dream = self._deps.resolve_agent(user_id, agent_id).dream
+        trigger = None
+        if dream.enabled:
+            trigger = (
+                "chats" if dream.every_chats is not None else "messages" if dream.every_messages is not None
+                else "hours" if dream.every_hours is not None else "daily" if dream.daily_at is not None
+                else "cron" if dream.cron is not None else None
+            )
+        if running is None and trigger is None:
+            return None
+        view = {"running": running, "trigger": trigger, "next_run": None, "left": None, "every": None}
+        if trigger is None:
+            return view
+        state_source = self._deps.registry(self._deps.resolve_agent(user_id, agent_id)).dream_state()
+        if trigger in ("chats", "messages"):
+            every = dream.every_chats if trigger == "chats" else dream.every_messages
+            done = state_source.activity()[trigger]
+            view.update(every=every, left=max(every - done, 0))
+        else:
+            state = state_source.state()
+            nxt = next_run(dream, _parse_time(state["last_started_at"]), _parse_time(state["scheduled_since"]), self._deps.clock().astimezone())
+            view["next_run"] = nxt.isoformat(timespec="seconds") if nxt else None
+        return view
 
     def preview_schedule(self, user_id: str, agent_id: str, dream: DreamConfig) -> dict:
         """When a draft schedule would next run (as if enabled), counted from the last session start or now."""
@@ -318,9 +390,18 @@ class DreamManager:
             try:
                 config = self._deps.resolve_agent(user_id, agent_id)
                 dream = config.dream
-                if not dream.enabled or (dream.every_hours is None and dream.daily_at is None and dream.cron is None):
+                if not dream.enabled:
                     continue
                 state_source = self._deps.registry(config).dream_state()
+                if dream.activity_trigger:
+                    if self._activity_due(dream, state_source.activity()):
+                        with self._guard:
+                            if (user_id, agent_id) in self._running:
+                                continue
+                        started.append((user_id, agent_id, self.start(user_id, agent_id, trigger="activity")))
+                    continue
+                if dream.every_hours is None and dream.daily_at is None and dream.cron is None:
+                    continue
                 state = state_source.state()
                 if state["scheduled_since"] is None:
                     stamp = now.isoformat(timespec="seconds")
@@ -335,6 +416,13 @@ class DreamManager:
             except Exception:  # one broken agent must not stop the others' schedules
                 logger.exception("dream schedule check failed for %s/%s", user_id, agent_id)
         return started
+
+    @staticmethod
+    def _activity_due(dream: DreamConfig, activity: dict) -> bool:
+        """Whether the chats or user messages counted since the last session reached `every_chats` / `every_messages`."""
+        if dream.every_chats is not None:
+            return activity["chats"] >= dream.every_chats
+        return activity["messages"] >= dream.every_messages
 
     def start_scheduler(self, interval_seconds: float = 60.0) -> None:
         """Check the schedules every `interval_seconds` in a daemon thread until `stop` is called."""

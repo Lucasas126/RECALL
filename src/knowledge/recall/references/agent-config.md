@@ -63,11 +63,11 @@ Basic holds Identity and Model and reasoning (`model`, `reasoning_effort`, `reas
 | `compaction.mode` | unit of `trigger` and `keep_recent`: `percent` of the model's context window (default) or `tokens` |
 | `compaction.trigger` | compact when the context reaches this (50 %; in percent mode at most 100) |
 | `compaction.keep_recent` | recent tail kept verbatim (20 %), smaller than `trigger` |
-| `compaction.model` | summary model, `provider:model` (`claude_subscription:haiku`); empty uses the chat's own model; ZDR never applies to a Claude subscription model |
+| `compaction.model` | summary model, `provider:model` (`claude_subscription:haiku`); empty = the chat's own model; ZDR never applies to a Claude subscription model |
 
 MCP entry fields: `tools` (list; omitted means all of the server's tools), `read_only`, `instructions`.
 
-Enabling a server for an agent is one of three steps (catalog, user connection, agent), see `troubleshooting.md` "Connecting an MCP server". In the web UI: Agents > agent > MCP tab > "Enable for this agent". Enabling it alone is not enough: the user must also connect it in Settings > Connections. A user cannot connect for another user.
+Enabling a server for an agent is one of three steps (catalog, user connection, agent), see `troubleshooting.md` "Connecting an MCP server". In the web UI: Agents > agent > MCP tab > "Enable for this agent". The user must also connect it in Settings > Connections (nobody can connect for another user).
 
 ### `dream` (Dream tab)
 
@@ -76,7 +76,8 @@ Enabling a server for an agent is one of three steps (catalog, user connection, 
 | `dream.enabled` | run the schedule (false); manual works anyway |
 | `dream.every_hours` | every N hours (at least 1) |
 | `dream.daily_at` | local `HH:MM` once a day |
-| `dream.cron` | five-field cron, local time (`0 22 * * thu`); only one of the three schedules |
+| `dream.cron` | five-field cron, local (`0 22 * * thu`) |
+| `dream.every_chats` / `every_messages` | after N chats / messages; one trigger only |
 | `dream.model` | empty = the agent's chat model |
 | `dream.reasoning_effort` | medium |
 | `dream.max_tokens` | in + out per session (500000; 0 = none) |
