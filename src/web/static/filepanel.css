@@ -177,8 +177,8 @@ button.attachment-open:not(.icon-btn):not(.link):not(.primary) { min-height: 0; 
 
 /* In a media attachment the open button shares a row instead of adding one: a player has it on its right, a picture or video
    on the right of its label. */
-.attachment-image:has(> .attachment-open), .attachment-video:has(> .attachment-open) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
-.attachment-image:has(> .attachment-open) > img, .attachment-video:has(> .attachment-open) > video { grid-column: 1 / -1; }
+.attachment-video:has(> .attachment-open) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.attachment-video:has(> .attachment-open) > video { grid-column: 1 / -1; }
 .attachment-audio.audio-card { display: flex; align-items: center; gap: 4px; }   /* the custom player, then the open button */
 /* Both header buttons push to the right with an auto margin; side by side they would split the free space and drift apart. */
 #chat-make-disposable:not([hidden]) + #filepanel-toggle { margin-left: 0; }

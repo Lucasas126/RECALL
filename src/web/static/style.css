@@ -1895,3 +1895,13 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 .image-preview { position: fixed; z-index: 60; padding: 4px; border-radius: var(--radius); background: var(--raised); border: 1px solid var(--line-strong); box-shadow: 0 8px 28px rgba(0, 0, 0, .45); pointer-events: none; }
 .image-preview[hidden] { display: none; }
 .image-preview img { display: block; max-width: 100%; max-height: 300px; border-radius: calc(var(--radius) - 3px); }
+
+/* the open-in-panel button on the media cards: beside the player, and on the corner of a picture */
+.attachment-audio.audio-card { flex-wrap: nowrap; }
+.attachment-audio.audio-card > .audio-player { flex: 1 1 auto; width: auto; min-width: 0; }
+.attachment-audio.audio-card > .attachment-open { flex: none; align-self: flex-start; }
+.attachment-image { position: relative; display: inline-block; }
+.attachment-image > .attachment-open { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; margin: 0; background: rgba(0, 0, 0, .55); color: #fff; opacity: 0; transition: opacity var(--ease); }
+.attachment-image:hover > .attachment-open, .attachment-image > .attachment-open:focus-visible { opacity: 1; }
+@media (hover: none) { .attachment-image > .attachment-open { opacity: .9; } }   /* touch screens have no hover */
+.attachment-image > .attachment-open:hover { background: var(--accent); color: var(--on-accent); }
