@@ -991,6 +991,7 @@ _SPANISH = {
     "Open the dream session of {agent}": "Abrir la sesión de sueño de {agent}",
     "Stop the dream": "Parar el sueño",
     "Stop the dream of {agent}": "Parar el sueño de {agent}",
+    "Start a dream of {agent}": "Iniciar un sueño de {agent}",
     "chats": "chats",
     "Counts chats or messages of any kind (also automation and task chats) since the last dream started. Dream sessions are not counted and never start while another runs.": "Cuenta chats o mensajes de cualquier tipo (también de automatizaciones y tareas) desde que empezó el último sueño. Las sesiones de sueño no cuentan y nunca empiezan mientras otra está en marcha.",
     "Every {count} chats": "Cada {count} chats",

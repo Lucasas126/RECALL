@@ -41,7 +41,7 @@ test("the popover reuses the avatar renderer and the icon buttons of the automat
   const block = source.slice(source.indexOf("function renderRunningDreams"), source.indexOf('$("dream-running-toggle").addEventListener'));
   assert.match(block, /className: "automation-avatar"/);
   assert.match(block, /renderAvatar\(avatar, item\.avatar, item\.agent_name\)/);
-  assert.equal((block.match(/icon-btn automation-action/g) || []).length, 2);
+  assert.equal((block.match(/icon-btn automation-action/g) || []).length, 1);   // one helper builds open, stop and start
   assert.match(block, /ICONS\.open/);
   assert.match(block, /ICONS\.stop/);
 });
@@ -51,4 +51,18 @@ test("the popover is redrawn when the agent's picture style changes, so the circ
   const block = source.slice(source.indexOf("function renderRunningDreams"), source.indexOf('$("dream-running-toggle").addEventListener'));
   assert.match(block, /item\.avatar\?\.style \?\? ""/);   // part of the render key next to the picture version
   assert.match(block, /renderAvatar\(avatar, item\.avatar/);   // renderAvatar sets data-avatar-style="free", styled by .automation-avatar[data-avatar-style="free"]
+});
+
+test("idle rows start a dream through the Dream panel's endpoint, running rows keep open and stop, actions share one column", () => {
+  const fs = require("node:fs"), path = require("node:path");
+  const dir = path.join(__dirname, "..", "..", "..", "src", "web", "static");
+  const source = fs.readFileSync(path.join(dir, "app.js"), "utf8"), css = fs.readFileSync(path.join(dir, "style.css"), "utf8");
+  const block = source.slice(source.indexOf("function renderRunningDreams"), source.indexOf('$("dream-running-toggle").addEventListener'));
+  assert.match(block, /ICONS\.play/);
+  assert.match(block, /startRunningDream\(item, text\.lastChild\)/);
+  assert.match(source, /\/dream\/start`, \{ method: "POST" \}/);
+  for (const answer of ["started", "started_nothing_pending", "already_running"]) assert.match(source.slice(source.indexOf("async function startRunningDream")), new RegExp(answer));
+  assert.match(css, /\.dream-running-actions \{[^}]*width: 74px/);
+  assert.match(css, /#dream-running-body \{[^}]*width: max-content[^}]*max-height: min\(60vh, 420px\); overflow-y: auto/);
+  assert.match(css, /@media \(pointer: coarse\) \{ \.dream-running-row \{ min-height: 44px; \} \.dream-running-actions \{ width: 90px; \} \.dream-running-row \.icon-btn \{ width: 44px; height: 44px; \} \}/);
 });

@@ -5324,17 +5324,23 @@ function renderRunningDreams(items) {
     const text = element("span", { className: "dream-running-text" },
       element("span", { className: "dream-running-name", textContent: item.agent_name, title: item.agent_name }),
       element("span", { className: item.running ? "dream-running-state running" : "dream-running-state", textContent: state }));
-    const row = element("div", { className: "dream-running-row" }, avatar, text);
+    const actions = element("span", { className: "dream-running-actions" });   // one column on the right: the same width on every row
+    const row = element("div", { className: "dream-running-row" }, avatar, text, actions);
+    const button = (title, label, icon, onClick, disabled = false) => {
+      const node = element("button", { type: "button", className: "icon-btn automation-action", title, disabled });
+      node.setAttribute("aria-label", label);
+      node.innerHTML = icon;
+      node.addEventListener("click", onClick);
+      return node;
+    };
     if (item.running) {
-      const open = element("button", { type: "button", className: "icon-btn automation-action", title: tr("Open the dream session") });
-      open.setAttribute("aria-label", tr("Open the dream session of {agent}", { agent: item.agent_name }));
-      open.innerHTML = ICONS.open;
-      open.addEventListener("click", () => { $("dream-running-body").hidden = true; location.hash = dreamSessionHash(item); });
-      const stop = element("button", { type: "button", className: "icon-btn automation-action", title: tr("Stop the dream"), disabled: Boolean(item.running.cancelling) });
-      stop.setAttribute("aria-label", tr("Stop the dream of {agent}", { agent: item.agent_name }));
-      stop.innerHTML = ICONS.stop;
-      stop.addEventListener("click", () => stopRunningDream(item));
-      row.append(open, stop);
+      actions.append(
+        button(tr("Open the dream session"), tr("Open the dream session of {agent}", { agent: item.agent_name }), ICONS.open,
+          () => { $("dream-running-body").hidden = true; location.hash = dreamSessionHash(item); }),
+        button(tr("Stop the dream"), tr("Stop the dream of {agent}", { agent: item.agent_name }), ICONS.stop, () => stopRunningDream(item), Boolean(item.running.cancelling)));
+    } else {
+      actions.append(button(tr("Start dream"), tr("Start a dream of {agent}", { agent: item.agent_name }), ICONS.play,
+        () => startRunningDream(item, text.lastChild)));
     }
     return row;
   }));
@@ -5350,6 +5356,24 @@ document.addEventListener("click", (event) => {
   $("dream-running-body").hidden = true;
   $("dream-running-toggle").setAttribute("aria-expanded", "false");
 });
+
+// The manual start of the Dream panel (POST dream/start, no confirmation there): same answers, shown in the row's second line.
+async function startRunningDream(item, line) {
+  line.textContent = "";
+  try {
+    const result = await api(`/api/agents/${encodeURIComponent(item.agent_id)}/dream/start`, { method: "POST" });
+    line.textContent = {
+      started: tr("Dream session started."),
+      started_nothing_pending: tr("Nothing is pending; starting a dream session anyway."),
+      already_running: tr("A dream session is already running for this agent."),
+    }[result.status] ?? result.status;
+  } catch (err) {
+    console.error(err);
+    line.textContent = err.message;
+  }
+  dreamsRevSeen = null;   // the next poll refetches: a started dream shows as running, its counters are back to zero
+  refreshChats().catch(() => {});
+}
 
 async function stopRunningDream(item) {
   if (!(await confirmDialog({

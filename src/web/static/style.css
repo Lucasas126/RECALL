@@ -823,9 +823,11 @@ details.thinking { border-left: 2px solid var(--line); padding-left: 10px; displ
 #dream-running-toggle:hover, #dream-running-toggle[aria-expanded="true"] { background-color: var(--raised); color: var(--text); }
 .dream-running-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); animation: dream-pulse 1.6s ease-in-out infinite; }
 .dream-running-dot[hidden] { display: none; }
-#dream-running-body { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 30; display: flex; flex-direction: column; gap: 6px; width: 280px; max-width: calc(100vw - 2 * var(--gutter)); padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--raised); box-shadow: 0 6px 24px rgba(0, 0, 0, .35); }
+#dream-running-body { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 30; display: flex; flex-direction: column; gap: 6px; width: max-content; min-width: min(220px, calc(100vw - 2 * var(--gutter))); max-width: min(380px, calc(100vw - 2 * var(--gutter))); max-height: min(60vh, 420px); overflow-y: auto; overscroll-behavior: contain; box-sizing: border-box; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--raised); box-shadow: 0 6px 24px rgba(0, 0, 0, .35); }
 #dream-running-body[hidden] { display: none; }
-.dream-running-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dream-running-row { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; }
+.dream-running-actions { flex: none; display: flex; justify-content: flex-end; width: 74px; gap: 2px; }   /* room for two buttons, a single one sits at the right edge */
+@media (pointer: coarse) { .dream-running-row { min-height: 44px; } .dream-running-actions { width: 90px; } .dream-running-row .icon-btn { width: 44px; height: 44px; } }
 .dream-running-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
 .dream-running-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 600; }
 .dream-running-state.running { color: var(--ok); }
