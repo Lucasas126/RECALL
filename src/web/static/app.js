@@ -10380,7 +10380,7 @@ function renderPendingAttachments() {
     box.id = "pending-attachments";
     $("composer").insertBefore(box, $("input"));
   }
-  box.replaceChildren(...globalThis.AttachmentCards.displayOrder(state.attachments).map((index) => {
+  box.replaceChildren(...(state.attachments.length ? globalThis.AttachmentCards.displayOrder(state.attachments) : []).map((index) => {
     const attachment = state.attachments[index];
     const item = document.createElement("span");
     item.className = "pending-attachment";
