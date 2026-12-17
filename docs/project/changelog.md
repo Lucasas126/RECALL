@@ -5,6 +5,8 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+## 0.11.3 (17 December 2026)
+
 - Web: attachments have a new look, before sending and in the sent message. Voice notes and audio files use a custom player (round accent play button, waveform that fills while playing, click or drag to seek, arrow keys, speed 1x / 1.5x / 2x); the player is one slim row (play, waveform, `0:01 / 0:09`, speed pill); a voice note reads "Voice note", an uploaded audio file shows its name above it. Attachments show pictures first, then audio, then documents (largest first). Audio and document cards share one shell, with the open-in-file-panel button at the far right. Pictures are rounded thumbnails (a larger preview on hover in the composer, click opens the viewer). Documents and data files share one card with an icon by type, the name and the size. In the composer the cards scroll sideways, show the remove cross on hover (always on touch screens) and audio plays on click.
 - Web: the length of a recording is now reliable. Browser recordings have no length in the file header, so players showed 0:00. The length measured while recording is stored on the turn (`duration_seconds` on an audio attachment); other and older files are decoded once in the browser (small files only, waiting until the card is near the screen) and, if that is not possible, read by seeking.
 - Web: "Open chat with this agent" in the agents tab now works with a split view open: the new chat takes the focused pane instead of staying hidden behind the panes.
