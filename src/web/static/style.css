@@ -475,7 +475,7 @@ details.action pre { margin: 0; padding: 10px 12px; background: var(--code-bg); 
 .task-badge.stopped { color: var(--muted); }
 @media (max-width: 800px) {
   /* the tokens drop to a second line instead of being cut */
-  .task-card > summary { flex-wrap: wrap; row-gap: 2px; }
+  .task-card > summary { flex-wrap: wrap; row-gap: 0; }
   .task-card > summary .task-tokens { flex-basis: 100%; padding-left: 22px; }
 }
 .task-badge { flex: none; font-size: .85em; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--text); }
@@ -1853,28 +1853,28 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 }
 
 /* ---- attachment cards: custom audio player, picture thumbnails, composer row (see attachments.js) */
-.audio-player { display: grid; grid-template-columns: auto minmax(130px, 1fr) auto auto; grid-template-areas: "play wave time speed"; align-items: center; column-gap: 10px; width: min(360px, 100%); min-width: 0; }
+.audio-player { display: grid; grid-template-columns: auto minmax(110px, 1fr) auto auto; grid-template-areas: "play wave time speed"; align-items: center; column-gap: 8px; width: min(340px, 100%); min-width: 0; }
 .audio-player.named { grid-template-areas: "play title title title" "play wave time speed"; row-gap: 2px; }
-.audio-player button.ap-play:not(.icon-btn):not(.link):not(.primary) { grid-area: play; display: grid; place-items: center; box-sizing: border-box; width: 34px; height: 34px; min-width: 34px; min-height: 34px; aspect-ratio: 1; padding: 0; border-radius: 50%; background: var(--accent); border-color: var(--accent); color: var(--on-accent); cursor: pointer; }
+.audio-player button.ap-play:not(.icon-btn):not(.link):not(.primary) { grid-area: play; display: grid; place-items: center; box-sizing: border-box; width: 28px; height: 28px; min-width: 28px; min-height: 28px; aspect-ratio: 1; padding: 0; border-radius: 50%; background: var(--accent); border-color: var(--accent); color: var(--on-accent); cursor: pointer; }
 .audio-player button.ap-play:hover:not(:disabled) { background: var(--accent-strong); border-color: var(--accent-strong); }
-.audio-player .ap-play .icon { width: 16px; height: 16px; fill: currentColor; stroke: none; color: inherit; display: block; }
-.audio-player .ap-wave { grid-area: wave; display: flex; align-items: center; gap: 2px; height: 22px; min-width: 0; overflow: hidden; cursor: pointer; touch-action: none; }
+.audio-player .ap-play .icon { width: 14px; height: 14px; fill: currentColor; stroke: none; color: inherit; display: block; }
+.audio-player .ap-wave { grid-area: wave; display: flex; align-items: center; gap: 2px; height: 16px; min-width: 0; overflow: hidden; cursor: pointer; touch-action: none; }
 .audio-player .ap-wave i { flex: 1 1 0; min-width: 0; border-radius: 99px; background: var(--muted); opacity: .4; transition: background var(--ease), opacity var(--ease); }
 .audio-player .ap-wave i.on { background: var(--accent); opacity: 1; }
 .audio-player .ap-title { grid-area: title; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--s-2); font-weight: 600; }
 .audio-player .ap-time { grid-area: time; font-size: var(--s-2); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.audio-player button.ap-speed:not(.icon-btn):not(.link):not(.primary) { grid-area: speed; min-height: 0; padding: 1px 7px; border-radius: 999px; font-size: var(--s-2); font-variant-numeric: tabular-nums; cursor: pointer; background: transparent; color: var(--muted); }
+.audio-player button.ap-speed:not(.icon-btn):not(.link):not(.primary) { grid-area: speed; min-height: 0; padding: 0 6px; border-radius: 999px; font-size: var(--s-2); font-variant-numeric: tabular-nums; cursor: pointer; background: transparent; color: var(--muted); }
 .attachment-image { position: relative; display: inline-block; padding: 0; border: 0; background: transparent; }
 .attachment-image img { border-radius: var(--radius); }
 .attachment-image .attachment-label { display: none; }   /* the name is the alt text and shows in the viewer */
 
 /* composer: one scrolling row of cards, each kind with its own shape */
-#pending-attachments { flex-wrap: nowrap; overflow-x: auto; align-items: center; scrollbar-width: thin; padding-bottom: 6px; }
+#pending-attachments { flex-wrap: nowrap; overflow-x: auto; align-items: center; scrollbar-width: thin; padding: 10px 10px 6px 4px; }   /* the room at the top and right is for the cross, which overhangs its card and would be clipped by the scrolling row */
 .pending-attachment { position: relative; flex: none; max-width: min(78vw, 340px); border-radius: var(--radius); }
-.pending-attachment.with-player { flex-wrap: wrap; max-width: 100%; width: min(380px, 78vw); padding: 6px 12px 6px 8px; white-space: normal; }
+.pending-attachment.with-player { flex-wrap: wrap; max-width: 100%; width: min(360px, 78vw); padding: 4px 10px 4px 6px; white-space: normal; }
 .pending-attachment.with-player .audio-player { width: 100%; }
 .pending-attachment.with-player .early-transcript, .pending-attachment.with-player .early-transcript-status { flex: 1 1 100%; }
-.pending-attachment.file-card { max-width: min(78vw, 280px); padding-right: 28px; }
+.pending-attachment.file-card { max-width: min(78vw, 260px); }
 .pending-attachment .file-card-text { max-width: 180px; }
 .pending-attachment.pending-image { padding: 0; border: 0; background: transparent; }
 .pending-attachment .pending-open { display: block; padding: 0; border: 0; background: transparent; border-radius: var(--radius); cursor: zoom-in; }
@@ -1888,12 +1888,12 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
   #pending-attachments .pending-attachment > button.pending-remove { opacity: 0; transition: opacity var(--ease), background var(--ease); }   /* touch screens have no hover: there the cross always shows */
   #pending-attachments .pending-attachment:hover > button.pending-remove, #pending-attachments .pending-attachment:focus-within > button.pending-remove { opacity: 1; }
 }
-.image-preview { position: fixed; z-index: 60; padding: 4px; border-radius: var(--radius); background: var(--raised); border: 1px solid var(--line-strong); box-shadow: 0 8px 28px rgba(0, 0, 0, .45); pointer-events: none; }
+.image-preview { position: fixed; z-index: 60; padding: 4px; border-radius: var(--radius); background: var(--raised); border: 1px solid var(--line-strong); box-shadow: var(--shadow); pointer-events: none; }
 .image-preview[hidden] { display: none; }
 .image-preview img { display: block; max-width: 100%; max-height: 300px; border-radius: calc(var(--radius) - 3px); }
 
 /* the open-in-panel button on the media cards: beside the player, and on the corner of a picture */
-.attachment-image > .attachment-open { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; margin: 0; background: rgba(0, 0, 0, .55); color: #fff; opacity: 0; transition: opacity var(--ease); }
+.attachment-image > .attachment-open { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; margin: 0; background: var(--raised); color: var(--text); border: 1px solid var(--line-strong); opacity: 0; transition: opacity var(--ease); }
 .attachment-image:hover > .attachment-open, .attachment-image > .attachment-open:focus-visible { opacity: 1; }
 @media (hover: none) { .attachment-image > .attachment-open { opacity: .9; } }   /* touch screens have no hover */
-.attachment-image > .attachment-open:hover { background: var(--accent); color: var(--on-accent); }
+.attachment-image > .attachment-open:hover { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
