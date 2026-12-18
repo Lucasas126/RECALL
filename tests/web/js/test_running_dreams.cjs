@@ -126,3 +126,14 @@ test("the dreams, usage and context popovers use the approval menu's text font, 
   assert.match(css, /#dream-running \{[^}]*font: 12px\/1\.3 var\(--mono\);/);
   assert.match(css, /#claude-usage \{[^}]*font: 12px\/1\.3 var\(--mono\);/);
 });
+
+test("the usage popover fits its content without wrapping and stays compact", () => {
+  const css = readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", "style.css"), "utf8");
+  const body = css.match(/#claude-usage-body \{[^}]*\}/)[0];
+  assert.match(body, /width: max-content;/);
+  assert.match(body, /white-space: nowrap;/);
+  assert.match(body, /max-width: min\(340px, /);
+  assert.match(body, /padding: 8px 10px;/);
+  assert.doesNotMatch(css, /overflow-wrap: anywhere/.test(css.match(/#usage-profile-controls \{[^}]*\}/)[0]) ? /^$/ : /^\b$/);   // labels truncate, they do not break mid-word
+  assert.match(css, /\.usage-account \{[^}]*text-overflow: ellipsis;/);
+});
