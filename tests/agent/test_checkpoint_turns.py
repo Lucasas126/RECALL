@@ -177,12 +177,12 @@ class RestoreToolContextTests(CheckpointTests):
         self.assertEqual([m["role"] for m in messages[1:]], ["user", "assistant", "tool", "assistant"])
         self.assertTrue(messages[-1]["content"].startswith("[Response cut off"))
 
-    def test_long_stored_results_are_marked_as_cut(self) -> None:
+    def test_long_stored_results_are_restored_whole(self) -> None:
         self.agent._tool_handlers = {"terminal": lambda **_: "x" * 900}
         self.provider.invoke.side_effect = [_tool_round(), {"response": "ok"}]
         self.agent.invoke("Do it", stream=False)
         result = next(m["content"] for m in self.reload().messages if m["role"] == "tool")
-        self.assertIn("[stored result, cut for length]", result)
+        self.assertEqual(result, "x" * 900)
 
     def test_inconsistent_stored_data_falls_back_to_the_text(self) -> None:
         self.conversations.append(self.agent.chat_id, "user", "q")
