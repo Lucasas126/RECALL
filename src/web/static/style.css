@@ -820,6 +820,8 @@ details.thinking { border-left: 2px solid var(--line); padding-left: 10px; displ
 #dream-running-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dream-running-icon { position: relative; flex: none; display: inline-flex; align-items: center; gap: 6px; }
 .dream-running-icon .icon { width: 14px; height: 14px; }
+.dream-running-sep { display: flex; align-items: center; gap: 8px; min-height: 22px; margin-top: 4px; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+.dream-running-sep::before, .dream-running-sep::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .dream-running-head { display: flex; align-items: center; gap: 8px; min-height: 28px; }
 .dream-running-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
 .dream-running-hidden { flex: none; }
@@ -829,8 +831,7 @@ details.thinking { border-left: 2px solid var(--line); padding-left: 10px; displ
 @media (max-width: 520px) {
   #dream-running #dream-running-toggle { max-width: none; gap: 0; padding: 3px 10px; }
   #dream-running-label { display: none; }
-  .dream-running-icon .icon { width: 18px; height: 18px; }
-  .dream-running-dot { position: absolute; top: -4px; right: -5px; width: 8px; height: 8px; box-shadow: 0 0 0 2px var(--bg); }
+  .dream-running-icon .icon { width: 13px; height: 13px; }   /* the size of the approval mode icon next to it; the hit area stays 40px */
   #dream-running #dream-running-toggle { min-width: 40px; min-height: 40px; margin: -9px 0; border: 0; justify-content: center; }
 }
 @media (pointer: coarse) { #dream-running-toggle { min-height: 0; padding: 3px 12px; margin: -6px 0; border-top: 6px solid transparent; border-bottom: 6px solid transparent; background-clip: padding-box; } }

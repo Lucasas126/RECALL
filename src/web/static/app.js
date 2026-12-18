@@ -5303,9 +5303,10 @@ function dreamRemaining(item, nowMs) {
 }
 
 // Pure: the agents the indicator lists. Every agent that can dream is listed; a hidden one only when the user asked for
-// hidden agents, or while a dream of it runs.
+// hidden agents, or while a dream of it runs. Visible agents first, hidden ones last (each group keeps the server's order).
 function listedDreams(items, showHidden) {
-  return items.filter((item) => !item.hidden || showHidden || item.running);
+  const listed = items.filter((item) => !item.hidden || showHidden || item.running);
+  return [...listed.filter((item) => !item.hidden), ...listed.filter((item) => item.hidden)];
 }
 
 // Pure: the one-line summary of the listed agents (the collapsed label on wide screens, the popover's title everywhere)
@@ -5352,7 +5353,8 @@ function renderRunningDreams(items) {
     toggle.addEventListener("click", toggleDreamsHidden);
     head.append(toggle);
   }
-  $("dream-running-body").replaceChildren(head, ...listed.map((item) => {
+  const firstHidden = listed.findIndex((item) => item.hidden);   // a thin line and a muted label before the hidden group (only when one is listed)
+  const rows = listed.map((item) => {
     const avatar = element("span", { className: "automation-avatar", title: item.agent_name });   // the automations panel's round picture, drawn by the same helper
     avatar.setAttribute("aria-hidden", "true");
     renderAvatar(avatar, item.avatar, item.agent_name);
@@ -5379,7 +5381,9 @@ function renderRunningDreams(items) {
         () => startRunningDream(item, text.lastChild)));
     }
     return row;
-  }));
+  });
+  if (firstHidden >= 0) rows.splice(firstHidden, 0, element("div", { className: "dream-running-sep", role: "separator", textContent: tr("Hidden") }));
+  $("dream-running-body").replaceChildren(head, ...rows);
 }
 
 // The choice lives in the user's preferences (synced across devices, like the other display choices); a failed save is undone

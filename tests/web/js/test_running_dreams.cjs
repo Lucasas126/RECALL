@@ -76,6 +76,9 @@ test("every dream-capable agent is listed, hidden ones only on request or while 
   assert.deepEqual(list(items, false), ["atlas", "nova"]);   // a running hidden dream is always listed
   assert.deepEqual(list(items, true), ["atlas", "scribe", "nova"]);
   assert.deepEqual(list([], false), []);
+  const mixed = [{ agent_id: "scribe", hidden: true }, { agent_id: "atlas", hidden: false }, { agent_id: "nova", hidden: true, running: {} }, { agent_id: "sage", hidden: false }];
+  assert.deepEqual(list(mixed, true), ["atlas", "sage", "scribe", "nova"]);   // visible agents first, the hidden group last
+  assert.deepEqual(list(mixed, false), ["atlas", "sage", "nova"]);   // a dreaming hidden agent stays, in the hidden group at the end
 });
 
 test("the summary counts listed agents only and reads the same in the popover and the wide label", () => {
@@ -107,6 +110,10 @@ test("narrow screens collapse the indicator to the moon; the choice of hidden ag
   const block = app.slice(app.indexOf("function renderRunningDreams"), app.indexOf("async function startRunningDream"));
   assert.match(block, /holder\.hidden = items\.length === 0/);   // the moon stays while some agent can dream, even when none is listed
   assert.match(block, /icon-btn dream-running-hidden/);
+  assert.match(block, /if \(firstHidden >= 0\) rows\.splice\(firstHidden, 0, element\("div", \{ className: "dream-running-sep", role: "separator", textContent: tr\("Hidden"\)/);   // no hidden row listed: no separator
+  assert.match(css, /\.dream-running-sep::before, \.dream-running-sep::after \{ content: ""; flex: 1; height: 1px;/);
+  assert.match(css, /\.dream-running-icon \.icon \{ width: 13px; height: 13px; \}/);   // the glyph is as big as the approval icon, the hit area stays 40px
+  assert.doesNotMatch(css, /\.dream-running-dot \{ position: absolute/);   // the dot sits beside the moon, not over its corner
   assert.match(block, /showHidden \? ICONS\.eye : ICONS\.eyeOff/);   // the icon of the side panel's hidden toggle
   assert.match(block, /dreams_show_hidden: next/);
   assert.match(block, /\$\{showHidden \? "Hide" : "Show"\} hidden agents/);
