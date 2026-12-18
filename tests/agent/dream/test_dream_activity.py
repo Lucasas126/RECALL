@@ -62,7 +62,7 @@ class ActivityCountingRulesTests(DreamFixture):
 
     def agent(self, chat_id: str, **dream) -> Mock:
         agent = Mock()
-        agent.config = _config(enabled=True, every_messages=2, **dream)
+        agent.config = _config(every_messages=2, **dream)
         agent.sources = self.sources
         agent.chat_id = chat_id
         return agent
@@ -85,7 +85,7 @@ class ActivityCountingRulesTests(DreamFixture):
 
     def test_nothing_counts_when_the_trigger_is_off(self) -> None:
         chat_id = self.chats.create()
-        for dream in ({"enabled": False, "every_messages": 2}, {"enabled": True}, {"enabled": True, "every_hours": 3}):
+        for dream in ({}, {"every_hours": 3}):
             agent = self.agent(chat_id)
             agent.config = _config(**dream)
             self.count(agent)
@@ -104,7 +104,7 @@ class ActivityTriggerTests(DreamFixture):
         self.chat("hello")
         provider = ScriptedProvider([_finish("ok"), _finish("ok")])
         clock = {"now": datetime(2026, 11, 3, 3, 0).astimezone()}
-        manager = self.manager(provider, _config(enabled=True, **dream), clock=lambda: clock["now"])
+        manager = self.manager(provider, _config(**dream), clock=lambda: clock["now"])
         return manager, provider
 
     def test_tick_waits_for_the_count_then_starts_once_and_resets(self) -> None:
@@ -144,9 +144,9 @@ class ActivityTriggerTests(DreamFixture):
         manager.wait("u", "a", 5)
 
     def test_automation_report_counts_only_with_the_trigger_on(self) -> None:
-        self.manager(ScriptedProvider([]), _config(enabled=True, every_chats=2)).note_activity("u", "a", "c1")
+        self.manager(ScriptedProvider([]), _config(every_chats=2)).note_activity("u", "a", "c1")
         self.assertEqual(self.state.activity(), {"messages": 1, "chats": 1})
-        self.manager(ScriptedProvider([]), _config(enabled=True, every_hours=2)).note_activity("u", "a", "c2")
+        self.manager(ScriptedProvider([]), _config(every_hours=2)).note_activity("u", "a", "c2")
         self.assertEqual(self.state.activity(), {"messages": 1, "chats": 1})
 
     def test_manual_start_resets_the_count(self) -> None:
@@ -164,20 +164,20 @@ class ActivityTriggerTests(DreamFixture):
         self.assertEqual(self.state.activity(), {"messages": 1, "chats": 1})
 
     def test_nothing_pending_spends_the_count_without_a_session(self) -> None:
-        manager = self.manager(ScriptedProvider([]), _config(enabled=True, every_messages=1))
+        manager = self.manager(ScriptedProvider([]), _config(every_messages=1))
         self.state.record_activity("c1")
         self.assertEqual([item[2]["status"] for item in manager.tick()], ["nothing_pending"])
         self.assertEqual(self.state.activity(), {"messages": 0, "chats": 0})
         self.assertEqual(manager.sessions("u", "a"), [])
 
-    def test_disabled_dream_never_starts_and_status_shows_the_count(self) -> None:
+    def test_manual_only_dream_never_starts_and_status_shows_the_count(self) -> None:
         self.chat("hello")
-        manager = self.manager(ScriptedProvider([]), _config(enabled=False, every_messages=1))
+        manager = self.manager(ScriptedProvider([]), _config())
         self.state.record_activity("c1")
         self.assertEqual(manager.tick(), [])
         status = manager.status("u", "a")
         self.assertEqual(status["activity"], {"messages": 1, "chats": 1})
-        self.assertEqual(status["schedule"]["every_messages"], 1)
+        self.assertIsNone(status["schedule"]["every_messages"])
         self.assertIsNone(status["schedule"]["next_run"])
 
 if __name__ == "__main__":

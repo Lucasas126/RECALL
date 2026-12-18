@@ -77,7 +77,7 @@ def next_run(
     The anchor is the last session start, else the moment the scheduler first saw the schedule, so
     enabling a schedule never starts a session at once. `daily_at` and `cron` are local wall-clock time.
     """
-    if not dream.enabled or (dream.every_hours is None and dream.daily_at is None and dream.cron is None):
+    if dream.every_hours is None and dream.daily_at is None and dream.cron is None:
         return None  # off, manual only or an activity trigger (no clock time)
     anchor = (last_started_at or scheduled_since or now).astimezone()
     if dream.every_hours is not None:
@@ -189,7 +189,7 @@ class DreamManager:
     def note_activity(self, user_id: str, agent_id: str, chat_id: str) -> None:
         """Count a user turn written outside an agent run (an automation report) toward the activity trigger."""
         config = self._deps.resolve_agent(user_id, agent_id)
-        if config.dream.enabled and config.dream.activity_trigger and config.has_memory:
+        if config.dream.activity_trigger and config.has_memory:
             self._deps.registry(config).dream_state().record_activity(chat_id)
 
     def _run(self, key: tuple[str, str], config: ResolvedAgent, runner: DreamRunner, lock) -> None:
@@ -282,7 +282,7 @@ class DreamManager:
             "current_session_id": local.session_id if local else None,
             "last_session": last,
             "schedule": {
-                "enabled": dream.enabled,
+                "scheduled": dream.scheduled,
                 "every_hours": dream.every_hours,
                 "daily_at": dream.daily_at,
                 "cron": dream.cron,
@@ -326,7 +326,7 @@ class DreamManager:
         running = self.running(user_id, agent_id)
         dream = self._deps.resolve_agent(user_id, agent_id).dream
         trigger = None
-        if dream.enabled:
+        if dream.scheduled:
             trigger = (
                 "chats" if dream.every_chats is not None else "messages" if dream.every_messages is not None
                 else "hours" if dream.every_hours is not None else "daily" if dream.daily_at is not None
@@ -349,11 +349,11 @@ class DreamManager:
         return view
 
     def preview_schedule(self, user_id: str, agent_id: str, dream: DreamConfig) -> dict:
-        """When a draft schedule would next run (as if enabled), counted from the last session start or now."""
+        """When a draft schedule would next run , counted from the last session start or now."""
         config = self._deps.resolve_agent(user_id, agent_id)
         state = self._deps.registry(config).dream_state().state()
         now = self._deps.clock().astimezone()
-        nxt = next_run(dream.model_copy(update={"enabled": True}), _parse_time(state["last_started_at"]), None, now)
+        nxt = next_run(dream, _parse_time(state["last_started_at"]), None, now)
         return {"next_run": nxt.isoformat(timespec="seconds") if nxt else None}
 
     def sessions(self, user_id: str, agent_id: str) -> list[dict]:
@@ -390,7 +390,7 @@ class DreamManager:
             try:
                 config = self._deps.resolve_agent(user_id, agent_id)
                 dream = config.dream
-                if not dream.enabled:
+                if not dream.scheduled:
                     continue
                 state_source = self._deps.registry(config).dream_state()
                 if dream.activity_trigger:

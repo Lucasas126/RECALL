@@ -232,7 +232,7 @@ admin CLI the guide used.
   get `agents` or `permissions` only through a template whose level allows it, and the card says so; the human approves each creation.
 - **Update.** Name, description, default model, SOUL and any other key of the agent's configuration by its yaml name (the chat
   settings such as `reasoning_effort` or `max_tool_hops`, and `tool_groups`, `allow`, `deny`, `level`, `approval_rules`, `terminal`,
-  `delegation`, `mcp`, `folders`, `dream`, `avatar_style`; aliases `groups`, `rules`, `enabled`, `dream_enabled`; or a `chat_config`
+  `delegation`, `mcp`, `folders`, `dream`, `avatar_style`; aliases `groups`, `rules`, `enabled`; or a `chat_config`
   object merged in). The approval card is the control and shows before and after of every key that changes. Limits the service
   enforces without a card, again under the store's lock when the change is written: the result never needs more than the caller's
   level (an agent grants at most what it holds), never exceeds the user's `max_level`, keeps the blanket-allow guardrail (also at the

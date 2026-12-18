@@ -73,7 +73,6 @@ Enabling a server for an agent is one of three steps (catalog, user connection, 
 
 | Field | Meaning (default) |
 | --- | --- |
-| `dream.enabled` | run the schedule (false); manual works anyway |
 | `dream.every_hours` | every N hours (at least 1) |
 | `dream.daily_at` | local `HH:MM` once a day |
 | `dream.cron` | five-field cron, local (`0 22 * * thu`) |

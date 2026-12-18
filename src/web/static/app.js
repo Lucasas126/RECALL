@@ -1233,7 +1233,6 @@ function translateInterface() {
     ["dream-mode-repeat-label", "Repeat"], ["dream-repeat-every-label", "every"], ["dream-repeat-time-label", "At"],
     ["dream-mode-activity-label", "After"], ["dream-activity-hint", "Counts chats or messages of any kind (also automation and task chats) since the last dream started. Dream sessions are not counted and never start while another runs."],
     ["dream-mode-cron-label", "Advanced: cron expression"], ["dream-cron-hint", "Cron: five fields (minute hour day month weekday) in local time, e.g. 0 22 * * thu is Thursdays at 22:00."],
-    ["dream-enabled-label", "Schedule enabled"],
     ["dream-schedule-reset-label", "Reset the whole schedule"],
     ["dream-schedule-hint", "Scheduled sessions are skipped while no chat is pending. You can always start one by hand, from the Dream sessions tab or with /dream start in a chat."],
     ["dream-model-legend", "Model and limits"], ["dream-model-label", "Model"], ["dream-model-browse", "Browse"],
@@ -12283,7 +12282,6 @@ function syncDreamScheduleInputs() {
   $("dream-activity-n").disabled = mode !== "activity";
   $("dream-activity-unit").disabled = mode !== "activity";
   $("dream-activity-n").required = mode === "activity";
-  $("dream-enabled").disabled = mode === "manual";
   $("dream-repeat-n").required = repeat;
   $("dream-cron").required = mode === "cron";
   $("dream-repeat-hint").textContent = !repeat ? "" : picker.unit === "hours" ? tr("Counted from the start of the last dream.")
@@ -12325,7 +12323,6 @@ async function refreshDreamPreview() {
 function fillDreamSettings(settings) {
   const dream = settings.dream;
   setDreamPicker(dreamPickerFromSchedule(dream));
-  $("dream-enabled").checked = dream.enabled;
   $("dream-model").value = dream.model ?? "";
   $("dream-effort").value = dream.reasoning_effort ?? "";
   setNumberValue($("dream-max-tokens"), dream.max_tokens);
@@ -12358,10 +12355,8 @@ async function loadDreamSettings() {
 }
 
 function dreamSettingsBody() {
-  const mode = dreamScheduleMode();
   return {
     dream: {
-      enabled: mode !== "manual" && $("dream-enabled").checked,
       ...dreamScheduleFromPicker(dreamPickerState()),
       model: $("dream-model").value.trim() || null,
       reasoning_effort: $("dream-effort").value || null,
@@ -12422,7 +12417,7 @@ function scheduleText(schedule) {
     ? tr("Every {hours} h", { hours: schedule.every_hours })
     : schedule.cron != null ? tr("Cron {expr}", { expr: schedule.cron })
     : tr("Daily at {time}", { time: schedule.daily_at });
-  return schedule.enabled ? plan : tr("{plan} (schedule disabled)", { plan });
+  return plan;
 }
 
 // a dream summary: three lines, then "Show more" opens the whole text in place
@@ -13104,7 +13099,6 @@ registerRow("dream-schedule-row", {
   write: () => {
     $("dream-mode-manual").checked = true;
     setDreamPicker({ mode: "manual", n: null, unit: "hours", time: "", weekdays: [], cron: "", count: null, per: "chats" });
-    $("dream-enabled").checked = false;
     syncDreamScheduleInputs();
   },
 });

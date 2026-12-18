@@ -344,7 +344,6 @@ const KIND_FACTOR = { field: 1, group: 1.25, tab: 0.7 };
     "dream-activity-unit": "unit chats messages unidad mensajes",
     "dream-mode-cron": "cron expression weekday schedule custom expresion cron dia semana programacion",
     "dream-cron": "cron expression minute hour weekday expresion minuto hora dia semana",
-    "dream-enabled": "turn on off schedule automatic nightly activar desactivar horario automatico nocturno",
     "dream-model": "llm engine dream consolidation modelo motor sueno consolidacion",
     "dream-effort": "thinking low medium high reasoning level esfuerzo razonamiento nivel bajo medio alto",
     "dream-max-tokens": "budget cap limit cost tokens presupuesto tope limite coste",

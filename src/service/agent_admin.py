@@ -53,7 +53,7 @@ MAX_DIFF_LINE_CHARS = 160
 # The approval card is the control; the limits below are enforced by the service, not by the key list.
 _TOP_FIELDS = tuple(name for name in AgentConfig.model_fields if name not in ("id", "name", "description", "chat_config"))
 _CHAT_FIELDS = tuple(ChatConfig.model_fields)
-_ALIASES = {"groups": "tool_groups", "rules": "approval_rules", "enabled": "tools", "dream_enabled": "dream.enabled"}
+_ALIASES = {"groups": "tool_groups", "rules": "approval_rules", "enabled": "tools"}
 PLAIN_SETTINGS = (*_CHAT_FIELDS, *_TOP_FIELDS)
 ID_HINT = "the id of an agent is changed with agent_rename"
 
@@ -212,7 +212,7 @@ class AgentAdmin:
                 "id": config.id, "name": config.name, "description": clean_text(config.description, 200),
                 "level": effective_agent_level(config, user).label, "model": config.chat_config.model,
                 "tool_groups": selected_tool_groups(config), "enabled": config.chat_config.tools,
-                "memory": config.chat_config.has_memory, "dream_enabled": config.dream.enabled,
+                "memory": config.chat_config.has_memory, "dream_scheduled": config.dream.scheduled,
                 "is_you": config.id == caller_id,
             })
         return {"max_level": user.max_level.label, "agents": agents}
@@ -402,8 +402,6 @@ class AgentAdmin:
         for key, value in values.items():
             if key == "chat_config":
                 raw["chat_config"] = _merge(raw["chat_config"], value)
-            elif key == "dream.enabled":
-                raw["dream"]["enabled"] = value
             elif key in _CHAT_FIELDS:
                 raw["chat_config"][key] = value
             else:
@@ -452,7 +450,7 @@ class AgentAdmin:
         )
 
     def _settings(self, settings: object) -> dict[str, Any]:
-        """Keys by their yaml names (or the aliases `groups`, `rules`, `enabled`, `dream_enabled`); `id` is not one."""
+        """Keys by their yaml names (or the aliases `groups`, `rules`, `enabled`); `id` is not one."""
         if settings in (None, ""):
             return {}
         if not isinstance(settings, dict):
@@ -462,7 +460,7 @@ class AgentAdmin:
             key = _ALIASES.get(str(key), str(key))
             if key == "id":
                 raise PermissionRefused(f"'id' cannot be changed with agent_update: {ID_HINT}")
-            if key not in PLAIN_SETTINGS and key not in ("chat_config", "dream.enabled"):
+            if key not in PLAIN_SETTINGS and key != "chat_config":
                 raise PermissionRefused(
                     f"unknown setting '{clean_text(key, 60)}'; allowed: {', '.join(PLAIN_SETTINGS)}, chat_config (an object)"
                 )

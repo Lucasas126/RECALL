@@ -5,6 +5,8 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Dream: the "Schedule enabled" switch is gone. A schedule is on exactly when a trigger is set (`every_hours`, `daily_at`, `cron`, `every_chats` or `every_messages`); with none the dream is manual only, and a manual start always works. Existing agent files with `dream.enabled` still load: `enabled: false` with a trigger turns that agent into manual only (so nothing starts dreaming that you had switched off), `enabled: true` is ignored, and the key is not written back. `GET /dream/status` `schedule.enabled` is now `schedule.scheduled`; `agent_list` returns `dream_scheduled` instead of `dream_enabled`, and `agent_update` no longer accepts that alias (set `dream` with a trigger instead).
+
 ## 0.11.3 (17 December 2026)
 
 - Web: attachments have a new look, before sending and in the sent message. Voice notes and audio files use a custom player (round accent play button, waveform that fills while playing, click or drag to seek, arrow keys, speed 1x / 1.5x / 2x); the player is one slim row (play, waveform, `0:01 / 0:09`, speed pill); a voice note reads "Voice note", an uploaded audio file shows its name above it. Attachments show pictures first, then audio, then documents (largest first). Audio and document cards share one shell, with the open-in-file-panel button at the far right. Pictures are rounded thumbnails (a larger preview on hover in the composer, click opens the viewer). Documents and data files share one card with an icon by type, the name and the size. In the composer the cards scroll sideways, show the remove cross on hover (always on touch screens) and audio plays on click.

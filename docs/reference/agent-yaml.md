@@ -7,7 +7,7 @@ One file per agent: `.config/<user_id>/agents/<agent_id>.yaml`. The agent's pers
 
 Defaults when a key is omitted: `stream: true`, `has_memory: true`, `reasoning: true`, `reasoning_effort: medium`,
 `compaction.enabled: true`, `tools: true`, `associative_memory: llm`, `associative_execution: parallel`,
-`dream.enabled: false`, `recall_knowledge: true`. The values in the example below are illustrative.
+no dream trigger (manual only), `recall_knowledge: true`. The values in the example below are illustrative.
 
 ## agent file
 
@@ -39,7 +39,7 @@ chat_config:
   mcp:                               # MCP servers enabled for this agent (see mcp.md)
     google_calendar: {tools: null, read_only: false, instructions: ""}
 dream:                               # background self-review sessions (see dream.md)
-  enabled: false                     # runs the schedule; /dream start works either way
+                                     # no trigger = manual only (/dream start works either way); an old `enabled:` key is read once and dropped
   every_hours: null                  # run every N hours, or
   daily_at: "04:00"                  # once a day at this local time, or
   cron: null                         # five-field cron in local time, e.g. "0 22 * * thu"

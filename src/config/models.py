@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Annotated, Literal, Optional, Union
+from typing import Annotated, Any, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
@@ -900,6 +900,7 @@ class ChatConfig(BaseModel):
 DreamToolGroup = Literal["web", "folders", "terminal"]
 # local wall-clock time of day, 24-hour HH:MM
 _DAILY_AT = r"^(?:[01]\d|2[0-3]):[0-5]\d$"
+_DREAM_TRIGGERS = ("every_hours", "daily_at", "cron", "every_chats", "every_messages")
 
 
 class DreamConfig(BaseModel):
@@ -907,7 +908,6 @@ class DreamConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    enabled: bool = Field(default=False, strict=True)  # runs the schedule; manual sessions work either way
     every_hours: Optional[int] = Field(default=None, ge=1, strict=True)
     daily_at: Optional[str] = Field(default=None, pattern=_DAILY_AT)
     cron: Optional[str] = Field(default=None, strict=True)  # five-field cron expression, local time
@@ -924,6 +924,22 @@ class DreamConfig(BaseModel):
     delegate: bool = Field(default=False, strict=True)
     # model of those workers (e.g. a cheaper one); None = the dream's model
     delegate_model: Optional[str] = Field(default=None, strict=True, min_length=1, max_length=256)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_legacy_enabled(cls, data: Any) -> Any:
+        """Old files had `enabled`: a schedule is now on exactly when a trigger is set.
+
+        `enabled: false` with a trigger becomes manual-only (clears the trigger, so nothing starts dreaming that
+        the owner had switched off); `enabled: true` changes nothing. The key is never written back.
+        """
+        if not isinstance(data, dict) or "enabled" not in data:
+            return data
+        data = dict(data)
+        if data.pop("enabled") is False:
+            for key in _DREAM_TRIGGERS:
+                data[key] = None
+        return data
 
     @field_validator("delegate_model")
     @classmethod
@@ -958,12 +974,16 @@ class DreamConfig(BaseModel):
 
     @model_validator(mode="after")
     def _one_schedule(self) -> "DreamConfig":
-        triggers = (self.every_hours, self.daily_at, self.cron, self.every_chats, self.every_messages)
-        if sum(item is not None for item in triggers) > 1:
+        if sum(getattr(self, key) is not None for key in _DREAM_TRIGGERS) > 1:
             raise ValueError(
                 "set only one of dream.every_hours, dream.daily_at, dream.cron, dream.every_chats and dream.every_messages"
             )
         return self
+
+    @property
+    def scheduled(self) -> bool:
+        """Whether any trigger is set (manual starts always work)."""
+        return any(getattr(self, key) is not None for key in _DREAM_TRIGGERS)
 
     @property
     def activity_trigger(self) -> bool:
