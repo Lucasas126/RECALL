@@ -105,7 +105,7 @@ test("narrow screens collapse the indicator to the moon; the choice of hidden ag
   const app = fs.readFileSync(path.join(dir, "app.js"), "utf8"), css = fs.readFileSync(path.join(dir, "style.css"), "utf8"), html = fs.readFileSync(path.join(dir, "index.html"), "utf8");
   assert.match(app, /insertAdjacentHTML\("afterbegin", ICONS\.moon\)/);
   assert.match(css, /@media \(max-width: 520px\) \{[^@]*#dream-running-label \{ display: none; \}/);
-  assert.match(css, /#dream-running #dream-running-toggle \{ min-width: 40px; min-height: 40px;/);
+  assert.match(css, /#dream-running #dream-running-toggle \{ min-height: 21px; padding: 3px 10px; margin: -11px -4px; border: solid transparent; border-width: 11px 4px; background-clip: padding-box;/);   // 21px like its neighbours, 41px hit area
   assert.match(html, /<span id="dream-running-icon"[^>]*><i id="dream-running-dot"/);   // the dot sits on the moon
   const block = app.slice(app.indexOf("function renderRunningDreams"), app.indexOf("async function startRunningDream"));
   assert.match(block, /holder\.hidden = items\.length === 0/);   // the moon stays while some agent can dream, even when none is listed
