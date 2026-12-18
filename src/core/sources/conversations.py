@@ -1140,6 +1140,10 @@ class ConversationsSource(Source):
         _FACTS[where] = (key, facts)
         return facts
 
+    def turn_count(self, chat_id: str) -> int:
+        """The number of stored turns of a chat, from the same cache as `summary` (FileNotFoundError when missing)."""
+        return self._transcript_facts(chat_id)[1]
+
     def summary(self, chat_id: str, retention_days: int = DEFAULT_DISPOSABLE_RETENTION_DAYS) -> dict:
         """Chat metadata: title (user-chosen or generated, else first user message), turn count, last activity
         its `origin` (`web` when unmarked), whether it is `hidden` and, for a disposable chat, `disposable` and the ISO time it will be removed (`expires_at`)."""

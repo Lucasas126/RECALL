@@ -317,14 +317,18 @@ class DreamManager:
         return {"session_id": session_id, "started_at": state.state()["last_started_at"], "cancelling": state.pending_cancel() is not None}
 
     def overview(self, user_id: str, agent_id: str) -> dict | None:
-        """What the footer shows of one agent: a running session and/or what is left until the next one.
+        """What the footer shows of one agent: a running session, what is left until the next one and the chats to review.
 
-        `{"running": {...}|None, "trigger": hours|daily|cron|chats|messages, "next_run": iso|None, "left": n|None,
-        "every": n|None}`, or None when the agent has no running session and no automatic trigger. Cheap (a few small
-        file reads), because it is built on every chat list poll.
+        `{"running": {...}|None, "trigger": hours|daily|cron|chats|messages|None, "next_run": iso|None, "left": n|None,
+        "every": n|None, "pending": n}`, or None when the agent cannot dream (no memory) and none runs. An agent with no
+        trigger is listed as manual only (`trigger` None). Cheap (small file reads and one stat per chat), because it is
+        built on every chat list poll.
         """
         running = self.running(user_id, agent_id)
-        dream = self._deps.resolve_agent(user_id, agent_id).dream
+        config = self._deps.resolve_agent(user_id, agent_id)
+        dream = config.dream
+        if running is None and not config.has_memory:
+            return None
         trigger = None
         if dream.scheduled:
             trigger = (
@@ -332,12 +336,14 @@ class DreamManager:
                 else "hours" if dream.every_hours is not None else "daily" if dream.daily_at is not None
                 else "cron" if dream.cron is not None else None
             )
-        if running is None and trigger is None:
-            return None
-        view = {"running": running, "trigger": trigger, "next_run": None, "left": None, "every": None}
+        sources = self._deps.registry(config)
+        state_source = sources.dream_state()
+        view = {
+            "running": running, "trigger": trigger, "next_run": None, "left": None, "every": None,
+            "pending": ReviewQueue(sources.conversations(), state_source).pending_count(),
+        }
         if trigger is None:
             return view
-        state_source = self._deps.registry(self._deps.resolve_agent(user_id, agent_id)).dream_state()
         if trigger in ("chats", "messages"):
             every = dream.every_chats if trigger == "chats" else dream.every_messages
             done = state_source.activity()[trigger]

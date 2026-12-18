@@ -5306,7 +5306,7 @@ class ChatService:
         return "\n".join(lines)
 
     def running_dreams(self, user_id: str) -> list[dict]:
-        """Per agent of the person (and their spaces') with a running dream or an automatic trigger: for the footer.
+        """Per agent of the person (and their spaces') that can dream (has memory) or has a running dream: for the footer.
 
         Polled with the chat list, so it stays cheap: `DreamManager.overview` only reads a few small files, and the
         agent's name and avatar are built only for the agents that appear.
@@ -5319,7 +5319,10 @@ class ChatService:
                     if found is None:
                         continue
                     cfg = self._agent_config(owner, agent_id)
-                    items.append({"agent_id": cfg.id, "agent_name": cfg.name, "avatar": self._agent_avatar_view(owner, cfg), **found})
+                    items.append({
+                        "agent_id": cfg.id, "agent_name": cfg.name, "hidden": cfg.hidden,
+                        "avatar": self._agent_avatar_view(owner, cfg), **found,
+                    })
                 except Exception:  # one unreadable agent must not hide the others
                     logger.exception("dream overview failed for %s/%s", owner, agent_id)
         return items

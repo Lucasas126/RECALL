@@ -128,6 +128,8 @@ class UserPreferences(BaseModel):
     usage_show_chatgpt: bool = Field(default=False, strict=True)
     # soft sound when a reply ends, an approval is needed or an automation finishes (web UI; off by default, independent of the browser notification)
     notify_sound: bool = Field(default=False, strict=True)
+    # whether the dreams indicator under the composer also lists hidden agents (one with a running dream is always listed)
+    dreams_show_hidden: bool = Field(default=False, strict=True)
 
     @field_validator("approval_review_prompt", "stt_prompt")
     @classmethod
