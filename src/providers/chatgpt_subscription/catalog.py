@@ -9,6 +9,7 @@ from typing import Callable
 import httpx
 
 from src.config.model_refs import CHATGPT_SUBSCRIPTION, CHATGPT_SUBSCRIPTION_PREFIX, chatgpt_model
+from src.providers.catalog import CatalogUnavailable
 from src.providers.chatgpt_subscription.headers import BASE_URL, request_headers
 from src.utils.logger import get_logger
 
@@ -26,15 +27,6 @@ class ChatGPTModel:
     name: str
     context_window: int | None = None
     image_input: bool = True
-
-
-# shown when the live catalog cannot be read; the backend decides what the plan may really use. Slugs and context
-# windows come from the Codex CLI's own model list (the ChatGPT-account route rejects the older gpt-5.x names).
-FALLBACK_MODELS = (
-    ChatGPTModel("gpt-6.2-sol", "GPT-6.2-Sol", 500_000),
-    ChatGPTModel("gpt-6.1-sol", "GPT-6.1-Sol", 500_000),
-    ChatGPTModel("gpt-6.2-astra", "GPT-6.2-Astra", FALLBACK_CONTEXT_WINDOW),
-)
 
 
 def parse_models(entries: object) -> list[ChatGPTModel]:
@@ -84,7 +76,8 @@ def fetch_models(credentials, base_url: str = BASE_URL, *, timeout: float = 10.0
 
 
 class ModelCatalog:
-    """Live models per account, cached for `ttl` seconds; falls back to `FALLBACK_MODELS` when the fetch fails."""
+    """Live models per account, cached for `ttl` seconds. There is no built-in list: when the fetch fails or the backend
+    answers none, `models` returns [] (not cached, so the next call retries)."""
 
     def __init__(
         self, ttl: float = CATALOG_TTL_SECONDS, clock: Callable[[], float] = monotonic,
@@ -103,10 +96,13 @@ class ModelCatalog:
             if hit is not None and self._clock() - hit[0] < self._ttl:
                 return hit[1]
         try:
-            found = self._fetch(credentials, base_url) or list(FALLBACK_MODELS)
+            found = self._fetch(credentials, base_url)
         except (httpx.HTTPError, ValueError) as exc:
-            logger.warning("ChatGPT model catalog unavailable (%s); using the built-in list", type(exc).__name__)
-            found = list(FALLBACK_MODELS)
+            logger.warning("ChatGPT model catalog unavailable (%s)", type(exc).__name__)
+            return []
+        if not found:
+            logger.warning("ChatGPT model catalog is empty")
+            return []
         with self._lock:
             self._cache[key] = (self._clock(), found)
         return found
@@ -128,8 +124,14 @@ DEFAULT_CATALOG = ModelCatalog()
 def catalog_entries(
     query: str = "", credentials=None, base_url: str = BASE_URL, catalog: ModelCatalog | None = None,
 ) -> list[dict]:
-    """Picker rows (shaped like OpenRouter catalog rows) for the account's models; the fallback list without credentials."""
-    models = (catalog or DEFAULT_CATALOG).models(credentials, base_url) if credentials is not None else list(FALLBACK_MODELS)
+    """Picker rows (shaped like OpenRouter catalog rows) for the account's live models.
+
+    No credentials: no rows. Raises `CatalogUnavailable` when the account's model list cannot be read."""
+    if credentials is None:
+        return []
+    models = (catalog or DEFAULT_CATALOG).models(credentials, base_url)
+    if not models:
+        raise CatalogUnavailable("Could not read the ChatGPT model list; check connectivity and retry.")
     needle = chatgpt_model(query).strip().lower()
     rows = []
     for model in models:

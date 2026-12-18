@@ -127,7 +127,7 @@ class ChatGPTSubscriptionProvider(LLMProvider):
             cached = catalog.DEFAULT_CATALOG.cached(self.credentials.current(), self.base_url)
         except NotSignedIn:
             cached = None
-        for entry in cached or catalog.FALLBACK_MODELS:
+        for entry in cached or []:
             if entry.slug == model:
                 return entry.context_window
         return None
