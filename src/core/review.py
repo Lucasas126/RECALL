@@ -68,6 +68,21 @@ class ReviewQueue:
         chats = self._state.state()["chats"]
         return {chat_id: int(entry.get("reviewed_until", 0)) for chat_id, entry in chats.items()}
 
+    def pending_count(self) -> int:
+        """How many chats `pending()` would list, from the cached per-file facts (one stat per chat, no transcript is parsed
+        unless it changed) and without touching the state: cheap enough for a list poll."""
+        existing = set(self._conversations.chats(include_internal=True)) - self._conversations.disposable_chats()
+        marks = self.watermarks()
+        count = 0
+        for chat_id in existing:
+            try:
+                turns = self._conversations.turn_count(chat_id)
+            except (FileNotFoundError, OSError):
+                continue  # vanished since the listing
+            if turns > min(marks.get(chat_id, 0), turns):
+                count += 1
+        return count
+
     def pending(self) -> list[dict]:
         """Pending chats, the one with the latest activity first: id, title, turn counts, first new turn time and last turn time.
 

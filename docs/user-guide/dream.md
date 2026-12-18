@@ -339,8 +339,8 @@ sent to the model nor stored in the chat):
   session".
 - `/dream start`: starts a session for the current agent and answers at once
   ("dream started"; or "already running"; or "nothing pending, starting
-  anyway"). it does not block the chat. manual starts work even when
-  `dream.enabled` is false.
+  anyway"). it does not block the chat. manual starts always work, with or
+  without a schedule.
 - `/dream cancel`: asks the running session to stop safely (see
   [time limit and cancel](#time-limit-and-cancel)) and answers at once; "no
   dream session is running" otherwise. while a session runs, `/dream` hints at
@@ -357,8 +357,8 @@ form (`src/web/static`):
   shown for a new agent: after the agent is created, the page writes that text
   with `PUT /api/agents/<id>/soul`. the agents API itself has no personality
   field, so saving the agent form never touches `SOUL.md`.
-- **Dream** (every number has a stepper, unit, allowed range, *Default: X* hint and a reset button, see [defaults and reset](agents.md#defaults-and-reset)): schedule (a picker: manual only; *Repeat every N hours / days / weeks*, where every 1 day takes an optional time of day and every 1 week takes weekday chips and a time, so "Thursdays at 22:00" is two clicks; or an advanced cron expression such as `0 22 * * thu`; a *Next run* preview updates as you pick; plus the
-  enabled switch), model (free text or the model picker, whose provider tabs
+- **Dream** (every number has a stepper, unit, allowed range, *Default: X* hint and a reset button, see [defaults and reset](agents.md#defaults-and-reset)): schedule (a picker: manual only; *Repeat every N hours / days / weeks*, where every 1 day takes an optional time of day and every 1 week takes weekday chips and a time, so "Thursdays at 22:00" is two clicks; or an advanced cron expression such as `0 22 * * thu`; a *Next run* preview updates as you pick),
+  model (free text or the model picker, whose provider tabs
   list OpenRouter, Ollama and Claude subscription models; empty = the
   agent's default chat model, else the user's; a `claude_subscription:<model>` reference uses the user's own
   Claude login, see [claude subscription](claude-subscription.md)), reasoning effort, `max_tokens`, `max_minutes`, dream read
@@ -397,8 +397,8 @@ with a draft `dream` block (nothing is saved).
 
 ### activity trigger (every N chats or messages)
 
-`every_chats` or `every_messages` launch a session as the agent is used, instead of by the clock (`dream.enabled`
-must be on; the picker's "After N chats / messages" mode writes them; no numeric ceiling). Counting rules:
+`every_chats` or `every_messages` launch a session as the agent is used, instead of by the clock (the
+picker's "After N chats / messages" mode writes them; no numeric ceiling). Counting rules:
 
 - Every user turn stored in a chat of the agent counts as one message, in any kind of chat: ordinary, hidden, disposable,
   automation report and subagent task chats (so an agent that only works through tasks still dreams). Wake turns (a
@@ -419,7 +419,6 @@ per agent, in `.config/<user_id>/agents/<agent_id>.yaml`:
 
 ```yaml
 dream:
-  enabled: false
   every_hours: null          # run every N hours, or
   daily_at: "04:00"          # run once a day at this local time (HH:MM), or
   cron: null                 # a five-field cron expression in local time, e.g. "0 22 * * thu" (Thursdays 22:00)
@@ -443,7 +442,7 @@ The maximum sizes of `SOUL.md`, `MEMORY.md` and `USER.md` default to the applica
 
 the schedule runs in whichever process is up (web or Telegram), checked every
 minute; the lock and the `last_started_at` in `review_state.json` stop double
-runs. `enabled` switches the schedule only. the next run counts from the last
+runs. a schedule is on exactly when one trigger is set (`every_hours`, `daily_at`, `cron`, `every_chats` or `every_messages`); with none the dream is manual only, and `/dream start` works either way. old files with `enabled:` still load: `enabled: false` with a trigger clears the trigger (manual only), `enabled: true` is ignored, and the key is not written back. the next run counts from the last
 session start; before the first one it counts from `scheduled_since`, the moment
 a process first saw the schedule, so enabling a schedule never starts a session
 at once. scheduled runs are skipped while nothing is pending.
@@ -462,7 +461,7 @@ routes (`404` for agents the user does not own):
 | --- | --- | --- |
 | `GET` | `/api/agents/<id>/dream/settings` | `{dream, default_prompt}` |
 | `PUT` | `/api/agents/<id>/dream/settings` | saves `{dream}`; `422` for two triggers or an unknown dream tool group |
-| `GET` | `/api/agents/<id>/dream/status` | `{running, cancelling, current_session_id, last_session, schedule: {enabled, every_hours, daily_at, cron, every_chats, every_messages, next_run}, activity: {messages, chats}, last_started_at, last_finished_at, pending_chats}` |
+| `GET` | `/api/agents/<id>/dream/status` | `{running, cancelling, current_session_id, last_session, schedule: {scheduled, every_hours, daily_at, cron, every_chats, every_messages, next_run}, activity: {messages, chats}, last_started_at, last_finished_at, pending_chats}` |
 | `POST` | `/api/agents/<id>/dream/start` | `202` with `{status: started \| started_nothing_pending \| already_running, session_id, pending}` |
 | `POST` | `/api/agents/<id>/dream/cancel` | `202` with `{status: cancelling \| not_running, session_id}`; returns at once, the session ends after its running tool call (see [time limit and cancel](#time-limit-and-cancel)) |
 | `GET` | `/api/agents/<id>/dream/sessions` | summaries, newest first, without `diffs`; a session without summary is `running` or `interrupted` |

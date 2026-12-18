@@ -160,21 +160,21 @@ class LockAndScheduleTests(DreamFixture):
         self.assertIsInstance(first, NonBlockingFileLock)
 
     def test_every_hours_counts_from_the_last_start_or_the_schedule_anchor(self) -> None:
-        dream = DreamConfig(enabled=True, every_hours=6)
+        dream = DreamConfig(every_hours=6)
         now = datetime(2026, 11, 3, 12, 0).astimezone()
         self.assertEqual(next_run(dream, now - timedelta(hours=1), None, now), now + timedelta(hours=5))
         self.assertEqual(next_run(dream, None, now - timedelta(hours=7), now), now - timedelta(hours=1))
         self.assertEqual(next_run(dream, None, None, now), now + timedelta(hours=6))
 
     def test_daily_at_is_the_first_local_slot_after_the_anchor(self) -> None:
-        dream = DreamConfig(enabled=True, daily_at="04:00")
+        dream = DreamConfig(daily_at="04:00")
         last = datetime(2026, 11, 3, 4, 0, 30).astimezone()
         self.assertEqual(next_run(dream, last, None, last).replace(tzinfo=None), datetime(2026, 11, 4, 4, 0))
         early = datetime(2026, 11, 3, 2, 0).astimezone()
         self.assertEqual(next_run(dream, None, early, early).replace(tzinfo=None), datetime(2026, 11, 3, 4, 0))
 
     def test_cron_is_the_first_matching_minute_after_the_anchor(self) -> None:
-        dream = DreamConfig(enabled=True, cron="0 22 * * thu")
+        dream = DreamConfig(cron="0 22 * * thu")
         self.assertEqual(dream.cron, "0 22 * * thu")
         wed = datetime(2026, 11, 4, 12, 0).astimezone()  # a Wednesday
         self.assertEqual(next_run(dream, None, wed, wed).replace(tzinfo=None), datetime(2026, 11, 5, 22, 0))
@@ -197,8 +197,23 @@ class LockAndScheduleTests(DreamFixture):
 
     def test_schedule_off_and_validation(self) -> None:
         now = datetime.now().astimezone()
-        self.assertIsNone(next_run(DreamConfig(enabled=True), None, None, now))
-        self.assertIsNone(next_run(DreamConfig(enabled=False, every_hours=1), None, None, now))
+        self.assertIsNone(next_run(DreamConfig(), None, None, now))
+        self.assertIsNone(next_run(DreamConfig(every_chats=3), None, None, now))
+
+    def test_legacy_enabled_key(self) -> None:
+        """`enabled: false` with a trigger becomes manual-only, `enabled: true` is ignored, the key is gone."""
+        off = DreamConfig(**{"enabled": False, "every_hours": 6})
+        self.assertEqual((off.scheduled, off.every_hours), (False, None))
+        self.assertFalse(DreamConfig(**{"enabled": False, "cron": "0 22 * * thu"}).scheduled)
+        self.assertFalse(DreamConfig(**{"enabled": False, "every_messages": 3}).scheduled)
+        on = DreamConfig(**{"enabled": True, "daily_at": "04:00"})
+        self.assertEqual((on.scheduled, on.daily_at), (True, "04:00"))
+        self.assertFalse(DreamConfig(**{"enabled": True}).scheduled)
+        self.assertNotIn("enabled", DreamConfig(**{"enabled": False, "every_hours": 6}).model_dump())
+        agent = AgentConfig(id="a", name="A", dream={"enabled": False, "every_hours": 6})
+        self.assertNotIn("enabled", agent.model_dump(mode="json")["dream"])
+        self.assertTrue(DreamConfig(every_chats=2).scheduled)
+        self.assertFalse(DreamConfig().scheduled)
         with self.assertRaises(ValidationError):
             DreamConfig(every_hours=6, daily_at="04:00")
         with self.assertRaises(ValidationError):
@@ -476,14 +491,14 @@ class DreamManagerTests(DreamFixture):
         self.assertIsNotNone(self.state.state()["last_started_at"])
 
     def test_manual_start_with_nothing_pending_runs_anyway_but_schedule_skips(self) -> None:
-        manager = self.manager(ScriptedProvider([{"response": "ok"}]), _config(enabled=True, every_hours=1))
+        manager = self.manager(ScriptedProvider([{"response": "ok"}]), _config(every_hours=1))
         self.assertEqual(manager.start("u", "a")["status"], "started_nothing_pending")
         manager.wait("u", "a", 5)
         self.assertEqual(manager.start("u", "a", trigger="schedule")["status"], "nothing_pending")
 
     def test_schedule_runs_when_only_a_dream_task_is_open(self) -> None:
         self.sources.mind_palace().write("dream_tasks.md", "- [ ] research something\n")
-        manager = self.manager(ScriptedProvider([_finish("ok")]), _config(enabled=True, every_hours=1))
+        manager = self.manager(ScriptedProvider([_finish("ok")]), _config(every_hours=1))
         self.assertEqual(manager.start("u", "a", trigger="schedule")["status"], "started_nothing_pending")
         manager.wait("u", "a", 5)
 
@@ -492,7 +507,7 @@ class DreamManagerTests(DreamFixture):
         clock = {"now": datetime(2026, 11, 3, 3, 0).astimezone()}
         notifier = Mock()
         manager = self.manager(
-            ScriptedProvider([{"response": "ok"}]), _config(enabled=True, daily_at="04:00", notify_telegram=True),
+            ScriptedProvider([{"response": "ok"}]), _config(daily_at="04:00", notify_telegram=True),
             clock=lambda: clock["now"], notifier=notifier,
         )
         self.assertEqual(manager.tick(), [])  # first sight anchors the schedule
@@ -511,7 +526,7 @@ class DreamManagerTests(DreamFixture):
     def _cron_manager(self, clock: dict, **config) -> DreamManager:
         return self.manager(
             ScriptedProvider([{"response": "ok"}, {"response": "ok"}]),
-            _config(enabled=True, cron="0 22 * * thu", **config), clock=lambda: clock["now"],
+            _config(cron="0 22 * * thu", **config), clock=lambda: clock["now"],
         )
 
     def test_cron_tick_fires_on_the_matching_minute_only_once(self) -> None:

@@ -161,7 +161,7 @@
       <div id="under-composer">
         <div id="dream-running" role="group" aria-label="Dreams" hidden>
           <button id="dream-running-toggle" type="button" aria-expanded="false" aria-controls="dream-running-body" aria-haspopup="true" title="Dreams">
-            <i id="dream-running-dot" class="dream-running-dot" aria-hidden="true" hidden></i>
+            <span id="dream-running-icon" class="dream-running-icon" aria-hidden="true"><i id="dream-running-dot" class="dream-running-dot" hidden></i></span>
             <span id="dream-running-label"></span>
           </button>
           <div id="dream-running-body" role="dialog" aria-label="Dreams" hidden></div>
@@ -718,8 +718,6 @@
                 <input id="dream-cron" type="text" autocomplete="off" spellcheck="false" maxlength="120" placeholder="0 22 * * thu" aria-labelledby="dream-mode-cron-label"></label>
               <span id="dream-cron-hint" class="model-note">Cron: five fields (minute hour day month weekday) in local time, e.g. 0 22 * * thu is Thursdays at 22:00.</span>
               <span id="dream-next-preview" class="model-note" aria-live="polite"></span>
-              <label class="model-filter"><input id="dream-enabled" type="checkbox">
-                <span id="dream-enabled-label">Schedule enabled</span></label>
               <span id="dream-schedule-hint" class="model-note">Scheduled sessions are skipped while no chat is pending. You can always start one by hand, from the Dream sessions tab or with /dream start in a chat.</span>
               <div class="setting-row" id="dream-schedule-row">
                 <div class="setting-main"><span id="dream-schedule-reset-label" class="model-note">Reset the whole schedule</span></div>

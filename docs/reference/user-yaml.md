@@ -236,6 +236,9 @@ notices/errors are implemented in both channels.
 - `auto_fold_steps`: a display preference, defaulting to `true`; a user who sets it to `false` keeps that. When `true`
   the web chat folds a finished live reply's reasoning and tool steps into one
   line; the reply text stays visible.
+- `dreams_show_hidden`: a display preference, default `false`. The dreams indicator under the composer lists every agent
+  that can dream; hidden agents (agent setting `hidden`) only when this is `true` (the eye button in its popover sets it)
+  or while one of them has a dream running.
 - `date_order` (`dmy`, `mdy` or `ymd`) and `time_format` (`24h` or `12h`): how the web UI writes the last-use time of chats and the time
   of messages. Unset follows the default: day/month/year and 24 h. The year is left out for dates in the current year.
 - `openrouter_levels` (`{mode, red_below, orange_below}`): when the OpenRouter credit bar of the web usage meter turns orange and red. `mode` is `dollars` (default; red below 5, orange below 20 dollars left) or `percent` (red below 10, orange below 30 percent left); a threshold left out follows the default of its mode. Stored in `preferences.json` and edited in Settings > Providers > OpenRouter.

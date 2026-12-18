@@ -186,8 +186,8 @@ button.attachment-open:not(.icon-btn):not(.link):not(.primary) { min-height: 0; 
 a.attachment-name.file-card { color: var(--text); text-decoration: none; cursor: pointer; }
 a.attachment-name.file-card:hover { border-color: var(--accent); }
 .attachment-name.file-card .attachment-open { flex-shrink: 0; margin-left: auto; }   /* far right, on every card */
-.attachment-audio.file-card { flex-direction: row; padding: 4px 10px 4px 6px; }   /* beats the column of the old media box: the open button sits at the right of the player */
-.attachment-audio.file-card > .audio-player { flex: 1 1 auto; width: auto; min-width: 280px; }
+.attachment-audio.file-card { flex-direction: row; align-items: center; min-width: 0; padding: 4px 10px 4px 6px; }   /* beats the column of the old media box: the open button sits at the right of the player */
+.attachment-audio.file-card > .audio-player { flex: 1 1 280px; width: auto; min-width: 0; }   /* 280px when there is room, shrinks on a phone so the open button stays inside the card */
 .pending-attachment.file-card button { margin-left: 2px; color: var(--muted); font-size: 1.1em; }
 .pending-attachment.file-card button:hover { color: var(--text); }
 

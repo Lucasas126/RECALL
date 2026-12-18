@@ -5218,12 +5218,8 @@ class ChatService:
                 lines.append(summary if len(summary) <= 300 else summary[:299] + "…")
         schedule = status["schedule"]
         activity = status["activity"]
-        if schedule["every_hours"] is None and schedule["daily_at"] is None and schedule["cron"] is None and not (
-            schedule["every_chats"] or schedule["every_messages"]
-        ):
+        if not schedule["scheduled"]:
             lines.append(message(language, "Schedule: none (manual only)."))
-        elif not schedule["enabled"]:
-            lines.append(message(language, "Schedule: off (dream mode is disabled)."))
         elif schedule["every_chats"] is not None:
             lines.append(message(
                 language, "Schedule: every {count} chats ({done} so far).", count=schedule["every_chats"], done=activity["chats"],
@@ -5277,12 +5273,8 @@ class ChatService:
             lines.append(f"**🔄 {message(language, 'Running')}:** {message(language, 'yes')}{when}")
         schedule = status["schedule"]
         activity = status["activity"]
-        if schedule["every_hours"] is None and schedule["daily_at"] is None and schedule["cron"] is None and not (
-            schedule["every_chats"] or schedule["every_messages"]
-        ):
+        if not schedule["scheduled"]:
             value = message(language, "none (manual only)")
-        elif not schedule["enabled"]:
-            value = message(language, "off (dream mode is disabled)")
         elif schedule["every_chats"] is not None:
             value = message(language, "every {count} chats · {done} so far", count=schedule["every_chats"], done=activity["chats"])
         elif schedule["every_messages"] is not None:
@@ -5314,7 +5306,7 @@ class ChatService:
         return "\n".join(lines)
 
     def running_dreams(self, user_id: str) -> list[dict]:
-        """Per agent of the person (and their spaces') with a running dream or an automatic trigger: for the footer.
+        """Per agent of the person (and their spaces') that can dream (has memory) or has a running dream: for the footer.
 
         Polled with the chat list, so it stays cheap: `DreamManager.overview` only reads a few small files, and the
         agent's name and avatar are built only for the agents that appear.
@@ -5327,7 +5319,10 @@ class ChatService:
                     if found is None:
                         continue
                     cfg = self._agent_config(owner, agent_id)
-                    items.append({"agent_id": cfg.id, "agent_name": cfg.name, "avatar": self._agent_avatar_view(owner, cfg), **found})
+                    items.append({
+                        "agent_id": cfg.id, "agent_name": cfg.name, "hidden": cfg.hidden,
+                        "avatar": self._agent_avatar_view(owner, cfg), **found,
+                    })
                 except Exception:  # one unreadable agent must not hide the others
                     logger.exception("dream overview failed for %s/%s", owner, agent_id)
         return items

@@ -110,12 +110,12 @@ The web **Agents** tab configures these groups for each agent:
 <a id="agents"></a>
 - `agents` (level `operator`): create, edit, rename and delete the **same user's agents**, never another user's and never by a path. Results are JSON or `error: ...`;
   names, descriptions and SOULs are data. Reads (no card): `agent_list()` (per agent: `id`, `name`, `description`, effective `level`, default `model`, `tool_groups`,
-  `enabled`, `memory`, `dream_enabled`, `is_you`), `agent_get(agent_id)` (the whole configuration and the SOUL; never keys or credentials; approval rules only as a count)
+  `enabled`, `memory`, `dream_scheduled`, `is_you`), `agent_get(agent_id)` (the whole configuration and the SOUL; never keys or credentials; approval rules only as a count)
   and `agent_templates()` (each template: description, level, tool groups, SOUL size, and whether the caller may use it). Changes:
   `agent_create(agent_id, name, description="", template="", model="", level="", soul="")` (the level defaults to the lowest that covers the template and is at most the
   caller's and the user's `max_level`; what the template gives must be covered by the caller's level), `agent_update(agent_id, name, description, model, soul, settings)`
   (`settings` takes the plain form settings `enabled`, `has_memory`, `stream`, `reasoning`, `reasoning_effort`, `reasoning_tokens`, `keep_reasoning_in_memory`,
-  `compaction`, `associative_memory`, `associative_execution`, `recall_knowledge`, `avatar_style`, `dream_enabled`; `level`, tool groups and approval
+  `compaction`, `associative_memory`, `associative_execution`, `recall_knowledge`, `avatar_style`; `level`, tool groups and approval
   rules and the other configuration keys are accepted when they stay within the caller's level and the user's maximum; every change goes through a card), `agent_rename(agent_id, new_id)` (moves the data
   folder, the picture, the preferences and delegation targets like the web) and `agent_delete(agent_id)` (the configuration goes, the data folder stays). An agent above
   the caller's level is read-only for it; the caller may change its own settings with a card but never raises its own level, and never renames or deletes itself; the user's last agent is never deleted.

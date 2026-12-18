@@ -1233,7 +1233,6 @@ function translateInterface() {
     ["dream-mode-repeat-label", "Repeat"], ["dream-repeat-every-label", "every"], ["dream-repeat-time-label", "At"],
     ["dream-mode-activity-label", "After"], ["dream-activity-hint", "Counts chats or messages of any kind (also automation and task chats) since the last dream started. Dream sessions are not counted and never start while another runs."],
     ["dream-mode-cron-label", "Advanced: cron expression"], ["dream-cron-hint", "Cron: five fields (minute hour day month weekday) in local time, e.g. 0 22 * * thu is Thursdays at 22:00."],
-    ["dream-enabled-label", "Schedule enabled"],
     ["dream-schedule-reset-label", "Reset the whole schedule"],
     ["dream-schedule-hint", "Scheduled sessions are skipped while no chat is pending. You can always start one by hand, from the Dream sessions tab or with /dream start in a chat."],
     ["dream-model-legend", "Model and limits"], ["dream-model-label", "Model"], ["dream-model-browse", "Browse"],
@@ -5303,26 +5302,63 @@ function dreamRemaining(item, nowMs) {
   return tr("in {n} d", { n: Math.round(minutes / 1440) });
 }
 
+// Pure: the agents the indicator lists. Every agent that can dream is listed; a hidden one only when the user asked for
+// hidden agents, or while a dream of it runs. Visible agents first, hidden ones last (each group keeps the server's order).
+function listedDreams(items, showHidden) {
+  const listed = items.filter((item) => !item.hidden || showHidden || item.running);
+  return [...listed.filter((item) => !item.hidden), ...listed.filter((item) => item.hidden)];
+}
+
+// Pure: the one-line summary of the listed agents (the collapsed label on wide screens, the popover's title everywhere)
+function dreamSummary(listed, nowMs) {
+  const running = listed.filter((item) => item.running);
+  if (running.length) return running.length === 1 ? tr("Dreaming: {agent}", { agent: running[0].agent_name }) : tr("{count} dreaming", { count: running.length });
+  const left = listed.length === 1 ? dreamRemaining(listed[0], nowMs) : "";
+  return left ? `${listed[0].agent_name}: ${left}` : tr("Dreams");
+}
+
+// Pure: the second line of a row: what happens next (or "Dreaming…") and how many chats the next dream will review
+function dreamRowText(item, nowMs) {
+  const state = item.running ? (item.running.cancelling ? tr("Stopping the dream…") : tr("Dreaming…")) : dreamRemaining(item, nowMs) || tr("manual");
+  return item.running ? state : `${state} · ${tr("{count} to review", { count: item.pending ?? 0 })}`;
+}
+
+const dreamsShowHidden = () => state.preferences?.dreams_show_hidden === true;
 let dreamsKey = "";
 let dreamItems = [];
 function renderRunningDreams(items) {
   dreamItems = items;
   const holder = $("dream-running");
   const now = Date.now();
-  const key = JSON.stringify(items.map((item) => [item.agent_id, item.agent_name, item.avatar?.version ?? "", item.avatar?.style ?? "", item.running?.session_id ?? "", item.running?.cancelling ?? "", dreamRemaining(item, now)]));
+  const showHidden = dreamsShowHidden();
+  const listed = listedDreams(items, showHidden);
+  const key = JSON.stringify([showHidden, items.some((item) => item.hidden), listed.map((item) => [item.agent_id, item.agent_name, item.avatar?.version ?? "", item.avatar?.style ?? "", item.running?.session_id ?? "", item.running?.cancelling ?? "", item.pending ?? 0, dreamRowText(item, now)])]);
   if (key === dreamsKey) return;  // unchanged: leave the DOM (and a focused button) alone
   dreamsKey = key;
-  holder.hidden = items.length === 0;
-  const running = items.filter((item) => item.running);
-  $("dream-running-dot").hidden = running.length === 0;
-  const label = running.length ? (running.length === 1 ? tr("Dreaming: {agent}", { agent: running[0].agent_name }) : tr("{count} dreaming", { count: running.length }))
-    : items.length === 1 ? `${items[0].agent_name}: ${dreamRemaining(items[0], now)}` : tr("Dreams");
-  $("dream-running-label").textContent = label;
-  $("dream-running-body").replaceChildren(...items.map((item) => {
+  holder.hidden = items.length === 0;   // an agent that cannot dream and none running: nothing to show
+  $("dream-running-icon").querySelector("svg")?.remove();
+  $("dream-running-icon").insertAdjacentHTML("afterbegin", ICONS.moon);
+  $("dream-running-dot").hidden = !listed.some((item) => item.running);
+  const summary = dreamSummary(listed, now);
+  $("dream-running-label").textContent = summary;
+  $("dream-running-toggle").title = summary;
+  $("dream-running-toggle").setAttribute("aria-label", summary);
+  const head = element("div", { className: "dream-running-head" }, element("span", { className: "dream-running-title", textContent: summary }));
+  if (items.some((item) => item.hidden)) {   // the same eye as the hidden agents of the side panel: open = hidden agents are shown
+    const toggle = element("button", { type: "button", className: "icon-btn dream-running-hidden", title: tr(`${showHidden ? "Hide" : "Show"} hidden agents`) });
+    toggle.setAttribute("aria-label", toggle.title);
+    toggle.setAttribute("aria-pressed", String(showHidden));
+    toggle.classList.toggle("active", showHidden);
+    toggle.innerHTML = showHidden ? ICONS.eye : ICONS.eyeOff;
+    toggle.addEventListener("click", toggleDreamsHidden);
+    head.append(toggle);
+  }
+  const firstHidden = listed.findIndex((item) => item.hidden);   // a thin line and a muted label before the hidden group (only when one is listed)
+  const rows = listed.map((item) => {
     const avatar = element("span", { className: "automation-avatar", title: item.agent_name });   // the automations panel's round picture, drawn by the same helper
     avatar.setAttribute("aria-hidden", "true");
     renderAvatar(avatar, item.avatar, item.agent_name);
-    const state = item.running ? (item.running.cancelling ? tr("Stopping the dream…") : tr("Dreaming…")) : dreamRemaining(item, now);
+    const state = dreamRowText(item, now);
     const text = element("span", { className: "dream-running-text" },
       element("span", { className: "dream-running-name", textContent: item.agent_name, title: item.agent_name }),
       element("span", { className: item.running ? "dream-running-state running" : "dream-running-state", textContent: state }));
@@ -5345,7 +5381,25 @@ function renderRunningDreams(items) {
         () => startRunningDream(item, text.lastChild)));
     }
     return row;
-  }));
+  });
+  if (firstHidden >= 0) rows.splice(firstHidden, 0, element("div", { className: "dream-running-sep", role: "separator", textContent: tr("Hidden") }));
+  $("dream-running-body").replaceChildren(head, ...rows);
+}
+
+// The choice lives in the user's preferences (synced across devices, like the other display choices); a failed save is undone
+async function toggleDreamsHidden() {
+  const next = !dreamsShowHidden();
+  const preferences = state.preferences;
+  if (!preferences) return;
+  preferences.dreams_show_hidden = next;
+  renderRunningDreams(dreamItems);
+  try {
+    await api("/api/preferences", { method: "PATCH", body: JSON.stringify({ dreams_show_hidden: next }) });
+  } catch (err) {
+    console.error(err);
+    preferences.dreams_show_hidden = !next;
+    renderRunningDreams(dreamItems);
+  }
 }
 
 $("dream-running-toggle").addEventListener("click", () => {
@@ -5354,7 +5408,7 @@ $("dream-running-toggle").addEventListener("click", () => {
   $("dream-running-toggle").setAttribute("aria-expanded", String(!body.hidden));
 });
 document.addEventListener("click", (event) => {
-  if ($("dream-running-body").hidden || $("dream-running").contains(event.target)) return;
+  if ($("dream-running-body").hidden || $("dream-running").contains(event.target) || !event.target.isConnected) return;
   $("dream-running-body").hidden = true;
   $("dream-running-toggle").setAttribute("aria-expanded", "false");
 });
@@ -12283,7 +12337,6 @@ function syncDreamScheduleInputs() {
   $("dream-activity-n").disabled = mode !== "activity";
   $("dream-activity-unit").disabled = mode !== "activity";
   $("dream-activity-n").required = mode === "activity";
-  $("dream-enabled").disabled = mode === "manual";
   $("dream-repeat-n").required = repeat;
   $("dream-cron").required = mode === "cron";
   $("dream-repeat-hint").textContent = !repeat ? "" : picker.unit === "hours" ? tr("Counted from the start of the last dream.")
@@ -12325,7 +12378,6 @@ async function refreshDreamPreview() {
 function fillDreamSettings(settings) {
   const dream = settings.dream;
   setDreamPicker(dreamPickerFromSchedule(dream));
-  $("dream-enabled").checked = dream.enabled;
   $("dream-model").value = dream.model ?? "";
   $("dream-effort").value = dream.reasoning_effort ?? "";
   setNumberValue($("dream-max-tokens"), dream.max_tokens);
@@ -12358,10 +12410,8 @@ async function loadDreamSettings() {
 }
 
 function dreamSettingsBody() {
-  const mode = dreamScheduleMode();
   return {
     dream: {
-      enabled: mode !== "manual" && $("dream-enabled").checked,
       ...dreamScheduleFromPicker(dreamPickerState()),
       model: $("dream-model").value.trim() || null,
       reasoning_effort: $("dream-effort").value || null,
@@ -12422,7 +12472,7 @@ function scheduleText(schedule) {
     ? tr("Every {hours} h", { hours: schedule.every_hours })
     : schedule.cron != null ? tr("Cron {expr}", { expr: schedule.cron })
     : tr("Daily at {time}", { time: schedule.daily_at });
-  return schedule.enabled ? plan : tr("{plan} (schedule disabled)", { plan });
+  return plan;
 }
 
 // a dream summary: three lines, then "Show more" opens the whole text in place
@@ -13104,7 +13154,6 @@ registerRow("dream-schedule-row", {
   write: () => {
     $("dream-mode-manual").checked = true;
     setDreamPicker({ mode: "manual", n: null, unit: "hours", time: "", weekdays: [], cron: "", count: null, per: "chats" });
-    $("dream-enabled").checked = false;
     syncDreamScheduleInputs();
   },
 });

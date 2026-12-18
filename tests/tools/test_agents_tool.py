@@ -80,7 +80,7 @@ class Reads(AgentsFixture):
         self.assertEqual(data["max_level"], "operator")
         self.assertEqual(by_id["bot"], {
             "id": "bot", "name": "Bot", "description": "Helper", "level": "assistant", "model": "ollama:m",
-            "tool_groups": ["memory_read", "web"], "enabled": False, "memory": True, "dream_enabled": False, "is_you": False,
+            "tool_groups": ["memory_read", "web"], "enabled": False, "memory": True, "dream_scheduled": False, "is_you": False,
         })
         self.assertTrue(by_id["chief"]["is_you"])
         self.assertEqual(run.cards, [])
@@ -469,18 +469,18 @@ class CreateChecks(AgentsFixture):
 
 class UpdateChecks(AgentsFixture):
     def test_dream_cron_is_accepted_and_validated(self) -> None:
-        self.ok("agent_update", self.run_of(), agent_id="bot", settings={"dream": {"enabled": True, "cron": "0 22 * * thu"}})
+        self.ok("agent_update", self.run_of(), agent_id="bot", settings={"dream": {"cron": "0 22 * * thu"}})
         config = load_agent_config("user-a", "bot")
-        self.assertEqual((config.dream.enabled, config.dream.cron), (True, "0 22 * * thu"))
+        self.assertEqual((config.dream.scheduled, config.dream.cron), (True, "0 22 * * thu"))
 
     def test_plain_fields_and_settings_apply(self) -> None:
         with patch.object(type(self.service), "_check_agent_model", lambda s, user, config, current: config):
             self.ok("agent_update", self.run_of(), agent_id="bot", name="Robot", description="Fast", model="ollama:m2",
-                    soul="a soul", settings={"enabled": False, "reasoning_effort": "high", "avatar_style": "free", "dream_enabled": True})
+                    soul="a soul", settings={"enabled": False, "reasoning_effort": "high", "avatar_style": "free"})
         config = load_agent_config("user-a", "bot")
         self.assertEqual((config.name, config.description, config.chat_config.model), ("Robot", "Fast", "ollama:m2"))
-        self.assertEqual((config.chat_config.tools, config.chat_config.reasoning_effort, config.avatar_style, config.dream.enabled),
-                         (False, "high", "free", True))
+        self.assertEqual((config.chat_config.tools, config.chat_config.reasoning_effort, config.avatar_style),
+                         (False, "high", "free"))
         self.assertEqual(config.level, Level.ASSISTANT)  # permission fields are untouched
         self.assertEqual(SourceRegistry.for_agent("user-a", "bot", data_dir=self.data_dir).agent_files().soul(), "a soul")
 

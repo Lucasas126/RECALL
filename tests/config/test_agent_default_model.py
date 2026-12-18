@@ -68,8 +68,8 @@ class AgentDefaultModelConfigTests(unittest.TestCase):
         self.assertEqual(saved["chat_config"]["model"], "claude_subscription:sonnet")
         self.assertIs(saved["chat_config"]["stream"], False)
         self.assertEqual(saved["chat_config"]["reasoning_effort"], "high")
-        self.assertEqual((saved["description"], saved["dream"]["daily_at"], saved["dream"]["enabled"]),
-                         ("Plans", "03:30", True))
+        self.assertEqual((saved["description"], saved["dream"]["daily_at"], "enabled" in saved["dream"]),
+                         ("Plans", "03:30", False))
         self.store.update("user-a", "aria", original)
         cleared = yaml.safe_load(path.read_text(encoding="utf-8"))
         self.assertNotIn("model", cleared["chat_config"])

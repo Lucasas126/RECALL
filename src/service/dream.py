@@ -77,7 +77,7 @@ def next_run(
     The anchor is the last session start, else the moment the scheduler first saw the schedule, so
     enabling a schedule never starts a session at once. `daily_at` and `cron` are local wall-clock time.
     """
-    if not dream.enabled or (dream.every_hours is None and dream.daily_at is None and dream.cron is None):
+    if dream.every_hours is None and dream.daily_at is None and dream.cron is None:
         return None  # off, manual only or an activity trigger (no clock time)
     anchor = (last_started_at or scheduled_since or now).astimezone()
     if dream.every_hours is not None:
@@ -189,7 +189,7 @@ class DreamManager:
     def note_activity(self, user_id: str, agent_id: str, chat_id: str) -> None:
         """Count a user turn written outside an agent run (an automation report) toward the activity trigger."""
         config = self._deps.resolve_agent(user_id, agent_id)
-        if config.dream.enabled and config.dream.activity_trigger and config.has_memory:
+        if config.dream.activity_trigger and config.has_memory:
             self._deps.registry(config).dream_state().record_activity(chat_id)
 
     def _run(self, key: tuple[str, str], config: ResolvedAgent, runner: DreamRunner, lock) -> None:
@@ -282,7 +282,7 @@ class DreamManager:
             "current_session_id": local.session_id if local else None,
             "last_session": last,
             "schedule": {
-                "enabled": dream.enabled,
+                "scheduled": dream.scheduled,
                 "every_hours": dream.every_hours,
                 "daily_at": dream.daily_at,
                 "cron": dream.cron,
@@ -317,27 +317,33 @@ class DreamManager:
         return {"session_id": session_id, "started_at": state.state()["last_started_at"], "cancelling": state.pending_cancel() is not None}
 
     def overview(self, user_id: str, agent_id: str) -> dict | None:
-        """What the footer shows of one agent: a running session and/or what is left until the next one.
+        """What the footer shows of one agent: a running session, what is left until the next one and the chats to review.
 
-        `{"running": {...}|None, "trigger": hours|daily|cron|chats|messages, "next_run": iso|None, "left": n|None,
-        "every": n|None}`, or None when the agent has no running session and no automatic trigger. Cheap (a few small
-        file reads), because it is built on every chat list poll.
+        `{"running": {...}|None, "trigger": hours|daily|cron|chats|messages|None, "next_run": iso|None, "left": n|None,
+        "every": n|None, "pending": n}`, or None when the agent cannot dream (no memory) and none runs. An agent with no
+        trigger is listed as manual only (`trigger` None). Cheap (small file reads and one stat per chat), because it is
+        built on every chat list poll.
         """
         running = self.running(user_id, agent_id)
-        dream = self._deps.resolve_agent(user_id, agent_id).dream
+        config = self._deps.resolve_agent(user_id, agent_id)
+        dream = config.dream
+        if running is None and not config.has_memory:
+            return None
         trigger = None
-        if dream.enabled:
+        if dream.scheduled:
             trigger = (
                 "chats" if dream.every_chats is not None else "messages" if dream.every_messages is not None
                 else "hours" if dream.every_hours is not None else "daily" if dream.daily_at is not None
                 else "cron" if dream.cron is not None else None
             )
-        if running is None and trigger is None:
-            return None
-        view = {"running": running, "trigger": trigger, "next_run": None, "left": None, "every": None}
+        sources = self._deps.registry(config)
+        state_source = sources.dream_state()
+        view = {
+            "running": running, "trigger": trigger, "next_run": None, "left": None, "every": None,
+            "pending": ReviewQueue(sources.conversations(), state_source).pending_count(),
+        }
         if trigger is None:
             return view
-        state_source = self._deps.registry(self._deps.resolve_agent(user_id, agent_id)).dream_state()
         if trigger in ("chats", "messages"):
             every = dream.every_chats if trigger == "chats" else dream.every_messages
             done = state_source.activity()[trigger]
@@ -349,11 +355,11 @@ class DreamManager:
         return view
 
     def preview_schedule(self, user_id: str, agent_id: str, dream: DreamConfig) -> dict:
-        """When a draft schedule would next run (as if enabled), counted from the last session start or now."""
+        """When a draft schedule would next run , counted from the last session start or now."""
         config = self._deps.resolve_agent(user_id, agent_id)
         state = self._deps.registry(config).dream_state().state()
         now = self._deps.clock().astimezone()
-        nxt = next_run(dream.model_copy(update={"enabled": True}), _parse_time(state["last_started_at"]), None, now)
+        nxt = next_run(dream, _parse_time(state["last_started_at"]), None, now)
         return {"next_run": nxt.isoformat(timespec="seconds") if nxt else None}
 
     def sessions(self, user_id: str, agent_id: str) -> list[dict]:
@@ -390,7 +396,7 @@ class DreamManager:
             try:
                 config = self._deps.resolve_agent(user_id, agent_id)
                 dream = config.dream
-                if not dream.enabled:
+                if not dream.scheduled:
                     continue
                 state_source = self._deps.registry(config).dream_state()
                 if dream.activity_trigger:

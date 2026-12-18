@@ -129,7 +129,7 @@ class DreamApiTests(unittest.TestCase):
 
     def test_dream_settings_validation(self) -> None:
         settings = self.client.get(f"{self.base}/dream/settings").json()
-        self.assertFalse(settings["dream"]["enabled"])
+        self.assertNotIn("enabled", settings["dream"])
         self.assertEqual(settings["dream"]["tools"], ["folders"])
         self.assertNotIn("vault", settings)
         self.assertNotIn("memory_limits", settings)
@@ -143,7 +143,7 @@ class DreamApiTests(unittest.TestCase):
         renamed = {**settings["dream"], "tools": ["vault"]}  # the dream tool group is now `folders`
         self.assertEqual(self.client.put(f"{self.base}/dream/settings", json={"dream": renamed}).status_code, 422)
         body = {
-            "dream": {**settings["dream"], "enabled": True, "daily_at": "04:00", "notify_telegram": True},
+            "dream": {**settings["dream"], "daily_at": "04:00", "notify_telegram": True},
         }
         saved = self.client.put(f"{self.base}/dream/settings", json=body)
         self.assertEqual(saved.status_code, 200, saved.text)
@@ -155,7 +155,7 @@ class DreamApiTests(unittest.TestCase):
         status = self.client.get(f"{self.base}/dream/status").json()
         self.assertEqual(status["schedule"]["daily_at"], "04:00")
         self.assertIsNotNone(status["schedule"]["next_run"])
-        cron = {"dream": {**settings["dream"], "enabled": True, "daily_at": None, "cron": "0 22 * * thu"}}
+        cron = {"dream": {**settings["dream"], "daily_at": None, "cron": "0 22 * * thu"}}
         self.assertEqual(self.client.put(f"{self.base}/dream/settings", json=cron).status_code, 200)
         schedule = self.client.get(f"{self.base}/dream/status").json()["schedule"]
         self.assertEqual((schedule["cron"], schedule["daily_at"]), ("0 22 * * thu", None))
@@ -164,7 +164,7 @@ class DreamApiTests(unittest.TestCase):
     def test_schedule_preview_is_not_saved(self) -> None:
         saved = self.client.get(f"{self.base}/dream/settings").json()["dream"]
         for fields in ({"every_hours": 6}, {"daily_at": "04:00"}, {"cron": "0 22 * * thu"}):
-            draft = {**saved, "enabled": False, "every_hours": None, "daily_at": None, "cron": None, **fields}
+            draft = {**saved, "every_hours": None, "daily_at": None, "cron": None, **fields}
             response = self.client.post(f"{self.base}/dream/schedule-preview", json={"dream": draft})
             self.assertEqual(response.status_code, 200, fields)
             self.assertIsNotNone(response.json()["next_run"], fields)
@@ -229,21 +229,45 @@ class DreamApiTests(unittest.TestCase):
         def overview() -> dict:
             return {d["agent_id"]: d for d in self.service.running_dreams("user-a")}
 
-        self.assertEqual(overview(), {})  # manual only and nothing running: nothing to show
+        manual = overview()["aria"]  # manual only: listed, with no trigger
+        self.assertEqual((manual["trigger"], manual["running"], manual["pending"], manual["hidden"]), (None, None, 0, False))
         settings = self.client.get(f"{self.base}/dream/settings").json()["dream"]
         for fields, trigger in (({"every_hours": 6}, "hours"), ({"daily_at": "04:00"}, "daily"), ({"cron": "0 22 * * thu"}, "cron")):
-            body = {"dream": {**settings, "enabled": True, "every_hours": None, "daily_at": None, "cron": None, **fields}}
+            body = {"dream": {**settings, "every_hours": None, "daily_at": None, "cron": None, **fields}}
             self.assertEqual(self.client.put(f"{self.base}/dream/settings", json=body).status_code, 200)
             found = overview()["aria"]
             self.assertEqual((found["trigger"], found["left"], found["running"]), (trigger, None, None))
             self.assertIsNotNone(found["next_run"])
-        body = {"dream": {**settings, "enabled": True, "every_hours": None, "daily_at": None, "cron": None, "every_chats": 5}}
+        body = {"dream": {**settings, "every_hours": None, "daily_at": None, "cron": None, "every_chats": 5}}
         self.assertEqual(self.client.put(f"{self.base}/dream/settings", json=body).status_code, 200)
         state = SourceRegistry.for_agent("user-a", "aria").dream_state()
         state.record_activity("c1")
         state.record_activity("c2")
         found = overview()["aria"]
         self.assertEqual((found["trigger"], found["every"], found["left"], found["next_run"]), ("chats", 5, 3, None))
+
+    def test_footer_data_counts_pending_chats_and_lists_every_agent_that_can_dream(self) -> None:
+        agents = self.config_dir / "user-a" / "agents"
+        (agents / "quiet.yaml").write_text(yaml.safe_dump({"id": "quiet", "name": "Quiet", "hidden": True}), encoding="utf-8")
+        (agents / "plain.yaml").write_text(yaml.safe_dump({"id": "plain", "name": "Plain", "chat_config": {"has_memory": False}}), encoding="utf-8")
+        user_file = self.config_dir / "user-a" / "user.yaml"
+        user_file.write_text(user_file.read_text(encoding="utf-8").replace("agents: [aria]", "agents: [aria, quiet, plain]"), encoding="utf-8")
+        found = {d["agent_id"]: d for d in self.service.running_dreams("user-a")}
+        self.assertEqual(sorted(found), ["aria", "quiet"])  # no memory: it cannot dream
+        self.assertEqual((found["aria"]["hidden"], found["quiet"]["hidden"]), (False, True))
+        sources = SourceRegistry.for_agent("user-a", "aria")
+        first, second = sources.conversations().create(), sources.conversations().create()
+        for chat in (first, second):
+            sources.conversations().append(chat, "user", "hello")
+        gone = sources.conversations().create()
+        sources.conversations().append(gone, "user", "private")
+        sources.conversations().set_disposable(gone, True)  # a disposable chat is never reviewed
+        pending = lambda: {d["agent_id"]: d["pending"] for d in self.service.running_dreams("user-a")}
+        self.assertEqual(pending(), {"aria": 2, "quiet": 0})
+        self.assertEqual(self.client.get(f"{self.base}/dream/status").json()["pending_chats"], 2)  # the same notion as the session
+        sources.dream_state().update_state(lambda data: data["chats"].update({first: {"reviewed_until": 1}}))
+        sources.conversations().append(second, "assistant", "hi")
+        self.assertEqual(pending()["aria"], 1)
 
     def test_running_dream_of_another_process_is_found_through_the_lock(self) -> None:
         state = SourceRegistry.for_agent("user-a", "aria").dream_state()
