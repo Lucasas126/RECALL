@@ -13009,7 +13009,21 @@ function renderDreamIndex(changes, events, summary, trace) {
   sync();
   box.addEventListener("toggle", () => { if (!wide.matches) { if (box.open) state.dream.open.add("index"); else state.dream.open.delete("index"); } });
   wide.addEventListener?.("change", sync);
-  return element("aside", { className: "dream-index" }, box);
+  const aside = element("div", { className: "dream-index" }, box);  // not <aside>: the app styles every aside as its sidebar drawer
+  // the page scrolls inside the agent editor, not the window: the column may be as tall as that scroller (minus its sticky offset)
+  requestAnimationFrame(() => {
+    const scroller = aside.closest(".agent-main") ?? $("agents-view");
+    if (!scroller || typeof ResizeObserver === "undefined") return;
+    // the settings search bar sticks to the top of the same scroller: stay below it
+    const fit = () => {
+      const top = scroller.querySelector(":scope > .settings-search")?.offsetHeight ?? 0;
+      scroller.style.setProperty("--dream-top", `${top}px`);
+      aside.style.setProperty("--dream-index-max", `${Math.max(160, scroller.clientHeight - top - 16)}px`);
+    };
+    fit();
+    new ResizeObserver(fit).observe(scroller);
+  });
+  return aside;
 }
 
 function dreamIndexKindLabel(kind) {
@@ -13302,7 +13316,7 @@ function renderTrace(events, summary, counts) {
       : [...cards].reverse().find((node) => node.getBoundingClientRect().top < edge - 4);
     if (!target) return;
     setDreamCard(target, true);
-    target.style.scrollMarginTop = `${bar.offsetHeight + 12}px`;
+    target.style.scrollMarginTop = `${bar.offsetHeight + 12 + (parseFloat(getComputedStyle(bar).top) || 0)}px`;
     target.scrollIntoView({ block: "start", behavior: "smooth" });
     target.classList.remove("flash");
     void target.offsetWidth;
@@ -13340,7 +13354,7 @@ function renderTrace(events, summary, counts) {
     if (!target) return;
     if (target.matches(".dream-change")) setDreamCard(target, true);
     if (state.dream.filter === "errors" && !target.closest(".dream-step.has-error")) apply("all");
-    target.style.scrollMarginTop = `${bar.offsetHeight + 12}px`;
+    target.style.scrollMarginTop = `${bar.offsetHeight + 12 + (parseFloat(getComputedStyle(bar).top) || 0)}px`;
     target.scrollIntoView({ block: "start", behavior: "smooth" });
     target.classList.remove("flash");
     void target.offsetWidth;
