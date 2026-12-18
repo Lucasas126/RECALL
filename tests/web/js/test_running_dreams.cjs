@@ -68,7 +68,7 @@ test("idle rows start a dream through the Dream panel's endpoint, running rows k
 });
 
 test("every dream-capable agent is listed, hidden ones only on request or while dreaming", () => {
-  const list = (items, show) => context.api.listedDreams(items, show).map((item) => item.agent_id);
+  const list = (items, show) => Array.from(context.api.listedDreams(items, show)).map((item) => item.agent_id);
   const items = [
     { agent_id: "atlas", hidden: false, running: null }, { agent_id: "scribe", hidden: true, running: null },
     { agent_id: "nova", hidden: true, running: { session_id: "s1" } },
