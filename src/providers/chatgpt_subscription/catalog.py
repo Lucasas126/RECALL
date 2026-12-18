@@ -28,11 +28,12 @@ class ChatGPTModel:
     image_input: bool = True
 
 
-# shown when the live catalog cannot be read; the backend decides what the plan may really use
+# shown when the live catalog cannot be read; the backend decides what the plan may really use. Slugs and context
+# windows come from the Codex CLI's own model list (the ChatGPT-account route rejects the older gpt-5.x names).
 FALLBACK_MODELS = (
-    ChatGPTModel("gpt-5.5", "GPT-5.5", FALLBACK_CONTEXT_WINDOW),
-    ChatGPTModel("gpt-5.4", "GPT-5.4", FALLBACK_CONTEXT_WINDOW),
-    ChatGPTModel("gpt-5.4-mini", "GPT-5.4 mini", FALLBACK_CONTEXT_WINDOW),
+    ChatGPTModel("gpt-6.2-sol", "GPT-6.2-Sol", 500_000),
+    ChatGPTModel("gpt-6.1-sol", "GPT-6.1-Sol", 500_000),
+    ChatGPTModel("gpt-6.2-astra", "GPT-6.2-Astra", FALLBACK_CONTEXT_WINDOW),
 )
 
 
