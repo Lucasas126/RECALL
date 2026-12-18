@@ -111,6 +111,9 @@ def _message_text(output: list) -> str:
     )
 
 
+CONTEXT_LOOKUP_TIMEOUT = 4.0  # seconds a cold model-list fetch may take when only a context window is needed
+
+
 class ChatGPTSubscriptionProvider(LLMProvider):
     """Streams the Codex backend's Responses API with the user's ChatGPT sign-in; RECALL keeps the tool loop."""
 
@@ -122,12 +125,14 @@ class ChatGPTSubscriptionProvider(LLMProvider):
     timeout_seconds: float = 300  # longest silence from the stream before the request fails
 
     def context_window(self, model: str):
+        """The window of `model` from the account's live catalog, loaded on first use (short timeout, cached by
+        the catalog); None when the sign-in or the list is unavailable. Called once per agent or session."""
         model = chatgpt_model(model)
         try:
-            cached = catalog.DEFAULT_CATALOG.cached(self.credentials.current(), self.base_url)
-        except NotSignedIn:
-            cached = None
-        for entry in cached or []:
+            models = catalog.DEFAULT_CATALOG.models(self.credentials.current(), self.base_url, timeout=CONTEXT_LOOKUP_TIMEOUT)
+        except ChatGPTSubscriptionError:
+            return None
+        for entry in models:
             if entry.slug == model:
                 return entry.context_window
         return None

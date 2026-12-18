@@ -89,14 +89,15 @@ class ModelCatalog:
         self._lock = threading.Lock()
         self._cache: dict[tuple[str, str], tuple[float, list[ChatGPTModel]]] = {}
 
-    def models(self, credentials, base_url: str = BASE_URL) -> list[ChatGPTModel]:
+    def models(self, credentials, base_url: str = BASE_URL, timeout: float | None = None) -> list[ChatGPTModel]:
+        """The account's models; `timeout` (seconds) caps the fetch when it is not already cached."""
         key = (base_url, getattr(credentials, "account_id", "") or "")
         with self._lock:
             hit = self._cache.get(key)
             if hit is not None and self._clock() - hit[0] < self._ttl:
                 return hit[1]
         try:
-            found = self._fetch(credentials, base_url)
+            found = self._fetch(credentials, base_url) if timeout is None else self._fetch(credentials, base_url, timeout=timeout)
         except (httpx.HTTPError, ValueError) as exc:
             logger.warning("ChatGPT model catalog unavailable (%s)", type(exc).__name__)
             return []
