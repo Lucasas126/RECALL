@@ -5404,7 +5404,7 @@ $("dream-running-toggle").addEventListener("click", () => {
   $("dream-running-toggle").setAttribute("aria-expanded", String(!body.hidden));
 });
 document.addEventListener("click", (event) => {
-  if ($("dream-running-body").hidden || $("dream-running").contains(event.target)) return;
+  if ($("dream-running-body").hidden || $("dream-running").contains(event.target) || !event.target.isConnected) return;
   $("dream-running-body").hidden = true;
   $("dream-running-toggle").setAttribute("aria-expanded", "false");
 });
