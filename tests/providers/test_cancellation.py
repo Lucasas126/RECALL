@@ -87,9 +87,10 @@ class AgentCancellationTests(unittest.TestCase):
         self.assertTrue(turn["interrupted"])
         self.assertIn("[Response interrupted by user.]", self.agent.messages[-1]["content"])
         self.assertEqual(self.agent.last_usage, "")
+        live = dict(self.agent.messages[-1])
         self.agent.open_chat(self.agent.chat_id)
         self.assertIn("[Response interrupted by user.]", self.agent.messages[-1]["content"])
-        self.assertNotIn("reasoning", self.agent.messages[-1])
+        self.assertEqual(self.agent.messages[-1], live)  # the reload gives the message back as it was live
 
     def test_non_streaming_channel_preserves_partial_reply(self) -> None:
         def response():
