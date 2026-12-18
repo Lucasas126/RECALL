@@ -368,13 +368,21 @@ form (`src/web/static`):
 - **Dream sessions**: a status box (running or not, "cancelling…" after a
   cancel, last session with its summary, schedule and next run, pending chats)
   with **Start dream** and, while a session runs, **Cancel dream** (after a
-  confirmation), polled every few seconds while a session runs; the sessions list (date, trigger,
-  status, chats reviewed, duration, tokens) and a detail view that replays the
-  trace in order: step markers, token usage, reasoning, assistant text, tool
-  calls with pretty-printed arguments, collapsible tool results (long ones cut
-  with a "show all" button), the wrap-up warning, the forced close and errors,
-  plus the summary, the timing (limit and deadline, warning, stop request,
-  close) and the files changed with colored unified diffs for `agent:` files.
+  confirmation), polled every few seconds while a session runs; the sessions as
+  cards (date, status, trigger, duration, chats reviewed, change counters, first
+  line of the summary) and a detail view: a header with a status banner for
+  sessions that did not complete, the summary, change counters and a folded
+  **Details** (limits, timings, pending chats, files changed with unified diffs).
+  The trace is a timeline of step cards (token usage, reasoning, assistant text,
+  tool calls, collapsible tool results, the wrap-up warning, the forced close and
+  errors) with a sticky bar: All / Changes only / Errors, previous and next change,
+  and **Expand all / Collapse all** (remembered in the browser; collapsed by
+  default). Each change to MEMORY, USER, SOUL, a skill or a palace note is one row
+  (kind, target, `+N -M`, outcome) that opens to its +/- lines; a failed change
+  shows its error even when collapsed. On a wide screen a **What changed** index
+  stays on the left, grouped by kind: click an entry to jump to its step, open and
+  flash the change; counters and the errors list (each jumps to its step) sit below
+  it. On a phone it is an accordion above the trace.
 
 pages are deep-linkable with the URL hash: `#agents/<agent_id>`, `/soul`,
 `/dream`, `/dreams` and `/dreams/<session_id>`; a link opened before logging
