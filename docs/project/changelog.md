@@ -5,6 +5,10 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Web: the dreams indicator under the composer is a moon on narrow screens (up to 520 px): only the icon, with the pulsing green dot while something dreams, and a 40 px tap target. Its text moved into the popover, so the usage meter, the approval mode and the profile selector always fit (single chat and split view).
+- Web: the dreams popover lists every agent that can dream, not only those with a trigger: an agent with no trigger reads "manual" and keeps its start button. Each row also says how many chats are waiting for the next dream ("3 to review", the same count the dream session works from; per-chat facts are cached, so the list poll stays cheap). Hidden agents are left out unless you press the eye button in the popover (same icon as the hidden agents of the side panel); a hidden agent that is dreaming is always listed. The choice is the new user preference `dreams_show_hidden` (default `false`, synced across devices). `GET /api/dreams` items gained `hidden` and `pending`, and `trigger` may be null.
+- Web: a sent voice note or audio file no longer overflows its card on a phone: the player shrinks and the open-in-file-panel button stays inside the card, on the same row.
+
 - Dream: the "Schedule enabled" switch is gone. A schedule is on exactly when a trigger is set (`every_hours`, `daily_at`, `cron`, `every_chats` or `every_messages`); with none the dream is manual only, and a manual start always works. Existing agent files with `dream.enabled` still load: `enabled: false` with a trigger turns that agent into manual only (so nothing starts dreaming that you had switched off), `enabled: true` is ignored, and the key is not written back. `GET /dream/status` `schedule.enabled` is now `schedule.scheduled`; `agent_list` returns `dream_scheduled` instead of `dream_enabled`, and `agent_update` no longer accepts that alias (set `dream` with a trigger instead).
 
 ## 0.11.3 (17 December 2026)

@@ -6,9 +6,9 @@ const vm = require("node:vm");
 
 // the pure helpers of the footer's dream indicator (loaded without the DOM)
 const source = readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", "app.js"), "utf8");
-const code = source.match(/function parseDreams[\s\S]*?\nlet dreamsKey/)[0].replace(/\nlet dreamsKey$/, "");
+const code = source.match(/function parseDreams[\s\S]*?\nlet dreamsKey/)[0].replace(/\nlet dreamsKey$/, "").replace(/\nconst dreamsShowHidden = .*\n/, "\n");
 const context = vm.createContext({ tr: (text, values = {}) => text.replace(/\{(\w+)\}/g, (_, key) => values[key]) });
-vm.runInContext(`${code}\nthis.api = { parseDreams, dreamSessionHash, dreamRemaining };`, context);
+vm.runInContext(`${code}\nthis.api = { parseDreams, dreamSessionHash, dreamRemaining, listedDreams, dreamSummary, dreamRowText };`, context);
 const plain = (value) => JSON.parse(JSON.stringify(value));
 const NOW = Date.parse("2026-12-17T10:00:00+00:00");
 const at = (minutes) => new Date(NOW + minutes * 60000).toISOString();
@@ -65,4 +65,49 @@ test("idle rows start a dream through the Dream panel's endpoint, running rows k
   assert.match(css, /\.dream-running-actions \{[^}]*width: 74px/);
   assert.match(css, /#dream-running-body \{[^}]*width: max-content[^}]*max-height: min\(60vh, 420px\); overflow-y: auto/);
   assert.match(css, /@media \(pointer: coarse\) \{ \.dream-running-row \{ min-height: 44px; \} \.dream-running-actions \{ width: 90px; \} \.dream-running-row \.icon-btn \{ width: 44px; height: 44px; \} \}/);
+});
+
+test("every dream-capable agent is listed, hidden ones only on request or while dreaming", () => {
+  const list = (items, show) => context.api.listedDreams(items, show).map((item) => item.agent_id);
+  const items = [
+    { agent_id: "atlas", hidden: false, running: null }, { agent_id: "scribe", hidden: true, running: null },
+    { agent_id: "nova", hidden: true, running: { session_id: "s1" } },
+  ];
+  assert.deepEqual(list(items, false), ["atlas", "nova"]);   // a running hidden dream is always listed
+  assert.deepEqual(list(items, true), ["atlas", "scribe", "nova"]);
+  assert.deepEqual(list([], false), []);
+});
+
+test("the summary counts listed agents only and reads the same in the popover and the wide label", () => {
+  const sum = (items) => context.api.dreamSummary(items, NOW);
+  assert.equal(sum([]), "Dreams");
+  assert.equal(sum([{ agent_name: "Atlas", running: null, trigger: "chats", left: 4 }]), "Atlas: 4 chats left");
+  assert.equal(sum([{ agent_name: "Atlas", running: null, trigger: null }]), "Dreams");
+  assert.equal(sum([{ agent_name: "Atlas", running: {} }, { agent_name: "Nova", running: null }]), "Dreaming: Atlas");
+  assert.equal(sum([{ agent_name: "A", running: {} }, { agent_name: "B", running: {} }]), "2 dreaming");
+});
+
+test("a row says what is left, 'manual' without a trigger, and how many chats wait for review", () => {
+  const row = (item) => context.api.dreamRowText(item, NOW);
+  assert.equal(row({ trigger: "chats", left: 3, pending: 5 }), "3 chats left \u00b7 5 to review");
+  assert.equal(row({ trigger: null, pending: 0 }), "manual \u00b7 0 to review");
+  assert.equal(row({ trigger: "hours", next_run: at(180) }), "in 3 h \u00b7 0 to review");
+  assert.equal(row({ running: { cancelling: false }, pending: 4 }), "Dreaming\u2026");
+  assert.equal(row({ running: { cancelling: true }, pending: 4 }), "Stopping the dream\u2026");
+});
+
+test("narrow screens collapse the indicator to the moon; the choice of hidden agents is a user preference", () => {
+  const fs = require("node:fs"), path = require("node:path");
+  const dir = path.join(__dirname, "..", "..", "..", "src", "web", "static");
+  const app = fs.readFileSync(path.join(dir, "app.js"), "utf8"), css = fs.readFileSync(path.join(dir, "style.css"), "utf8"), html = fs.readFileSync(path.join(dir, "index.html"), "utf8");
+  assert.match(app, /insertAdjacentHTML\("afterbegin", ICONS\.moon\)/);
+  assert.match(css, /@media \(max-width: 520px\) \{[^@]*#dream-running-label \{ display: none; \}/);
+  assert.match(css, /#dream-running #dream-running-toggle \{ min-width: 40px; min-height: 40px;/);
+  assert.match(html, /<span id="dream-running-icon"[^>]*><i id="dream-running-dot"/);   // the dot sits on the moon
+  const block = app.slice(app.indexOf("function renderRunningDreams"), app.indexOf("async function startRunningDream"));
+  assert.match(block, /holder\.hidden = items\.length === 0/);   // the moon stays while some agent can dream, even when none is listed
+  assert.match(block, /icon-btn dream-running-hidden/);
+  assert.match(block, /showHidden \? ICONS\.eye : ICONS\.eyeOff/);   // the icon of the side panel's hidden toggle
+  assert.match(block, /dreams_show_hidden: next/);
+  assert.match(block, /\$\{showHidden \? "Hide" : "Show"\} hidden agents/);
 });

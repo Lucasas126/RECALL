@@ -308,6 +308,14 @@ class UserPreferencesWebTests(unittest.TestCase):
         self.assertEqual(self.client.get(self.url).json()["openrouter_levels"]["mode"], "percent")
         self.assertEqual(self.client.patch(self.url, json={"openrouter_levels": None}).json()["openrouter_levels"], None)
 
+    def test_dreams_show_hidden_defaults_off_round_trips_and_is_strict(self) -> None:
+        self.assertIs(self.client.get(self.url).json()["dreams_show_hidden"], False)
+        self.assertIs(self.client.patch(self.url, json={"dreams_show_hidden": True}).json()["dreams_show_hidden"], True)
+        self.assertIs(self.client.get(self.url).json()["dreams_show_hidden"], True)
+        for bad in ("yes", 1, None):
+            self.assertEqual(self.client.patch(self.url, json={"dreams_show_hidden": bad}).status_code, 422, bad)
+        self.assertIs(self.client.get(self.url).json()["dreams_show_hidden"], True)
+
     def test_notify_sound_defaults_off_round_trips_and_is_strict(self) -> None:
         self.assertIs(self.client.get(self.url).json()["notify_sound"], False)
         self.assertIs(self.client.patch(self.url, json={"notify_sound": True}).json()["notify_sound"], True)

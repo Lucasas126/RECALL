@@ -984,6 +984,8 @@ _SPANISH = {
     "{count} dreaming": "{count} soñando",
     "Dreams": "Sueños",
     "{count} chats left": "faltan {count} chats",
+    "{count} to review": "{count} por revisar",
+    "manual": "manual",
     "{count} messages left": "faltan {count} mensajes",
     "any moment now": "en cualquier momento",
     "in {n} min": "en {n} min",
