@@ -118,3 +118,11 @@ test("narrow screens collapse the indicator to the moon; the choice of hidden ag
   assert.match(block, /dreams_show_hidden: next/);
   assert.match(block, /\$\{showHidden \? "Hide" : "Show"\} hidden agents/);
 });
+
+test("the dreams, usage and context popovers use the approval menu's text font, the buttons keep theirs", () => {
+  const css = readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", "style.css"), "utf8");
+  assert.match(css, /#approval-mode-menu \{[^}]*font-family: var\(--sans, inherit\);/);
+  assert.match(css, /\n#dream-running-body, #claude-usage-body, #context-usage-body \{ font-family: var\(--sans, inherit\); \}/);
+  assert.match(css, /#dream-running \{[^}]*font: 12px\/1\.3 var\(--mono\);/);
+  assert.match(css, /#claude-usage \{[^}]*font: 12px\/1\.3 var\(--mono\);/);
+});

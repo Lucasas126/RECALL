@@ -1559,6 +1559,8 @@ html.resizing-sidebar #app { transition: none; }
 #approval-mode[data-mode="unrestricted"] #approval-mode-toggle { color: var(--danger); }
 #approval-mode-menu { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 30; display: flex; flex-direction: column; gap: 2px; width: 280px; max-width: calc(100vw - 2 * var(--gutter)); max-height: calc(100dvh - 140px); overflow-y: auto; padding: 6px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--raised); box-shadow: 0 6px 24px rgba(0, 0, 0, .35); font-family: var(--sans, inherit); }
 #approval-mode-menu[hidden] { display: none; }
+/* the popovers of the strip share the approval menu's text font (the buttons keep the mono of the strip) */
+#dream-running-body, #claude-usage-body, #context-usage-body { font-family: var(--sans, inherit); }
 .approval-mode-item { all: unset; box-sizing: border-box; display: grid; grid-template-columns: 16px 1fr; column-gap: 8px; row-gap: 2px; align-items: center; padding: 6px 8px; border-radius: 6px; cursor: pointer; color: var(--text); }
 .approval-mode-item:hover, .approval-mode-item:focus-visible { background: var(--bg); }
 .approval-mode-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
