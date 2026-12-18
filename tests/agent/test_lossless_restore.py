@@ -167,6 +167,19 @@ class LosslessRestoreTests(unittest.TestCase):
         self.assertEqual(tool["tool_call_id"], "restored-1-0")
         self.assertEqual(messages[-1]["content"], "answer")
 
+    def test_a_message_queued_during_a_reply_restores_in_place(self) -> None:
+        queue = [{"text": "also this", "attachments": [], "meta": {}, "channel": "web"}]
+        self.model.script = [
+            {"text": "Working.", "tool_calls": [{"id": "call_S1", "name": "terminal", "arguments": {"command": "a"}}]},
+            {"text": "Both done.", "reasoning": "thought"},
+        ]
+        for _ in self.agent.invoke("start", stream=True, steer=lambda: queue.pop(0) if queue else None):
+            pass
+        live = json.dumps(self.agent._context())
+        self.assertEqual(json.dumps(self.build(self.agent.chat_id)._context()), live)
+        self.ask("next", [{"text": "ok"}])
+        self.assertEqual(self.model.requests[-1][: len(json.loads(live))], json.loads(live))
+
     def test_the_agent_has_no_second_cap_on_what_it_stores(self) -> None:
         self.ask("go", [
             {"text": "", "tool_calls": [{"id": "c1", "name": "read", "arguments": {}}]}, {"text": "ok"},
