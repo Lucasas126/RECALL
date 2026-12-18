@@ -1029,7 +1029,8 @@ details.thinking { border-left: 2px solid var(--line); padding-left: 10px; displ
 .dream-filter-group button { min-height: 32px; padding: 0 12px; border: 0; border-radius: 0; background: transparent; color: var(--muted); font-size: .9em; }
 .dream-filter-group button + button { border-left: 1px solid var(--line); }
 .dream-filter-group button[aria-pressed="true"] { background: var(--accent-soft); color: var(--text); font-weight: 600; }
-.dream-filter-nav { display: inline-flex; gap: 6px; }
+.dream-filter-nav { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.dream-expand { min-height: 32px; padding: 0 10px; font-size: .85em; }
 .dream-jump { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 10px; font-size: .85em; }
 @media (max-width: 520px) { .dream-jump-label { display: none; } .dream-jump { min-width: 40px; justify-content: center; } }
 .dream-timeline { position: relative; display: flex; flex-direction: column; gap: 12px; padding-left: 34px; }
@@ -1064,19 +1065,26 @@ details.trace-row > :not(summary) { margin-bottom: 8px; }
 .dream-change.flash { animation: dream-flash 1.4s ease-out; }
 @keyframes dream-flash { 0% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--kind) 70%, transparent); } 100% { box-shadow: 0 0 0 3px transparent; } }
 @media (prefers-reduced-motion: reduce) { .dream-change.flash { animation: none; } }
-.dream-change-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; padding: 6px 10px; }
-.dream-change-icon { display: inline-flex; color: var(--kind); }
-.dream-change-kind { font-weight: 600; }
-.dream-change-head code { font: .85em var(--mono); color: var(--muted); overflow-wrap: anywhere; min-width: 0; }
-.dream-op { padding: 0 8px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--kind) 55%, transparent); color: var(--kind); font-size: .75rem; line-height: 1.5; }
-.dream-change-mark { margin-left: auto; color: var(--ok); font-weight: 700; }
+.dream-change-head { display: flex; align-items: center; flex-wrap: nowrap; gap: 4px 8px; width: 100%; min-width: 0; padding: 6px 10px; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.dream-change-head:hover { background: color-mix(in srgb, var(--kind) 10%, transparent); }
+.dream-change-head::after { content: ""; flex: none; width: 7px; height: 7px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg); transition: transform .12s; order: 9; }
+.dream-change.open .dream-change-head::after { transform: rotate(45deg); }
+.dream-change-icon { display: inline-flex; flex: none; color: var(--kind); }
+.dream-change-kind { flex: none; font-weight: 600; }
+.dream-change-head code { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: .85em var(--mono); color: var(--muted); }
+.dream-op { flex: none; padding: 0 8px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--kind) 55%, transparent); color: var(--kind); font-size: .75rem; line-height: 1.5; }
+.dream-change-stat { display: inline-flex; gap: 6px; margin-left: auto; flex: none; font: 600 .78rem var(--mono); }
+.dream-change-stat .add { color: var(--ok); }
+.dream-change-stat .del { color: var(--danger); }
+.dream-change-mark { flex: none; color: var(--ok); font-weight: 700; }
 .dream-change.failed .dream-change-mark { color: var(--danger); }
-.dream-lines { padding: 0 10px 8px; font: 12.5px/1.45 var(--mono); }
+.dream-lines { display: none; padding: 0 10px 8px; font: 12.5px/1.45 var(--mono); }
+.dream-change.open > .dream-lines { display: block; }
 .dream-line { display: flex; gap: 8px; padding: 0 4px; border-radius: 3px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .dream-sign { flex: none; width: 1ch; user-select: none; }
 .dream-line.add { color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
 .dream-line.del { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
-.dream-change-error { padding: 0 10px 8px; color: var(--danger); font-size: .85em; overflow-wrap: anywhere; }
+.dream-change-error { padding: 0 10px 8px 36px; color: var(--danger); font-size: .85em; overflow-wrap: anywhere; }
 .dream-trace[data-filter="changes"] .dream-step:not(.has-change), .dream-trace[data-filter="errors"] .dream-step:not(.has-error) { display: none; }
 .dream-trace[data-filter="changes"] .dream-step .trace-reasoning, .dream-trace[data-filter="changes"] .dream-step .trace-assistant, .dream-trace[data-filter="changes"] .dream-step .trace-row,
 .dream-trace[data-filter="errors"] .dream-step .trace-reasoning, .dream-trace[data-filter="errors"] .dream-step .trace-assistant { display: none; }
@@ -2036,4 +2044,34 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
   .attachment-open::after, .audio-player .ap-play::after, .audio-player button.ap-speed::after { content: ""; position: absolute; inset: -9px; }
   .audio-player button.ap-speed { z-index: 1; }   /* above the composer cross's tap area, which reaches over the right of the pill */
   .audio-player button.ap-speed::after { inset: -13px -3px -13px -9px; }   /* little to the right: the cross of a composer card is just there */
+}
+
+/* "What changed" index: a sticky left column on a wide screen (scrolls inside itself), a top accordion on a phone */
+.dream-layout { display: grid; grid-template-columns: minmax(220px, 270px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.dream-index { position: sticky; top: 8px; align-self: start; max-height: calc(100vh - var(--header-h, 60px) - 16px); max-height: calc(100dvh - var(--header-h, 60px) - 16px); overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
+.dream-index-box > summary { cursor: pointer; font-weight: 600; margin-bottom: 8px; min-height: 28px; }
+.dream-index-body { display: flex; flex-direction: column; gap: 12px; }
+.dream-group h5 { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; font-size: .9em; }
+.dream-group[data-kind="memory"] h5, .dream-group[data-kind="user"] h5 { --kind: #6fa8dc; }
+.dream-group[data-kind="soul"] h5 { --kind: #c58be0; }
+.dream-group[data-kind="skill"] h5 { --kind: #7fc79a; }
+.dream-group[data-kind="note"] h5 { --kind: #e6c36e; }
+.dream-count { margin-left: auto; font-weight: 400; color: var(--muted); }
+.dream-group ul, .dream-errors { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
+.dream-entry, .dream-error-link { display: flex; align-items: baseline; gap: 6px; width: 100%; padding: 4px 6px; border: 0; border-radius: var(--radius-sm, 6px); background: transparent; color: var(--text); text-align: left; cursor: pointer; font: inherit; font-size: .85em; }
+.dream-entry:hover:not(:disabled), .dream-error-link:hover:not(:disabled) { background: var(--accent-soft); }
+.dream-entry:disabled, .dream-error-link:disabled { cursor: default; opacity: .8; }
+.dream-entry-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.dream-entry-op, .dream-entry-step { flex: none; color: var(--muted); font-size: .85em; white-space: nowrap; }
+.dream-counters { display: grid; grid-template-columns: auto auto; justify-content: start; gap: 2px 12px; margin: 0; font-size: .85em; }
+.dream-counters dd { margin: 0; }
+.dream-counters dt { color: var(--muted); }
+.dream-counters .has-errors, .dream-error-link { color: var(--danger); }
+.dream-error-link { display: block; overflow-wrap: anywhere; }
+.dream-step.flash > .dream-step-card, .dream-change.flash { animation: dream-flash 1.4s ease-out; }
+@media (max-width: 900px) {
+  .dream-layout { grid-template-columns: minmax(0, 1fr); }
+  .dream-index { position: static; max-height: none; overflow: visible; padding-right: 0; }
+  .dream-index-box { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; background: var(--panel); }
+  .dream-index-box:not([open]) > summary { margin-bottom: 0; }
 }

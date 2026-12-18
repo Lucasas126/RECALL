@@ -12053,6 +12053,82 @@ function dreamFirstLine(text) {
   const line = String(text ?? "").split("\n").map((part) => part.replace(/^[\s#>*\-+]+/, "").replace(/[*_`]/g, "").trim()).find(Boolean);
   return line ?? "";
 }
+// The kinds of change in display order; the index groups by them
+const DREAM_KINDS = ["memory", "user", "soul", "skill", "note", "other"];
+
+// which kind of change a stored address belongs to
+function dreamPathKind(path) {
+  const text = String(path ?? "");
+  if (text === "agent:SOUL.md") return "soul";
+  if (text === "agent:memories/USER.md") return "user";
+  if (text.startsWith("agent:memories/")) return "memory";
+  if (text.startsWith("agent:skills/")) return "skill";
+  if (text.startsWith(DREAM_PALACE)) return "note";
+  return "other";
+}
+
+// short name of a stored address: MEMORY.md, a skill's file, a note's path
+function dreamPathLabel(path) {
+  const text = String(path ?? "");
+  if (text.startsWith(DREAM_PALACE)) return text.slice(DREAM_PALACE.length);
+  if (text.startsWith("agent:skills/")) return text.slice("agent:skills/".length).replace(/\/SKILL\.md$/, "");
+  return text.replace(/^agent:(memories\/)?/, "");
+}
+
+// The changes of a session for the index, in trace order: one entry per edit of a successful change call, then the files of
+// the summary that no call explains (no step to jump to).
+function dreamChangeIndex(events, summary) {
+  const results = new Map((events ?? []).filter((event) => event.type === "tool_result").map((event) => [event.id, event]));
+  const changes = [];
+  const covered = new Set();
+  for (const event of events ?? []) {
+    if (event.type !== "tool_call") continue;
+    const result = results.get(event.id);
+    if (!result || result.error) continue;
+    const change = classifyDreamTool(event.name, event.arguments);
+    if (!change) continue;
+    covered.add(change.path);
+    for (const item of change.ops) {
+      if (item.op === "moved") covered.add(`${DREAM_PALACE}${item.after}`);
+      changes.push({
+        kind: change.kind, op: item.op, path: change.path, step: event.step ?? null, callId: event.id,
+        target: item.op === "moved" ? `${item.before} \u2192 ${item.after}` : change.target,
+      });
+    }
+  }
+  for (const file of summary?.files_changed ?? []) {
+    if (covered.has(file.path)) continue;
+    changes.push({
+      kind: dreamPathKind(file.path), op: { created: "created", deleted: "deleted" }[file.change] ?? "edited",
+      path: file.path, step: null, callId: null, target: dreamPathLabel(file.path),
+    });
+  }
+  return changes;
+}
+
+// the changes grouped by kind, in display order, without empty groups
+function groupDreamChanges(changes) {
+  return DREAM_KINDS.map((kind) => ({ kind, items: changes.filter((found) => found.kind === kind) })).filter((group) => group.items.length);
+}
+
+// the failed tool calls and errors of a session, to jump to their step
+function dreamErrors(events) {
+  const names = new Map((events ?? []).filter((event) => event.type === "tool_call").map((event) => [event.id, event.name]));
+  const found = [];
+  for (const event of events ?? []) {
+    if (event.type === "tool_result" && event.error) {
+      found.push({ step: event.step ?? null, name: names.get(event.id) ?? "", message: String(event.result ?? "").split("\n")[0].replace(/^error:\s*/i, "") });
+    } else if (event.type === "error") {
+      found.push({ step: event.step ?? null, name: "", message: String(event.message ?? event.error ?? "") });
+    }
+  }
+  return found;
+}
+
+// how many lines of a change are added and removed (context lines are not counted)
+function dreamLineStats(lines) {
+  return { add: lines.filter((line) => line.sign === "+").length, del: lines.filter((line) => line.sign === "-").length };
+}
 // ---- end dream view helpers
 
 function dreamUrl(suffix) {
@@ -12064,7 +12140,7 @@ function resetDream(agentId = null) {
   state.dream = {
     agentId, token: (state.dream?.token ?? 0) + 1, settings: null, status: null,
     sessions: [], sessionId: null, loaded: new Set(), memoryLimits: {},
-    open: new Set(), filter: "all", detailKey: null,
+    open: new Set(), cards: new Map(), filter: "all", detailKey: null,
   };
 }
 
@@ -12782,6 +12858,7 @@ async function openDreamSession(sessionId, { quiet = false } = {}) {
   if (!quiet) {
     state.dream.sessionId = sessionId;
     state.dream.open = new Set();
+    state.dream.cards = new Map();
     state.dream.detailKey = null;
     $("dream-session-body").replaceChildren(element("p", { className: "model-note", textContent: tr("Loading…") }));
     $("dream-sessions-view").hidden = true;
@@ -12892,8 +12969,51 @@ function renderDreamSession(detail, listedStatus) {
   const counts = dreamCounts(events);
   parts.push(element("div", { className: "dream-chips" }, ...dreamChips(counts, { emptyText: Boolean(summary) })));
   if (summary) parts.push(renderDreamDetails(summary));
-  parts.push(renderTrace(events, summary, counts));
+  const trace = renderTrace(events, summary, counts);
+  parts.push(element("div", { className: "dream-layout" }, renderDreamIndex(dreamChangeIndex(events, summary), events, summary, trace), trace));
   return parts;
+}
+
+// the left column (a top accordion on a phone): what changed grouped by kind, the counters and the errors; each row jumps to its step
+function renderDreamIndex(changes, events, summary, trace) {
+  const groups = groupDreamChanges(changes).map((group) => element("section", { className: "dream-group" },
+    element("h5", {}, element("span", { className: "dream-change-icon", innerHTML: DREAM_KIND_ICONS[group.kind === "other" ? "note" : group.kind] }),
+      element("span", { textContent: dreamIndexKindLabel(group.kind) }), element("span", { className: "dream-count", textContent: String(group.items.length) })),
+    element("ul", {}, ...group.items.map((found) => {
+      const entry = element("button", { type: "button", className: "dream-entry", title: found.path, disabled: found.step == null },
+        element("span", { className: "dream-entry-name", textContent: found.target }),
+        element("span", { className: "dream-entry-op", textContent: dreamOpLabel(found.op) }),
+        element("span", { className: "dream-entry-step", textContent: found.step == null ? "" : tr("Step {step}", { step: found.step }) }));
+      entry.addEventListener("click", () => trace.jumpTo?.(found.step, found.callId));
+      return element("li", {}, entry);
+    }))));
+  groups.forEach((node, index) => { node.dataset.kind = groupDreamChanges(changes)[index].kind; });
+  const errors = dreamErrors(events);
+  const stepCount = new Set(events.filter((event) => event.step != null && event.type === "usage").map((event) => event.step)).size;
+  const counters = element("dl", { className: "dream-counters" },
+    element("dt", { textContent: tr("Steps") }), element("dd", { textContent: formatCount(summary?.steps ?? stepCount) }),
+    element("dt", { textContent: tr("Tool calls") }), element("dd", { textContent: formatCount(summary?.tool_calls ?? events.filter((event) => event.type === "tool_call").length) }),
+    element("dt", { textContent: tr("Errors") }), element("dd", { className: errors.length ? "has-errors" : "", textContent: formatCount(errors.length) }));
+  const errorList = errors.length ? element("ul", { className: "dream-errors" }, ...errors.map((found) => {
+    const row = element("button", { type: "button", className: "dream-error-link", disabled: found.step == null },
+      element("strong", { textContent: found.step == null ? "" : `${tr("Step {step}", { step: found.step })} ` }), `${found.name ? `${found.name}: ` : ""}${found.message}`);
+    row.addEventListener("click", () => trace.jumpTo?.(found.step, null));
+    return element("li", {}, row);
+  })) : null;
+  const body = element("div", { className: "dream-index-body" },
+    ...(groups.length ? groups : [element("p", { className: "model-note", textContent: tr("Nothing was changed.") })]), counters, ...(errorList ? [errorList] : []));
+  // always open on a wide screen; an accordion above the steps on a phone
+  const wide = globalThis.matchMedia("(min-width: 901px)");
+  const box = element("details", { className: "dream-index-box" }, element("summary", { textContent: tr("What changed ({count})", { count: formatCount(changes.length) }) }), body);
+  const sync = () => { box.open = wide.matches || state.dream.open.has("index"); };
+  sync();
+  box.addEventListener("toggle", () => { if (!wide.matches) { if (box.open) state.dream.open.add("index"); else state.dream.open.delete("index"); } });
+  wide.addEventListener?.("change", sync);
+  return element("aside", { className: "dream-index" }, box);
+}
+
+function dreamIndexKindLabel(kind) {
+  return { memory: tr("Memory"), user: tr("User profile"), soul: tr("SOUL"), skill: tr("Skills"), note: tr("Palace notes"), other: tr("Other files") }[kind];
 }
 
 // the old two-column list of facts, folded: limits, timings, pending chats before and after, chats reviewed
@@ -12974,22 +13094,38 @@ function dreamDiffLines(diff) {
     .map((line) => ({ sign: line[0] === "+" ? "+" : line[0] === "-" ? "-" : " ", text: line.slice(1) }));
 }
 
-// a change to the agent's own files or the notes: a card with a coloured edge, what was done and the text as +/- lines
+// whether change cards open by default (the toolbar toggle; collapsed unless the person chose otherwise)
+const dreamExpandDefault = () => localStorage.getItem("dreamChangesExpanded") === "true";
+
+function setDreamCard(card, open) {
+  card.classList.toggle("open", open);
+  card.querySelector(".dream-change-head")?.setAttribute("aria-expanded", String(open));
+  state.dream.cards.set(card.dataset.key, open);
+}
+
+// a change to the agent's own files or the notes: one row (coloured edge, kind, target, +N -M, outcome) that opens to the text as +/- lines
 function renderChangeCard(call, result, change, diff) {
   const failed = Boolean(result?.error);
   const card = element("div", { className: `dream-change${failed ? " failed" : ""}${result ? "" : " pending"}` });
   card.dataset.kind = change.kind;
   card.dataset.key = `c:${call.id}`;
+  card.dataset.call = call.id;
   const ops = [...new Set(change.ops.map((item) => item.op))];
-  card.append(element("div", { className: "dream-change-head" },
+  const groups = diff ? [{ op: "", lines: dreamDiffLines(diff) }] : dreamChangeLines(change);
+  const lines = groups.flatMap((group) => group.lines);
+  const stat = dreamLineStats(lines);
+  const head = element("button", { type: "button", className: "dream-change-head" },
     element("span", { className: "dream-change-icon", innerHTML: DREAM_KIND_ICONS[change.kind] }),
     element("span", { className: "dream-change-kind", textContent: dreamKindLabel(change.kind) }),
     change.kind === "memory" || change.kind === "user" || change.kind === "soul" ? "" : element("code", { textContent: change.target }),
     ...ops.map((op) => element("span", { className: "dream-op", textContent: dreamOpLabel(op) })),
-    element("span", { className: "dream-change-mark", textContent: !result ? "…" : failed ? "\u2717" : "\u2713",
-      title: failed ? tr("Failed") : "" })));
-  const groups = diff ? [{ op: "", lines: dreamDiffLines(diff) }] : dreamChangeLines(change);
-  const lines = groups.flatMap((group) => group.lines);
+    element("span", { className: "dream-change-stat" },
+      stat.add ? element("span", { className: "add", textContent: `+${stat.add}` }) : "",
+      stat.del ? element("span", { className: "del", textContent: `\u2212${stat.del}` }) : ""),
+    element("span", { className: "dream-change-mark", textContent: !result ? "\u2026" : failed ? "\u2717" : "\u2713",
+      title: failed ? tr("Failed") : "" }));
+  head.addEventListener("click", () => setDreamCard(card, !card.classList.contains("open")));
+  card.append(head);
   const body = element("div", { className: "dream-lines" });
   const draw = (all) => {
     body.replaceChildren(...lines.slice(0, all ? lines.length : DREAM_CHANGE_LINES).map((line) => element("div", {
@@ -13004,7 +13140,8 @@ function renderChangeCard(call, result, change, diff) {
   draw(false);
   if (change.kind === "memory" || change.kind === "user" || change.kind === "soul") body.dataset.op = ops.join(" ");
   card.append(body);
-  if (failed) card.append(element("div", { className: "dream-change-error", textContent: result.result ?? "" }));
+  if (failed) card.append(element("div", { className: "dream-change-error", textContent: result.result ?? "" }));  // visible even when collapsed
+  setDreamCard(card, state.dream.cards.get(card.dataset.key) ?? dreamExpandDefault());
   return card;
 }
 
@@ -13102,6 +13239,7 @@ function renderDreamStep(item, results, ctx) {
   }
   const section = element("section", { className: `dream-step${hasChange ? " has-change" : ""}${hasError ? " has-error" : ""}` },
     element("div", { className: "dream-step-node", textContent: String(item.step) }), card);
+  section.dataset.step = String(item.step);
   return section;
 }
 
@@ -13163,12 +13301,27 @@ function renderTrace(events, summary, counts) {
       ? cards.find((node) => node.getBoundingClientRect().top > edge + 4)
       : [...cards].reverse().find((node) => node.getBoundingClientRect().top < edge - 4);
     if (!target) return;
+    setDreamCard(target, true);
     target.style.scrollMarginTop = `${bar.offsetHeight + 12}px`;
     target.scrollIntoView({ block: "start", behavior: "smooth" });
     target.classList.remove("flash");
     void target.offsetWidth;
     target.classList.add("flash");
   };
+  const toggle = element("button", { type: "button", className: "dream-expand" });
+  const syncToggle = () => {
+    const all = state.dream.expandAll ?? dreamExpandDefault();
+    toggle.textContent = all ? tr("Collapse all") : tr("Expand all");
+    toggle.setAttribute("aria-pressed", String(all));
+  };
+  toggle.addEventListener("click", () => {
+    const next = !(state.dream.expandAll ?? dreamExpandDefault());
+    state.dream.expandAll = next;
+    localStorage.setItem("dreamChangesExpanded", String(next));
+    for (const card of timeline.querySelectorAll(".dream-change")) setDreamCard(card, next);
+    syncToggle();
+  });
+  syncToggle();
   const nav = element("div", { className: "dream-filter-nav" });
   for (const [direction, label, arrow] of [[-1, tr("Previous change"), "\u2191"], [1, tr("Next change"), "\u2193"]]) {
     const button = element("button", { type: "button", title: label, className: "dream-jump" },
@@ -13177,9 +13330,22 @@ function renderTrace(events, summary, counts) {
     button.addEventListener("click", () => jump(direction));
     nav.append(button);
   }
+  nav.prepend(toggle);
   bar.append(group, nav);
   trace.append(bar, empty, timeline);
   apply(state.dream.filter ?? "all");
+  // the index jumps here: show the step (the "errors" filter would hide a step without errors), open the change, scroll and flash
+  trace.jumpTo = (step, callId) => {
+    const target = (callId && timeline.querySelector(`[data-call="${CSS.escape(callId)}"]`)) || timeline.querySelector(`[data-step="${CSS.escape(String(step))}"]`);
+    if (!target) return;
+    if (target.matches(".dream-change")) setDreamCard(target, true);
+    if (state.dream.filter === "errors" && !target.closest(".dream-step.has-error")) apply("all");
+    target.style.scrollMarginTop = `${bar.offsetHeight + 12}px`;
+    target.scrollIntoView({ block: "start", behavior: "smooth" });
+    target.classList.remove("flash");
+    void target.offsetWidth;
+    target.classList.add("flash");
+  };
   return trace;
 }
 

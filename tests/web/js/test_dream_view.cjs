@@ -9,7 +9,8 @@ const source = readFileSync(path.join(__dirname, "..", "..", "..", "src", "web",
 const code = source.match(/\/\/ The dream session view helpers[\s\S]*?\/\/ ---- end dream view helpers/)[0];
 const context = vm.createContext({});
 vm.runInContext(`${code}
-this.api = { classifyDreamTool, dreamChangeLines, dreamCounts, dreamCountsFromFiles, dreamToolSummary, dreamFirstLine };`, context);
+this.api = { classifyDreamTool, dreamChangeLines, dreamCounts, dreamCountsFromFiles, dreamToolSummary, dreamFirstLine,
+  dreamPathKind, dreamPathLabel, dreamChangeIndex, groupDreamChanges, dreamErrors, dreamLineStats };`, context);
 const api = context.api;
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
@@ -102,4 +103,34 @@ test("one-line summaries", () => {
   assert.equal(api.dreamFirstLine("## Reviewed 3 chats\n\nmore"), "Reviewed 3 chats");
   assert.equal(api.dreamFirstLine("**Done.** And more"), "Done. And more");
   assert.equal(api.dreamFirstLine(null), "");
+});
+
+test("the change index lists successful calls per edit, then files no call explains", () => {
+  const events = [
+    { type: "tool_call", id: "1", step: 2, name: "memory", arguments: { target: "user", operations: [{ action: "add", content: "a" }, { action: "remove", old_text: "b" }] } },
+    { type: "tool_result", id: "1", step: 2, error: false, result: "ok" },
+    { type: "tool_call", id: "2", step: 3, name: "move", arguments: { memory_path: "mind_palace:a.md", new_path: "mind_palace:b.md" } },
+    { type: "tool_result", id: "2", step: 3, error: false, result: "ok" },
+    { type: "tool_call", id: "3", step: 4, name: "soul_edit", arguments: { action: "replace", content: "new" } },
+    { type: "tool_result", id: "3", step: 4, error: true, result: "error: nope" },
+  ];
+  const summary = { files_changed: [{ path: "agent:memories/USER.md", change: "modified" }, { path: "mind_palace:b.md", change: "created" },
+    { path: "agent:skills/old/SKILL.md", change: "deleted" }] };
+  const changes = plain(api.dreamChangeIndex(events, summary));
+  assert.deepEqual(changes.map((item) => [item.kind, item.op, item.step, item.target]), [
+    ["user", "added", 2, "USER.md"], ["user", "removed", 2, "USER.md"], ["note", "moved", 3, "a.md \u2192 b.md"], ["skill", "deleted", null, "old"]]);
+  assert.deepEqual(plain(api.groupDreamChanges(changes)).map((group) => [group.kind, group.items.length]), [["user", 2], ["skill", 1], ["note", 1]]);
+  assert.deepEqual(plain(api.dreamChangeIndex(undefined, undefined)), []);
+});
+
+test("paths map to kinds and labels; failures are listed with their step", () => {
+  assert.deepEqual(["agent:SOUL.md", "agent:memories/MEMORY.md", "agent:memories/USER.md", "agent:skills/s/SKILL.md", "mind_palace:x.md", "other:y"].map(api.dreamPathKind),
+    ["soul", "memory", "user", "skill", "note", "other"]);
+  assert.equal(api.dreamPathLabel("agent:skills/weekly/SKILL.md"), "weekly");
+  assert.equal(api.dreamPathLabel("agent:skills/weekly/notes.md"), "weekly/notes.md");
+  assert.equal(api.dreamPathLabel("mind_palace:trips/jan.md"), "trips/jan.md");
+  const events = [{ type: "tool_call", id: "1", step: 5, name: "edit" }, { type: "tool_result", id: "1", step: 5, error: true, result: "error: no match\nmore" },
+    { type: "error", step: 6, message: "boom" }];
+  assert.deepEqual(plain(api.dreamErrors(events)), [{ step: 5, name: "edit", message: "no match" }, { step: 6, name: "", message: "boom" }]);
+  assert.deepEqual(plain(api.dreamLineStats([{ sign: "+" }, { sign: "+" }, { sign: "-" }, { sign: " " }])), { add: 2, del: 1 });
 });
