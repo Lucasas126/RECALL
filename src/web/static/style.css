@@ -1381,7 +1381,10 @@ html.resizing-sidebar #app { transition: none; }
 .agent-tabs .tab-split { margin-top: 8px; position: relative; }
 .agent-tabs .tab-split::before { content: ""; position: absolute; left: 12px; right: 12px; top: -6px; border-top: 1px solid var(--line); }
 .agent-main { grid-column: 2; grid-row: 2; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding-right: 4px; display: flex; flex-direction: column; gap: 12px; }
-#agent-editor > .agent-form-actions { grid-column: 1 / -1; grid-row: 3; padding: 10px 0 max(10px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
+#agent-editor > .agent-form-actions, #agent-editor > .agent-savebar { grid-column: 1 / -1; grid-row: 3; padding: 10px 0 max(10px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
+#agent-editor > .agent-savebar { justify-content: flex-end; gap: 12px; }
+#agent-editor > .agent-savebar[hidden] { display: none; }
+.agent-savebar-state { display: inline-flex; align-items: center; gap: 8px; margin-right: auto; min-height: 1.5em; }
 #agent-editor > .agent-form-actions #agent-delete { margin-left: auto; }
 @media (max-width: 800px) {
   #agent-editor { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto; gap: 8px; }
@@ -1390,7 +1393,10 @@ html.resizing-sidebar #app { transition: none; }
   .agent-tabs .tab-split { margin-top: 0; }
   .agent-tabs .tab-split::before { display: none; }
   .agent-main { grid-column: 1; grid-row: 3; }
-  #agent-editor > .agent-form-actions { grid-row: 4; }
+  #agent-editor > .agent-form-actions, #agent-editor > .agent-savebar { grid-row: 4; }
+  #agent-editor > .agent-savebar { gap: 8px; }
+  .agent-savebar-state { flex: 1 0 100%; }
+  #agent-savebar-save, #agent-savebar-discard { flex: 1 1 0; }
 }
 
 /* big profile picture at the start of an assistant reply: about three lines tall, the text flows beside it */
