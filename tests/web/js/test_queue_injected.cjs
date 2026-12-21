@@ -20,7 +20,7 @@ function load(state, calls) {
     uploadsFromText: () => [],
     userAuthor: () => null,
     addMessage: (role, view) => {
-      const bubble = { role, view, text() {}, attachments() {} };
+      const bubble = { role, view, text() {}, attachments(list) { this.shown = list; } };
       calls.bubbles.push(bubble);
       return bubble;
     },
@@ -77,4 +77,34 @@ test("a detached reply falls back to the chat's registered view, and without one
   state.views.clear();
   load(state, calls).injectQueuedTurn(request(), payload);
   assert.equal(calls.bubbles.length, 2);
+});
+
+const voice = { name: "voice-5s.webm", modality: "audio", mime_type: "audio/webm", ref: "abc.webm" };
+
+test("an injected recording draws the stored media (the player), not the bare queue chip", () => {
+  const view = { name: "A" };
+  const calls = fresh();
+  const state = {
+    agentId: "atlas", chatId: "chat-a", view, user: { agents: [] }, views: new Map(),
+    messageQueue: { agentId: "atlas", chatId: "chat-a", items: [{ id: "q1", text: "", attachments: [{ name: "voice-5s.webm", modality: "audio", size: 0 }] }] },
+  };
+  const context = load(state, calls);
+  context.mergedQueueTurn = (items) => ({ text: "", attachments: items.flatMap((i) => i.attachments) });
+  const request = { agentId: "atlas", chatId: "chat-a", reply: { el: { parentNode: view }, settleMemory() {} } };
+  context.injectQueuedTurn(request, { ids: ["q1"], text: "heard", index: 4, media: [voice] });
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.bubbles[0].shown)), [voice]);  // parsed: the context has its own Array
+});
+
+test("a replayed injection whose turn the saved chat already drew adds no second user bubble", () => {
+  const view = { name: "A", querySelector: (selector) => (selector.includes('data-index="4"') ? {} : null) };
+  const calls = fresh();
+  const state = { agentId: "atlas", chatId: "chat-a", view, user: { agents: [] }, views: new Map(), messageQueue: null };
+  const request = { agentId: "atlas", chatId: "chat-a", reply: { el: { parentNode: view }, settleMemory() {} } };
+  const context = load(state, calls);
+  context.injectQueuedTurn(request, { ids: ["q1"], text: "queued text", index: 4, media: [voice] });
+  assert.deepEqual(calls.bubbles.map((b) => b.role), ["assistant"]);  // only the continuation of the reply
+  assert.equal(request.reply, calls.bubbles[0]);
+  request.reply.el = { parentNode: view };
+  context.injectQueuedTurn(request, { ids: ["q2"], text: "later", index: 6 });  // a turn not drawn yet is drawn
+  assert.deepEqual(calls.bubbles.map((b) => b.role), ["assistant", "user", "assistant"]);
 });

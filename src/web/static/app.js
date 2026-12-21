@@ -11862,11 +11862,18 @@ function injectQueuedTurn(request, payload) {
   // the server's text is what the model reads (recordings already heard, notes about saved files): show it without
   // those notes, so a queued recording shows its transcript as soon as the turn starts, not only after a reload
   const heard = typeof payload?.text === "string" ? visibleUserText(payload.text, merged.attachments, true) : "";
-  const turn = { text: heard || merged.text, attachments: merged.attachments };
+  // the stored turn's media (references, as the saved chat returns them) draw the real player instead of a bare chip
+  const stored = payload?.media;
+  const attachments = stored ? [...merged.attachments.filter((a) => a.modality === "image"), ...stored] : merged.attachments;
+  const turn = { text: heard || merged.text, attachments };
   request.reply.settleMemory?.();
-  const sent = addMessage("user", view, userAuthor(state.user?.agents?.find((a) => a.id === request.agentId)?.shared, state.user));
-  sent.text(turn.text, uploadsFromText(payload?.text));
-  sent.attachments(turn.attachments, uploadsFromText(payload?.text));
+  // a page opened mid-reply already drew this turn from the saved chat, and the replayed event is not a second message
+  const drawn = payload?.index != null && view.querySelector?.(`:scope > .msg.user[data-index="${payload.index}"]`);
+  if (!drawn) {
+    const sent = addMessage("user", view, userAuthor(state.user?.agents?.find((a) => a.id === request.agentId)?.shared, state.user));
+    sent.text(turn.text, uploadsFromText(payload?.text));
+    sent.attachments(turn.attachments, uploadsFromText(payload?.text));
+  }
   if (queued.length) hideSentQueueItems(queued);
   else if (isCurrent(request)) void refreshMessageQueue();
   request.reply = addMessage("assistant", view);
