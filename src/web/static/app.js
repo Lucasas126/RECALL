@@ -2927,8 +2927,13 @@ function showAgentPanel(panel) {
   }
   const formPanel = AGENT_PANELS.includes(panel);
   $("agent-form").hidden = !formPanel;
-  document.querySelector(".agent-form-actions").hidden = !formPanel;
-  $("agent-savebar").hidden = !SAVEBAR_PANELS.includes(panel);
+  // one footer for every panel: Save agent on the form panels, Discard and Save changes on Soul & memory and Dream
+  const savebar = SAVEBAR_PANELS.includes(panel);
+  $("agent-footer").hidden = !formPanel && !savebar;
+  $("agent-save").hidden = !formPanel;
+  document.querySelector("#agent-footer .settings-footer-aside").hidden = !formPanel;
+  $("agent-savebar-save").hidden = !savebar;
+  $("agent-savebar-discard").hidden = !savebar;
   updateSavebar();
   if (panel !== "sessions") stopDreamPoll();
   if (panel !== "folders") stopIndexPoll();

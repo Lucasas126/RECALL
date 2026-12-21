@@ -171,10 +171,20 @@ main { position: relative; isolation: isolate; container: main / inline-size; di
 .settings-section { display: flex; flex-direction: column; }
 .settings-section[hidden] { display: none; }
 .settings-section h3 { margin: 0 0 6px; font-size: 1.05em; }
-.settings-footer { position: sticky; bottom: 0; margin-top: auto; padding: 10px 0 0; background: var(--panel); border-top: 1px solid var(--line); }
+.settings-footer { position: sticky; bottom: 0; margin-top: auto; padding: 10px 0 max(10px, env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid var(--line); }
 .settings-footer p { margin: 0 0 6px; }
 .settings-actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex-wrap: wrap; }
 .settings-actions .model-note { margin-right: auto; }
+.settings-footer-aside { display: inline-flex; gap: 8px; flex-wrap: wrap; }
+.settings-footer-state { display: inline-flex; align-items: center; gap: 8px; min-height: 1.5em; margin-right: auto; }
+.settings-footer-state .model-note { margin: 0; }
+@media (max-width: 800px) {
+  .settings-actions { gap: 8px; }
+  .settings-actions .model-note, .settings-footer-state { flex: 1 0 100%; margin-right: 0; }
+  .settings-actions > button { flex: 1 1 0; }
+  .settings-footer-aside { flex: 1 0 100%; }
+  .settings-footer-aside > button { flex: 1 1 0; }
+}
 .settings-saved { color: var(--ok); font-size: .9em; }
 .settings-saved.failed { color: var(--danger); }
 
@@ -1381,11 +1391,7 @@ html.resizing-sidebar #app { transition: none; }
 .agent-tabs .tab-split { margin-top: 8px; position: relative; }
 .agent-tabs .tab-split::before { content: ""; position: absolute; left: 12px; right: 12px; top: -6px; border-top: 1px solid var(--line); }
 .agent-main { grid-column: 2; grid-row: 2; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding-right: 4px; display: flex; flex-direction: column; gap: 12px; }
-#agent-editor > .agent-form-actions, #agent-editor > .agent-savebar { grid-column: 1 / -1; grid-row: 3; padding: 10px 0 max(10px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
-#agent-editor > .agent-savebar { justify-content: flex-end; gap: 12px; }
-#agent-editor > .agent-savebar[hidden] { display: none; }
-.agent-savebar-state { display: inline-flex; align-items: center; gap: 8px; margin-right: auto; min-height: 1.5em; }
-#agent-editor > .agent-form-actions #agent-delete { margin-left: auto; }
+#agent-editor > .settings-footer { grid-column: 1 / -1; grid-row: 3; }
 @media (max-width: 800px) {
   #agent-editor { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto; gap: 8px; }
   #agent-editor > .agent-tabs { grid-row: 2; flex-direction: row; overflow-x: auto; padding-bottom: 4px; border-bottom: 1px solid var(--line); scrollbar-width: none; }
@@ -1393,10 +1399,7 @@ html.resizing-sidebar #app { transition: none; }
   .agent-tabs .tab-split { margin-top: 0; }
   .agent-tabs .tab-split::before { display: none; }
   .agent-main { grid-column: 1; grid-row: 3; }
-  #agent-editor > .agent-form-actions, #agent-editor > .agent-savebar { grid-row: 4; }
-  #agent-editor > .agent-savebar { gap: 8px; }
-  .agent-savebar-state { flex: 1 0 100%; }
-  #agent-savebar-save, #agent-savebar-discard { flex: 1 1 0; }
+  #agent-editor > .settings-footer { grid-row: 4; }
 }
 
 /* big profile picture at the start of an assistant reply: about three lines tall, the text flows beside it */

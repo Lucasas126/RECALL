@@ -847,16 +847,18 @@
             </div>
           </div>
           </div>
-          <div class="agent-actions agent-form-actions">
-            <button id="agent-save" type="submit" form="agent-form" class="primary">Save agent</button>
-            <button id="agent-open-chat" type="button">Open chat with this agent</button>
-            <button id="agent-delete" type="button">Delete agent</button>
+          <div id="agent-footer" class="settings-footer">
             <p id="agent-save-error" class="error" role="alert"></p>
-          </div>
-          <div id="agent-savebar" class="agent-actions agent-savebar" hidden>
-            <span class="agent-savebar-state"><span id="agent-savebar-dot" class="settings-dot" hidden></span><span id="agent-savebar-text" class="model-note" role="status" aria-live="polite"></span></span>
-            <button id="agent-savebar-discard" type="button" disabled>Discard changes</button>
-            <button id="agent-savebar-save" type="button" class="primary" disabled>Save changes</button>
+            <div class="settings-actions">
+              <span class="settings-footer-aside">
+                <button id="agent-open-chat" type="button">Open chat with this agent</button>
+                <button id="agent-delete" type="button">Delete agent</button>
+              </span>
+              <span id="agent-savebar-state" class="settings-footer-state"><span id="agent-savebar-dot" class="settings-dot" hidden></span><span id="agent-savebar-text" class="model-note" role="status" aria-live="polite"></span></span>
+              <button id="agent-savebar-discard" type="button" disabled hidden>Discard changes</button>
+              <button id="agent-savebar-save" type="button" class="primary" disabled hidden>Save changes</button>
+              <button id="agent-save" type="submit" form="agent-form" class="primary">Save agent</button>
+            </div>
           </div>
         </div>
       </section>
