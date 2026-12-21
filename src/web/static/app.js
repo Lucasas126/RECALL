@@ -776,6 +776,23 @@ function savebarChanges(snapshot, current) {
   if (!snapshot) return [];
   return SAVEBAR_ITEMS.filter((item) => typeof snapshot[item] === "string" && current[item] !== snapshot[item]);
 }
+// The number shown on the bar: one per changed text file, and for the Dream settings one per changed field
+// (compared per key of the body that would be sent). The schedule keys are one field, as they are one control.
+const DREAM_SCHEDULE_KEYS = ["every_hours", "daily_at", "cron", "every_chats", "every_messages"];
+function dreamChangedFields(snapshotJson, currentJson) {
+  let before, after;
+  try { before = JSON.parse(snapshotJson)?.dream; after = JSON.parse(currentJson)?.dream; } catch { return []; }
+  if (!before || !after) return [];
+  const fields = new Set();
+  for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (JSON.stringify(before[key] ?? null) !== JSON.stringify(after[key] ?? null)) fields.add(DREAM_SCHEDULE_KEYS.includes(key) ? "schedule" : key);
+  }
+  return [...fields];
+}
+function savebarCount(snapshot, current) {
+  return savebarChanges(snapshot, current).reduce(
+    (total, item) => total + (item === "dream" ? Math.max(1, dreamChangedFields(snapshot.dream, current.dream).length) : 1), 0);
+}
 // ---- end settings helpers
 
 // ---- number fields and setting rows (DOM)
@@ -12538,10 +12555,11 @@ function endSave(token) {
 
 function updateSavebar() {
   const changes = savebarPending();
+  const count = $("agent-editor").hidden ? 0 : savebarCount(state.dream.snap, savebarValues());
   const saving = state.dream.saving > 0;
   $("agent-savebar-dot").hidden = !changes.length;
-  $("agent-savebar-text").textContent = !changes.length ? "" : changes.length === 1
-    ? tr("1 unsaved change") : tr("{count} unsaved changes", { count: changes.length });
+  $("agent-savebar-text").textContent = !count ? "" : count === 1
+    ? tr("1 unsaved change") : tr("{count} unsaved changes", { count });
   $("agent-savebar-save").disabled = !changes.length || saving;
   $("agent-savebar-discard").disabled = !changes.length || saving;
 }
