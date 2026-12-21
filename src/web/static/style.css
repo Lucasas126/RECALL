@@ -1484,7 +1484,10 @@ html.resizing-sidebar #app { transition: none; }
 .agent-tabs.collapsed button[data-section] { justify-content: center; padding: 8px 0; }
 .agent-tabs.collapsed .tab-split::before { left: 6px; right: 6px; }
 .agent-main { grid-column: 2; grid-row: 2; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding-right: 4px; display: flex; flex-direction: column; gap: 12px; }
-#agent-editor > .agent-form-actions { grid-column: 1 / -1; grid-row: 3; padding: 10px 0 max(10px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
+#agent-editor > .agent-form-actions, #agent-editor > .agent-savebar { grid-column: 1 / -1; grid-row: 3; padding: 10px 0 max(10px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
+#agent-editor > .agent-savebar { justify-content: flex-end; gap: 12px; }
+#agent-editor > .agent-savebar[hidden] { display: none; }
+.agent-savebar-state { display: inline-flex; align-items: center; gap: 8px; margin-right: auto; min-height: 1.5em; }
 #agent-editor > .agent-form-actions #agent-delete { margin-left: auto; }
 @media (max-width: 800px) {
   #agent-editor { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto; gap: 8px; }
@@ -1497,7 +1500,10 @@ html.resizing-sidebar #app { transition: none; }
   .agent-tabs.collapsed .settings-tab-text { display: inline; }
   .agent-tabs.collapsed button[data-section] { justify-content: flex-start; padding: 6px 10px; }
   .agent-main { grid-column: 1; grid-row: 3; }
-  #agent-editor > .agent-form-actions { grid-row: 4; }
+  #agent-editor > .agent-form-actions, #agent-editor > .agent-savebar { grid-row: 4; }
+  #agent-editor > .agent-savebar { gap: 8px; }
+  .agent-savebar-state { flex: 1 0 100%; }
+  #agent-savebar-save, #agent-savebar-discard { flex: 1 1 0; }
 }
 
 /* big profile picture at the start of an assistant reply: about three lines tall, the text flows beside it */

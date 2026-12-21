@@ -769,6 +769,13 @@ function dreamScheduleFromPicker(picker) {
   }
   return { ...none, every_hours: n == null || Number.isNaN(n) ? n : n * per };
 }
+// Save bar of the Soul & memory and Dream tabs: the items whose current text differs from the copy loaded or saved last.
+// An item without a snapshot (its tab was never loaded) is never reported, so a reverted edit is clean again.
+const SAVEBAR_ITEMS = ["soul", "memory", "user", "dream"];
+function savebarChanges(snapshot, current) {
+  if (!snapshot) return [];
+  return SAVEBAR_ITEMS.filter((item) => typeof snapshot[item] === "string" && current[item] !== snapshot[item]);
+}
 // ---- end settings helpers
 
 // ---- number fields and setting rows (DOM)
@@ -1223,10 +1230,10 @@ function translateInterface() {
     ["agent-tab-mcp-text", "MCP"], ["agent-tab-soul-text", "Soul & memory"], ["agent-tab-dream-text", "Dream"],
     ["agent-tab-sessions-text", "Dream sessions"],
     ["soul-note", "These files are part of every chat's system prompt. Changes apply to new chats."],
-    ["soul-title", "Personality (SOUL.md)"], ["soul-save", "Save SOUL.md"],
+    ["soul-title", "Personality (SOUL.md)"], ["agent-savebar-save", "Save changes"], ["agent-savebar-discard", "Discard changes"],
     ["soul-history-note", "The last versions are saved before every change."], ["soul-version-close", "Close"],
-    ["memory-title", "Agent notes (MEMORY.md)"], ["memory-save", "Save MEMORY.md"],
-    ["user-memory-title", "About the user (USER.md)"], ["user-memory-save", "Save USER.md"],
+    ["memory-title", "Agent notes (MEMORY.md)"],
+    ["user-memory-title", "About the user (USER.md)"],
     ["memory-entries-note", "Separate memory entries with a line holding only §."],
     ["dream-note", "In a dream the agent reviews its recent chats in the background and updates its own SOUL, memories, skills and notes. Nothing is sent to you during a dream."],
     ["dream-schedule-label", "Schedule"], ["dream-mode-manual-label", "Manual only"],
@@ -1262,7 +1269,7 @@ function translateInterface() {
     ["dream-delegate-label", "Read long chats with read-only workers"],
     ["dream-delegate-model-label", "Worker model"], ["dream-delegate-model-browse", "Browse"],
     ["dream-delegate-model-hint", "Model of the reading workers, e.g. a cheaper one. Empty uses the dream's model."],
-    ["dream-delegate-hint", "Needs the Delegate tool group and level collaborator or higher. Worker tokens count toward the session."], ["dream-save", "Save dream settings"],
+    ["dream-delegate-hint", "Needs the Delegate tool group and level collaborator or higher. Worker tokens count toward the session."],
     ["dream-status-title", "Dream status"], ["dream-sessions-title", "Dream sessions"],
     ["dream-sessions-empty", "No dream sessions yet."], ["dream-session-back", "← All sessions"],
     ["agent-mcp-note", "MCP servers act on each user's own account. Connect accounts in Settings > Connections."],
@@ -1905,6 +1912,7 @@ $("login-form").addEventListener("submit", async (e) => {
 });
 
 $("logout").addEventListener("click", async () => {
+  if (!(await confirmLeaveAgentEdits())) return;
   await api("/api/logout", { method: "POST" });
   state.chatLimit = CHAT_LIST_LIMIT;
   await clearShellCaches();
@@ -2251,10 +2259,13 @@ function renderAgentList() {
   );
 }
 
-function openAgent(agentId) {
-  if (state.agentForm.busy) return;
+// false when the person kept editing (unsaved Soul, memory or Dream edits) or the agent cannot be opened
+async function openAgent(agentId) {
+  if (state.agentForm.busy) return false;
   const agent = state.agentConfigs.find((item) => item.id === agentId);
-  if (!agent) return;
+  if (!agent) return false;
+  const session = state.session;
+  if (!(await confirmLeaveAgentEdits()) || session !== state.session || state.agentForm.busy) return false;
   state.agentForm.originalId = agent.id;
   resetDream(agent.id);
   $("agent-error").textContent = "";
@@ -2264,10 +2275,13 @@ function openAgent(agentId) {
   $("agent-delete").hidden = false;
   setAgentFormOpen(true);
   setDreamHash(agentHash());
+  return true;
 }
 
-function openNewAgent() {
+async function openNewAgent() {
   if (state.agentForm.busy) return;
+  const session = state.session;
+  if (!(await confirmLeaveAgentEdits()) || session !== state.session || state.agentForm.busy) return;
   state.agentForm.originalId = null;
   resetDream();
   $("agent-error").textContent = "";
@@ -2304,6 +2318,7 @@ $("agent-hidden").addEventListener("change", syncAgentHiddenIcon);
 $("agent-open-chat").addEventListener("click", async () => {
   const agentId = state.agentForm.originalId;
   if (!agentId || state.agentForm.busy || state.modelBusy || state.settingsBusy) return;
+  if (!(await confirmLeaveAgentEdits())) return;
   await showTab("chats");
   await switchAgent(agentId);
   // in a split view the new chat takes the focused pane (the single-chat view is hidden behind the panes)
@@ -2896,6 +2911,8 @@ function showAgentPanel(panel) {
   const formPanel = AGENT_PANELS.includes(panel);
   $("agent-form").hidden = !formPanel;
   document.querySelector(".agent-form-actions").hidden = !formPanel;
+  $("agent-savebar").hidden = !SAVEBAR_PANELS.includes(panel);
+  updateSavebar();
   if (panel !== "sessions") stopDreamPoll();
   if (panel !== "folders") stopIndexPoll();
   if (state.agentForm.originalId) setDreamHash(agentHash(panel));
@@ -3312,13 +3329,18 @@ async function refreshAgents(previousId, currentId) {
 }
 
 $("tab-chats").addEventListener("click", async () => {
+  if (!(await confirmLeaveAgentEdits())) return;
   await showTab("chats");
   // an agent created from the empty state has no chat yet
   if (state.user && state.agentId && !state.chatId) await newChat();
 });
 $("tab-agents").addEventListener("click", () => showTab("agents"));
 $("agent-new").addEventListener("click", openNewAgent);
-for (const name of [...AGENT_PANELS, ...DREAM_PANELS]) $(`agent-tab-${name}`).addEventListener("click", () => showAgentPanel(name));
+for (const name of [...AGENT_PANELS, ...DREAM_PANELS]) $(`agent-tab-${name}`).addEventListener("click", async () => {
+  // the Soul and Dream edits stay in their fields while moving between those two tabs; leaving them asks first
+  if (!SAVEBAR_PANELS.includes(name) && !(await confirmLeaveAgentEdits())) return;
+  showAgentPanel(name);
+});
 // a field the browser rejects may sit in a hidden panel; show that panel so it can point at the field
 $("agent-form").addEventListener("invalid", (e) => {
   const panel = e.target.closest(".agent-panel");
@@ -6698,6 +6720,7 @@ async function selectModel(modelId, provider = state.modelProvider) {
     // only fills the Dream tab's field; Save dream settings stores it
     $(target === "dream-llm" ? "dream-model" : "dream-delegate-model").value = modelId ?? "";
     refreshRows($("dream-form"));
+    updateSavebar();
     $("model-dialog").close();
     return;
   }
@@ -12144,7 +12167,7 @@ function resetDream(agentId = null) {
   stopDreamPoll();
   state.dream = {
     agentId, token: (state.dream?.token ?? 0) + 1, settings: null, status: null,
-    sessions: [], sessionId: null, loaded: new Set(), memoryLimits: {},
+    sessions: [], sessionId: null, loaded: new Set(), memoryLimits: {}, snap: {}, saving: 0,
     open: new Set(), cards: new Map(), filter: "all", detailKey: null,
   };
 }
@@ -12269,6 +12292,10 @@ function setDreamHash(path) {
   if (location.hash !== (path ? `#${path}` : "")) history.replaceState(null, "", target);
 }
 
+function currentAgentPanel() {
+  return [...AGENT_PANELS, ...DREAM_PANELS].find((name) => $(`agent-tab-${name}`).getAttribute("aria-pressed") === "true");
+}
+
 function agentHash(panel = null, sessionId = null) {
   const id = encodeURIComponent(state.agentForm.originalId ?? "");
   if (!state.agentForm.originalId) return "agents";
@@ -12309,6 +12336,8 @@ async function loadSoul() {
     const soul = await api(dreamUrl("/soul"));
     if (!dreamCurrent(session, token)) return;
     $("soul-content").value = soul.content;
+    state.dream.snap.soul = soul.content;
+    updateSavebar();
     $("soul-content").dataset.max = soul.max_chars;
     $("soul-content").maxLength = soul.max_chars;
     state.defaultSoul = soul.default || "";
@@ -12384,26 +12413,30 @@ async function restoreSoulVersion(version) {
   }
 }
 
+// The save functions below return true when the text was stored; the save bar runs them for what changed.
 async function saveSoul() {
   const session = state.session;
   const token = state.dream.token;
   $("soul-error").textContent = "";
   $("soul-status").textContent = "";
-  $("soul-save").disabled = true;
+  beginSave();
   try {
     const soul = await api(dreamUrl("/soul"), {
       method: "PUT", body: JSON.stringify({ content: $("soul-content").value }),
     });
-    if (!dreamCurrent(session, token)) return;
+    if (!dreamCurrent(session, token)) return false;
     $("soul-content").value = soul.content;
+    state.dream.snap.soul = soul.content;
     renderCount("soul-count", soul.chars, soul.max_chars);
     updateSoulDefault();
     $("soul-status").textContent = tr("Saved. New chats use it.");
     await loadSoulHistory();
+    return true;
   } catch (err) {
     if (dreamCurrent(session, token)) $("soul-error").textContent = err.message;
+    return false;
   } finally {
-    $("soul-save").disabled = false;
+    endSave(token);
   }
 }
 
@@ -12421,6 +12454,8 @@ async function loadMemory(target) {
     if (!dreamCurrent(session, token)) return;
     state.dream.memoryLimits[target] = memory.limit;
     $(`${id}-content`).value = memory.content;
+    state.dream.snap[target] = memory.content;
+    updateSavebar();
     renderCount(`${id}-count`, memory.chars, memory.limit);
   } catch (err) {
     if (dreamCurrent(session, token)) $(`${id}-error`).textContent = err.message;
@@ -12455,19 +12490,22 @@ async function saveMemory(target) {
   const id = MEMORY_IDS[target];
   $(`${id}-error`).textContent = "";
   $(`${id}-status`).textContent = "";
-  $(`${id}-save`).disabled = true;
+  beginSave();
   try {
     const memory = await api(dreamUrl(`/memories/${target}`), {
       method: "PUT", body: JSON.stringify({ content: $(`${id}-content`).value }),
     });
-    if (!dreamCurrent(session, token)) return;
+    if (!dreamCurrent(session, token)) return false;
     $(`${id}-content`).value = memory.content;
+    state.dream.snap[target] = memory.content;
     renderCount(`${id}-count`, memory.chars, memory.limit);
     $(`${id}-status`).textContent = tr("Saved. New chats use it.");
+    return true;
   } catch (err) {
     if (dreamCurrent(session, token)) $(`${id}-error`).textContent = err.message;
+    return false;
   } finally {
-    $(`${id}-save`).disabled = false;
+    endSave(token);
   }
 }
 
@@ -12587,6 +12625,8 @@ function fillDreamSettings(settings) {
   $("dream-delegate-model-browse").disabled = !state.user;
   syncDreamScheduleInputs();
   refreshRows($("dream-form"));
+  state.dream.snap.dream = dreamSnapshot();
+  updateSavebar();
 }
 
 async function loadDreamSettings() {
@@ -12621,38 +12661,125 @@ function dreamSettingsBody() {
 }
 
 async function saveDreamSettings(event) {
-  event.preventDefault();
+  event?.preventDefault();
+  if (state.dream.saving) return false;
   const invalid = firstInvalidNumber($("dream-form"));
-  if (invalid) { revealField(invalid); return; }
+  if (invalid) { revealField(invalid); return false; }
   const session = state.session;
   const token = state.dream.token;
   const agentId = state.dream.agentId;
   $("dream-error").textContent = "";
   $("dream-status-text").textContent = "";
-  $("dream-save").disabled = true;
+  beginSave();
   try {
     const settings = await api(dreamUrl("/dream/settings"), {
       method: "PUT", body: JSON.stringify(dreamSettingsBody()),
     });
-    if (!dreamCurrent(session, token)) return;
+    if (!dreamCurrent(session, token)) return false;
     state.dream.settings = settings;
     fillDreamSettings(settings);
     // keep the agent form's copy current, so saving the agent later does not revert these fields
     const agent = state.agentConfigs.find((item) => item.id === agentId);
     if (agent) Object.assign(agent, { dream: settings.dream });
-    // the memory limits shown in the Soul & memory tab may have changed
-    state.dream.loaded.delete("soul");
+    // the memory limits shown in the Soul & memory tab may have changed: update its counters, never its text
+    refreshMemoryLimitCounters();
     $("dream-status-text").textContent = tr("Dream settings saved.");
     await refreshDreamStatus();
     const next = state.dream.status?.schedule.next_run;
     if (dreamCurrent(session, token) && next) {
       $("dream-status-text").textContent += ` ${tr("Next run: {date}.", { date: formatDate(next) })}`;
     }
+    return true;
   } catch (err) {
     if (dreamCurrent(session, token)) $("dream-error").textContent = err.message;
+    return false;
   } finally {
-    $("dream-save").disabled = false;
+    endSave(token);
   }
+}
+
+// ---- save bar of the Soul & memory and Dream tabs
+
+const SAVEBAR_PANELS = ["soul", "dream"];
+const SAVEBAR_SAVES = { soul: saveSoul, memory: () => saveMemory("memory"), user: () => saveMemory("user"), dream: () => saveDreamSettings() };
+
+// the Dream tab compares the body it would send, so a value that is only formatted differently is not a change
+function dreamSnapshot() {
+  return JSON.stringify(dreamSettingsBody());
+}
+
+function savebarValues() {
+  return {
+    soul: $("soul-content").value, memory: $("memory-content").value, user: $("user-memory-content").value,
+    dream: typeof state.dream.snap.dream === "string" ? dreamSnapshot() : null,
+  };
+}
+
+function savebarPending() {
+  return $("agent-editor").hidden ? [] : savebarChanges(state.dream.snap, savebarValues());
+}
+
+function beginSave() {
+  state.dream.saving += 1;
+  updateSavebar();
+}
+
+// token: a save that ends after the agent page was reset must not touch the new page's counter
+function endSave(token) {
+  if (token === state.dream.token) state.dream.saving = Math.max(0, state.dream.saving - 1);
+  updateSavebar();
+}
+
+function updateSavebar() {
+  const changes = savebarPending();
+  const saving = state.dream.saving > 0;
+  $("agent-savebar-dot").hidden = !changes.length;
+  $("agent-savebar-text").textContent = !changes.length ? "" : changes.length === 1
+    ? tr("1 unsaved change") : tr("{count} unsaved changes", { count: changes.length });
+  $("agent-savebar-save").disabled = !changes.length || saving;
+  $("agent-savebar-discard").disabled = !changes.length || saving;
+}
+
+async function saveAllAgentEdits() {
+  if (state.dream.saving) return;
+  const token = state.dream.token;
+  for (const item of savebarPending()) {
+    if (token !== state.dream.token) return;
+    if (!(await SAVEBAR_SAVES[item]())) break;  // the failed section shows its own error; the rest stays unsaved
+  }
+  updateSavebar();
+  document.querySelector("#agent-panel-soul .error:not(:empty), #dream-form .error:not(:empty)")?.scrollIntoView({ block: "nearest" });
+}
+
+// puts the last loaded or saved text back, without asking the server
+function discardAgentEdits() {
+  const snap = state.dream.snap;
+  const changed = savebarPending();
+  if (changed.includes("soul")) {
+    $("soul-content").value = snap.soul;
+    renderCount("soul-count", snap.soul.length, Number($("soul-content").dataset.max || 15000));
+    updateSoulDefault();
+  }
+  for (const target of ["memory", "user"]) {
+    if (!changed.includes(target)) continue;
+    const id = MEMORY_IDS[target];
+    $(`${id}-content`).value = snap[target];
+    renderCount(`${id}-count`, snap[target].length, state.dream.memoryLimits[target] ?? 0);
+  }
+  if (changed.includes("dream") && state.dream.settings) fillDreamSettings(state.dream.settings);
+  updateSavebar();
+}
+
+// Asks before leaving with unsaved Soul, memory or Dream edits. true: go on (the edits are dropped).
+async function confirmLeaveAgentEdits() {
+  if (!savebarPending().length) return true;
+  const token = state.dream.token;
+  const leave = await confirmDialog({
+    title: tr("Unsaved changes"), message: tr("You have unsaved changes in this agent. Discard them?"),
+    confirmLabel: tr("Discard changes"), cancelLabel: tr("Keep editing"), danger: true,
+  });
+  if (leave && token === state.dream.token) discardAgentEdits();
+  return leave;
 }
 
 // ---- status, start and polling
@@ -13469,7 +13596,10 @@ async function routeFromHash(hash = location.hash) {
   await showTab("agents");
   const agentId = match[1] && decodeURIComponent(match[1]);
   if (!agentId || !state.agentConfigs.some((agent) => agent.id === agentId)) return true;
-  openAgent(agentId);
+  if (!(await openAgent(agentId))) {
+    setDreamHash(agentHash(currentAgentPanel()));  // keep the address of the page that stays open
+    return true;
+  }
   const panel = { soul: "soul", dream: "dream", dreams: "sessions" }[match[2]] ?? "basic";
   await showAgentPanel(panel);
   if (match[3]) await openDreamSession(decodeURIComponent(match[3]));
@@ -13481,7 +13611,16 @@ globalThis.addEventListener("hashchange", () => routeFromHash());
 $("soul-content").addEventListener("input", () => {
   renderCount("soul-count", $("soul-content").value.length, Number($("soul-content").dataset.max || 15000));
 });
-$("soul-save").addEventListener("click", saveSoul);
+$("agent-savebar-save").addEventListener("click", saveAllAgentEdits);
+$("agent-savebar-discard").addEventListener("click", discardAgentEdits);
+// any edit of the three files or of the Dream form moves the unsaved count
+for (const id of ["soul-content", "memory-content", "user-memory-content"]) $(id).addEventListener("input", updateSavebar);
+for (const type of ["input", "change"]) $("dream-form").addEventListener(type, updateSavebar);
+globalThis.addEventListener("beforeunload", (event) => {
+  if (!state.user || !savebarPending().length) return;
+  event.preventDefault();
+  event.returnValue = "";
+});
 $("soul-default").addEventListener("click", () => {
   $("soul-content").value = state.defaultSoul;
   renderCount("soul-count", state.defaultSoul.length, Number($("soul-content").dataset.max) || state.defaultSoul.length);
@@ -13494,7 +13633,6 @@ for (const [target, id] of Object.entries(MEMORY_IDS)) {
   $(`${id}-content`).addEventListener("input", () => {
     renderCount(`${id}-count`, $(`${id}-content`).value.length, state.dream.memoryLimits[target] ?? 0);
   });
-  $(`${id}-save`).addEventListener("click", () => saveMemory(target));
 }
 for (const radio of document.querySelectorAll('input[name="dream-mode"]')) {
   radio.addEventListener("change", syncDreamScheduleInputs);

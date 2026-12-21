@@ -607,7 +607,6 @@
               <p id="soul-error" class="error" role="alert"></p>
               <div class="agent-actions">
                 <button id="soul-default" type="button" hidden>Insert default template</button>
-                <button id="soul-save" type="button" class="primary">Save SOUL.md</button>
                 <span id="soul-status" class="model-note" role="status"></span>
               </div>
               <details id="soul-history" class="agent-disclosure">
@@ -631,7 +630,6 @@
               <textarea id="memory-content" rows="8" aria-labelledby="memory-title"></textarea>
               <p id="memory-error" class="error" role="alert"></p>
               <div class="agent-actions">
-                <button id="memory-save" type="button" class="primary">Save MEMORY.md</button>
                 <span id="memory-status" class="model-note" role="status"></span>
               </div>
             </section>
@@ -643,7 +641,6 @@
               <textarea id="user-memory-content" rows="8" aria-labelledby="user-memory-title"></textarea>
               <p id="user-memory-error" class="error" role="alert"></p>
               <div class="agent-actions">
-                <button id="user-memory-save" type="button" class="primary">Save USER.md</button>
                 <span id="user-memory-status" class="model-note" role="status"></span>
               </div>
             </section>
@@ -816,7 +813,6 @@
             </details>
             <p id="dream-error" class="error" role="alert"></p>
             <div class="agent-actions">
-              <button id="dream-save" type="submit" class="primary">Save dream settings</button>
               <span id="dream-status-text" class="model-note" role="status"></span>
             </div>
           </form>
@@ -849,6 +845,11 @@
             <button id="agent-open-chat" type="button">Open chat with this agent</button>
             <button id="agent-delete" type="button">Delete agent</button>
             <p id="agent-save-error" class="error" role="alert"></p>
+          </div>
+          <div id="agent-savebar" class="agent-actions agent-savebar" hidden>
+            <span class="agent-savebar-state"><span id="agent-savebar-dot" class="settings-dot" hidden></span><span id="agent-savebar-text" class="model-note" role="status" aria-live="polite"></span></span>
+            <button id="agent-savebar-discard" type="button" disabled>Discard changes</button>
+            <button id="agent-savebar-save" type="button" class="primary" disabled>Save changes</button>
           </div>
         </div>
       </section>
