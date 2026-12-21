@@ -1475,6 +1475,12 @@ html.resizing-sidebar #app { transition: none; }
 .agent-tabs button[aria-pressed="true"] { background: var(--panel); border-color: var(--accent); color: var(--text); }
 .agent-tabs .tab-split { margin-top: 8px; position: relative; }
 .agent-tabs .tab-split::before { content: ""; position: absolute; left: 12px; right: 12px; top: -6px; border-top: 1px solid var(--line); }
+/* the agent tab list folds to icons only, like the settings list (same .collapsed class and toggle) */
+#agent-editor:has(> .agent-tabs.collapsed) { grid-template-columns: 44px minmax(0, 1fr); }
+.agent-tabs { width: auto; }
+.agent-tabs button[data-section] { display: flex; align-items: center; gap: 8px; }
+.agent-tabs.collapsed button[data-section] { justify-content: center; padding: 8px 0; }
+.agent-tabs.collapsed .tab-split::before { left: 6px; right: 6px; }
 .agent-main { grid-column: 2; grid-row: 2; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding-right: 4px; display: flex; flex-direction: column; gap: 12px; }
 #agent-editor > .agent-form-actions { grid-column: 1 / -1; grid-row: 3; padding: 10px 0 max(10px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
 #agent-editor > .agent-form-actions #agent-delete { margin-left: auto; }
@@ -1484,6 +1490,10 @@ html.resizing-sidebar #app { transition: none; }
   .agent-tabs button { flex: 0 0 auto; padding: 6px 10px; font-size: var(--s-1); white-space: nowrap; }
   .agent-tabs .tab-split { margin-top: 0; }
   .agent-tabs .tab-split::before { display: none; }
+  #agent-editor:has(> .agent-tabs.collapsed) { grid-template-columns: minmax(0, 1fr); }
+  .agent-tabs .settings-nav-toggle { display: none; }
+  .agent-tabs.collapsed .settings-tab-text { display: inline; }
+  .agent-tabs.collapsed button[data-section] { justify-content: flex-start; padding: 6px 10px; }
   .agent-main { grid-column: 1; grid-row: 3; }
   #agent-editor > .agent-form-actions { grid-row: 4; }
 }

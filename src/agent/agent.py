@@ -69,7 +69,6 @@ def _hops_warning(hop: int, limit: int) -> str | None:
         "After that you must answer without tools. Finish what matters now and say what is still pending."
     )
 # max characters of a tool result shown to channels and stored with the turn
-_ACTION_RESULT_CHARS = 500
 _MAX_TOOL_IMAGES = 6  # pictures `view_image` may show per message of the user
 _TOOL_IMAGE_MARK = "[tool images]"
 _INTERRUPTED_MARKER = "[Response interrupted by user.]"
@@ -363,6 +362,7 @@ class Agent:
         self._checkpointed = False  # a partial assistant turn of the running reply is on disk (the last line)
         self._round_replies: list[str] = []  # text the model wrote before each tool round of this turn
         self._round_reasoning: list[str] = []
+        self._round_calls: list[dict] = []  # the exact tool-call turns of this reply (ids, arguments), stored as `rounds`
         # transient associative-memory hint, injected into the context of the current turn only
         self._assoc_suggestion: Optional[str] = None
         self._assoc_match_count = 0
@@ -626,6 +626,7 @@ class Agent:
         self._checkpointed = False
         self._round_replies = []
         self._round_reasoning = []
+        self._round_calls = []
         self.last_actions = []
         self.outbox, self._turn_files = [], []
         self._timeline = TimelineBuilder()
@@ -884,7 +885,7 @@ class Agent:
 
     def _reset_segment(self) -> None:
         """Start collecting the next assistant turn after one was written in the middle of the reply."""
-        self._round_replies, self._round_reasoning = [], []
+        self._round_replies, self._round_reasoning, self._round_calls = [], [], []
         self.last_actions, self._turn_files = [], []
         self._timeline = TimelineBuilder()
 
@@ -904,7 +905,7 @@ class Agent:
             provider=provider_of(self.config.models.chat, self.config.provider_name),
             zdr=self.zdr_required, reasoning=reasoning or None, actions=self.last_actions or None,
             media=self._turn_files or None, timeline=self._timeline.build(len(self.last_actions)),
-            associative_hint=self._assoc_suggestion,
+            associative_hint=self._assoc_suggestion, rounds=self._stored_rounds(), mid_reply=True,
         )
         self._reset_segment()
 
@@ -1026,25 +1027,46 @@ class Agent:
         """Append the model's tool-call turn to the in-context memory (OpenAI shape)."""
         self._round_replies.append(reply)
         self._round_reasoning.append(reasoning)
-        self.messages.append(
+        calls = [
             {
-                "role": "assistant",
-                "content": reply or "",
-                "tool_calls": [
-                    {
-                        "id": tc["id"],
-                        "type": "function",
-                        "function": {
-                            "name": tc["name"],
-                            "arguments": tc["arguments"]
-                            if isinstance(tc["arguments"], str)
-                            else json.dumps(tc["arguments"]),
-                        },
-                    }
-                    for tc in tool_calls
-                ],
+                "id": tc["id"],
+                "type": "function",
+                "function": {
+                    "name": tc["name"],
+                    "arguments": tc["arguments"] if isinstance(tc["arguments"], str) else json.dumps(tc["arguments"]),
+                },
             }
-        )
+            for tc in tool_calls
+        ]
+        self._round_calls.append({"text": reply or "", "calls": [
+            {"id": call["id"], "name": call["function"]["name"], "arguments": call["function"]["arguments"]}
+            for call in calls
+        ]})
+        self.messages.append({"role": "assistant", "content": reply or "", "tool_calls": calls})
+
+    def _stored_rounds(self) -> Optional[list[dict]]:
+        """The tool-call turns of this reply as stored (`rounds`), so a reload replays them exactly.
+
+        Each call keeps the id the provider gave it and, only when it differs from what `json.dumps` of the action's
+        arguments gives, the exact argument text the model sent. Calls that never ran (the reply was interrupted
+        first) have no action but are kept: the model saw them.
+        """
+        if not self._round_calls:
+            return None
+        rounds, position = [], 0
+        for entry in self._round_calls:
+            calls = []
+            for call in entry["calls"]:
+                stored = {"id": call["id"]}
+                action = self.last_actions[position] if position < len(self.last_actions) else None
+                if action is None:
+                    stored["name"] = call["name"]  # nothing to take it from at restore
+                if action is None or call["arguments"] != json.dumps(action.get("arguments") or {}):
+                    stored["arguments"] = call["arguments"]
+                calls.append(stored)
+                position += 1
+            rounds.append({"text": entry["text"], "calls": calls})
+        return rounds
 
     def _run_tools(
         self, tool_calls: list[dict], cancellation: CancellationToken | None = None,
@@ -1104,9 +1126,7 @@ class Agent:
             self.messages.append(
                 {"role": "tool", "tool_call_id": tc["id"], "name": name, "content": result}
             )
-            text = str(result)
-            if len(text) > _ACTION_RESULT_CHARS:
-                text = text[:_ACTION_RESULT_CHARS] + "…"
+            text = str(result)  # stored whole: what the model received is what a reloaded chat gives it again
             actions.append({"name": name, "arguments": args, "result": text, "error": failed})
             if (run := current_run()) is not None and run.auto_approval is not None:
                 actions[-1]["approval"] = run.auto_approval  # how it ran without a card (reviewer, unrestricted, rule...)
@@ -1192,6 +1212,7 @@ class Agent:
             "actions": self.last_actions or None,
             "media": self._turn_files or None,
             "timeline": self._timeline.build(len(self.last_actions)),
+            "rounds": self._stored_rounds(),
             "associative_matches": self._assoc_match_count if self._assoc_outcome in ("found", "none") else None,
             "associative_skipped": True if self._assoc_outcome == "skipped" else None,
             "associative_fragments": (self._assoc_fragments or None) if self._assoc_outcome == "found" else None,
@@ -1262,19 +1283,21 @@ class Agent:
             content = self._reply_content(t["content"], bool(t.get("interrupted")), bool(t.get("checkpoint")))
             if t["role"] == "user" and t.get("ts"):
                 content = self._stamped(content, t["ts"], t.get("channel"), t.get("author"))
-            if t["role"] == "assistant" and isinstance(t.get("associative_hint"), str):
-                self._keep_hint_in_history(t["associative_hint"])
+            if t["role"] == "assistant" and isinstance(t.get("associative_hint"), str) and not t.get("mid_reply"):
+                self._keep_hint_in_history(t["associative_hint"])  # a mid-reply turn is no message: the final turn places it
             if t["role"] == "assistant" and t.get("author_agent"):
                 # a reply of another agent the user @mentioned here: this agent did not write it
                 label = reply_label(t["author_agent"], t.get("author_name") or "")
                 self.messages.append({"role": "assistant", "content": f"{label} {content}" if isinstance(content, str) else content})
                 continue
             if t["role"] == "assistant" and t.get("actions"):
-                restored = self._restore_tool_rounds(t, position)
+                restored = self._restore_exact_rounds(t) or self._restore_tool_rounds(t, position)
                 if restored is not None:
                     self.messages.extend(restored)
                     continue
-            self.messages.append({"role": t["role"], "content": content})
+            message = {"role": t["role"], "content": content}
+            self._keep_reasoning(message, t)
+            self.messages.append(message)
         # seed the context input size from the most recent persisted usage (or the latest compaction)
         for t in reversed(history):
             if t.get("role") == compaction.COMPACTION_ROLE:
@@ -1286,6 +1309,15 @@ class Agent:
                 if t.get("model", self._default_chat_model) == self.config.models.chat:
                     self._ctx_input_tokens = u["in"]
                 break
+
+    def _keep_reasoning(self, message: dict, turn: dict) -> None:
+        """Put the turn's thinking on a restored assistant message exactly as `_remember_reply` did when it was live.
+
+        Some providers pass the message dict on as it is (OpenRouter), so the key changes the request.
+        A checkpoint was never a live message and a mid-reply turn has no message of its own."""
+        if (turn.get("role") == "assistant" and self.config.keep_reasoning_in_memory and turn.get("reasoning")
+                and not turn.get("checkpoint") and not turn.get("mid_reply")):
+            message["reasoning"] = turn["reasoning"]
 
     def _keep_hint_in_history(self, hint: Optional[str]) -> None:
         """Put an associative-memory hint right after the latest user message, where the model first saw it.
@@ -1302,6 +1334,52 @@ class Agent:
         if following is not None and following.get("role") == "system" and following.get("content") == hint:
             return  # already there (the checkpoint and the final turn of one reply)
         self.messages.insert(at + 1, {"role": "system", "content": hint})
+
+    def _restore_exact_rounds(self, turn: dict) -> Optional[list[dict]]:
+        """The messages a reply put in the live context, rebuilt from its stored `rounds` (None: use the older rebuild).
+
+        `rounds` keeps what the results do not: each round's text, the provider's call ids and the argument text the
+        model sent. With the full results of `actions` that makes the replayed history byte-identical to the live
+        one, so a rebuilt agent (idle, evicted, restarted) sends the same prompt prefix and the provider's prompt
+        cache holds. A call without an action never ran (the reply was stopped first): the model was told so.
+        """
+        rounds, actions = turn.get("rounds"), turn.get("actions") or []
+        if turn.get("checkpoint") or not isinstance(rounds, list) or not rounds or not isinstance(actions, list):
+            return None
+        calls_total = 0
+        for entry in rounds:
+            if not (isinstance(entry, dict) and isinstance(entry.get("text"), str) and isinstance(entry.get("calls"), list)
+                    and entry["calls"]):
+                return None
+            for call in entry["calls"]:
+                if not (isinstance(call, dict) and isinstance(call.get("id"), str)):
+                    return None
+                if calls_total >= len(actions) and not isinstance(call.get("name"), str):
+                    return None
+                calls_total += 1
+        if calls_total < len(actions) or not all(isinstance(a, dict) and a.get("name") for a in actions):
+            return None
+        messages: list[dict] = []
+        position = 0
+        for entry in rounds:
+            calls, results = [], []
+            for call in entry["calls"]:
+                action = actions[position] if position < len(actions) else None
+                name = action["name"] if action else call["name"]
+                arguments = call.get("arguments")
+                if not isinstance(arguments, str):
+                    arguments = json.dumps(action.get("arguments") or {}) if action else "{}"
+                calls.append({"id": call["id"], "type": "function", "function": {"name": name, "arguments": arguments}})
+                content = str(action.get("result") or "") if action else "not executed: generation interrupted by user"
+                results.append({"role": "tool", "tool_call_id": call["id"], "name": name, "content": content})
+                position += 1
+            messages.append({"role": "assistant", "content": entry["text"], "tool_calls": calls})
+            messages.extend(results)
+        if not turn.get("mid_reply"):  # a mid-reply turn only saved the rounds: the user's next message follows them
+            final = {"role": "assistant", "content": self._reply_content(turn.get("content") or "", bool(turn.get("interrupted")))}
+            self._keep_reasoning(final, turn)
+            messages.append(final)
+        return messages
 
     def _restore_tool_rounds(self, turn: dict, position: int) -> Optional[list[dict]]:
         """Rebuild the tool rounds of a stored assistant turn as context messages (calls, results, final text).

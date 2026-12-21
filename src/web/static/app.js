@@ -1219,9 +1219,9 @@ function translateInterface() {
     ["agent-compaction-model-hint", "Empty uses the chat's own model."],
     ["agent-max-hops-hint", "How many tool round-trips the agent may do before it must answer. Empty uses the application value."],
     ["agent-save", "Save agent"], ["agent-delete", "Delete agent"],
-    ["agent-tab-basic", "Basic"], ["agent-tab-tools", "Tools"],
-    ["agent-tab-mcp", "MCP"], ["agent-tab-soul", "Soul & memory"], ["agent-tab-dream", "Dream"],
-    ["agent-tab-sessions", "Dream sessions"],
+    ["agent-tab-basic-text", "Basic"], ["agent-tab-tools-text", "Tools"],
+    ["agent-tab-mcp-text", "MCP"], ["agent-tab-soul-text", "Soul & memory"], ["agent-tab-dream-text", "Dream"],
+    ["agent-tab-sessions-text", "Dream sessions"],
     ["soul-note", "These files are part of every chat's system prompt. Changes apply to new chats."],
     ["soul-title", "Personality (SOUL.md)"], ["soul-save", "Save SOUL.md"],
     ["soul-history-note", "The last versions are saved before every change."], ["soul-version-close", "Close"],
@@ -1249,7 +1249,7 @@ function translateInterface() {
     ["dream-tools-hint", "Chats, mind palace and the agent's own files are always available."],
     ["dream-tool-web-label", "Web search (needs Tavily)"],
     ["dream-tool-folders-label", "User folders, read-only (needs a folder in the Folders tab)"],
-    ["agent-tab-folders", "Folders"],
+    ["agent-tab-folders-text", "Folders"],
     ["agent-folders-note", "Folders on the computer running RECALL, such as an Obsidian vault. Each one is a source named after it (name:path/note.md). Chats reach them with the folder tool groups; dreams only read them."],
     ["agent-folders-flags-note", "Indexed folders feed associative memory and query_memory. A read-only folder is never edited, whatever the tool groups."],
     ["agent-folder-add", "Add folder"], ["index-title", "Memory index"], ["index-reindex", "Reindex"],
@@ -1289,6 +1289,8 @@ function translateInterface() {
   $("dream-delegate-model").placeholder = tr("The dream's model");
   $("agent-model").placeholder = tr("Your default model");
   $("agent-delegation-model").placeholder = tr("The model of the chat");
+  // the tab list can fold to icons: the tooltip carries the name then
+  for (const name of [...AGENT_PANELS, ...DREAM_PANELS]) $(`agent-tab-${name}`).title = $(`agent-tab-${name}-text`).textContent;
   for (const [id, text] of [
     ["settings-open", "Settings"], ["pane-close", "Return to side list"], ["settings-close", "Close"], ["tasks-open", "Automations"], ["tasks-close", "Close"], ["assoc-close", "Close"],
     ["notify-menu", "Notifications"], ["logout", "Log out"], ["jump-latest", "Jump to latest"], ["composer-options", "Chat options"], ["claude-usage-toggle", "Subscription usage"], ["approval-mode-menu", "Approval mode"], ["claude-usage-body", "Subscription usage"], ["theme-toggle", "Switch theme"], ["header-resizer", "Resize the header"],
@@ -3942,19 +3944,22 @@ $("settings-open").addEventListener("click", async () => {
   }
 });
 
-// the section list folds to icons-only width; the choice is kept on this device
-function setSettingsNavCollapsed(collapsed) {
-  const nav = $("settings-nav");
-  nav.classList.toggle("collapsed", collapsed);
-  const label = tr(collapsed ? "Expand the list" : "Collapse the list");
-  const toggle = $("settings-nav-toggle");
-  toggle.setAttribute("aria-expanded", String(!collapsed));
-  toggle.title = label;
-  toggle.setAttribute("aria-label", label);
-  try { localStorage.setItem("recall.settingsNavCollapsed", collapsed ? "1" : "0"); } catch { /* private mode */ }
+// a section list folds to icons-only width; the choice is kept on this device (one key per list)
+function bindNavFold(navId, toggleId, storageKey) {
+  const nav = $(navId), toggle = $(toggleId);
+  const set = (collapsed) => {
+    nav.classList.toggle("collapsed", collapsed);
+    const label = tr(collapsed ? "Expand the list" : "Collapse the list");
+    toggle.setAttribute("aria-expanded", String(!collapsed));
+    toggle.title = label;
+    toggle.setAttribute("aria-label", label);
+    try { localStorage.setItem(storageKey, collapsed ? "1" : "0"); } catch { /* private mode */ }
+  };
+  toggle.addEventListener("click", () => set(!nav.classList.contains("collapsed")));
+  try { if (localStorage.getItem(storageKey) === "1") set(true); } catch { /* private mode */ }
 }
-$("settings-nav-toggle").addEventListener("click", () => setSettingsNavCollapsed(!$("settings-nav").classList.contains("collapsed")));
-try { if (localStorage.getItem("recall.settingsNavCollapsed") === "1") setSettingsNavCollapsed(true); } catch { /* private mode */ }
+bindNavFold("settings-nav", "settings-nav-toggle", "recall.settingsNavCollapsed");
+bindNavFold("agent-tabs", "agent-tabs-toggle", "recall.agentTabsCollapsed");
 
 // Settings groups: collapsible <details>; open/closed state is kept per device
 const SETTINGS_GROUPS_KEY = "recall.settingsGroups";
@@ -8399,7 +8404,7 @@ function actionStep(action) {
   for (const [label, text] of [[tr("Arguments"), argsText], ...(why ? [[action.approval.kind === "reviewer" ? tr("Reviewer") : tr("Explanation"), why]] : []), ...(ruleNote ? [[tr("Approval"), ruleNote]] : []), [tr("Result"), String(action.result ?? "")]]) {
     if (!text) continue;
     const block = document.createElement("div");
-    block.className = "action-block";
+    block.className = `action-block${label === tr("Result") ? " action-result" : ""}`;
     block.append(
       Object.assign(document.createElement("div"), { className: "action-label", textContent: label }),
       Object.assign(document.createElement("pre"), { textContent: text }),

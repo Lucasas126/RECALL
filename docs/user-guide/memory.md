@@ -290,9 +290,13 @@ index, so details can still be found with associative memory or the agent's memo
   when it came from `/compact`).
 - **After a restart**: a reloaded chat gives the model back its tool calls and their results, not only the text. Each stored
   assistant turn keeps its actions (name, arguments, result) and a timeline of text and tools; the context is rebuilt from
-  them in order, from the latest compaction on, so a long task cut in two by a deploy keeps its thread. The stored result
-  of an action is cut to 500 characters, so a long output comes back shortened and marked `[stored result, cut for length]`.
-  Call ids are not stored: they are generated again on reload. A turn whose stored data does not add up falls back to its
-  text alone. The first message after a restart sends all of it without a warm cache.
+  them in order, from the latest compaction on, so a long task cut in two by a deploy keeps its thread. The reload is
+  lossless: the result of an action is stored exactly as the model received it (the only cap is
+  `agent.max_tool_result_chars`), and the turn also keeps the provider's call ids, the argument text the model sent,
+  the text of each round, and the calls a stop left unrun (`rounds`). A chat rebuilt after 30 idle minutes, an eviction,
+  a restart or weeks later therefore sends the model the same context, byte for byte, as the live agent did, which
+  keeps the provider's prompt cache valid. Turns written by older versions (results cut to 500 characters, marked
+  `[stored result, cut for length]`, generated call ids) still load as before. A turn whose stored data does not add up
+  falls back to its text alone. The web shows the whole result in a scrollable block of the step.
 - **If the summary model fails**: it is retried once on the next turn; meanwhile, when the context reaches 90 % of the
   window, the oldest messages are cut and the model sees a `[CUTOFF CONVERSATION]` marker, so the chat keeps working.
