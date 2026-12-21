@@ -11785,7 +11785,7 @@ async function followReply(agentId, chatId, attempt = 0, { sendNow = null } = {}
     if (err.name === "AbortError") outcome = "aborted";
     else {
       outcome = "failed";
-      if (sendNow && !request.accepted) { sent?.el.remove(); unhideSentQueueItems(); }
+      if (sendNow && !request.accepted) { sent?.el.remove(); if (isCurrent(request)) unhideSentQueueItems(); }
       if (sameSession(request)) reply.error(err);
     }
   } finally {
@@ -11850,20 +11850,26 @@ function adoptReplacedChat(request, chat) {
 // A queued message joined the running reply at a safe boundary: close the reply drawn so far, show the message as its own
 // turn and continue in a new reply bubble. The server already committed the turn and removed the items from the queue.
 function injectQueuedTurn(request, payload) {
+  // the stream may belong to a chat that is not the displayed one: draw in the view of the request's own chat and
+  // read the queue only when it is that chat's queue (the server already removed the injected items either way)
+  const view = request.reply.el.parentNode ?? state.views.get(chatKey(request.agentId, request.chatId));
+  if (!view) return;  // the chat's view is gone (the saved chat is drawn when it is opened)
+  const open = state.messageQueue;
+  const ownQueue = open && open.agentId === request.agentId && open.chatId === request.chatId && isCurrent(request) ? open : null;
   const ids = new Set(payload?.ids ?? []);
-  const queued = (state.messageQueue?.items ?? []).filter((item) => ids.has(item.id));
+  const queued = (ownQueue?.items ?? []).filter((item) => ids.has(item.id));
   const merged = queued.length ? mergedQueueTurn(queued) : { text: "", attachments: [] };
   // the server's text is what the model reads (recordings already heard, notes about saved files): show it without
   // those notes, so a queued recording shows its transcript as soon as the turn starts, not only after a reload
   const heard = typeof payload?.text === "string" ? visibleUserText(payload.text, merged.attachments, true) : "";
   const turn = { text: heard || merged.text, attachments: merged.attachments };
   request.reply.settleMemory?.();
-  const sent = addMessage("user", state.view, userAuthor(state.user?.agents?.find((a) => a.id === request.agentId)?.shared, state.user));
+  const sent = addMessage("user", view, userAuthor(state.user?.agents?.find((a) => a.id === request.agentId)?.shared, state.user));
   sent.text(turn.text, uploadsFromText(payload?.text));
   sent.attachments(turn.attachments, uploadsFromText(payload?.text));
   if (queued.length) hideSentQueueItems(queued);
   else if (isCurrent(request)) void refreshMessageQueue();
-  request.reply = addMessage("assistant", state.view);
+  request.reply = addMessage("assistant", view);
 }
 
 function handleEvent(raw, request) {
