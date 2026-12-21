@@ -36,6 +36,10 @@ class AppearancePreferencesTests(unittest.TestCase):
             self.assertIsNone(store.get("user-one").theme)
             self.assertEqual(store.get("user-one").accent, "custom")
 
+    def test_saved_gold_accent_loads_as_orange(self) -> None:
+        self.assertEqual(UserPreferences.model_validate({"accent": "gold"}).accent, "orange")
+        self.assertEqual(UserPreferences.model_validate({"accent": "orange"}).accent, "orange")
+
     def test_invalid_values_are_refused(self) -> None:
         for field, value in [
             ("theme", "system"), ("theme", 1), ("accent", "red"), ("accent", True),

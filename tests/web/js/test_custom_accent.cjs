@@ -29,7 +29,7 @@ function load({ theme, accent, colour } = {}) {
 const channel = (v) => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
 const luminance = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => channel(parseInt(hex.slice(i, i + 2), 16))); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
 const contrast = (a, b) => { const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
-const SURFACES = { dark: ["#111111", "#171717", "#1f1f1f"], light: ["#fafaf8", "#ffffff", "#ebebe6"] };
+const SURFACES = { dark: ["#010911", "#0b131b", "#151d24"], light: ["#fafaf8", "#ffffff", "#ebebe6"] };
 
 test("the surfaces the maths uses are the ones of the stylesheet", () => {
   for (const hex of [...SURFACES.dark, ...SURFACES.light]) assert.ok(css.toLowerCase().includes(hex), hex);
@@ -149,9 +149,27 @@ test("recallAppearance applies the server's accent, keeps a local copy and repor
   assert.ok(properties["--accent"]);
   api.apply({ accent: "nonsense", accent_color: "red" });   // invalid values are ignored
   assert.equal(root.dataset.accent, "custom");
-  api.apply({ accent: "gold" });
-  assert.equal(root.dataset.accent, "gold");
+  api.apply({ accent: "orange" });
+  assert.equal(root.dataset.accent, "orange");
   assert.equal(properties["--accent"], undefined);
+});
+
+test("a stored gold accent is applied as orange and reported as orange", () => {
+  const { root, store, context } = load({ theme: "dark", accent: "gold" });
+  assert.equal(root.dataset.accent, "orange");
+  assert.equal(context.recallAppearance.snapshot().accent, "orange");
+  context.recallAppearance.apply({ accent: "gold" });
+  assert.equal(store["recall.accent"], "orange");
+});
+
+test("the dark theme's own colours are the ones derived from the Deep navy preset", () => {
+  const preset = loadBgStore({ theme: "dark" }).api.presets.find((p) => p.name === "Deep navy");
+  assert.equal(preset.color, "#010911");
+  const { properties } = loadBgStore({ theme: "dark", color: preset.color, mode: preset.mode });
+  const dark = css.slice(css.indexOf(":root {\n  color-scheme: dark;"));
+  for (const name of ["--bg", "--panel", "--raised", "--side", "--code-bg", "--line", "--line-strong"]) {
+    assert.ok(dark.includes(`${name}: ${properties[name]};`), name);
+  }
 });
 
 // ---- custom background colour
@@ -296,7 +314,7 @@ test("an accent picked in another pane is applied here, the custom colour too, a
   fire("recall.accentColor");
   assert.equal(root.dataset.accent, "custom");
   assert.ok(properties["--accent"]);
-  store["recall.accent"] = "gold";
+  store["recall.accent"] = "orange";
   fire("something.else");
   assert.equal(root.dataset.accent, "custom");
 });

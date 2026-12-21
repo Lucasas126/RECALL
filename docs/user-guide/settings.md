@@ -71,9 +71,9 @@ so every device you sign in on shows the same look, and each browser keeps a cop
 On start the account's values win; a browser's own values are uploaded once if the account has none. Saving is best effort (no error if offline):
 
 - **Theme**: system, light or dark (the Theme row above it).
-- **Accent colour**: pink (default), blue, gold, green, violet or cyan. It colours the primary buttons, the active-chat bookmark, links and
+- **Accent colour**: pink (default), blue, orange, green, violet or cyan (a saved "gold" now loads as orange). It colours the primary buttons, the active-chat bookmark, links and
   focus rings. Each colour has a dark-theme and a light-theme value, and every text/background pair is at least 4.5:1 (WCAG AA); `tests/web/test_web_theme.py` checks it.
-- **Background colour**: click one of ten **presets** (five dark, five light; one click sets colour and base) or pick any colour with the same picker as the accent (square, hue slider, hex field) and say whether it is a **Dark base** or a **Light base**; the app cannot tell, so
+- **Background colour**: click one of ten **presets** (five dark, five light; the first, Deep navy, is also the dark theme's own background; one click sets colour and base) or pick any colour with the same picker as the accent (square, hue slider, hex field) and say whether it is a **Dark base** or a **Light base**; the app cannot tell, so
   your choice sets the text colour and the light or dark theme rules, and the panels, side bar, code blocks and borders are derived from the colour
   (lighter or darker steps of it). It applies as you change it; a custom accent is kept readable on it. **Reset** goes back to the theme's own
   background (your Theme choice is kept and comes back). `background_color` is `#rrggbb` and `background_mode` is `dark` or `light`; both empty means no custom background.
