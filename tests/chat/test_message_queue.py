@@ -105,6 +105,48 @@ class MessageQueueTests(SteeringFixture):
         self.assertFalse(self.source.has_queue(self.chat))
         self.assertEqual(len(self.calls[self.key[:2]]), 2)  # one more model call in the same reply
 
+    def test_the_injection_event_carries_the_stored_turn_media_and_index(self) -> None:
+        started, release = self._gate("Original")
+        events = self.service.send(*self.key[:2], self.chat, "Original", stream=True, channel="web")
+        self.assertTrue(started.wait(2))
+        self.providers[self.key[:2]].supported_modalities.return_value = {"audio"}
+        transcriber = Mock()
+        transcriber.transcribe.return_value = "What I said"
+        load, provider = self._speech(transcriber)
+        changes, unsubscribe = self.service.watch(*self.key)
+        self.addCleanup(unsubscribe)
+        with load, provider:
+            self.service.queue_add(*self.key, "", [self._recording()])
+            for _ in range(2):  # the add itself, then what was heard: the recording is ready before the boundary
+                self.assertEqual(changes.get(timeout=3), "queue")
+            release.set()
+            injected = [event for event in events if event.kind == "queue_injected"]
+            self._finish_workers()
+        self.assertEqual(len(injected), 1)
+        turns = self.source.load(self.chat)
+        position = next(i for i, t in enumerate(turns) if t.get("_queue_ids"))
+        self.assertEqual(injected[0].data["index"], position)
+        stored = turns[position]["media"]
+        self.assertEqual(injected[0].data["media"], stored)
+        self.assertTrue(stored[0]["ref"])
+        self.assertNotIn("data_url", stored[0])
+
+    def test_reading_the_chat_while_the_reply_runs_returns_the_injected_turn_once(self) -> None:
+        started, release = self._gate("Original")
+        events = self.service.send(*self.key[:2], self.chat, "Original", stream=True, channel="web")
+        self.assertTrue(started.wait(2))
+        started, finish = self._gate("Second")
+        self.service.queue_add(*self.key, "Second")
+        release.set()
+        self.assertTrue(started.wait(3))
+        data = self.service.get_chat(*self.key[:2], self.chat)
+        finish.set()
+        self._finish_workers()
+        self.assertTrue(data["chat"]["active"])
+        injected = [m for m in data["messages"] if m["role"] == "user" and m["content"] == "Second"]
+        self.assertEqual(len(injected), 1)
+        self.assertIsInstance(injected[0]["index"], int)
+
     def _recording(self, name: str = "note.webm") -> dict:
         data = base64.b64encode(name.encode()).decode()
         return {"name": name, "modality": "audio", "mime_type": "audio/webm", "format": "webm",

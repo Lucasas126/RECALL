@@ -202,7 +202,7 @@ finished, never between tools), or after a call that ended without tool calls, i
 which case the reply goes on for one more call instead of ending. The assistant
 text so far is written as its own turn, then the queued messages as one user turn
 (in order, a blank line between texts, attachments kept in order), and the stream
-sends a `queue_injected` event (`ids`, `text`). Nothing is cancelled and the
+sends a `queue_injected` event (`ids`, `text`, the turn's stored `index`, and its `media` when it has any). Nothing is cancelled and the
 model's reasoning of a call in progress is never cut. Items that arrive after the
 last boundary go out as one new turn once the chat has no active or pending reply.
 **Steer** sends the queue immediately and
