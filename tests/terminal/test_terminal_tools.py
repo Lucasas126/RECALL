@@ -320,7 +320,7 @@ class SshBackendTests(unittest.TestCase):
         return captured, patch.object(backends_module.subprocess, "Popen", FakeProc)
 
     def test_argv_is_hardened_and_the_hostile_command_is_one_remote_argument(self) -> None:
-        backend = SshBackend("box", ssh_config(port=2222), ssh_binary="ssh")
+        backend = SshBackend("box", ssh_config(port=2222, encode_commands="never"), ssh_binary="ssh")
         argv = backend.argv(HOSTILE, "~/work space")
         self.assertEqual(argv[-2], "--")
         self.assertEqual(argv[-3], "agent@192.0.2.10")

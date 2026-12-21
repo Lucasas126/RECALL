@@ -111,6 +111,7 @@ terminal_backends:
     key_file: /app/.config/keys/pc_ed25519
     known_hosts_file: /app/.config/keys/pc_known_hosts
     description: User A's Windows PC, real files, Git Bash
+    # encode_commands: auto                # auto (default) | always | never; see "Commands with quotes and parentheses"
   # here:                                  # only with settings.yaml terminal.allow_local: true
   #   type: local
   #   workdir: /srv/recall-workspace
@@ -469,6 +470,15 @@ Calling `powershell.exe` by hand through the login shell loses quotes, `$` and p
 - **Size**: the Windows command line holds about 32,000 characters and base64 is 2.7 times the script, so a script over about 10,000 characters is refused with a message (write it with `sandbox_write` and run it from a short script). Nothing falls back to stdin: a stdin race on Windows OpenSSH was reported.
 - **Output**: the `#< CLIXML ... </Objs>` blocks `powershell.exe` writes to stderr are removed (progress and information records are dropped; error text is kept as plain text).
 - The `powershell.exe` program must be on the login shell's PATH (WSL2 and Git Bash on Windows normally have it).
+
+### Commands with quotes and parentheses (`encode_commands`)
+
+On a Windows host a layer between `ssh` and `bash` (WSL2, the OpenSSH default shell) parses the command line again: parentheses give `syntax error near unexpected token '('` and single quotes are rewritten, so quoting with `shlex.quote` is not enough. The ssh backend option `encode_commands` decides how the command travels:
+
+- `auto` (default): a command made only of letters, digits, spaces and `_ . / : = , @ % + - | & ; >` goes as before (`bash -lc '...'`, no change). Anything else (a quote, `$`, parenthesis, backtick, backslash or newline) goes as base64.
+- `always`: every command as base64 (use it if a plain command is also mangled on that machine). `never`: always `bash -lc '...'`.
+- The base64 form is `echo <b64> | base64 -d > /tmp/recall-cmd-<id>.sh && bash -l /tmp/recall-cmd-<id>.sh`. The line has only characters that survived the layer; the script deletes its own file on its first line, runs as a file (so the command's stdin is untouched and its exit code is the result) and `cd` runs inside it. Requires `base64` on the machine (coreutils, Git for Windows and WSL have it).
+- Why `auto` and not opt-in: the failure is silent for the model and the plain path stays byte-for-byte the old one. Approvals, rules, cards, the reviewer and the audit trail always see the readable command: the encoding is added at the last step, inside the backend. It also applies to `process_start` (the pid file and `setsid` logic are kept) and to the file tools' scripts (their content still arrives on stdin).
 
 ### File tools and Windows paths
 

@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import base64
 import os
 import posixpath
+import re
 import shlex
 import shutil
 import signal
 import subprocess
 import threading
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -77,6 +80,31 @@ def remote_cd(cwd: str) -> str:
 def remote_command(command: str, cwd: str) -> str:
     """The single string handed to the remote login shell: `bash -lc '<cd && command>'`, fully quoted."""
     return "bash -lc " + shlex.quote(f"{remote_cd(cwd)} && {command}")
+
+
+_PLAIN_COMMAND = re.compile(r"^[A-Za-z0-9 _./:=,@%+|&;>-]*$")
+
+
+def is_plain(command: str) -> bool:
+    """True when the command has no quote, `$`, parenthesis, backtick, backslash or newline (nothing a layer can rewrite)."""
+    return bool(_PLAIN_COMMAND.match(command))
+
+
+def encoded_shell(script: str, *, wrapper: str = "bash -l") -> str:
+    """A remote command line that runs `script` whatever layers re-parse the line between ssh and bash.
+
+    The script travels as base64 and is written to a private temporary file that removes itself when it starts
+    (`rm -f -- "$0"` is its first line), then `<wrapper> <file>` runs it. The line holds only letters, digits, spaces,
+    `|`, `&&`, `>`, `/`, `-`, `.`, `=` and `+`, which survived every layer measured (no `$`, quote, parenthesis or
+    `$(...)`). The script is a FILE, not stdin, so the user's stdin reaches the command intact, and the exit code is
+    the command's (`bash` is the last command of the line)."""
+    name = f"/tmp/recall-cmd-{uuid.uuid4().hex}.sh"
+    payload = base64.b64encode(('rm -f -- "$0"\n' + script).encode()).decode("ascii")
+    return f"echo {payload} | base64 -d > {name} && {wrapper} {name}"
+
+
+def encoded_remote_command(command: str, cwd: str) -> str:
+    return encoded_shell(f"{remote_cd(cwd)} && {command}")
 
 
 def kill_tree(proc: subprocess.Popen) -> None:
@@ -187,8 +215,16 @@ class SshBackend:
             "-p", str(cfg.port),
             f"{cfg.user}@{cfg.host}",
             "--",
-            remote_command(command, cwd),
+            self.wire_command(command, cwd),
         ]
+
+    def encode(self, command: str) -> bool:
+        mode = self.config.encode_commands
+        return mode == "always" or (mode == "auto" and not is_plain(command))
+
+    def wire_command(self, command: str, cwd: str) -> str:
+        """What the remote login shell receives: the quoted `bash -lc '...'`, or the base64 form (see `encoded_shell`)."""
+        return encoded_remote_command(command, cwd) if self.encode(command + cwd.replace("~", "")) else remote_command(command, cwd)
 
     @staticmethod
     def pid_file(process_id: str) -> str:
@@ -199,6 +235,8 @@ class SshBackend:
         pid_file = self.pid_file(process_id)
         script = f"echo $$ > {pid_file}; {remote_command(command, cwd)}; code=$?; rm -f {pid_file}; exit $code"
         argv = self.argv("true", "~")[:-1]
+        if self.encode(command + cwd.replace("~", "")):
+            return [*argv, encoded_shell(script, wrapper="setsid -w bash")]
         return [*argv, f"setsid -w bash -c {shlex.quote(script)}"]
 
     def kill_remote(self, process_id: str) -> Result:

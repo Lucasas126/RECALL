@@ -27,6 +27,8 @@ The user sees an approval card in the web chat or buttons in Telegram, and only 
 
 `terminal` and `process_start` take `shell: "powershell"` (default `bash`): the script goes to `powershell.exe -EncodedCommand` intact. Approvals, rules, cards and audit see the script (one unit `powershell: <script>`, audit field `shell`), never the base64. CLIXML noise is stripped; scripts over about 10,000 characters are refused. Docs: user-guide/terminal.md.
 
+SSH backends have `encode_commands: auto|always|never` (default `auto`): a command with quotes, `$`, parentheses, backticks or newlines is sent as base64 (decoded to a self-deleting temp file and run with bash), because a Windows layer (WSL2, OpenSSH) re-parses the line; plain commands are unchanged. Approvals and audit see the readable command.
+
 ## Hardline and dangerous
 
 Refused whatever anyone approves (the hardline): recursive `rm` of `/`, `~` or system directories, writing to block devices, formatting tools, shutdown or reboot, fork bombs, recursive permission changes on system directories. Dangerous (`dangerous` asks; rules can match it with `dangerous: true`): `sudo` and account tools, recursive or system-path deletions, `dd`, permission changes, stopping services or killing processes, firewall and mount tools, `ssh`/`scp` from the backend, `git push --force`/`reset --hard`, global package changes, downloads piped into an interpreter, destructive SQL. The lists (`src/terminal/policy.py`) are a safety net, not a security boundary.
