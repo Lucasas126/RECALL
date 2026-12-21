@@ -52,6 +52,7 @@ One list of ideas and planned work. Implemented behaviour is documented in the
 
 ### web and tests
 
+- **Lossless restore, provider reasoning**: a reloaded chat now replays the same messages as the live agent, but the Claude subscription signed thinking (kept in memory per provider, keyed by call ids) and the ChatGPT subscription encrypted reasoning items are not stored with the turn, so after a restart or an idle drop the first request of a chat with earlier tool rounds misses part of the prompt cache. Store them with the turn and replay them.
 - **Chat loading, next steps**: gzip for the JSON answers; keep files the agent sent (`media[].data_url`, base64) out of the chat payload and serve them by URL (a 28-message chat weighs 1.3 MB, 870 KB of it files); fewer requests per chat switch (`/api/chats`, approvals, tasks and processes are still separate calls, and the chat list is also polled); lighter bubbles for tool steps and reasoning, since the cost left in a long chat is the number of DOM nodes.
 - **Node tests in CI**: `tests/web/js/test_node_suite.py` now runs every `tests/web/js/*.cjs` inside the Python suite (all green), but the GitHub workflow only builds the image and runs no tests; add a test job that runs the suite before a release.
 - **PDF follow-ups**: designed documents (covers, photos) as a skill, a way to merge, split or fill PDF forms, an end-to-end check with a real model (does `make_pdf` look good, does a model receive the `view_image` picture; Ollama is unchecked), and `view_image` for formats Pillow cannot read.
