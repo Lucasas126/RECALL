@@ -200,14 +200,15 @@
         <p id="agents-empty" class="model-note">Select an agent to edit it, or create a new one.</p>
         <div id="agent-editor" class="agent-form" hidden>
           <h3><span id="agent-form-title">Edit agent</span> <span id="agent-form-hidden" class="hidden-icon" hidden></span> <span id="agent-form-level" class="level-badge" hidden></span></h3>
-          <nav class="tabs agent-tabs" aria-label="Agent configuration">
-            <button id="agent-tab-basic" type="button" aria-pressed="true">Basic</button>
-            <button id="agent-tab-tools" type="button" aria-pressed="false">Tools</button>
-            <button id="agent-tab-mcp" type="button" aria-pressed="false">MCP</button>
-            <button id="agent-tab-folders" type="button" aria-pressed="false">Folders</button>
-            <button id="agent-tab-soul" class="tab-split" type="button" aria-pressed="false">Soul &amp; memory</button>
-            <button id="agent-tab-dream" type="button" aria-pressed="false">Dream</button>
-            <button id="agent-tab-sessions" type="button" aria-pressed="false">Dream sessions</button>
+          <nav id="agent-tabs" class="tabs settings-nav agent-tabs" aria-label="Agent configuration">
+            <button id="agent-tabs-toggle" type="button" class="settings-nav-toggle" aria-expanded="true" aria-controls="agent-tabs" title="Collapse the list" aria-label="Collapse the list"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 6l-6 6 6 6"/></svg></button>
+            <button id="agent-tab-basic" type="button" aria-pressed="true" data-section="basic" title="Basic"><svg class="icon settings-nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></svg><span id="agent-tab-basic-text" class="settings-tab-text">Basic</span></button>
+            <button id="agent-tab-tools" type="button" aria-pressed="false" data-section="tools" title="Tools"><svg class="icon settings-nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14.5 6.5a4 4 0 0 0 4.9 4.9L11 19.8a2.1 2.1 0 0 1-3-3z"/><path d="M14.5 6.5l3-3 3 3-3 3"/></svg><span id="agent-tab-tools-text" class="settings-tab-text">Tools</span></button>
+            <button id="agent-tab-mcp" type="button" aria-pressed="false" data-section="mcp" title="MCP"><svg class="icon settings-nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg><span id="agent-tab-mcp-text" class="settings-tab-text">MCP</span></button>
+            <button id="agent-tab-folders" type="button" aria-pressed="false" data-section="folders" title="Folders"><svg class="icon settings-nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span id="agent-tab-folders-text" class="settings-tab-text">Folders</span></button>
+            <button id="agent-tab-soul" class="tab-split" type="button" aria-pressed="false" data-section="soul" title="Soul &amp; memory"><svg class="icon settings-nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg><span id="agent-tab-soul-text" class="settings-tab-text">Soul &amp; memory</span></button>
+            <button id="agent-tab-dream" type="button" aria-pressed="false" data-section="dream" title="Dream"><svg class="icon settings-nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></svg><span id="agent-tab-dream-text" class="settings-tab-text">Dream</span></button>
+            <button id="agent-tab-sessions" type="button" aria-pressed="false" data-section="sessions" title="Dream sessions"><svg class="icon settings-nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/></svg><span id="agent-tab-sessions-text" class="settings-tab-text">Dream sessions</span></button>
           </nav>
         <div class="agent-main">
         <div id="agent-search" class="settings-search"></div>
@@ -606,7 +607,6 @@
               <p id="soul-error" class="error" role="alert"></p>
               <div class="agent-actions">
                 <button id="soul-default" type="button" hidden>Insert default template</button>
-                <button id="soul-save" type="button" class="primary">Save SOUL.md</button>
                 <span id="soul-status" class="model-note" role="status"></span>
               </div>
               <details id="soul-history" class="agent-disclosure">
@@ -630,7 +630,6 @@
               <textarea id="memory-content" rows="8" aria-labelledby="memory-title"></textarea>
               <p id="memory-error" class="error" role="alert"></p>
               <div class="agent-actions">
-                <button id="memory-save" type="button" class="primary">Save MEMORY.md</button>
                 <span id="memory-status" class="model-note" role="status"></span>
               </div>
             </section>
@@ -642,7 +641,6 @@
               <textarea id="user-memory-content" rows="8" aria-labelledby="user-memory-title"></textarea>
               <p id="user-memory-error" class="error" role="alert"></p>
               <div class="agent-actions">
-                <button id="user-memory-save" type="button" class="primary">Save USER.md</button>
                 <span id="user-memory-status" class="model-note" role="status"></span>
               </div>
             </section>
@@ -815,7 +813,6 @@
             </details>
             <p id="dream-error" class="error" role="alert"></p>
             <div class="agent-actions">
-              <button id="dream-save" type="submit" class="primary">Save dream settings</button>
               <span id="dream-status-text" class="model-note" role="status"></span>
             </div>
           </form>
@@ -834,15 +831,7 @@
             </section>
             <div id="dream-sessions-view">
               <h4 id="dream-sessions-title">Dream sessions</h4>
-              <div class="table-scroll">
-                <table id="dream-sessions" class="dream-sessions">
-                  <thead><tr>
-                    <th id="dream-col-date">Date</th><th id="dream-col-trigger">Trigger</th><th id="dream-col-status">Status</th>
-                    <th id="dream-col-chats">Chats reviewed</th><th id="dream-col-duration">Duration</th><th id="dream-col-tokens">Tokens</th>
-                  </tr></thead>
-                  <tbody></tbody>
-                </table>
-              </div>
+              <div id="dream-sessions" class="dream-cards"></div>
               <p id="dream-sessions-empty" class="model-note" hidden>No dream sessions yet.</p>
             </div>
             <div id="dream-session-detail" hidden>
@@ -851,11 +840,18 @@
             </div>
           </div>
           </div>
-          <div class="agent-actions agent-form-actions">
-            <button id="agent-save" type="submit" form="agent-form" class="primary">Save agent</button>
-            <button id="agent-open-chat" type="button">Open chat with this agent</button>
-            <button id="agent-delete" type="button">Delete agent</button>
+          <div id="agent-footer" class="settings-footer">
             <p id="agent-save-error" class="error" role="alert"></p>
+            <div class="settings-actions">
+              <span class="settings-footer-aside">
+                <button id="agent-open-chat" type="button">Open chat with this agent</button>
+                <button id="agent-delete" type="button">Delete agent</button>
+              </span>
+              <span id="agent-savebar-state" class="settings-footer-state"><span id="agent-savebar-dot" class="settings-dot" hidden></span><span id="agent-savebar-text" class="model-note" role="status" aria-live="polite"></span></span>
+              <button id="agent-savebar-discard" type="button" disabled hidden>Discard changes</button>
+              <button id="agent-savebar-save" type="button" class="primary" disabled hidden>Save changes</button>
+              <button id="agent-save" type="submit" form="agent-form" class="primary">Save agent</button>
+            </div>
           </div>
         </div>
       </section>

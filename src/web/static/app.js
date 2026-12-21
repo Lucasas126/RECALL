@@ -769,6 +769,30 @@ function dreamScheduleFromPicker(picker) {
   }
   return { ...none, every_hours: n == null || Number.isNaN(n) ? n : n * per };
 }
+// Save bar of the Soul & memory and Dream tabs: the items whose current text differs from the copy loaded or saved last.
+// An item without a snapshot (its tab was never loaded) is never reported, so a reverted edit is clean again.
+const SAVEBAR_ITEMS = ["soul", "memory", "user", "dream"];
+function savebarChanges(snapshot, current) {
+  if (!snapshot) return [];
+  return SAVEBAR_ITEMS.filter((item) => typeof snapshot[item] === "string" && current[item] !== snapshot[item]);
+}
+// The number shown on the bar: one per changed text file, and for the Dream settings one per changed field
+// (compared per key of the body that would be sent). The schedule keys are one field, as they are one control.
+const DREAM_SCHEDULE_KEYS = ["every_hours", "daily_at", "cron", "every_chats", "every_messages"];
+function dreamChangedFields(snapshotJson, currentJson) {
+  let before, after;
+  try { before = JSON.parse(snapshotJson)?.dream; after = JSON.parse(currentJson)?.dream; } catch { return []; }
+  if (!before || !after) return [];
+  const fields = new Set();
+  for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (JSON.stringify(before[key] ?? null) !== JSON.stringify(after[key] ?? null)) fields.add(DREAM_SCHEDULE_KEYS.includes(key) ? "schedule" : key);
+  }
+  return [...fields];
+}
+function savebarCount(snapshot, current) {
+  return savebarChanges(snapshot, current).reduce(
+    (total, item) => total + (item === "dream" ? Math.max(1, dreamChangedFields(snapshot.dream, current.dream).length) : 1), 0);
+}
 // ---- end settings helpers
 
 // ---- number fields and setting rows (DOM)
@@ -1219,14 +1243,14 @@ function translateInterface() {
     ["agent-compaction-model-hint", "Empty uses the chat's own model."],
     ["agent-max-hops-hint", "How many tool round-trips the agent may do before it must answer. Empty uses the application value."],
     ["agent-save", "Save agent"], ["agent-delete", "Delete agent"],
-    ["agent-tab-basic", "Basic"], ["agent-tab-tools", "Tools"],
-    ["agent-tab-mcp", "MCP"], ["agent-tab-soul", "Soul & memory"], ["agent-tab-dream", "Dream"],
-    ["agent-tab-sessions", "Dream sessions"],
+    ["agent-tab-basic-text", "Basic"], ["agent-tab-tools-text", "Tools"],
+    ["agent-tab-mcp-text", "MCP"], ["agent-tab-soul-text", "Soul & memory"], ["agent-tab-dream-text", "Dream"],
+    ["agent-tab-sessions-text", "Dream sessions"],
     ["soul-note", "These files are part of every chat's system prompt. Changes apply to new chats."],
-    ["soul-title", "Personality (SOUL.md)"], ["soul-save", "Save SOUL.md"],
+    ["soul-title", "Personality (SOUL.md)"], ["agent-savebar-save", "Save changes"], ["agent-savebar-discard", "Discard changes"],
     ["soul-history-note", "The last versions are saved before every change."], ["soul-version-close", "Close"],
-    ["memory-title", "Agent notes (MEMORY.md)"], ["memory-save", "Save MEMORY.md"],
-    ["user-memory-title", "About the user (USER.md)"], ["user-memory-save", "Save USER.md"],
+    ["memory-title", "Agent notes (MEMORY.md)"],
+    ["user-memory-title", "About the user (USER.md)"],
     ["memory-entries-note", "Separate memory entries with a line holding only §."],
     ["dream-note", "In a dream the agent reviews its recent chats in the background and updates its own SOUL, memories, skills and notes. Nothing is sent to you during a dream."],
     ["dream-schedule-label", "Schedule"], ["dream-mode-manual-label", "Manual only"],
@@ -1249,7 +1273,7 @@ function translateInterface() {
     ["dream-tools-hint", "Chats, mind palace and the agent's own files are always available."],
     ["dream-tool-web-label", "Web search (needs Tavily)"],
     ["dream-tool-folders-label", "User folders, read-only (needs a folder in the Folders tab)"],
-    ["agent-tab-folders", "Folders"],
+    ["agent-tab-folders-text", "Folders"],
     ["agent-folders-note", "Folders on the computer running RECALL, such as an Obsidian vault. Each one is a source named after it (name:path/note.md). Chats reach them with the folder tool groups; dreams only read them."],
     ["agent-folders-flags-note", "Indexed folders feed associative memory and query_memory. A read-only folder is never edited, whatever the tool groups."],
     ["agent-folder-add", "Add folder"], ["index-title", "Memory index"], ["index-reindex", "Reindex"],
@@ -1262,10 +1286,8 @@ function translateInterface() {
     ["dream-delegate-label", "Read long chats with read-only workers"],
     ["dream-delegate-model-label", "Worker model"], ["dream-delegate-model-browse", "Browse"],
     ["dream-delegate-model-hint", "Model of the reading workers, e.g. a cheaper one. Empty uses the dream's model."],
-    ["dream-delegate-hint", "Needs the Delegate tool group and level collaborator or higher. Worker tokens count toward the session."], ["dream-save", "Save dream settings"],
+    ["dream-delegate-hint", "Needs the Delegate tool group and level collaborator or higher. Worker tokens count toward the session."],
     ["dream-status-title", "Dream status"], ["dream-sessions-title", "Dream sessions"],
-    ["dream-col-date", "Date"], ["dream-col-trigger", "Trigger"], ["dream-col-status", "Status"],
-    ["dream-col-chats", "Chats reviewed"], ["dream-col-duration", "Duration"], ["dream-col-tokens", "Tokens"],
     ["dream-sessions-empty", "No dream sessions yet."], ["dream-session-back", "← All sessions"],
     ["agent-mcp-note", "MCP servers act on each user's own account. Connect accounts in Settings > Connections."],
     ["connections-title", "Connections (MCP)"],
@@ -1291,6 +1313,8 @@ function translateInterface() {
   $("dream-delegate-model").placeholder = tr("The dream's model");
   $("agent-model").placeholder = tr("Your default model");
   $("agent-delegation-model").placeholder = tr("The model of the chat");
+  // the tab list can fold to icons: the tooltip carries the name then
+  for (const name of [...AGENT_PANELS, ...DREAM_PANELS]) $(`agent-tab-${name}`).title = $(`agent-tab-${name}-text`).textContent;
   for (const [id, text] of [
     ["settings-open", "Settings"], ["pane-close", "Return to side list"], ["settings-close", "Close"], ["tasks-open", "Automations"], ["tasks-close", "Close"], ["assoc-close", "Close"],
     ["notify-menu", "Notifications"], ["logout", "Log out"], ["jump-latest", "Jump to latest"], ["composer-options", "Chat options"], ["claude-usage-toggle", "Subscription usage"], ["approval-mode-menu", "Approval mode"], ["claude-usage-body", "Subscription usage"], ["theme-toggle", "Switch theme"], ["header-resizer", "Resize the header"],
@@ -1905,6 +1929,7 @@ $("login-form").addEventListener("submit", async (e) => {
 });
 
 $("logout").addEventListener("click", async () => {
+  if (!(await confirmLeaveAgentEdits())) return;
   await api("/api/logout", { method: "POST" });
   state.chatLimit = CHAT_LIST_LIMIT;
   await clearShellCaches();
@@ -2251,10 +2276,13 @@ function renderAgentList() {
   );
 }
 
-function openAgent(agentId) {
-  if (state.agentForm.busy) return;
+// false when the person kept editing (unsaved Soul, memory or Dream edits) or the agent cannot be opened
+async function openAgent(agentId) {
+  if (state.agentForm.busy) return false;
   const agent = state.agentConfigs.find((item) => item.id === agentId);
-  if (!agent) return;
+  if (!agent) return false;
+  const session = state.session;
+  if (!(await confirmLeaveAgentEdits()) || session !== state.session || state.agentForm.busy) return false;
   state.agentForm.originalId = agent.id;
   resetDream(agent.id);
   $("agent-error").textContent = "";
@@ -2264,10 +2292,13 @@ function openAgent(agentId) {
   $("agent-delete").hidden = false;
   setAgentFormOpen(true);
   setDreamHash(agentHash());
+  return true;
 }
 
-function openNewAgent() {
+async function openNewAgent() {
   if (state.agentForm.busy) return;
+  const session = state.session;
+  if (!(await confirmLeaveAgentEdits()) || session !== state.session || state.agentForm.busy) return;
   state.agentForm.originalId = null;
   resetDream();
   $("agent-error").textContent = "";
@@ -2304,6 +2335,7 @@ $("agent-hidden").addEventListener("change", syncAgentHiddenIcon);
 $("agent-open-chat").addEventListener("click", async () => {
   const agentId = state.agentForm.originalId;
   if (!agentId || state.agentForm.busy || state.modelBusy || state.settingsBusy) return;
+  if (!(await confirmLeaveAgentEdits())) return;
   await showTab("chats");
   await switchAgent(agentId);
   // in a split view the new chat takes the focused pane (the single-chat view is hidden behind the panes)
@@ -2895,7 +2927,14 @@ function showAgentPanel(panel) {
   }
   const formPanel = AGENT_PANELS.includes(panel);
   $("agent-form").hidden = !formPanel;
-  document.querySelector(".agent-form-actions").hidden = !formPanel;
+  // one footer for every panel: Save agent on the form panels, Discard and Save changes on Soul & memory and Dream
+  const savebar = SAVEBAR_PANELS.includes(panel);
+  $("agent-footer").hidden = !formPanel && !savebar;
+  $("agent-save").hidden = !formPanel;
+  document.querySelector("#agent-footer .settings-footer-aside").hidden = !formPanel;
+  $("agent-savebar-save").hidden = !savebar;
+  $("agent-savebar-discard").hidden = !savebar;
+  updateSavebar();
   if (panel !== "sessions") stopDreamPoll();
   if (panel !== "folders") stopIndexPoll();
   if (state.agentForm.originalId) setDreamHash(agentHash(panel));
@@ -3312,13 +3351,18 @@ async function refreshAgents(previousId, currentId) {
 }
 
 $("tab-chats").addEventListener("click", async () => {
+  if (!(await confirmLeaveAgentEdits())) return;
   await showTab("chats");
   // an agent created from the empty state has no chat yet
   if (state.user && state.agentId && !state.chatId) await newChat();
 });
 $("tab-agents").addEventListener("click", () => showTab("agents"));
 $("agent-new").addEventListener("click", openNewAgent);
-for (const name of [...AGENT_PANELS, ...DREAM_PANELS]) $(`agent-tab-${name}`).addEventListener("click", () => showAgentPanel(name));
+for (const name of [...AGENT_PANELS, ...DREAM_PANELS]) $(`agent-tab-${name}`).addEventListener("click", async () => {
+  // the Soul and Dream edits stay in their fields while moving between those two tabs; leaving them asks first
+  if (!SAVEBAR_PANELS.includes(name) && !(await confirmLeaveAgentEdits())) return;
+  showAgentPanel(name);
+});
 // a field the browser rejects may sit in a hidden panel; show that panel so it can point at the field
 $("agent-form").addEventListener("invalid", (e) => {
   const panel = e.target.closest(".agent-panel");
@@ -3944,19 +3988,22 @@ $("settings-open").addEventListener("click", async () => {
   }
 });
 
-// the section list folds to icons-only width; the choice is kept on this device
-function setSettingsNavCollapsed(collapsed) {
-  const nav = $("settings-nav");
-  nav.classList.toggle("collapsed", collapsed);
-  const label = tr(collapsed ? "Expand the list" : "Collapse the list");
-  const toggle = $("settings-nav-toggle");
-  toggle.setAttribute("aria-expanded", String(!collapsed));
-  toggle.title = label;
-  toggle.setAttribute("aria-label", label);
-  try { localStorage.setItem("recall.settingsNavCollapsed", collapsed ? "1" : "0"); } catch { /* private mode */ }
+// a section list folds to icons-only width; the choice is kept on this device (one key per list)
+function bindNavFold(navId, toggleId, storageKey) {
+  const nav = $(navId), toggle = $(toggleId);
+  const set = (collapsed) => {
+    nav.classList.toggle("collapsed", collapsed);
+    const label = tr(collapsed ? "Expand the list" : "Collapse the list");
+    toggle.setAttribute("aria-expanded", String(!collapsed));
+    toggle.title = label;
+    toggle.setAttribute("aria-label", label);
+    try { localStorage.setItem(storageKey, collapsed ? "1" : "0"); } catch { /* private mode */ }
+  };
+  toggle.addEventListener("click", () => set(!nav.classList.contains("collapsed")));
+  try { if (localStorage.getItem(storageKey) === "1") set(true); } catch { /* private mode */ }
 }
-$("settings-nav-toggle").addEventListener("click", () => setSettingsNavCollapsed(!$("settings-nav").classList.contains("collapsed")));
-try { if (localStorage.getItem("recall.settingsNavCollapsed") === "1") setSettingsNavCollapsed(true); } catch { /* private mode */ }
+bindNavFold("settings-nav", "settings-nav-toggle", "recall.settingsNavCollapsed");
+bindNavFold("agent-tabs", "agent-tabs-toggle", "recall.agentTabsCollapsed");
 
 // Settings groups: collapsible <details>; open/closed state is kept per device
 const SETTINGS_GROUPS_KEY = "recall.settingsGroups";
@@ -6695,6 +6742,7 @@ async function selectModel(modelId, provider = state.modelProvider) {
     // only fills the Dream tab's field; Save dream settings stores it
     $(target === "dream-llm" ? "dream-model" : "dream-delegate-model").value = modelId ?? "";
     refreshRows($("dream-form"));
+    updateSavebar();
     $("model-dialog").close();
     return;
   }
@@ -11943,6 +11991,196 @@ const COMPACT_COMMAND = /^\/compact(?:@\w+)?(?:\s[\s\S]*)?$/i;
 const USAGE_COMMAND = /^\/usage(?:@\w+)?\s*$/i;
 const numberFormat = new Intl.NumberFormat("en-US");
 
+// The dream session view helpers: pure functions without DOM or translations, tested in tests/web/js/test_dream_view.cjs
+const DREAM_PALACE = "mind_palace:";
+const DREAM_MEMORY_FILES = { memory: "MEMORY.md", user: "USER.md" };
+
+// Which kind of change a tool call makes, or null for any other tool. kind: memory | user | soul | skill | note.
+// ops: what each edit did (op) and the text it removed (before) and wrote (after); path: the file it changes ("agent:..." or "mind_palace:...").
+function classifyDreamTool(name, args = {}) {
+  const a = args && typeof args === "object" ? args : {};
+  const str = (value) => (typeof value === "string" ? value : "");
+  if (name === "memory") {
+    const kind = a.target === "user" ? "user" : a.target === "memory" ? "memory" : null;
+    if (!kind) return null;
+    const ops = (Array.isArray(a.operations) ? a.operations : [a]).filter((item) => item && typeof item === "object").map((item) => {
+      if (item.action === "add") return { op: "added", before: null, after: str(item.content) };
+      if (item.action === "patch") return { op: "edited", before: str(item.old_text), after: str(item.content) };
+      if (item.action === "remove") return { op: "removed", before: str(item.old_text), after: null };
+      return null;
+    }).filter(Boolean);
+    if (!ops.length) return null;
+    return { kind, target: DREAM_MEMORY_FILES[kind], path: `agent:memories/${DREAM_MEMORY_FILES[kind]}`, ops };
+  }
+  if (name === "soul_edit") {
+    if (a.action === "replace") return { kind: "soul", target: "SOUL.md", path: "agent:SOUL.md", ops: [{ op: "replaced", before: null, after: str(a.content) }] };
+    if (a.action === "patch") return { kind: "soul", target: "SOUL.md", path: "agent:SOUL.md", ops: [{ op: "edited", before: str(a.old_string), after: str(a.new_string) }] };
+    return null;
+  }
+  if (name === "skill_manage") {
+    const skill = str(a.name);
+    if (!skill) return null;
+    const file = str(a.file_path);
+    const own = (op, extra) => ({ kind: "skill", target: file ? `${skill}/${file}` : skill, path: `agent:skills/${skill}/${file || "SKILL.md"}`, ops: [{ op, before: null, after: null, ...extra }] });
+    if (a.action === "create") return own("created", { after: str(a.content) });
+    if (a.action === "edit") return own("replaced", { after: str(a.content) });
+    if (a.action === "patch") return own("edited", { before: str(a.old_string), after: str(a.new_string) });
+    if (a.action === "delete") return { kind: "skill", target: skill, path: `agent:skills/${skill}/SKILL.md`, ops: [{ op: "deleted", before: null, after: null }] };
+    if (a.action === "write_file") return own("added", { after: str(a.file_content) });
+    if (a.action === "remove_file") return own("removed", {});
+    return null;
+  }
+  const address = str(a.memory_path);
+  if (["write", "append", "edit", "move", "delete"].includes(name) && address.startsWith(DREAM_PALACE)) {
+    const target = address.slice(DREAM_PALACE.length);
+    const note = (op, extra) => ({ kind: "note", target, path: address, ops: [{ op, before: null, after: null, ...extra }] });
+    if (name === "write") return note("written", { after: str(a.content) });
+    if (name === "append") return note("appended", { after: str(a.content) });
+    if (name === "edit") return note("edited", { before: str(a.old_string), after: str(a.new_string) });
+    if (name === "move") return note("moved", { before: address.slice(DREAM_PALACE.length), after: str(a.new_path).replace(DREAM_PALACE, "") });
+    return note("deleted", {});
+  }
+  return null;
+}
+
+// the +/- lines of one edit: removed text as "-", written text as "+"; an edit without text shows the file it touched
+function dreamChangeLines(change) {
+  const split = (text) => String(text).replace(/\n$/, "").split("\n");
+  return change.ops.map((item) => {
+    const lines = [];
+    if (item.before != null) lines.push(...split(item.before).map((text) => ({ sign: "-", text })));
+    if (item.after != null) lines.push(...split(item.after).map((text) => ({ sign: "+", text })));
+    if (!lines.length) lines.push({ sign: item.op === "deleted" || item.op === "removed" ? "-" : "+", text: change.target });
+    return { op: item.op, lines };
+  });
+}
+
+// what the session changed, counted from its trace: memory edits (MEMORY and USER), skills, SOUL, notes; and the tool calls that failed
+function dreamCounts(events) {
+  const counts = { memory: 0, skills: 0, soul: 0, notes: 0, errors: 0 };
+  const failed = new Set((events ?? []).filter((event) => event.type === "tool_result" && event.error).map((event) => event.id));
+  counts.errors = failed.size;
+  for (const event of events ?? []) {
+    if (event.type !== "tool_call" || failed.has(event.id)) continue;
+    const change = classifyDreamTool(event.name, event.arguments);
+    if (!change) continue;
+    if (change.kind === "memory" || change.kind === "user") counts.memory += change.ops.length;
+    else if (change.kind === "skill") counts.skills += 1;
+    else if (change.kind === "soul") counts.soul += 1;
+    else counts.notes += 1;
+  }
+  return counts;
+}
+
+// the same counters for the sessions list, from the files a finished session changed (no trace there): files, not edits
+function dreamCountsFromFiles(files, errors = 0) {
+  const counts = { memory: 0, skills: 0, soul: 0, notes: 0, errors: errors || 0 };
+  const skills = new Set();
+  for (const file of files ?? []) {
+    const path = String(file?.path ?? "");
+    if (path.startsWith("agent:memories/")) counts.memory += 1;
+    else if (path === "agent:SOUL.md") counts.soul += 1;
+    else if (path.startsWith("agent:skills/")) skills.add(path.split("/")[1]);
+    else if (path.startsWith(DREAM_PALACE)) counts.notes += 1;
+  }
+  counts.skills = skills.size;
+  return counts;
+}
+
+// a short human line for a tool call row: the chat, file or text it is about
+function dreamToolSummary(name, args = {}) {
+  const a = args && typeof args === "object" ? args : {};
+  const one = (value) => String(value).replace(/\s+/g, " ").trim();
+  if (typeof a.chat_id === "string") return a.chat_id;
+  if (typeof a.summary === "string") return one(a.summary);
+  if (typeof a.memory_path === "string") return a.memory_path;
+  if (typeof a.name === "string" && typeof a.action === "string") return `${a.name} (${a.action})`;
+  return Object.values(a).filter((value) => typeof value === "string" || typeof value === "number").map(one).join(" · ");
+}
+
+// first line of a markdown summary, without the markup that gets in the way of a one-line preview
+function dreamFirstLine(text) {
+  const line = String(text ?? "").split("\n").map((part) => part.replace(/^[\s#>*\-+]+/, "").replace(/[*_`]/g, "").trim()).find(Boolean);
+  return line ?? "";
+}
+// The kinds of change in display order; the index groups by them
+const DREAM_KINDS = ["memory", "user", "soul", "skill", "note", "other"];
+
+// which kind of change a stored address belongs to
+function dreamPathKind(path) {
+  const text = String(path ?? "");
+  if (text === "agent:SOUL.md") return "soul";
+  if (text === "agent:memories/USER.md") return "user";
+  if (text.startsWith("agent:memories/")) return "memory";
+  if (text.startsWith("agent:skills/")) return "skill";
+  if (text.startsWith(DREAM_PALACE)) return "note";
+  return "other";
+}
+
+// short name of a stored address: MEMORY.md, a skill's file, a note's path
+function dreamPathLabel(path) {
+  const text = String(path ?? "");
+  if (text.startsWith(DREAM_PALACE)) return text.slice(DREAM_PALACE.length);
+  if (text.startsWith("agent:skills/")) return text.slice("agent:skills/".length).replace(/\/SKILL\.md$/, "");
+  return text.replace(/^agent:(memories\/)?/, "");
+}
+
+// The changes of a session for the index, in trace order: one entry per edit of a successful change call, then the files of
+// the summary that no call explains (no step to jump to).
+function dreamChangeIndex(events, summary) {
+  const results = new Map((events ?? []).filter((event) => event.type === "tool_result").map((event) => [event.id, event]));
+  const changes = [];
+  const covered = new Set();
+  for (const event of events ?? []) {
+    if (event.type !== "tool_call") continue;
+    const result = results.get(event.id);
+    if (!result || result.error) continue;
+    const change = classifyDreamTool(event.name, event.arguments);
+    if (!change) continue;
+    covered.add(change.path);
+    for (const item of change.ops) {
+      if (item.op === "moved") covered.add(`${DREAM_PALACE}${item.after}`);
+      changes.push({
+        kind: change.kind, op: item.op, path: change.path, step: event.step ?? null, callId: event.id,
+        target: item.op === "moved" ? `${item.before} \u2192 ${item.after}` : change.target,
+      });
+    }
+  }
+  for (const file of summary?.files_changed ?? []) {
+    if (covered.has(file.path)) continue;
+    changes.push({
+      kind: dreamPathKind(file.path), op: { created: "created", deleted: "deleted" }[file.change] ?? "edited",
+      path: file.path, step: null, callId: null, target: dreamPathLabel(file.path),
+    });
+  }
+  return changes;
+}
+
+// the changes grouped by kind, in display order, without empty groups
+function groupDreamChanges(changes) {
+  return DREAM_KINDS.map((kind) => ({ kind, items: changes.filter((found) => found.kind === kind) })).filter((group) => group.items.length);
+}
+
+// the failed tool calls and errors of a session, to jump to their step
+function dreamErrors(events) {
+  const names = new Map((events ?? []).filter((event) => event.type === "tool_call").map((event) => [event.id, event.name]));
+  const found = [];
+  for (const event of events ?? []) {
+    if (event.type === "tool_result" && event.error) {
+      found.push({ step: event.step ?? null, name: names.get(event.id) ?? "", message: String(event.result ?? "").split("\n")[0].replace(/^error:\s*/i, "") });
+    } else if (event.type === "error") {
+      found.push({ step: event.step ?? null, name: "", message: String(event.message ?? event.error ?? "") });
+    }
+  }
+  return found;
+}
+
+// how many lines of a change are added and removed (context lines are not counted)
+function dreamLineStats(lines) {
+  return { add: lines.filter((line) => line.sign === "+").length, del: lines.filter((line) => line.sign === "-").length };
+}
+// ---- end dream view helpers
+
 function dreamUrl(suffix) {
   return `/api/agents/${encodeURIComponent(state.dream.agentId)}${suffix}`;
 }
@@ -11951,7 +12189,8 @@ function resetDream(agentId = null) {
   stopDreamPoll();
   state.dream = {
     agentId, token: (state.dream?.token ?? 0) + 1, settings: null, status: null,
-    sessions: [], sessionId: null, loaded: new Set(), memoryLimits: {},
+    sessions: [], sessionId: null, loaded: new Set(), memoryLimits: {}, snap: {}, saving: 0,
+    open: new Set(), cards: new Map(), filter: "all", detailKey: null,
   };
 }
 
@@ -12015,7 +12254,7 @@ function dreamStatusLabel(status) {
 
 function dreamTriggerLabel(trigger) {
   const labels = {
-    web: tr("web UI"), command: tr("/dream command"), schedule: tr("schedule"), manual: tr("manual"),
+    web: tr("web UI"), command: tr("/dream command"), schedule: tr("schedule"), manual: tr("manual"), activity: tr("activity"),
   };
   return labels[trigger] ?? trigger ?? "—";
 }
@@ -12075,6 +12314,10 @@ function setDreamHash(path) {
   if (location.hash !== (path ? `#${path}` : "")) history.replaceState(null, "", target);
 }
 
+function currentAgentPanel() {
+  return [...AGENT_PANELS, ...DREAM_PANELS].find((name) => $(`agent-tab-${name}`).getAttribute("aria-pressed") === "true");
+}
+
 function agentHash(panel = null, sessionId = null) {
   const id = encodeURIComponent(state.agentForm.originalId ?? "");
   if (!state.agentForm.originalId) return "agents";
@@ -12115,6 +12358,8 @@ async function loadSoul() {
     const soul = await api(dreamUrl("/soul"));
     if (!dreamCurrent(session, token)) return;
     $("soul-content").value = soul.content;
+    state.dream.snap.soul = soul.content;
+    updateSavebar();
     $("soul-content").dataset.max = soul.max_chars;
     $("soul-content").maxLength = soul.max_chars;
     state.defaultSoul = soul.default || "";
@@ -12190,26 +12435,30 @@ async function restoreSoulVersion(version) {
   }
 }
 
+// The save functions below return true when the text was stored; the save bar runs them for what changed.
 async function saveSoul() {
   const session = state.session;
   const token = state.dream.token;
   $("soul-error").textContent = "";
   $("soul-status").textContent = "";
-  $("soul-save").disabled = true;
+  beginSave();
   try {
     const soul = await api(dreamUrl("/soul"), {
       method: "PUT", body: JSON.stringify({ content: $("soul-content").value }),
     });
-    if (!dreamCurrent(session, token)) return;
+    if (!dreamCurrent(session, token)) return false;
     $("soul-content").value = soul.content;
+    state.dream.snap.soul = soul.content;
     renderCount("soul-count", soul.chars, soul.max_chars);
     updateSoulDefault();
     $("soul-status").textContent = tr("Saved. New chats use it.");
     await loadSoulHistory();
+    return true;
   } catch (err) {
     if (dreamCurrent(session, token)) $("soul-error").textContent = err.message;
+    return false;
   } finally {
-    $("soul-save").disabled = false;
+    endSave(token);
   }
 }
 
@@ -12227,6 +12476,8 @@ async function loadMemory(target) {
     if (!dreamCurrent(session, token)) return;
     state.dream.memoryLimits[target] = memory.limit;
     $(`${id}-content`).value = memory.content;
+    state.dream.snap[target] = memory.content;
+    updateSavebar();
     renderCount(`${id}-count`, memory.chars, memory.limit);
   } catch (err) {
     if (dreamCurrent(session, token)) $(`${id}-error`).textContent = err.message;
@@ -12261,19 +12512,22 @@ async function saveMemory(target) {
   const id = MEMORY_IDS[target];
   $(`${id}-error`).textContent = "";
   $(`${id}-status`).textContent = "";
-  $(`${id}-save`).disabled = true;
+  beginSave();
   try {
     const memory = await api(dreamUrl(`/memories/${target}`), {
       method: "PUT", body: JSON.stringify({ content: $(`${id}-content`).value }),
     });
-    if (!dreamCurrent(session, token)) return;
+    if (!dreamCurrent(session, token)) return false;
     $(`${id}-content`).value = memory.content;
+    state.dream.snap[target] = memory.content;
     renderCount(`${id}-count`, memory.chars, memory.limit);
     $(`${id}-status`).textContent = tr("Saved. New chats use it.");
+    return true;
   } catch (err) {
     if (dreamCurrent(session, token)) $(`${id}-error`).textContent = err.message;
+    return false;
   } finally {
-    $(`${id}-save`).disabled = false;
+    endSave(token);
   }
 }
 
@@ -12393,6 +12647,8 @@ function fillDreamSettings(settings) {
   $("dream-delegate-model-browse").disabled = !state.user;
   syncDreamScheduleInputs();
   refreshRows($("dream-form"));
+  state.dream.snap.dream = dreamSnapshot();
+  updateSavebar();
 }
 
 async function loadDreamSettings() {
@@ -12427,38 +12683,126 @@ function dreamSettingsBody() {
 }
 
 async function saveDreamSettings(event) {
-  event.preventDefault();
+  event?.preventDefault();
+  if (state.dream.saving) return false;
   const invalid = firstInvalidNumber($("dream-form"));
-  if (invalid) { revealField(invalid); return; }
+  if (invalid) { revealField(invalid); return false; }
   const session = state.session;
   const token = state.dream.token;
   const agentId = state.dream.agentId;
   $("dream-error").textContent = "";
   $("dream-status-text").textContent = "";
-  $("dream-save").disabled = true;
+  beginSave();
   try {
     const settings = await api(dreamUrl("/dream/settings"), {
       method: "PUT", body: JSON.stringify(dreamSettingsBody()),
     });
-    if (!dreamCurrent(session, token)) return;
+    if (!dreamCurrent(session, token)) return false;
     state.dream.settings = settings;
     fillDreamSettings(settings);
     // keep the agent form's copy current, so saving the agent later does not revert these fields
     const agent = state.agentConfigs.find((item) => item.id === agentId);
     if (agent) Object.assign(agent, { dream: settings.dream });
-    // the memory limits shown in the Soul & memory tab may have changed
-    state.dream.loaded.delete("soul");
+    // the memory limits shown in the Soul & memory tab may have changed: update its counters, never its text
+    refreshMemoryLimitCounters();
     $("dream-status-text").textContent = tr("Dream settings saved.");
     await refreshDreamStatus();
     const next = state.dream.status?.schedule.next_run;
     if (dreamCurrent(session, token) && next) {
       $("dream-status-text").textContent += ` ${tr("Next run: {date}.", { date: formatDate(next) })}`;
     }
+    return true;
   } catch (err) {
     if (dreamCurrent(session, token)) $("dream-error").textContent = err.message;
+    return false;
   } finally {
-    $("dream-save").disabled = false;
+    endSave(token);
   }
+}
+
+// ---- save bar of the Soul & memory and Dream tabs
+
+const SAVEBAR_PANELS = ["soul", "dream"];
+const SAVEBAR_SAVES = { soul: saveSoul, memory: () => saveMemory("memory"), user: () => saveMemory("user"), dream: () => saveDreamSettings() };
+
+// the Dream tab compares the body it would send, so a value that is only formatted differently is not a change
+function dreamSnapshot() {
+  return JSON.stringify(dreamSettingsBody());
+}
+
+function savebarValues() {
+  return {
+    soul: $("soul-content").value, memory: $("memory-content").value, user: $("user-memory-content").value,
+    dream: typeof state.dream.snap.dream === "string" ? dreamSnapshot() : null,
+  };
+}
+
+function savebarPending() {
+  return $("agent-editor").hidden ? [] : savebarChanges(state.dream.snap, savebarValues());
+}
+
+function beginSave() {
+  state.dream.saving += 1;
+  updateSavebar();
+}
+
+// token: a save that ends after the agent page was reset must not touch the new page's counter
+function endSave(token) {
+  if (token === state.dream.token) state.dream.saving = Math.max(0, state.dream.saving - 1);
+  updateSavebar();
+}
+
+function updateSavebar() {
+  const changes = savebarPending();
+  const count = $("agent-editor").hidden ? 0 : savebarCount(state.dream.snap, savebarValues());
+  const saving = state.dream.saving > 0;
+  $("agent-savebar-dot").hidden = !changes.length;
+  $("agent-savebar-text").textContent = !count ? "" : count === 1
+    ? tr("1 unsaved change") : tr("{count} unsaved changes", { count });
+  $("agent-savebar-save").disabled = !changes.length || saving;
+  $("agent-savebar-discard").disabled = !changes.length || saving;
+}
+
+async function saveAllAgentEdits() {
+  if (state.dream.saving) return;
+  const token = state.dream.token;
+  for (const item of savebarPending()) {
+    if (token !== state.dream.token) return;
+    if (!(await SAVEBAR_SAVES[item]())) break;  // the failed section shows its own error; the rest stays unsaved
+  }
+  updateSavebar();
+  document.querySelector("#agent-panel-soul .error:not(:empty), #dream-form .error:not(:empty)")?.scrollIntoView({ block: "nearest" });
+}
+
+// puts the last loaded or saved text back, without asking the server
+function discardAgentEdits() {
+  const snap = state.dream.snap;
+  const changed = savebarPending();
+  if (changed.includes("soul")) {
+    $("soul-content").value = snap.soul;
+    renderCount("soul-count", snap.soul.length, Number($("soul-content").dataset.max || 15000));
+    updateSoulDefault();
+  }
+  for (const target of ["memory", "user"]) {
+    if (!changed.includes(target)) continue;
+    const id = MEMORY_IDS[target];
+    $(`${id}-content`).value = snap[target];
+    renderCount(`${id}-count`, snap[target].length, state.dream.memoryLimits[target] ?? 0);
+  }
+  if (changed.includes("dream") && state.dream.settings) fillDreamSettings(state.dream.settings);
+  updateSavebar();
+}
+
+// Asks before leaving with unsaved Soul, memory or Dream edits. true: go on (the edits are dropped).
+async function confirmLeaveAgentEdits() {
+  if (!savebarPending().length) return true;
+  const token = state.dream.token;
+  const leave = await confirmDialog({
+    title: tr("Unsaved changes"), message: tr("You have unsaved changes in this agent. Discard them?"),
+    confirmLabel: tr("Discard changes"), cancelLabel: tr("Keep editing"), danger: true,
+  });
+  if (leave && token === state.dream.token) discardAgentEdits();
+  return leave;
 }
 
 // ---- status, start and polling
@@ -12631,23 +12975,27 @@ async function refreshDreamSessions() {
   }
 }
 
+// the sessions as cards, newest first: date, status, trigger, duration, chats reviewed, change counters and the first line of the summary
 function renderDreamSessions() {
   const sessions = state.dream.sessions;
   $("dream-sessions-empty").hidden = sessions.length > 0;
   $("dream-sessions").hidden = sessions.length === 0;
-  $("dream-sessions").tBodies[0].replaceChildren(...sessions.map((item) => {
-    const open = element("button", { type: "button", className: "link", textContent: sessionDate(item) });
-    open.addEventListener("click", () => openDreamSession(item.id));
-    const row = element("tr", { className: item.id === state.dream.sessionId ? "active" : "" });
-    row.append(
-      element("td", {}, open),
-      element("td", { textContent: item.trigger ? dreamTriggerLabel(item.trigger) : "—" }),
-      element("td", {}, element("span", { className: `dream-badge ${item.status}`, textContent: dreamStatusLabel(item.status) })),
-      element("td", { textContent: item.chats_reviewed ? formatCount(item.chats_reviewed.length) : "—" }),
-      element("td", { textContent: formatDuration(item.duration_seconds) }),
-      element("td", { textContent: formatCount(item.tokens?.total) }),
-    );
-    return row;
+  $("dream-sessions").replaceChildren(...sessions.map((item) => {
+    const card = element("button", { type: "button", className: `dream-card${item.id === state.dream.sessionId ? " active" : ""}` });
+    card.addEventListener("click", () => openDreamSession(item.id));
+    const reviewed = item.chats_reviewed?.length ?? 0;
+    const line = dreamFirstLine(item.summary) || (item.error ? String(item.error) : "");
+    card.append(
+      element("span", { className: "dream-card-head" },
+        element("span", { className: "dream-card-date", textContent: sessionDate(item) }),
+        element("span", { className: `dream-badge ${item.status}`, textContent: dreamStatusLabel(item.status) })),
+      dreamPartsLine([
+        item.trigger ? dreamTriggerLabel(item.trigger) : "", item.duration_seconds != null ? formatDuration(item.duration_seconds) : "",
+        item.chats_reviewed ? tr("{count} chats reviewed", { count: formatCount(reviewed) }) : "",
+      ]),
+      element("span", { className: "dream-chips" }, ...(item.chats_reviewed ? dreamChips(dreamCountsFromFiles(item.files_changed, item.errors)) : [])),
+      line ? element("span", { className: `dream-card-line${item.status === "failed" ? " failed" : ""}`, textContent: line }) : "");
+    return card;
   }));
 }
 
@@ -12664,6 +13012,9 @@ async function openDreamSession(sessionId, { quiet = false } = {}) {
   const token = state.dream.token;
   if (!quiet) {
     state.dream.sessionId = sessionId;
+    state.dream.open = new Set();
+    state.dream.cards = new Map();
+    state.dream.detailKey = null;
     $("dream-session-body").replaceChildren(element("p", { className: "model-note", textContent: tr("Loading…") }));
     $("dream-sessions-view").hidden = true;
     $("dream-session-detail").hidden = false;
@@ -12673,6 +13024,13 @@ async function openDreamSession(sessionId, { quiet = false } = {}) {
     const detail = await api(dreamUrl(`/dream/sessions/${encodeURIComponent(sessionId)}`), { cache: "no-store" });
     if (!dreamCurrent(session, token) || state.dream.sessionId !== sessionId) return;
     const listed = state.dream.sessions.find((item) => item.id === sessionId);
+    // the live poll: draw again only when the trace grew or the status changed, keeping what the person opened and the scroll
+    const key = `${detail.events?.length ?? 0}:${detail.summary?.status ?? listed?.status ?? ""}`;
+    if (quiet && key === state.dream.detailKey) return;
+    state.dream.detailKey = key;
+    for (const node of $("dream-session-body").querySelectorAll("details[data-key]")) {
+      if (node.open) state.dream.open.add(node.dataset.key); else state.dream.open.delete(node.dataset.key);
+    }
     const scroll = $("agents-view").scrollTop;
     $("dream-session-body").replaceChildren(...renderDreamSession(detail, listed?.status));
     if (quiet) $("agents-view").scrollTop = scroll;
@@ -12683,47 +13041,193 @@ async function openDreamSession(sessionId, { quiet = false } = {}) {
   }
 }
 
+const DREAM_ICON_ATTRS = "class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"";
+const DREAM_KIND_ICONS = {
+  memory: ICONS.brain,
+  user: `<svg ${DREAM_ICON_ATTRS}><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>`,
+  soul: `<svg ${DREAM_ICON_ATTRS}><path d="M12 3l2.4 6.1L21 12l-6.6 2.9L12 21l-2.4-6.1L3 12l6.6-2.9Z"/></svg>`,
+  skill: `<svg ${DREAM_ICON_ATTRS}><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2Z"/><path d="M4 21V5M9 8h6"/></svg>`,
+  note: `<svg ${DREAM_ICON_ATTRS}><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>`,
+};
+const DREAM_CHANGE_LINES = 14;   // lines of a change shown before "Show all"
+
+function dreamKindLabel(kind) {
+  return { memory: "MEMORY.md", user: "USER.md", soul: "SOUL.md", skill: tr("Skill"), note: tr("Note") }[kind];
+}
+
+function dreamOpLabel(op) {
+  return {
+    added: tr("added"), edited: tr("edited"), removed: tr("removed"), replaced: tr("replaced"), created: tr("created"),
+    deleted: tr("deleted"), written: tr("written"), appended: tr("appended"), moved: tr("moved"),
+  }[op] ?? op;
+}
+
+function dreamChipText(kind, count) {
+  const one = count === 1;
+  return {
+    memory: one ? tr("{count} memory edit", { count }) : tr("{count} memory edits", { count }),
+    skills: one ? tr("{count} skill", { count }) : tr("{count} skills", { count }),
+    soul: one ? tr("{count} SOUL edit", { count }) : tr("{count} SOUL edits", { count }),
+    notes: one ? tr("{count} note", { count }) : tr("{count} notes", { count }),
+    errors: one ? tr("{count} error", { count }) : tr("{count} errors", { count }),
+  }[kind];
+}
+
+// the counters as chips (only the ones above zero); "No changes" when a finished session changed nothing
+function dreamChips(counts, { emptyText = true } = {}) {
+  const kinds = { memory: "memory", skills: "skill", soul: "soul", notes: "note", errors: "error" };
+  const chips = Object.entries(kinds).filter(([key]) => counts[key] > 0)
+    .map(([key, kind]) => element("span", { className: "dream-chip", textContent: dreamChipText(key, counts[key]) }, ));
+  chips.forEach((chip, index) => { chip.dataset.kind = Object.values(kinds).filter((_, i) => counts[Object.keys(kinds)[i]] > 0)[index]; });
+  if (!chips.length && emptyText) chips.push(element("span", { className: "dream-chip none", textContent: tr("No changes") }));
+  return chips;
+}
+
+function dreamPartsLine(parts) {
+  return element("div", { className: "dream-meta" }, ...parts.filter(Boolean).map((text) => element("span", { textContent: text })));
+}
+
+function dreamBanner(status, summary) {
+  const text = {
+    failed: () => [tr("Failed"), summary?.error || ""],
+    timed_out: () => [tr("Timed out"), tr("The time limit was reached before the session finished; {count} chats are still pending.", { count: formatCount(summary?.pending_after ?? 0) })],
+    cancelled: () => [tr("Cancelled"), tr("The session was cancelled before it finished.")],
+    interrupted: () => [tr("Interrupted"), tr("This session ended without a summary (the process stopped while it ran).")],
+    budget_exhausted: () => [tr("Out of budget"), tr("The token budget ran out before the session finished.")],
+    running: () => [tr("Running"), tr("This session is still running; the trace below updates automatically.")],
+  }[status]?.();
+  if (!text) return null;
+  return element("div", { className: `dream-banner ${status}` },
+    element("strong", { textContent: text[0] }), text[1] ? element("span", { textContent: text[1] }) : "");
+}
+
 function renderDreamSession(detail, listedStatus) {
   const summary = detail.summary;
   const status = summary?.status ?? listedStatus ?? "running";
   const started = summary ?? { id: detail.id };
-  const parts = [element("h4", {}, `${tr("Dream session")} ${sessionDate(started)} · `,
-    element("span", { className: `dream-badge ${status}`, textContent: dreamStatusLabel(status) }))];
-  if (!summary) {
-    parts.push(element("p", { className: "model-note", textContent: tr(status === "running"
-      ? "This session is still running; the trace below updates automatically."
-      : "This session ended without a summary (the process stopped while it ran).") }));
-  } else {
-    const tokens = summary.tokens ?? {};
-    parts.push(descriptionList([
-      [tr("Trigger"), dreamTriggerLabel(summary.trigger)],
-      [tr("Model"), summary.model ?? "—"],
-      [tr("Duration"), formatDuration(summary.duration_seconds)],
-      [tr("Steps"), formatCount(summary.steps)],
-      [tr("Tool calls"), `${formatCount(summary.tool_calls)} (${tr("{count} failed", { count: formatCount(summary.errors) })})`],
-      [tr("Tokens"), tr("{total} (input {input}, output {output})", {
-        total: formatCount(tokens.total), input: formatCount(tokens.input), output: formatCount(tokens.output),
-      })],
-      [tr("Pending chats"), tr("{before} before, {after} after", {
-        before: formatCount(summary.pending_before), after: formatCount(summary.pending_after),
-      })],
-      [tr("Chats reviewed"), summary.chats_reviewed?.length ? summary.chats_reviewed.join(", ") : "—"],
-      ...(summary.timing ? [
-        [tr("Time limit"), tr("{minutes} min, deadline {date}", {
-          minutes: formatCount(summary.timing.max_minutes), date: formatDate(summary.timing.deadline_at),
-        })],
-        [tr("Wrap-up warning"), summary.timing.warning_at ? formatDate(summary.timing.warning_at) : "—"],
-        [tr("Stop requested"), summary.timing.stop_requested_at ? formatDate(summary.timing.stop_requested_at) : "—"],
-        [tr("Closed"), formatDate(summary.timing.closed_at)],
-      ] : []),
-    ]));
-    if (summary.error) parts.push(element("p", { className: "error", textContent: summary.error }));
-    parts.push(element("h5", { textContent: tr("Summary") }),
-      summary.summary ? markdown(summary.summary) : element("p", { className: "model-note", textContent: tr("No summary.") }));
-    parts.push(element("h5", { textContent: tr("Files changed") }), renderFilesChanged(summary));
-  }
-  parts.push(element("h5", { textContent: tr("Trace") }), renderTrace(detail.events));
+  const events = detail.events ?? [];
+  const begin = events.find((event) => event.type === "session_started");
+  const tokens = summary?.tokens;
+  const parts = [element("header", { className: "dream-head" },
+    element("div", { className: "dream-head-title" },
+      element("h4", { textContent: sessionDate(started) }),
+      element("span", { className: `dream-badge ${status}`, textContent: dreamStatusLabel(status) })),
+    dreamPartsLine([
+      dreamTriggerLabel(summary?.trigger ?? begin?.trigger), summary ? formatDuration(summary.duration_seconds) : "",
+      summary?.model ?? begin?.model, tokens ? tr("{count} tokens", { count: formatCount(tokens.total) }) : "",
+      summary ? tr("{count} steps", { count: formatCount(summary.steps) }) : "",
+    ]))];
+  const banner = dreamBanner(status, summary);
+  if (banner) parts.push(banner);
+  if (summary?.summary) parts.push(element("div", { className: "dream-summary" }, markdown(summary.summary)));
+  else if (summary) parts.push(element("p", { className: "model-note", textContent: tr("No summary.") }));
+  const counts = dreamCounts(events);
+  parts.push(element("div", { className: "dream-chips" }, ...dreamChips(counts, { emptyText: Boolean(summary) })));
+  if (summary) parts.push(renderDreamDetails(summary));
+  const trace = renderTrace(events, summary, counts);
+  parts.push(element("div", { className: "dream-layout" }, renderDreamIndex(dreamChangeIndex(events, summary), events, summary, trace), trace));
   return parts;
+}
+
+// the left column (a top accordion on a phone): what changed grouped by kind, the counters and the errors; each row jumps to its step
+function renderDreamIndex(changes, events, summary, trace) {
+  const groups = groupDreamChanges(changes).map((group) => element("section", { className: "dream-group" },
+    element("h5", {}, element("span", { className: "dream-change-icon", innerHTML: DREAM_KIND_ICONS[group.kind === "other" ? "note" : group.kind] }),
+      element("span", { textContent: dreamIndexKindLabel(group.kind) }), element("span", { className: "dream-count", textContent: String(group.items.length) })),
+    element("ul", {}, ...group.items.map((found) => {
+      const entry = element("button", { type: "button", className: "dream-entry", title: found.path, disabled: found.step == null },
+        element("span", { className: "dream-entry-name", textContent: found.target }),
+        element("span", { className: "dream-entry-op", textContent: dreamOpLabel(found.op) }),
+        element("span", { className: "dream-entry-step", textContent: found.step == null ? "" : tr("Step {step}", { step: found.step }) }));
+      entry.addEventListener("click", () => trace.jumpTo?.(found.step, found.callId));
+      return element("li", {}, entry);
+    }))));
+  groups.forEach((node, index) => { node.dataset.kind = groupDreamChanges(changes)[index].kind; });
+  const errors = dreamErrors(events);
+  const stepCount = new Set(events.filter((event) => event.step != null && event.type === "usage").map((event) => event.step)).size;
+  const counters = element("dl", { className: "dream-counters" },
+    element("dt", { textContent: tr("Steps") }), element("dd", { textContent: formatCount(summary?.steps ?? stepCount) }),
+    element("dt", { textContent: tr("Tool calls") }), element("dd", { textContent: formatCount(summary?.tool_calls ?? events.filter((event) => event.type === "tool_call").length) }),
+    element("dt", { textContent: tr("Errors") }), element("dd", { className: errors.length ? "has-errors" : "", textContent: formatCount(errors.length) }));
+  const errorList = errors.length ? element("ul", { className: "dream-errors" }, ...errors.map((found) => {
+    const row = element("button", { type: "button", className: "dream-error-link", disabled: found.step == null },
+      element("strong", { textContent: found.step == null ? "" : `${tr("Step {step}", { step: found.step })} ` }), `${found.name ? `${found.name}: ` : ""}${found.message}`);
+    row.addEventListener("click", () => trace.jumpTo?.(found.step, null));
+    return element("li", {}, row);
+  })) : null;
+  const body = element("div", { className: "dream-index-body" },
+    ...(groups.length ? groups : [element("p", { className: "model-note", textContent: tr("Nothing was changed.") })]), counters, ...(errorList ? [errorList] : []));
+  // always open on a wide screen; an accordion above the steps on a phone
+  const wide = globalThis.matchMedia("(min-width: 901px)");
+  const box = element("details", { className: "dream-index-box" }, element("summary", { textContent: tr("What changed ({count})", { count: formatCount(changes.length) }) }), body);
+  const sync = () => { box.open = wide.matches || state.dream.open.has("index"); };
+  sync();
+  box.querySelector("summary").addEventListener("click", (event) => { if (wide.matches) event.preventDefault(); });  // wide: the column only folds sideways
+  box.addEventListener("toggle", () => { if (!wide.matches) { if (box.open) state.dream.open.add("index"); else state.dream.open.delete("index"); } });
+  wide.addEventListener?.("change", sync);
+  const aside = element("div", { className: "dream-index" }, box);  // not <aside>: the app styles every aside as its sidebar drawer
+  // wide screen only: fold the column sideways into a thin rail (the choice is remembered)
+  const toggle = element("button", { type: "button", className: "dream-index-toggle",
+    innerHTML: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"m15 6-6 6 6 6\"/></svg>" },
+    element("span", { className: "dream-index-badge", textContent: formatCount(changes.length) }));
+  const applyFold = () => {
+    const folded = dreamIndexFolded();
+    aside.dataset.folded = String(folded);
+    const label = tr(folded ? "Expand changes panel" : "Collapse changes panel");
+    toggle.title = label;
+    toggle.setAttribute("aria-label", label);
+    toggle.setAttribute("aria-expanded", String(!folded));
+  };
+  toggle.addEventListener("click", () => { localStorage.setItem("dreamIndexFolded", String(!dreamIndexFolded())); applyFold(); });
+  applyFold();
+  aside.prepend(toggle);
+  // the page scrolls inside the agent editor, not the window: the column may be as tall as that scroller (minus its sticky offset)
+  requestAnimationFrame(() => {
+    const scroller = aside.closest(".agent-main") ?? $("agents-view");
+    if (!scroller || typeof ResizeObserver === "undefined") return;
+    // the settings search bar sticks to the top of the same scroller: stay below it
+    const fit = () => {
+      const top = scroller.querySelector(":scope > .settings-search")?.offsetHeight ?? 0;
+      scroller.style.setProperty("--dream-top", `${top}px`);
+      aside.style.setProperty("--dream-index-max", `${Math.max(160, scroller.clientHeight - top - 16)}px`);
+    };
+    fit();
+    new ResizeObserver(fit).observe(scroller);
+  });
+  return aside;
+}
+
+const dreamIndexFolded = () => localStorage.getItem("dreamIndexFolded") === "true";
+
+function dreamIndexKindLabel(kind) {
+  return { memory: tr("Memory"), user: tr("User profile"), soul: tr("SOUL"), skill: tr("Skills"), note: tr("Palace notes"), other: tr("Other files") }[kind];
+}
+
+// the old two-column list of facts, folded: limits, timings, pending chats before and after, chats reviewed
+function renderDreamDetails(summary) {
+  const tokens = summary.tokens ?? {};
+  const details = element("details", { className: "dream-details" }, element("summary", { textContent: tr("Details") }));
+  details.dataset.key = "details";
+  details.open = state.dream.open.has("details");
+  details.append(descriptionList([
+    [tr("Tool calls"), `${formatCount(summary.tool_calls)} (${tr("{count} failed", { count: formatCount(summary.errors) })})`],
+    [tr("Tokens"), tr("{total} (input {input}, output {output})", {
+      total: formatCount(tokens.total), input: formatCount(tokens.input), output: formatCount(tokens.output),
+    })],
+    [tr("Pending chats"), tr("{before} before, {after} after", {
+      before: formatCount(summary.pending_before), after: formatCount(summary.pending_after),
+    })],
+    [tr("Chats reviewed"), summary.chats_reviewed?.length ? summary.chats_reviewed.join(", ") : "—"],
+    ...(summary.timing ? [
+      [tr("Time limit"), tr("{minutes} min, deadline {date}", {
+        minutes: formatCount(summary.timing.max_minutes), date: formatDate(summary.timing.deadline_at),
+      })],
+      [tr("Wrap-up warning"), summary.timing.warning_at ? formatDate(summary.timing.warning_at) : "—"],
+      [tr("Stop requested"), summary.timing.stop_requested_at ? formatDate(summary.timing.stop_requested_at) : "—"],
+      [tr("Closed"), formatDate(summary.timing.closed_at)],
+    ] : []),
+  ]), element("h5", { textContent: tr("Files changed") }), renderFilesChanged(summary));
+  return details;
 }
 
 function renderFilesChanged(summary) {
@@ -12735,8 +13239,10 @@ function renderFilesChanged(summary) {
     const diff = summary.diffs?.[file.path];
     const label = [element("code", { textContent: file.path }), ` · ${changes[file.change] ?? file.change}`];
     if (diff) {
-      list.append(element("details", { className: "dream-file", open: files.length <= 3 },
-        element("summary", {}, ...label), renderDiff(diff)));
+      const item = element("details", { className: "dream-file" }, element("summary", {}, ...label), renderDiff(diff));
+      item.dataset.key = `file:${file.path}`;
+      item.open = state.dream.open.has(item.dataset.key);
+      list.append(item);
     } else {
       list.append(element("div", { className: "dream-file" }, ...label));
     }
@@ -12769,71 +13275,265 @@ function expandablePre(text) {
   return [pre, more];
 }
 
-// the dream trace, grouped by step (one model call): reasoning and replies stay readable, tools are one-line rows
-// that open to show their arguments and result; RECALL's notices stand out between the steps
-function renderTrace(events) {
+// the lines of a unified diff as +/- lines (file headers and hunk marks left out)
+function dreamDiffLines(diff) {
+  return String(diff).replace(/\n$/, "").split("\n").filter((line) => !/^(\+\+\+|---|@@)/.test(line))
+    .map((line) => ({ sign: line[0] === "+" ? "+" : line[0] === "-" ? "-" : " ", text: line.slice(1) }));
+}
+
+// whether change cards open by default (the toolbar toggle; collapsed unless the person chose otherwise)
+const dreamExpandDefault = () => localStorage.getItem("dreamChangesExpanded") === "true";
+
+function setDreamCard(card, open) {
+  card.classList.toggle("open", open);
+  card.querySelector(".dream-change-head")?.setAttribute("aria-expanded", String(open));
+  state.dream.cards.set(card.dataset.key, open);
+}
+
+// a change to the agent's own files or the notes: one row (coloured edge, kind, target, +N -M, outcome) that opens to the text as +/- lines
+function renderChangeCard(call, result, change, diff) {
+  const failed = Boolean(result?.error);
+  const card = element("div", { className: `dream-change${failed ? " failed" : ""}${result ? "" : " pending"}` });
+  card.dataset.kind = change.kind;
+  card.dataset.key = `c:${call.id}`;
+  card.dataset.call = call.id;
+  const ops = [...new Set(change.ops.map((item) => item.op))];
+  const groups = diff ? [{ op: "", lines: dreamDiffLines(diff) }] : dreamChangeLines(change);
+  const lines = groups.flatMap((group) => group.lines);
+  const stat = dreamLineStats(lines);
+  const head = element("button", { type: "button", className: "dream-change-head" },
+    element("span", { className: "dream-change-icon", innerHTML: DREAM_KIND_ICONS[change.kind] }),
+    element("span", { className: "dream-change-kind", textContent: dreamKindLabel(change.kind) }),
+    change.kind === "memory" || change.kind === "user" || change.kind === "soul" ? "" : element("code", { textContent: change.target }),
+    ...ops.map((op) => element("span", { className: "dream-op", textContent: dreamOpLabel(op) })),
+    element("span", { className: "dream-change-stat" },
+      stat.add ? element("span", { className: "add", textContent: `+${stat.add}` }) : "",
+      stat.del ? element("span", { className: "del", textContent: `\u2212${stat.del}` }) : ""),
+    element("span", { className: "dream-change-mark", textContent: !result ? "\u2026" : failed ? "\u2717" : "\u2713",
+      title: failed ? tr("Failed") : "" }));
+  head.addEventListener("click", () => setDreamCard(card, !card.classList.contains("open")));
+  card.append(head);
+  const body = element("div", { className: "dream-lines" });
+  const draw = (all) => {
+    body.replaceChildren(...lines.slice(0, all ? lines.length : DREAM_CHANGE_LINES).map((line) => element("div", {
+      className: `dream-line ${line.sign === "+" ? "add" : line.sign === "-" ? "del" : "ctx"}` },
+      element("span", { className: "dream-sign", textContent: line.sign }), element("span", { textContent: line.text }))));
+    if (!all && lines.length > DREAM_CHANGE_LINES) {
+      const more = element("button", { type: "button", className: "link", textContent: tr("Show all ({count} lines)", { count: lines.length }) });
+      more.addEventListener("click", () => draw(true));
+      body.append(more);
+    }
+  };
+  draw(false);
+  if (change.kind === "memory" || change.kind === "user" || change.kind === "soul") body.dataset.op = ops.join(" ");
+  card.append(body);
+  if (failed) card.append(element("div", { className: "dream-change-error", textContent: result.result ?? "" }));  // visible even when collapsed
+  setDreamCard(card, state.dream.cards.get(card.dataset.key) ?? dreamExpandDefault());
+  return card;
+}
+
+// one other tool call as a row: icon, name, what it is about and the outcome; opens to the arguments and result
+function renderToolRow(call, result) {
+  const failed = Boolean(result?.error);
+  const mcp = mcpToolParts(call.name);
+  const row = element("details", { className: `action trace-row${failed ? " failed" : ""}` },
+    element("summary", {},
+      element("span", { className: "trace-row-icon", innerHTML: call.name.startsWith("dream_") ? ICONS.queue : ICONS.open }),
+      ...(mcp ? [element("span", { className: "action-mcp", textContent: mcp.server })] : []),
+      element("span", { className: "action-name", textContent: mcp?.tool ?? call.name }),
+      element("span", { className: "action-args", textContent: dreamToolSummary(call.name, call.arguments) }),
+      element("span", { className: "trace-row-mark", textContent: !result ? "…" : failed ? "\u2717" : "\u2713" })),
+    element("div", { className: "trace-tool-label", textContent: tr("Arguments") }),
+    ...expandablePre(JSON.stringify(call.arguments ?? {}, null, 2)),
+    ...(result ? [element("div", { className: "trace-tool-label", textContent: failed ? tr("Failed") : tr("Result") }),
+      ...expandablePre(result.result ?? "")] : []));
+  row.dataset.key = `t:${call.id}`;
+  row.open = state.dream.open.has(row.dataset.key);
+  return row;
+}
+
+// reasoning text cut to three lines, with a button that shows it all (when it is longer)
+function renderReasoning(text, key) {
+  const box = element("div", { className: "trace-reasoning-text clamped", textContent: text });
+  const wrap = element("div", { className: "trace-reasoning" }, element("div", { className: "trace-tool-label", textContent: tr("Reasoning") }), box);
+  if (state.dream.open.has(key)) box.classList.remove("clamped");
+  requestAnimationFrame(() => {
+    const open = state.dream.open.has(key);
+    if (!open && box.scrollHeight <= box.clientHeight + 1) { box.classList.remove("clamped"); return; }
+    const more = element("button", { type: "button", className: "link dream-summary-toggle", textContent: open ? tr("Show less") : tr("Show more") });
+    more.addEventListener("click", () => {
+      const nowOpen = box.classList.toggle("clamped") === false;
+      if (nowOpen) state.dream.open.add(key); else state.dream.open.delete(key);
+      more.textContent = nowOpen ? tr("Show less") : tr("Show more");
+    });
+    wrap.append(more);
+  });
+  return wrap;
+}
+
+// events grouped as the trace shows them: one item per model step (usage, reasoning, reply, tool calls) and one per notice
+function dreamTraceItems(events) {
+  const items = [];
+  let step = null;
+  for (const event of events) {
+    if (event.type === "tool_result") continue;  // shown inside its call
+    if (event.step != null && ["usage", "reasoning", "assistant", "tool_call"].includes(event.type)) {
+      if (!step || step.step !== event.step) {
+        step = { step: event.step, usage: null, reasoning: [], assistant: [], calls: [] };
+        items.push(step);
+      }
+      if (event.type === "usage") step.usage = event;
+      else if (event.type === "reasoning") step.reasoning.push(event);
+      else if (event.type === "assistant") step.assistant.push(event);
+      else step.calls.push(event);
+      continue;
+    }
+    step = null;
+    items.push({ event });
+  }
+  return items;
+}
+
+function renderDreamStep(item, results, ctx) {
+  const card = element("div", { className: "dream-step-card" });
+  const time = item.usage?.ts ? formatDate(item.usage.ts).slice(11) : "";
+  card.append(element("header", { className: "trace-card-head" },
+    element("span", { textContent: tr("Step {step}", { step: item.step }) }),
+    item.usage ? element("span", { className: "trace-card-meta", textContent: `${time ? `${time} · ` : ""}${tr("in {input} · out {output} tokens", {
+      input: formatCount(item.usage.input_tokens), output: formatCount(item.usage.output_tokens) })}` }) : ""));
+  for (const event of item.reasoning) if (event.text) card.append(renderReasoning(event.text, `r:${item.step}`));
+  for (const event of item.assistant) if (event.text) card.append(element("div", { className: "trace-assistant" }, markdown(event.text)));
+  let hasChange = false;
+  let hasError = false;
+  for (const call of item.calls) {
+    const result = results.get(call.id);
+    const change = classifyDreamTool(call.name, call.arguments);
+    if (result?.error) hasError = true;
+    if (change) {
+      hasChange = true;
+      // the session diff of a file this call alone changed; memory entries are shown from the arguments (their file diff is one long line)
+      const diff = ["soul", "skill"].includes(change.kind) && ctx.paths.get(change.path) === 1 && !result?.error ? ctx.diffs?.[change.path] : null;
+      const node = renderChangeCard(call, result, change, diff);
+      node.classList.add("trace-item", "is-change");
+      if (result?.error) node.classList.add("is-error");
+      card.append(node);
+    } else {
+      const node = renderToolRow(call, result);
+      node.classList.add("trace-item");
+      if (result?.error) node.classList.add("is-error");
+      card.append(node);
+    }
+  }
+  const section = element("section", { className: `dream-step${hasChange ? " has-change" : ""}${hasError ? " has-error" : ""}` },
+    element("div", { className: "dream-step-node", textContent: String(item.step) }), card);
+  section.dataset.step = String(item.step);
+  return section;
+}
+
+// the dream trace as a vertical timeline: a sticky filter bar, then one card per model step
+function renderTrace(events, summary, counts) {
   const trace = element("div", { className: "dream-trace" });
   if (!events?.length) {
     trace.append(element("p", { className: "model-note", textContent: tr("The trace is empty.") }));
     return trace;
   }
-  const toolsOnly = element("input", { type: "checkbox", checked: localStorage.getItem("dreamTraceTools") === "false" });
-  const toggle = element("label", { className: "model-filter trace-toggle" }, toolsOnly, ` ${tr("Reasoning only (hide tools)")}`);
-  const apply = () => trace.classList.toggle("hide-tools", toolsOnly.checked);
-  toolsOnly.addEventListener("change", () => {
-    localStorage.setItem("dreamTraceTools", toolsOnly.checked ? "false" : "true");
-    apply();
-  });
-  trace.append(toggle);
   const results = new Map(events.filter((event) => event.type === "tool_result").map((event) => [event.id, event]));
-  let card = null;
-  let cardStep = null;
+  const paths = new Map();
   for (const event of events) {
-    if (event.type === "tool_result") continue;  // shown inside its call's row
-    const inStep = event.step != null && ["usage", "reasoning", "assistant", "tool_call"].includes(event.type);
-    if (inStep && event.step !== cardStep) {
-      cardStep = event.step;
-      card = element("section", { className: "trace-card" },
-        element("header", { className: "trace-card-head" }, element("span", { textContent: tr("Step {step}", { step: event.step }) })));
-      trace.append(card);
-    }
-    if (inStep) {
-      if (event.type === "usage") {
-        card.querySelector(".trace-card-head").append(element("span", { className: "trace-card-meta",
-          textContent: `${event.ts ? `${formatDate(event.ts).slice(11)} · ` : ""}${tr("in {input} · out {output} tokens", {
-            input: formatCount(event.input_tokens), output: formatCount(event.output_tokens) })}` }));
-      } else if (event.type === "tool_call") {
-        card.append(renderTraceTool(event, results.get(event.id)));
-      } else {
-        card.append(renderTraceEvent(event));
-      }
-      continue;
-    }
-    card = null;
-    cardStep = null;
-    trace.append(renderTraceEvent(event));
+    if (event.type !== "tool_call" || results.get(event.id)?.error) continue;
+    const change = classifyDreamTool(event.name, event.arguments);
+    if (change) paths.set(change.path, (paths.get(change.path) ?? 0) + 1);
   }
-  apply();
+  const ctx = { paths, diffs: summary?.diffs };
+  const timeline = element("div", { className: "dream-timeline" });
+  const items = dreamTraceItems(events);
+  let changes = 0;
+  for (const item of items) {
+    if (item.step != null) {
+      const node = renderDreamStep(item, results, ctx);
+      changes += node.querySelectorAll(".is-change").length;
+      timeline.append(node);
+    } else {
+      const node = renderTraceEvent(item.event);
+      node.classList.add("dream-notice");
+      if (item.event.type === "error" || item.event.type === "session_finished" && item.event.error) node.classList.add("has-error");
+      timeline.append(node);
+    }
+  }
+  const empty = element("p", { className: "model-note dream-filter-empty", hidden: true });
+  const buttons = new Map();
+  const bar = element("div", { className: "dream-filter" });
+  bar.setAttribute("role", "toolbar");
+  bar.setAttribute("aria-label", tr("Filter the trace"));
+  const apply = (filter) => {
+    state.dream.filter = filter;
+    trace.dataset.filter = filter;
+    for (const [key, button] of buttons) button.setAttribute("aria-pressed", String(key === filter));
+    const none = filter === "changes" ? changes === 0 : filter === "errors" ? counts.errors === 0 && !timeline.querySelector(".has-error") : false;
+    empty.hidden = !none;
+    empty.textContent = filter === "changes" ? tr("This session changed nothing.") : tr("No errors in this session.");
+  };
+  const group = element("div", { className: "dream-filter-group" });
+  for (const [key, label] of [["all", tr("All")], ["changes", tr("Changes only")], ["errors", tr("Errors")]]) {
+    const button = element("button", { type: "button", textContent: label });
+    button.addEventListener("click", () => apply(key));
+    buttons.set(key, button);
+    group.append(button);
+  }
+  const jump = (direction) => {
+    const cards = [...timeline.querySelectorAll(".dream-change")].filter((node) => node.offsetParent);
+    if (!cards.length) return;
+    const edge = bar.getBoundingClientRect().bottom + 16;
+    const target = direction > 0
+      ? cards.find((node) => node.getBoundingClientRect().top > edge + 4)
+      : [...cards].reverse().find((node) => node.getBoundingClientRect().top < edge - 4);
+    if (!target) return;
+    setDreamCard(target, true);
+    target.style.scrollMarginTop = `${bar.offsetHeight + 12 + (parseFloat(getComputedStyle(bar).top) || 0)}px`;
+    target.scrollIntoView({ block: "start", behavior: "smooth" });
+    target.classList.remove("flash");
+    void target.offsetWidth;
+    target.classList.add("flash");
+  };
+  const toggle = element("button", { type: "button", className: "dream-expand" });
+  const syncToggle = () => {
+    const all = state.dream.expandAll ?? dreamExpandDefault();
+    toggle.textContent = all ? tr("Collapse all") : tr("Expand all");
+    toggle.setAttribute("aria-pressed", String(all));
+  };
+  toggle.addEventListener("click", () => {
+    const next = !(state.dream.expandAll ?? dreamExpandDefault());
+    state.dream.expandAll = next;
+    localStorage.setItem("dreamChangesExpanded", String(next));
+    for (const card of timeline.querySelectorAll(".dream-change")) setDreamCard(card, next);
+    syncToggle();
+  });
+  syncToggle();
+  const nav = element("div", { className: "dream-filter-nav" });
+  for (const [direction, label, arrow] of [[-1, tr("Previous change"), "\u2191"], [1, tr("Next change"), "\u2193"]]) {
+    const button = element("button", { type: "button", title: label, className: "dream-jump" },
+      element("span", { textContent: arrow }), element("span", { className: "dream-jump-label", textContent: label }));
+    button.setAttribute("aria-label", label);
+    button.addEventListener("click", () => jump(direction));
+    nav.append(button);
+  }
+  nav.prepend(toggle);
+  bar.append(group, nav);
+  trace.append(bar, empty, timeline);
+  apply(state.dream.filter ?? "all");
+  // the index jumps here: show the step (the "errors" filter would hide a step without errors), open the change, scroll and flash
+  trace.jumpTo = (step, callId) => {
+    const target = (callId && timeline.querySelector(`[data-call="${CSS.escape(callId)}"]`)) || timeline.querySelector(`[data-step="${CSS.escape(String(step))}"]`);
+    if (!target) return;
+    if (target.matches(".dream-change")) setDreamCard(target, true);
+    if (state.dream.filter === "errors" && !target.closest(".dream-step.has-error")) apply("all");
+    target.style.scrollMarginTop = `${bar.offsetHeight + 12 + (parseFloat(getComputedStyle(bar).top) || 0)}px`;
+    target.scrollIntoView({ block: "start", behavior: "smooth" });
+    target.classList.remove("flash");
+    void target.offsetWidth;
+    target.classList.add("flash");
+  };
   return trace;
-}
-
-// one tool call as a compact row: name, a short hint of the arguments, size and outcome; opens to the details
-function renderTraceTool(call, result) {
-  const args = call.arguments ?? {};
-  const hint = Object.values(args).filter((value) => typeof value === "string" || typeof value === "number")
-    .map(String).join(" · ");
-  const outcome = !result ? "…" : result.error ? "\u2717" : "\u2713";
-  const size = result ? tr("{count} characters", { count: formatCount((result.result ?? "").length) }) : "";
-  return element("details", { className: `trace-tool${result?.error ? " failed" : ""}` },
-    element("summary", {},
-      ...(mcpToolParts(call.name) ? [element("span", { className: "action-mcp", textContent: mcpToolParts(call.name).server })] : []),
-      element("span", { className: "trace-tool-name", textContent: mcpToolParts(call.name)?.tool ?? call.name }),
-      element("span", { className: "trace-tool-hint", textContent: hint.length > 90 ? `${hint.slice(0, 90)}…` : hint }),
-      element("span", { className: "trace-tool-meta", textContent: [size, outcome].filter(Boolean).join(" ") })),
-    element("div", { className: "trace-tool-label", textContent: tr("Arguments") }),
-    ...expandablePre(JSON.stringify(args, null, 2)),
-    ...(result ? [element("div", { className: "trace-tool-label", textContent: result.error ? tr("Failed") : tr("Result") }),
-      ...expandablePre(result.result ?? "")] : []));
 }
 
 function renderTraceEvent(event) {
@@ -12919,7 +13619,10 @@ async function routeFromHash(hash = location.hash) {
   await showTab("agents");
   const agentId = match[1] && decodeURIComponent(match[1]);
   if (!agentId || !state.agentConfigs.some((agent) => agent.id === agentId)) return true;
-  openAgent(agentId);
+  if (!(await openAgent(agentId))) {
+    setDreamHash(agentHash(currentAgentPanel()));  // keep the address of the page that stays open
+    return true;
+  }
   const panel = { soul: "soul", dream: "dream", dreams: "sessions" }[match[2]] ?? "basic";
   await showAgentPanel(panel);
   if (match[3]) await openDreamSession(decodeURIComponent(match[3]));
@@ -12931,7 +13634,16 @@ globalThis.addEventListener("hashchange", () => routeFromHash());
 $("soul-content").addEventListener("input", () => {
   renderCount("soul-count", $("soul-content").value.length, Number($("soul-content").dataset.max || 15000));
 });
-$("soul-save").addEventListener("click", saveSoul);
+$("agent-savebar-save").addEventListener("click", saveAllAgentEdits);
+$("agent-savebar-discard").addEventListener("click", discardAgentEdits);
+// any edit of the three files or of the Dream form moves the unsaved count
+for (const id of ["soul-content", "memory-content", "user-memory-content"]) $(id).addEventListener("input", updateSavebar);
+for (const type of ["input", "change"]) $("dream-form").addEventListener(type, updateSavebar);
+globalThis.addEventListener("beforeunload", (event) => {
+  if (!state.user || !savebarPending().length) return;
+  event.preventDefault();
+  event.returnValue = "";
+});
 $("soul-default").addEventListener("click", () => {
   $("soul-content").value = state.defaultSoul;
   renderCount("soul-count", state.defaultSoul.length, Number($("soul-content").dataset.max) || state.defaultSoul.length);
@@ -12944,7 +13656,6 @@ for (const [target, id] of Object.entries(MEMORY_IDS)) {
   $(`${id}-content`).addEventListener("input", () => {
     renderCount(`${id}-count`, $(`${id}-content`).value.length, state.dream.memoryLimits[target] ?? 0);
   });
-  $(`${id}-save`).addEventListener("click", () => saveMemory(target));
 }
 for (const radio of document.querySelectorAll('input[name="dream-mode"]')) {
   radio.addEventListener("change", syncDreamScheduleInputs);
