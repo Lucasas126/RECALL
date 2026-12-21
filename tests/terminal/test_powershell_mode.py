@@ -173,3 +173,19 @@ class Rules(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ToolLevel(unittest.TestCase):
+    def test_terminal_tool_has_shell_parameter_and_validates_it(self):
+        from src.agent.toolsets.terminal import TERMINAL_NOTICE, build_terminal_tools
+        from tests.support.terminal_helpers import resolved_agent
+        backend = FakeBackend()
+        tools = {t.__name__: t for t in build_terminal_tools(resolved_agent("off"), backends={"box": backend})}
+        terminal = tools["terminal"]
+        self.assertIn("shell", terminal.__wrapped__.__code__.co_varnames if hasattr(terminal, "__wrapped__") else terminal.__code__.co_varnames)
+        self.assertIn("error: unknown shell 'cmd'", terminal(command="dir", shell="cmd"))
+        self.assertEqual(backend.calls, [])
+        out = terminal(command="Get-Date", shell="powershell")
+        self.assertIn("exit code: 0", out)
+        self.assertIn("-EncodedCommand", backend.calls[0].command)
+        self.assertIn("shell=powershell", TERMINAL_NOTICE)

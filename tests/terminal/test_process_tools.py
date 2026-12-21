@@ -189,3 +189,29 @@ class SshProcessTests(ToolsBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PowerShellProcessTests(ToolsBase):
+    def test_process_start_powershell_runs_the_encoded_command_and_audits_the_script(self) -> None:
+        from unittest.mock import patch
+
+        backend = SshBackend("box", ssh_config())
+        tools = self.tools(backend=backend)
+        seen = {}
+
+        def fake_start(**kwargs):
+            seen.update(kwargs)
+            return {"id": kwargs["process_id"]}
+
+        registry = process_tools.process_registry(self.root)
+        with patch.object(registry, "start_local", side_effect=fake_start):
+            out = tools["process_start"]("Get-Date", shell="powershell")
+            bad = tools["process_start"]("dir", shell="cmd")
+        self.assertIn("started process", out)
+        self.assertIn("error: unknown shell 'cmd'", bad)
+        self.assertIn("powershell.exe", seen["argv"][-1])
+        self.assertIn("-EncodedCommand", seen["argv"][-1])
+        self.assertEqual(seen["command"], "Get-Date")
+        lines = [json.loads(line) for line in audit_path(self.root, "u", "a").read_text().splitlines()]
+        self.assertEqual(lines[-1]["command"], "Get-Date")
+        self.assertEqual(lines[-1]["shell"], "powershell")

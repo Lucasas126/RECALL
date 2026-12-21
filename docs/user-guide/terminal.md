@@ -459,6 +459,21 @@ files**: start with no allow rule for it, so every command waits for your tap. E
    in `terminal_backends` (example above) and run `terminal-test --backend pc`.
 7. **The PC must be on and awake** when the agent uses it; otherwise calls fail with exit code 255 (ssh failed). Dreams never use it.
 
+### PowerShell on a Windows backend
+
+Calling `powershell.exe` by hand through the login shell loses quotes, `$` and parentheses (bash and PowerShell both parse the line). Instead the agent passes the script as written with `shell: "powershell"` on `terminal` (and `process_start`); the default `bash` is unchanged.
+
+- RECALL encodes the script as UTF-16LE base64 and runs `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand <base64>` through the backend. Base64 has no character a shell can change. The script starts with a line that makes the output UTF-8; the rest is yours (no `$ErrorActionPreference` or `$ProgressPreference` is added).
+- **What approvals see**: the policy, the approval rules, the approval card, the reviewer and the audit trail always get the readable script, never the base64 (the audit line has `"shell": "powershell"`). A script is judged as ONE unit written `powershell: <script>` for command rules, so a rule for a bash command never allows a script, and `exact` rules and "approve always" match the whole script only. A recursive delete of a drive, a profile or a system folder is blocked outright; other recursive deletes, restarts, registry deletes, `Invoke-Expression`, stopping processes or services and similar are `dangerous`. The bash checks run on the text too. The check is best effort, like the bash one.
+- **Working directory**: a Windows path (`C:\work`, `G:/data`) in `workdir` becomes `Set-Location -LiteralPath` inside the script (bash starts in `~`); a POSIX path (`/mnt/c/work`) is used by the bash wrapper as usual.
+- **Size**: the Windows command line holds about 32,000 characters and base64 is 2.7 times the script, so a script over about 10,000 characters is refused with a message (write it with `sandbox_write` and run it from a short script). Nothing falls back to stdin: a stdin race on Windows OpenSSH was reported.
+- **Output**: the `#< CLIXML ... </Objs>` blocks `powershell.exe` writes to stderr are removed (progress and information records are dropped; error text is kept as plain text).
+- The `powershell.exe` program must be on the login shell's PATH (WSL2 and Git Bash on Windows normally have it).
+
+### File tools and Windows paths
+
+The file tools write the temporary file next to the target (and fall back to writing a writable file in place when the directory refuses a new file, with a clear message when it cannot). A drive path (`C:\Users\x\f.txt`, `G:/x`) is translated by the backend with `wslpath -u` (WSL2) or `cygpath -u` (Git Bash); a backend with neither refuses it with a clear message instead of creating a file named like the path. A `/mnt/c/...` path works on WSL2 directly.
+
 See the [security notes](../deployment/security.md#terminal-sandbox) before enabling it.
 
 ## audit
