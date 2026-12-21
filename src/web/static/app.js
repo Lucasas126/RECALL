@@ -769,6 +769,13 @@ function dreamScheduleFromPicker(picker) {
   }
   return { ...none, every_hours: n == null || Number.isNaN(n) ? n : n * per };
 }
+// Save bar of the Soul & memory and Dream tabs: the items whose current text differs from the copy loaded or saved last.
+// An item without a snapshot (its tab was never loaded) is never reported, so a reverted edit is clean again.
+const SAVEBAR_ITEMS = ["soul", "memory", "user", "dream"];
+function savebarChanges(snapshot, current) {
+  if (!snapshot) return [];
+  return SAVEBAR_ITEMS.filter((item) => typeof snapshot[item] === "string" && current[item] !== snapshot[item]);
+}
 // ---- end settings helpers
 
 // ---- number fields and setting rows (DOM)
