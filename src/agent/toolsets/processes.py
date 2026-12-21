@@ -12,9 +12,14 @@ from src.terminal.audit import audit_path
 from src.terminal.backends import LocalBackend, SshBackend, minimal_env, scrubbed_env
 from src.terminal.context import current_run
 from src.terminal.output import clean, redact
+from src.terminal.powershell import bash_cwd, check_shell, wire_command
 from src.terminal.processes import RUNNING, ProcessError, ProcessRegistry
 from src.terminal.session import TerminalSession
 
+SHELL_HELP = (
+    "'bash' (default) or 'powershell': the command is then a PowerShell script, passed intact to powershell.exe on a "
+    "Windows backend"
+)
 _registries: dict[str, ProcessRegistry] = {}
 
 PROCESS_WAKE_HEAD = (
@@ -90,6 +95,7 @@ def build_process_tools(
         workdir: Annotated[str | None, "working directory on the backend (default: the backend's workdir)"] = None,
         backend: Annotated[str | None, "which backend (machine) to use; omit for the default"] = None,
         notify_on_complete: Annotated[bool, "wake this chat with a message when the process ends (default true)"] = True,
+        shell: Annotated[str | None, SHELL_HELP] = None,
     ) -> str:
         """Start a long-running command in the background and return its id at once (builds, test suites, servers,
         downloads). The same approval rules as `terminal` apply to the start. Then use `process_read` for the output,
@@ -102,29 +108,34 @@ def build_process_tools(
         ssh = isinstance(session.backend, SshBackend)
         if not ssh and not isinstance(session.backend, LocalBackend):
             return "error: background processes are not available on this backend; use `terminal` with a timeout"
-        allowed, denial = session.authorize("process_start", command, command, cwd=workdir or None)
+        try:
+            shell = check_shell(shell)
+        except ValueError as exc:
+            return f"error: {exc}"
+        allowed, denial = session.authorize("process_start", command, command, cwd=workdir or None, shell=shell)
         if denial is not None:
             return denial
         cwd, ruling, verdict, decision = allowed
+        wire, start_cwd = (wire_command(command, cwd), bash_cwd(cwd)) if shell == "powershell" else (command, cwd)
         run = current_run()
         started = time.monotonic()
         process_id = "p" + uuid.uuid4().hex[:8]
         if ssh:
             where = dict(
-                argv=session.backend.process_argv(command, cwd, process_id), cwd=None, env=minimal_env(), kind="ssh",
+                argv=session.backend.process_argv(wire, start_cwd, process_id), cwd=None, env=minimal_env(), kind="ssh",
                 remote_stop=session.backend.kill_remote,
             )
         else:
-            where = dict(argv=[*LocalBackend.shell(), command], cwd=session.local_cwd(cwd), env=scrubbed_env())
+            where = dict(argv=[*LocalBackend.shell(), wire], cwd=session.local_cwd(start_cwd), env=scrubbed_env())
         try:
             record = registry.start_local(
                 user_id=user_id, agent_id=agent_id, chat_id=run.chat_id if run else "", backend=chosen, command=command,
                 notify=notify_on_complete, process_id=process_id, **where,
             )
         except ProcessError as exc:
-            session._audit("process_start", command, cwd, decision, None, time.monotonic() - started, verdict=verdict.level, ruling=ruling)
+            session._audit("process_start", command, cwd, decision, None, time.monotonic() - started, verdict=verdict.level, ruling=ruling, shell=shell)
             return f"error: {exc}"
-        session._audit("process_start", command, cwd, decision, None, time.monotonic() - started, verdict=verdict.level, ruling=ruling)
+        session._audit("process_start", command, cwd, decision, None, time.monotonic() - started, verdict=verdict.level, ruling=ruling, shell=shell)
         note = session.approval_note(decision, ruling)
         wake = "You will be woken with a message when it ends." if notify_on_complete else "No message will wake you; poll it."
         return "\n".join(filter(None, [note, f"started process {record['id']} on {chosen}. {wake}"]))

@@ -161,8 +161,13 @@ class Action:
     backend_kind: str = ""
     dangerous: bool = False
     danger_reason: str = ""
+    shell: str = "bash"  # `powershell`: `command` is a PowerShell script, judged as ONE unit marked `powershell: ...`
 
     def units(self) -> list[str]:
+        if self.tool == "terminal" and self.shell == "powershell":
+            from src.terminal.powershell import rule_unit  # lazily: that module imports the policy
+
+            return [rule_unit(self.command)]
         if self.tool == "terminal":
             return command_units(self.command)
         return []
@@ -333,7 +338,8 @@ def rule_key(rule: ApprovalRule) -> str:
 def action_signature(action: Action) -> str:
     """The identity of an action for a session grant: tool kind, backend and the exact command or path."""
     target = action.command if action.tool == "terminal" else action.path
-    return f"{action.tool}\x1f{action.backend}\x1f{target}"
+    shell = f"\x1f{action.shell}" if action.shell != "bash" else ""
+    return f"{action.tool}\x1f{action.backend}\x1f{target}{shell}"
 
 
 def offered_scopes(rules: RuleSet, action: Action, *, decision: Decision) -> tuple[str, ...]:
