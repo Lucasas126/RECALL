@@ -1138,6 +1138,8 @@ _SPANISH = {
     "Skills": "Skills",
     "User profile": "Perfil de usuario",
     "What changed ({count})": "Qué cambió ({count})",
+    "Collapse changes panel": "Contraer el panel de cambios",
+    "Expand changes panel": "Expandir el panel de cambios",
     "Changes only": "Solo cambios",
     "Details": "Detalles",
     "Errors": "Errores",

@@ -13010,6 +13010,21 @@ function renderDreamIndex(changes, events, summary, trace) {
   box.addEventListener("toggle", () => { if (!wide.matches) { if (box.open) state.dream.open.add("index"); else state.dream.open.delete("index"); } });
   wide.addEventListener?.("change", sync);
   const aside = element("div", { className: "dream-index" }, box);  // not <aside>: the app styles every aside as its sidebar drawer
+  // wide screen only: fold the column sideways into a thin rail (the choice is remembered)
+  const toggle = element("button", { type: "button", className: "dream-index-toggle",
+    innerHTML: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"m15 6-6 6 6 6\"/></svg>" },
+    element("span", { className: "dream-index-badge", textContent: formatCount(changes.length) }));
+  const applyFold = () => {
+    const folded = dreamIndexFolded();
+    aside.dataset.folded = String(folded);
+    const label = tr(folded ? "Expand changes panel" : "Collapse changes panel");
+    toggle.title = label;
+    toggle.setAttribute("aria-label", label);
+    toggle.setAttribute("aria-expanded", String(!folded));
+  };
+  toggle.addEventListener("click", () => { localStorage.setItem("dreamIndexFolded", String(!dreamIndexFolded())); applyFold(); });
+  applyFold();
+  aside.prepend(toggle);
   // the page scrolls inside the agent editor, not the window: the column may be as tall as that scroller (minus its sticky offset)
   requestAnimationFrame(() => {
     const scroller = aside.closest(".agent-main") ?? $("agents-view");
@@ -13025,6 +13040,8 @@ function renderDreamIndex(changes, events, summary, trace) {
   });
   return aside;
 }
+
+const dreamIndexFolded = () => localStorage.getItem("dreamIndexFolded") === "true";
 
 function dreamIndexKindLabel(kind) {
   return { memory: tr("Memory"), user: tr("User profile"), soul: tr("SOUL"), skill: tr("Skills"), note: tr("Palace notes"), other: tr("Other files") }[kind];
