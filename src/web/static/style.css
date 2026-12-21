@@ -1395,6 +1395,8 @@ html.resizing-sidebar #app { transition: none; }
 /* in the agent editor the footer sits on the page, not on a panel: no lighter band that sticks out past the content, and its right edge lines up with the content column (same 4px gutter as .agent-main) */
 #agent-editor > .settings-footer { background: transparent; padding-right: 4px; }
 .settings-footer p:empty, .settings-footer-state:not(:has(.model-note:not(:empty))) { display: none; }
+.settings-actions > .settings-footer-aside { margin-right: auto; }
+@media (max-width: 800px) { .settings-actions > .settings-footer-aside { margin-right: 0; } }
 @media (max-width: 800px) {
   #agent-editor { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto; gap: 8px; }
   #agent-editor > .agent-tabs { grid-row: 2; flex-direction: row; overflow-x: auto; padding-bottom: 4px; border-bottom: 1px solid var(--line); scrollbar-width: none; }
