@@ -8401,7 +8401,7 @@ function actionStep(action) {
   for (const [label, text] of [[tr("Arguments"), argsText], ...(why ? [[action.approval.kind === "reviewer" ? tr("Reviewer") : tr("Explanation"), why]] : []), ...(ruleNote ? [[tr("Approval"), ruleNote]] : []), [tr("Result"), String(action.result ?? "")]]) {
     if (!text) continue;
     const block = document.createElement("div");
-    block.className = "action-block";
+    block.className = `action-block${label === tr("Result") ? " action-result" : ""}`;
     block.append(
       Object.assign(document.createElement("div"), { className: "action-label", textContent: label }),
       Object.assign(document.createElement("pre"), { textContent: text }),

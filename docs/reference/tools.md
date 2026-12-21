@@ -318,8 +318,8 @@ groups. The web group registers `web_search` and `web_retrieve` when the shared
 key is set; the memory groups expose the corresponding read or edit tools. With `tools: false`
 no tools are registered and the key is not resolved. Web actions use the same
 chat events and history display as memory actions. The complete result enters
-the active context, while the action preview stored with the turn is truncated
-to 500 characters.
+the active context and is stored whole with the turn (the only cap is
+`agent.max_tool_result_chars`), so a reloaded chat gives the model the same result.
 
 The shared tool-group catalog is returned by `GET /api/tool-groups` (each group
 with `id`, `name`, `description` and `default`) and is selectable in the web
