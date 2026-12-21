@@ -99,11 +99,13 @@ test("a replayed injection whose turn the saved chat already drew adds no second
   const view = { name: "A", querySelector: (selector) => (selector.includes('data-index="4"') ? {} : null) };
   const calls = fresh();
   const state = { agentId: "atlas", chatId: "chat-a", view, user: { agents: [] }, views: new Map(), messageQueue: null };
-  const request = { agentId: "atlas", chatId: "chat-a", reply: { el: { parentNode: view }, settleMemory() {} } };
+  let removed = 0;
+  const request = { agentId: "atlas", chatId: "chat-a", reply: { el: { parentNode: view, remove() { removed += 1; } }, settleMemory() {} } };
   const context = load(state, calls);
   context.injectQueuedTurn(request, { ids: ["q1"], text: "queued text", index: 4, media: [voice] });
   assert.deepEqual(calls.bubbles.map((b) => b.role), ["assistant"]);  // only the continuation of the reply
   assert.equal(request.reply, calls.bubbles[0]);
+  assert.equal(removed, 1);  // the replayed copy of the segment before the turn is dropped
   request.reply.el = { parentNode: view };
   context.injectQueuedTurn(request, { ids: ["q2"], text: "later", index: 6 });  // a turn not drawn yet is drawn
   assert.deepEqual(calls.bubbles.map((b) => b.role), ["assistant", "user", "assistant"]);

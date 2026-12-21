@@ -11869,6 +11869,8 @@ function injectQueuedTurn(request, payload) {
   request.reply.settleMemory?.();
   // a page opened mid-reply already drew this turn from the saved chat, and the replayed event is not a second message
   const drawn = payload?.index != null && view.querySelector?.(`:scope > .msg.user[data-index="${payload.index}"]`);
+  // the reply drawn so far is a replay of text the saved chat already drew before that turn: drop it, the reply continues below
+  if (drawn) request.reply.el?.remove?.();
   if (!drawn) {
     const sent = addMessage("user", view, userAuthor(state.user?.agents?.find((a) => a.id === request.agentId)?.shared, state.user));
     sent.text(turn.text, uploadsFromText(payload?.text));
