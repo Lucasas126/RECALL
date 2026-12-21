@@ -467,7 +467,6 @@ details.action.failed .action-mcp { color: var(--danger); background: color-mix(
 .action-block { margin: 6px 0 0 20px; }
 .action-label { font: 600 .6875rem/1 var(--sans); letter-spacing: .12em; text-transform: uppercase; margin-bottom: 4px; }
 details.action pre { margin: 0; padding: 10px 12px; background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; white-space: pre-wrap; word-break: break-word; font: 400 .78125rem/1.6 var(--mono); max-height: var(--tool-block-max); overflow: auto; }
-details.action .action-result pre { max-height: min(70vh, 640px); }  /* the whole stored result: a long output scrolls in a taller block */
 /* subagent task cards, wake bubbles and the worker-chat dialog */
 .task-card > summary { gap: 8px; }
 .task-card > summary .task-title { flex: 1 1 12rem; min-width: min(12rem, 100%); overflow: hidden; text-overflow: ellipsis; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }  /* a long goal takes its own line (two at most) instead of breaking into one word per line */
