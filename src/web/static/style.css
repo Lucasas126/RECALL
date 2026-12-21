@@ -965,7 +965,7 @@ details.thinking { border-left: 2px solid var(--line); padding-left: 10px; displ
 .dream-card:hover { border-color: var(--line-strong); background: var(--panel); }
 .dream-card.active { background: var(--accent-soft); }
 .dream-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.dream-card-date { font-weight: 600; }
+.dream-card-date { font-weight: 600; line-height: 1.2; min-width: 0; overflow-wrap: anywhere; }
 .dream-card-line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; color: var(--muted); font-size: .9em; }
 .dream-card-line.failed { color: var(--danger); }
 .dream-meta { display: flex; flex-wrap: wrap; gap: 2px 0; color: var(--muted); font-size: .85em; }
@@ -983,7 +983,7 @@ details.thinking { border-left: 2px solid var(--line); padding-left: 10px; displ
 .dream-chip[data-kind] { border-color: color-mix(in srgb, var(--kind) 55%, transparent); background: color-mix(in srgb, var(--kind) 13%, transparent); }
 .dream-head { display: flex; flex-direction: column; gap: 4px; }
 .dream-head-title { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
-.dream-head h4 { margin: 0; }
+#dream-session-body .dream-head h4 { margin: 0; line-height: 1.2; }
 .dream-banner { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--warn-line); border-left-width: 4px; background: var(--warn-bg); color: var(--text); font-size: .9em; overflow-wrap: anywhere; }
 .dream-banner strong { color: var(--warn); }
 .dream-banner.failed, .dream-banner.interrupted { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, var(--bg)); }
@@ -998,7 +998,7 @@ details.thinking { border-left: 2px solid var(--line); padding-left: 10px; displ
 .dream-details dt { color: var(--muted); }
 .dream-details dd { margin: 0; overflow-wrap: anywhere; }
 .dream-badge.interrupted, .dream-badge.failed { border-color: var(--danger); }
-.dream-badge { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); font-size: .85em; }
+.dream-badge { display: inline-flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; min-height: 1.7em; padding: 0 8px; border-radius: 999px; border: 1px solid var(--line); font-size: .85em; line-height: 1.2; white-space: nowrap; }
 .dream-badge.completed { color: var(--ok); }
 .dream-badge.running { color: var(--accent); border-color: var(--accent); }
 .dream-badge.failed, .dream-badge.interrupted { color: var(--danger); }
