@@ -1018,6 +1018,14 @@ function tabDropIndex(centers, x) {
       for (const [agent, entry] of shared.sections) entry.mount.hidden = agent !== shared.sel.selected;
       renderTabs();
     }
+    // Switching between one chat and the split view keeps the panel as the user sees it. The two stored choices only
+    // decide the state at page load, so both get the visible state here and a reload after the switch agrees with it.
+    function carryOpen() {
+      const open = isOpen();
+      if (isNarrow()) return open;   // narrow screens close the panel on a switch and keep what was chosen on a wide one
+      try { for (const key of [OPEN_KEY, SHARED_OPEN_KEY]) storageLocal?.setItem(key, open ? "1" : "0"); } catch { /* ignore */ }
+      return open;
+    }
     // The page that owns the split says which agents have a pane (none: the split is over) and which agent has the
     // focus. Idempotent.
     function setShared(agents, { panes = 0, focusAgent = "" } = {}) {
@@ -1033,9 +1041,7 @@ function tabDropIndex(centers, x) {
         switcher.hidden = true;
         switcher.replaceChildren();
         document.documentElement.style.removeProperty("--chat-min");
-        let open = false;
-        try { open = storageLocal?.getItem(OPEN_KEY) === "1"; } catch { /* ignore */ }
-        setOpen(open && !isNarrow(), { remember: false });
+        setOpen(carryOpen() && !isNarrow(), { remember: false });
         main.render();
         renderTabs();
         return;
@@ -1050,9 +1056,7 @@ function tabDropIndex(centers, x) {
       filesBody.replaceChildren(switcher, ...list.map((id) => shared.sections.get(id).mount));
       paintShared();
       if (!was) {
-        let open = false;
-        try { open = storageLocal?.getItem(SHARED_OPEN_KEY) === "1"; } catch { /* ignore */ }
-        setOpen(open && !isNarrow(), { remember: false });
+        setOpen(carryOpen() && !isNarrow(), { remember: false });
       } else if (isOpen()) { ensureExplorer(); applyWidth(currentWidth()); }
       splitApi()?.pushLayout?.();
     }
