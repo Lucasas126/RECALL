@@ -917,9 +917,15 @@ class Agent:
         content = self._user_content(item["text"], attachments)
         channel, author = item.get("channel"), item.get("author")
         extra_author = {"author": author} if author else {}
-        self._log_turn("user", content, ts=ts, **dict(item.get("meta") or {}, channel=channel, **extra_author))
+        turn = self._log_turn("user", content, ts=ts, **dict(item.get("meta") or {}, channel=channel, **extra_author))
         self.messages.append({"role": "user", "content": self._stamped(content, ts, channel, author)})
-        yield ("steered", {"text": item["text"], "ids": list((item.get("meta") or {}).get("_queue_ids", ()))})
+        # `media` (references, as history returns them) and `index` (the turn's stored position) let a page draw the turn
+        # like the saved chat does, and recognise it when it already drew it from the saved chat
+        yield ("steered", {
+            "text": item["text"], "ids": list((item.get("meta") or {}).get("_queue_ids", ())),
+            "index": self.sources.conversations().turn_count(self.chat_id) - 1,
+            **({"media": turn["media"]} if turn.get("media") else {}),
+        })
 
     def _take_assoc_result(self) -> Iterator[tuple[str, dict]]:
         """Use the finished recall job's hint (once per turn), yielding a memory event for the channels."""
@@ -1250,15 +1256,16 @@ class Agent:
             return [*reply, {"type": "text", "text": marker}]
         return f"{reply}\n\n{marker}"
 
-    def _log_turn(self, role: str, content: str | list[dict], **extra) -> None:
-        """Persist a turn to the active chat's jsonl (independent of in-context memory)."""
+    def _log_turn(self, role: str, content: str | list[dict], **extra) -> dict:
+        """Persist a turn to the active chat's jsonl (independent of in-context memory); the stored turn comes back."""
         extra = {k: v for k, v in extra.items() if v is not None}
         replaces = role == "assistant" and self._checkpointed  # the final turn takes the place of the checkpoint
         if replaces:
             self._checkpointed = False
-        self.sources.conversations().append(self.chat_id, role, content, drop_checkpoint=replaces, **extra)
+        turn = self.sources.conversations().append(self.chat_id, role, content, drop_checkpoint=replaces, **extra)
         if role == "user":
             self._count_dream_activity()
+        return turn
 
     def _count_dream_activity(self) -> None:
         """Count a stored user turn toward the dream activity trigger (every kind of chat counts; dream sessions are no chats)."""
