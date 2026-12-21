@@ -13007,6 +13007,7 @@ function renderDreamIndex(changes, events, summary, trace) {
   const box = element("details", { className: "dream-index-box" }, element("summary", { textContent: tr("What changed ({count})", { count: formatCount(changes.length) }) }), body);
   const sync = () => { box.open = wide.matches || state.dream.open.has("index"); };
   sync();
+  box.querySelector("summary").addEventListener("click", (event) => { if (wide.matches) event.preventDefault(); });  // wide: the column only folds sideways
   box.addEventListener("toggle", () => { if (!wide.matches) { if (box.open) state.dream.open.add("index"); else state.dream.open.delete("index"); } });
   wide.addEventListener?.("change", sync);
   const aside = element("div", { className: "dream-index" }, box);  // not <aside>: the app styles every aside as its sidebar drawer
