@@ -5,6 +5,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Web: the agent editor's tab list (Basic, Tools, MCP, Folders, Soul & memory, Dream, Dream sessions) has an icon per tab and folds to an icons-only rail with the same fold button as the Settings section list; the choice is remembered on the device. On narrow screens it stays a row of icon-and-name tabs.
 - Fix: a chat reloaded from its file now gives the model exactly the context the live agent had, so a rebuilt agent (idle 30 minutes, evicted, after a restart or 20 days later) no longer breaks the provider's prompt cache or loses context. A tool result is stored whole, as the model received it (the 500-character cut is gone; the only cap is `agent.max_tool_result_chars` with its per-round budget), and an assistant turn also stores `rounds`: the provider's call ids, the argument text the model sent, the text of each round and the calls a stop left unrun. A reloaded assistant message keeps its `reasoning` as the live one did, and a mid-reply turn written before a queued message is no longer replayed as a plain message. Older chats (results cut to 500 characters, generated call ids) load as before, with no migration. Chat files grow with long results.
 - Web: a tool step shows the whole stored result in the usual compact block, which scrolls. The limit is display only. Telegram keeps its own display limits.
 
