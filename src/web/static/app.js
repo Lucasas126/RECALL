@@ -13083,7 +13083,6 @@ for (const [target, id] of Object.entries(MEMORY_IDS)) {
   $(`${id}-content`).addEventListener("input", () => {
     renderCount(`${id}-count`, $(`${id}-content`).value.length, state.dream.memoryLimits[target] ?? 0);
   });
-  $(`${id}-save`).addEventListener("click", () => saveMemory(target));
 }
 for (const radio of document.querySelectorAll('input[name="dream-mode"]')) {
   radio.addEventListener("change", syncDreamScheduleInputs);
