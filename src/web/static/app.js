@@ -1529,6 +1529,77 @@ function notifySoundIsDuplicate({ kind, here, hidden, fromStream }) {
   return !fromStream && kind === "reply" && Boolean(here) && !hidden;
 }
 
+// The sound player: ONE AudioContext, kept only while it is needed. A running context holds the audio output open and can block
+// the computer's sleep, so it is suspended `idleMs` after the last sound ends (and when the page is hidden, once no sound is
+// playing) and resumed before the next one, which starts `leadMs` later so the resume does not clip it. Two sounds asked while
+// it resumes play in order (`chain`). Everything outside (the clock, the constructor) is injected so it can be tested.
+function notifyAudioPlayer({ getCtor, sounds, setTimer, clearTimer, idleMs = 30000, leadMs = 100, disabled = () => false }) {
+  let ctx = null;
+  let timer = null;
+  let active = 0;
+  let chain = Promise.resolve();
+  const disarm = () => { if (timer !== null) { clearTimer(timer); timer = null; } };
+  const suspend = () => {
+    disarm();
+    if (ctx && active === 0 && ctx.state === "running") ctx.suspend().catch(() => {});
+  };
+  const arm = (ms) => { disarm(); timer = setTimer(() => { timer = null; suspend(); }, ms); };
+  async function playNow(name) {
+    const params = sounds[name];
+    if (!params || !ctx) return;
+    const mine = ctx;
+    disarm();
+    if (mine.state !== "running") {
+      try { await mine.resume(); } catch { /* no gesture yet: stays silent as before */ }
+      if (mine !== ctx || mine.state !== "running") { if (mine === ctx) arm(idleMs); return; }
+    }
+    const t0 = mine.currentTime + leadMs / 1000;
+    const end = t0 + params.ms / 1000;
+    const osc = mine.createOscillator();
+    const gain = mine.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(params.from, t0);
+    osc.frequency.exponentialRampToValueAtTime(params.to, end);
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.linearRampToValueAtTime(params.gain, t0 + params.attackMs / 1000);
+    gain.gain.exponentialRampToValueAtTime(0.0001, end);
+    osc.connect(gain).connect(mine.destination);
+    active += 1;
+    osc.onended = () => { osc.disconnect(); gain.disconnect(); active -= 1; if (mine === ctx) arm(idleMs); };
+    osc.start(t0);
+    osc.stop(end + 0.02);
+    arm(idleMs + leadMs + params.ms);   // in case `onended` never comes
+  }
+  return {
+    // From a user gesture (or the first click of a page that opens with the sound on): create or resume the context.
+    unlock() {
+      if (disabled()) return null;
+      try {
+        const Ctx = getCtor();
+        if (!Ctx) return null;
+        ctx ??= new Ctx();
+        if (ctx.state === "suspended") ctx.resume().catch(() => {});
+        if (active === 0) arm(idleMs);
+      } catch { ctx = null; }
+      return ctx;
+    },
+    play(name) {
+      chain = chain.then(() => playNow(name)).catch(() => {});
+      return chain;
+    },
+    suspend,
+    // The sound switch is off: release the context for good.
+    close() {
+      disarm();
+      const old = ctx;
+      ctx = null;
+      active = 0;
+      if (old) old.close().catch(() => {});
+    },
+    get context() { return ctx; },
+  };
+}
+
 // ---- end notifications: pure helpers
 
 // ------------------------------------------------------------------ login
@@ -15006,38 +15077,23 @@ const NOTIFY_TEST_TIP = "Plays two sounds in a row. The first is used when a rep
 function notifySoundOn() {
   return state.preferences?.notify_sound === true;
 }
-let notifyAudio = null;
+const notifyAudio = notifyAudioPlayer({
+  getCtor: () => window.AudioContext || window.webkitAudioContext,
+  sounds: NOTIFY_SOUNDS,
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+  clearTimer: (id) => clearTimeout(id),
+  disabled: () => IS_PANE,   // the main view plays the sound
+});
 // The browser only lets a page make sound after a user gesture: create or resume the context from one (the switch, the test
 // button, the first click or key press of a page that opens with the sound on).
 function notifyAudioUnlock() {
-  try {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return null;
-    notifyAudio ??= new Ctx();
-    if (notifyAudio.state === "suspended") notifyAudio.resume().catch(() => {});
-  } catch { notifyAudio = null; }
-  return notifyAudio;
+  return notifyAudio.unlock();
 }
-// The single place that makes a sound (see NOTIFY_SOUNDS).
+// The single place that makes a sound (see NOTIFY_SOUNDS and notifyAudioPlayer).
 function notifySoundPlay(name) {
-  const params = NOTIFY_SOUNDS[name];
-  const ctx = notifyAudio;
-  if (!params || !ctx || ctx.state !== "running") return;
-  const t0 = ctx.currentTime;
-  const end = t0 + params.ms / 1000;
-  const osc = ctx.createOscillator();
-  const gain = ctx.createGain();
-  osc.type = "sine";
-  osc.frequency.setValueAtTime(params.from, t0);
-  osc.frequency.exponentialRampToValueAtTime(params.to, end);
-  gain.gain.setValueAtTime(0.0001, t0);
-  gain.gain.linearRampToValueAtTime(params.gain, t0 + params.attackMs / 1000);
-  gain.gain.exponentialRampToValueAtTime(0.0001, end);
-  osc.connect(gain).connect(ctx.destination);
-  osc.onended = () => { osc.disconnect(); gain.disconnect(); };
-  osc.start(t0);
-  osc.stop(end + 0.02);
+  return notifyAudio.play(name);
 }
+document.addEventListener("visibilitychange", () => { if (document.hidden) notifyAudio.suspend(); });
 function notifySoundFor(event, fromStream = false) {
   const here = event.kind !== "automation" && event.agent_id === state.agentId && event.id === state.chatId;
   const plan = notifySoundPlan({ kind: event.kind, sound: notifySoundOn(), here, hidden: document.hidden, focused: document.hasFocus() });
@@ -15170,6 +15226,7 @@ $("notify-sound").addEventListener("change", async () => {
   try {
     const preferences = await api("/api/preferences", { method: "PATCH", body: JSON.stringify({ notify_sound: want }) });
     state.preferences = { ...state.preferences, notify_sound: preferences.notify_sound };
+    if (!preferences.notify_sound) notifyAudio.close();   // switched off: release the audio output for good
     notify.seen = null;
   } catch (err) {
     notifyHint(err.message);

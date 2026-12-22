@@ -8,7 +8,7 @@ const vm = require("node:vm");
 const source = readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", "app.js"), "utf8");
 const code = source.slice(source.indexOf("// ---- notifications: pure helpers"), source.indexOf("// ---- end notifications: pure helpers"));
 const context = vm.createContext({});
-vm.runInContext(`${code}\nObject.assign(this, { notifySupported, notifyBellOn, notifyBellClick, notifyShouldShow, notifyContent, notifyChatChanges, notifySoundPlan, notifySoundIsDuplicate, NOTIFY_SOUNDS });`, context);
+vm.runInContext(`${code}\nObject.assign(this, { notifySupported, notifyBellOn, notifyBellClick, notifyShouldShow, notifyContent, notifyChatChanges, notifySoundPlan, notifySoundIsDuplicate, NOTIFY_SOUNDS, notifyAudioPlayer });`, context);
 const plain = (value) => JSON.parse(JSON.stringify(value));
 const base = { kind: "reply", bell: true, supported: true, permission: "granted", hidden: true, focused: false };
 
@@ -106,4 +106,138 @@ test("the chat list stays silent for a reply the stream already sounded, even wh
   assert.equal(context.notifySoundIsDuplicate({ ...open, here: false }), false);
   assert.equal(context.notifySoundIsDuplicate({ ...open, hidden: true }), false);
   assert.equal(context.notifySoundIsDuplicate({ ...open, kind: "approval" }), false);
+});
+
+// ---- the audio player: one context, suspended when idle, resumed before a sound with a lead-in
+function fakeAudio({ startState = "suspended", resumeFails = false } = {}) {
+  const made = [];
+  class FakeCtx {
+    constructor() { this.state = startState; this.currentTime = 10; this.calls = []; this.oscs = []; this.destination = {}; made.push(this); }
+    async resume() { this.calls.push("resume"); if (resumeFails) throw new Error("no gesture"); this.state = "running"; }
+    async suspend() { this.calls.push("suspend"); this.state = "suspended"; }
+    async close() { this.calls.push("close"); this.state = "closed"; }
+    createGain() { const p = { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} }; return { gain: p, connect: (n) => n, disconnect() {} }; }
+    createOscillator() {
+      const ctx = this;
+      const osc = { frequency: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect: (n) => n, disconnect() {}, start(t) { osc.startAt = t; }, stop() {} };
+      ctx.oscs.push(osc);
+      return osc;
+    }
+  }
+  const timers = new Map();
+  let nextId = 1;
+  const player = (extra = {}) => context.notifyAudioPlayer({
+    getCtor: () => FakeCtx, sounds: context.NOTIFY_SOUNDS,
+    setTimer: (fn, ms) => { timers.set(nextId, { fn, ms }); return nextId++; },
+    clearTimer: (id) => timers.delete(id), ...extra,
+  });
+  const fire = () => { const [id, t] = [...timers.entries()].pop(); timers.delete(id); t.fn(); };
+  return { made, timers, player, fire };
+}
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test("a sound resumes the context and starts 100 ms later", async () => {
+  const env = fakeAudio();
+  const p = env.player();
+  p.unlock();
+  await p.play("away");
+  const ctx = env.made[0];
+  assert.equal(ctx.state, "running");
+  assert.equal(ctx.oscs.length, 1);
+  assert.ok(Math.abs(ctx.oscs[0].startAt - 10.1) < 1e-9);
+});
+
+test("the context is suspended 30 s after the last sound ends, and each sound restarts the wait", async () => {
+  const env = fakeAudio();
+  const p = env.player();
+  p.unlock();
+  await p.play("away");
+  const ctx = env.made[0];
+  ctx.oscs[0].onended();
+  assert.equal([...env.timers.values()].at(-1).ms, 30000);
+  env.fire();
+  await settle();
+  assert.equal(ctx.state, "suspended");
+  assert.deepEqual(ctx.calls.filter((c) => c === "suspend").length, 1);
+  await p.play("here");   // resumes again, same context
+  assert.equal(env.made.length, 1);
+  assert.equal(ctx.state, "running");
+  assert.equal(ctx.oscs.length, 2);
+});
+
+test("a sound still playing is not cut by the idle timer", async () => {
+  const env = fakeAudio();
+  const p = env.player();
+  p.unlock();
+  await p.play("away");
+  env.fire();   // the safety timer fires before onended
+  await settle();
+  assert.equal(env.made[0].state, "running");
+});
+
+test("two sounds 500 ms apart both play, in order, even while resuming", async () => {
+  const env = fakeAudio();
+  const p = env.player();
+  p.unlock();
+  p.play("away");
+  p.play("here");
+  await p.play("here").then(() => settle());
+  assert.equal(env.made[0].oscs.length, 3);
+  assert.equal(env.made[0].calls.filter((c) => c === "resume").length >= 1, true);
+});
+
+test("a hidden page suspends an idle context and a reply sound there still plays", async () => {
+  const env = fakeAudio();
+  const p = env.player();
+  p.unlock();
+  await p.play("away");
+  env.made[0].oscs[0].onended();
+  p.suspend();   // visibilitychange to hidden
+  await settle();
+  assert.equal(env.made[0].state, "suspended");
+  await p.play("away");   // the reply ends in the hidden page
+  assert.equal(env.made[0].state, "running");
+  assert.equal(env.made[0].oscs.length, 2);
+});
+
+test("suspend is skipped while a sound plays", async () => {
+  const env = fakeAudio();
+  const p = env.player();
+  p.unlock();
+  await p.play("away");
+  p.suspend();
+  await settle();
+  assert.equal(env.made[0].state, "running");
+});
+
+test("nothing is created until unlock, and a pane never creates a context", async () => {
+  const env = fakeAudio();
+  const p = env.player();
+  await p.play("away");   // no context, no sound, no error
+  assert.equal(env.made.length, 0);
+  const pane = env.player({ disabled: () => true });
+  assert.equal(pane.unlock(), null);
+  await pane.play("away");
+  assert.equal(env.made.length, 0);
+});
+
+test("turning the switch off closes the context and a later unlock makes a new one", async () => {
+  const env = fakeAudio();
+  const p = env.player();
+  p.unlock();
+  await p.play("away");
+  p.close();
+  assert.deepEqual(env.made[0].calls.at(-1), "close");
+  assert.equal(p.context, null);
+  assert.equal(env.timers.size, 0);
+  p.unlock();
+  assert.equal(env.made.length, 2);
+});
+
+test("a refused resume stays silent without error", async () => {
+  const env = fakeAudio({ resumeFails: true });
+  const p = env.player();
+  p.unlock();
+  await p.play("away");
+  assert.equal(env.made[0].oscs.length, 0);
 });
