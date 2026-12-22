@@ -330,6 +330,9 @@ class SshBackendTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("-p") + 1], "2222")
         remote = shlex.split(argv[-1])  # what the remote login shell parses
         self.assertEqual(remote[:2], ["bash", "-lc"])
+        self.assertTrue(argv[-1].endswith("'; exit $LASTEXITCODE"))  # added by RECALL, see EXIT_SUFFIX
+        self.assertEqual(remote[3:], ["exit", "$LASTEXITCODE"])  # shlex keeps the `;` glued to the quoted argument
+        remote = [*remote[:2], remote[2].removesuffix(";")]
         self.assertEqual(len(remote), 3)
         self.assertTrue(remote[2].endswith(" && " + HOSTILE))
         self.assertTrue(remote[2].startswith('cd "$HOME"/'))

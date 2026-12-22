@@ -79,7 +79,7 @@ def remote_cd(cwd: str) -> str:
 
 def remote_command(command: str, cwd: str) -> str:
     """The single string handed to the remote login shell: `bash -lc '<cd && command>'`, fully quoted."""
-    return "bash -lc " + shlex.quote(f"{remote_cd(cwd)} && {command}")
+    return "bash -lc " + shlex.quote(f"{remote_cd(cwd)} && {command}")  # no exit suffix: see `SshBackend.wire_command`
 
 
 _PLAIN_COMMAND = re.compile(r"^[A-Za-z0-9 _./:=,@%+|&;>-]*$")
@@ -90,17 +90,28 @@ def is_plain(command: str) -> bool:
     return bool(_PLAIN_COMMAND.match(command))
 
 
+# Appended by RECALL to every remote line (never judged by `is_plain`). A Windows default shell (PowerShell) starts bash
+# as a native program and turns its exit code into 1 unless the line ends with `exit $LASTEXITCODE`; in a bash default
+# shell `$LASTEXITCODE` is empty, so `exit` returns the status of the command before it.
+EXIT_SUFFIX = "; exit $LASTEXITCODE"
+
+
+def with_exit_code(line: str) -> str:
+    return line + EXIT_SUFFIX
+
+
 def encoded_shell(script: str, *, wrapper: str = "bash -l") -> str:
     """A remote command line that runs `script` whatever layers re-parse the line between ssh and bash.
 
     The script travels as base64 and is written to a private temporary file that removes itself when it starts
-    (`rm -f -- "$0"` is its first line), then `<wrapper> <file>` runs it. The line holds only letters, digits, spaces,
-    `|`, `&&`, `>`, `/`, `-`, `.`, `=` and `+`, which survived every layer measured (no `$`, quote, parenthesis or
-    `$(...)`). The script is a FILE, not stdin, so the user's stdin reaches the command intact, and the exit code is
-    the command's (`bash` is the last command of the line)."""
+    (`rm -f -- "$0"` is its first line), then `<wrapper> <file>` runs it. The inner pipeline holds only letters, digits,
+    spaces, `|`, `&&`, `>`, `/`, `-`, `.`, `=` and `+`, which survived every layer measured, and it is wrapped in
+    `bash -lc '...'` so one argument reaches bash even when the default shell is Windows PowerShell 5.1 (which rejects a
+    bare `&&`); the same string works in a bash default shell. The script is a FILE, not stdin, so the user's stdin
+    reaches the command intact. The exit code is added by `with_exit_code`, by the caller."""
     name = f"/tmp/recall-cmd-{uuid.uuid4().hex}.sh"
     payload = base64.b64encode(('rm -f -- "$0"\n' + script).encode()).decode("ascii")
-    return f"echo {payload} | base64 -d > {name} && {wrapper} {name}"
+    return f"bash -lc 'echo {payload} | base64 -d > {name} && {wrapper} {name}'"
 
 
 def encoded_remote_command(command: str, cwd: str) -> str:
@@ -224,7 +235,8 @@ class SshBackend:
 
     def wire_command(self, command: str, cwd: str) -> str:
         """What the remote login shell receives: the quoted `bash -lc '...'`, or the base64 form (see `encoded_shell`)."""
-        return encoded_remote_command(command, cwd) if self.encode(command + cwd.replace("~", "")) else remote_command(command, cwd)
+        line = encoded_remote_command(command, cwd) if self.encode(command + cwd.replace("~", "")) else remote_command(command, cwd)
+        return with_exit_code(line)
 
     @staticmethod
     def pid_file(process_id: str) -> str:
@@ -236,8 +248,8 @@ class SshBackend:
         script = f"echo $$ > {pid_file}; {remote_command(command, cwd)}; code=$?; rm -f {pid_file}; exit $code"
         argv = self.argv("true", "~")[:-1]
         if self.encode(command + cwd.replace("~", "")):
-            return [*argv, encoded_shell(script, wrapper="setsid -w bash")]
-        return [*argv, f"setsid -w bash -c {shlex.quote(script)}"]
+            return [*argv, with_exit_code(encoded_shell(script, wrapper="setsid -w bash"))]
+        return [*argv, with_exit_code(f"setsid -w bash -c {shlex.quote(script)}")]
 
     def kill_remote(self, process_id: str) -> Result:
         """Kill the remote process group started by `process_argv` (the local ssh is killed by the caller)."""
