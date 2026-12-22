@@ -17,8 +17,9 @@ from src.terminal.processes import RUNNING, ProcessError, ProcessRegistry
 from src.terminal.session import TerminalSession
 
 SHELL_HELP = (
-    "'bash' (default) or 'powershell': the command is then a PowerShell script, passed intact to powershell.exe on a "
-    "Windows backend"
+    "'bash' (default) or 'powershell': use 'powershell' to run a PowerShell script on a Windows backend, as written and "
+    "without quoting problems (do not call powershell.exe by hand); over about 10,000 characters write a .ps1 with "
+    "sandbox_write and run that"
 )
 _registries: dict[str, ProcessRegistry] = {}
 

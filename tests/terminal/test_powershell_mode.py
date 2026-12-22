@@ -188,4 +188,4 @@ class ToolLevel(unittest.TestCase):
         out = terminal(command="Get-Date", shell="powershell")
         self.assertIn("exit code: 0", out)
         self.assertIn("-EncodedCommand", backend.calls[0].command)
-        self.assertIn("shell=powershell", TERMINAL_NOTICE)
+        self.assertNotIn("PowerShell", TERMINAL_NOTICE)  # the system prompt stays generic

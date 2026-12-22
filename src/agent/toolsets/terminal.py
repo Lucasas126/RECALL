@@ -26,8 +26,9 @@ logger = get_logger("terminal")
 
 BACKEND_HELP = "which backend (machine) to use; omit for the default"
 SHELL_HELP = (
-    "'bash' (default) or 'powershell': the command is then a PowerShell script, passed intact (no quoting problems) "
-    "to powershell.exe on a Windows backend; do not call powershell.exe yourself"
+    "'bash' (default) or 'powershell'. Use 'powershell' to run a PowerShell script on a Windows backend: the command "
+    "is then the script as written, with no quoting problems, so do not call powershell.exe by hand. Scripts over "
+    "about 10,000 characters are refused: write a .ps1 with sandbox_write and run it from a short script"
 )
 
 TERMINAL_NOTICE = (
@@ -38,8 +39,7 @@ TERMINAL_NOTICE = (
     "A backend is a disposable sandbox only if its description says so: otherwise it is one of the user's real "
     "machines, where files and actions are real and mistakes can be hard to undo, so act with care there. Only what "
     "you leave in the filesystem survives between commands; each command starts a fresh shell, so environment "
-    "variables and `cd` do not persist. Commands run in the foreground and stop at the timeout. "
-    "To run PowerShell on a Windows backend, pass the script with `shell=powershell` instead of calling powershell.exe by hand.\n\n"
+    "variables and `cd` do not persist. Commands run in the foreground and stop at the timeout.\n\n"
     "Backends:\n{backends}\n\n"
     "Actions need the user's approval according to the backend's mode. If one is denied or times out, do not retry "
     "it or look for a way around it: say what you wanted to do and why, and let the user decide. Some actions are "

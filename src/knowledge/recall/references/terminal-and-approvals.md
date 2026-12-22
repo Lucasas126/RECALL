@@ -23,11 +23,11 @@ There is no per-backend approval mode in the agent file (the old `approvals` key
 
 The user sees an approval card in the web chat or buttons in Telegram, and only the owner of the chat can answer. Each user sets how long a card waits before it is denied (Settings > Chats > Approval card expiry, minutes; 0 = never expires; default `terminal.approval_timeout_seconds`). The shipped installation layer has one rule, `sandbox-free`: on a `kind: sandbox` backend everything that is not dangerous runs without a card. The card names the rule that asked and offers: approve once, always in this session (that exact action, this chat only), always for this agent (saves an exact `allow` rule with `exact: true`, one per command segment, or the exact path of a file operation, on that backend; the user can list and reset these in the agent form or with `agent rules`) and deny. "Always" is never offered for dangerous actions, and a rule never lifts the floor. If saving the rule fails, the action is approved once. The first line of a `terminal` result says how it ran: `[approved by the user]` (or `earlier in this session`), `[ran without approval: allowed by user:0]` (the rule), `[ran without approval: dangerous mode, normal command]` or `[approvals off]`. A pending approval is denied after `terminal.approval_timeout_seconds` (default 300), on cancel or shutdown.
 
-## PowerShell mode
+## Windows backends
 
-`terminal` and `process_start` take `shell: "powershell"` (default `bash`): the script goes to `powershell.exe -EncodedCommand` intact. Approvals, rules, cards and audit see the script (one unit `powershell: <script>`, audit field `shell`), never the base64. CLIXML noise is stripped; scripts over about 10,000 characters are refused. Docs: user-guide/terminal.md.
-
-SSH backends have `encode_commands: auto|always|never` (default `auto`): a command with quotes, `$`, parentheses, backticks or newlines is sent as base64 (decoded to a self-deleting temp file and run with bash), because a Windows layer (WSL2, OpenSSH) re-parses the line; plain commands are unchanged. Approvals and audit see the readable command.
+- `terminal` and `process_start` take `shell: "powershell"` (default `bash`): the script goes to `powershell.exe -EncodedCommand` intact (no quoting loss through the ssh login shell). Approvals, rules, cards and audit see the script (one unit `powershell: <script>`, audit field `shell`), never the base64. CLIXML noise is stripped. Scripts over about 10,000 characters are refused: write a `.ps1` with `sandbox_write` and run it.
+- SSH backends have `encode_commands: auto|always|never` (default `auto`): a bash command with quotes, `$`, parentheses, backticks or newlines is sent as base64 (a Windows layer such as WSL2 re-parses the line); plain commands are unchanged. Approvals and audit see the readable command.
+- File tools translate drive paths (`C:\x`) with `wslpath` or `cygpath`; a backend with neither refuses them. Docs: user-guide/terminal.md.
 
 ## Hardline and dangerous
 
