@@ -42,7 +42,7 @@ const OFFLINE_PAGE = `<!doctype html>
 <title>RECALL</title>
 <style>
   body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 16px system-ui, sans-serif;
-         background: #16181d; color: #e8e8ea; text-align: center; }
+         background: #010911; color: #e8e8ea; text-align: center; }
   p { opacity: .7; margin: .4em 0 0; }
 </style></head>
 <body><main><h1>RECALL</h1><p>Offline, reconnecting...</p></main>

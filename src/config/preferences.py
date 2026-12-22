@@ -111,7 +111,7 @@ class UserPreferences(BaseModel):
     # appearance, synced across the user's devices (each browser keeps a local copy to paint before the first load);
     # None means no choice yet: the theme follows the system and the accent is the default one
     theme: Literal["light", "dark"] | None = None
-    accent: Literal["pink", "blue", "gold", "green", "violet", "cyan", "custom"] | None = None
+    accent: Literal["pink", "blue", "orange", "green", "violet", "cyan", "custom"] | None = None
     accent_color: Annotated[str, Field(strict=True, pattern=r"^#[0-9a-fA-F]{6}$")] | None = None
     # custom background colour (#rrggbb) and whether it is a dark or a light base (the app cannot tell, and the base picks the
     # text and the derived surface colours); None means the theme's own background
@@ -130,6 +130,12 @@ class UserPreferences(BaseModel):
     notify_sound: bool = Field(default=False, strict=True)
     # whether the dreams indicator under the composer also lists hidden agents (one with a running dream is always listed)
     dreams_show_hidden: bool = Field(default=False, strict=True)
+
+    @field_validator("accent", mode="before")
+    @classmethod
+    def _gold_is_orange(cls, value: object) -> object:
+        # "gold" was a swatch before it became "orange"; saved choices keep loading
+        return "orange" if value == "gold" else value
 
     @field_validator("approval_review_prompt", "stt_prompt")
     @classmethod

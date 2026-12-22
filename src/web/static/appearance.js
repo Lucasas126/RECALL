@@ -8,7 +8,7 @@
 // This file is loaded synchronously in <head>, so the saved values are applied before first paint (no flash).
 (() => {
   "use strict";
-  const ACCENTS = ["pink", "blue", "gold", "green", "violet", "cyan"];
+  const ACCENTS = ["pink", "blue", "orange", "green", "violet", "cyan"];
   const ACCENT_KEY = "recall.accent";
   const CUSTOM_KEY = "recall.accentColor";
   const DEFAULT_CUSTOM = "#ff6b9d";
@@ -18,7 +18,7 @@
   const BG_VARIABLES = ["--bg", "--panel", "--raised", "--side", "--code-bg", "--line", "--line-strong", "--text", "--muted"];
   // one click sets colour and base: dark and light examples
   const BACKGROUND_PRESETS = [
-    { name: "Neutral black", color: "#121212", mode: "dark" }, { name: "Midnight blue", color: "#1b2a41", mode: "dark" },
+    { name: "Deep navy", color: "#010911", mode: "dark" }, { name: "Midnight blue", color: "#1b2a41", mode: "dark" },
     { name: "Forest green", color: "#14261f", mode: "dark" }, { name: "Plum", color: "#2a1a2e", mode: "dark" },
     { name: "Slate", color: "#1f2933", mode: "dark" },
     { name: "Off-white", color: "#fafafa", mode: "light" }, { name: "Cream", color: "#f5ecd7", mode: "light" },
@@ -28,7 +28,7 @@
   const HEX = /^#[0-9a-f]{6}$/i;
   const MIN_CONTRAST = 4.5;
   // the surfaces text sits on, by theme (the values of --bg, --panel and --raised in style.css)
-  const SURFACES = { dark: ["#111111", "#171717", "#1f1f1f"], light: ["#fafaf8", "#ffffff", "#ebebe6"] };
+  const SURFACES = { dark: ["#010911", "#0b131b", "#151d24"], light: ["#fafaf8", "#ffffff", "#ebebe6"] };
   const ON_ACCENT = { dark: "#0f0f14", light: "#ffffff" };
   const VARIABLES = ["--accent", "--accent-strong", "--on-accent", "--accent-soft"];
   const root = document.documentElement;
@@ -119,6 +119,8 @@
   };
   const prefersLight = () => { try { return matchMedia("(prefers-color-scheme: light)").matches; } catch { return false; } };
   const currentTheme = () => (background.color ? background.mode : root.dataset.theme === "light" || (!root.dataset.theme && prefersLight()) ? "light" : "dark");
+  // "gold" was a swatch before it became "orange": a saved choice keeps working
+  const accentId = (value) => (value === "gold" ? "orange" : value);
   const validColour = (value) => (HEX.test(value ?? "") ? value.toLowerCase() : null);
 
   let custom = validColour(read(CUSTOM_KEY)) ?? DEFAULT_CUSTOM;
@@ -154,6 +156,7 @@
     for (const [name, value] of Object.entries(variables)) root.style.setProperty(name, value);
   }
   function setAccent(accent) {
+    accent = accentId(accent);
     if (accent === "custom") {
       root.dataset.accent = "custom";
       applyCustom();
@@ -171,7 +174,7 @@
   let repaint = () => {};
   const notify = () => { for (const listener of listeners) { try { listener(snapshot()); } catch { /* best effort */ } } };
   const snapshot = () => {
-    const accent = read(ACCENT_KEY);
+    const accent = accentId(read(ACCENT_KEY));
     return { accent: accent === "custom" || ACCENTS.includes(accent) ? accent : null, accent_color: validColour(read(CUSTOM_KEY)), background_color: validColour(read(BG_COLOR_KEY)), background_mode: validMode(read(BG_MODE_KEY)) };
   };
   globalThis.recallAppearance = {
@@ -189,7 +192,8 @@
       }
       const picked = validColour(colour);
       if (picked) { custom = picked; write(CUSTOM_KEY, picked); }
-      if (accent === "custom" || ACCENTS.includes(accent)) { setAccent(accent); write(ACCENT_KEY, accent); }
+      const named = accentId(accent);
+      if (named === "custom" || ACCENTS.includes(named)) { setAccent(named); write(ACCENT_KEY, named); }
       repaint();
     },
   };
@@ -324,7 +328,7 @@
     const backgroundPicker = colourPicker("background", {
       trigger: $("appearance-background-color"),
       get: () => background.color,
-      fallback: "#111111",
+      fallback: "#010911",
       set: (hex) => commitBackground(hex, background.color ? background.mode : null, false),
       describe: (hex) => ({ preview: hex ?? "transparent", note: "" }),
     });

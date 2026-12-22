@@ -14,7 +14,7 @@ CSS = (STATIC / "style.css").read_text(encoding="utf-8")
 HTML = (STATIC / "index.html").read_text(encoding="utf-8")
 JS = (STATIC / "appearance.js").read_text(encoding="utf-8")
 
-ACCENTS = ("pink", "blue", "gold", "green", "violet", "cyan")
+ACCENTS = ("pink", "blue", "orange", "green", "violet", "cyan")
 FONT_FILES = {"Fraunces": "fraunces.woff2", "Inter": "inter.woff2", "Geist Mono": "geist-mono.woff2"}
 ART_FILES = ("login-arch.svg", "plinth.svg", "capital.svg")
 MIN_CONTRAST = 4.5
