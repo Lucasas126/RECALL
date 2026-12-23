@@ -187,7 +187,7 @@ a.attachment-name.file-card { color: var(--text); text-decoration: none; cursor:
 a.attachment-name.file-card:hover { border-color: var(--accent); }
 .attachment-name.file-card .attachment-open { flex-shrink: 0; margin-left: auto; }   /* far right, on every card */
 .attachment-audio.file-card { flex-direction: row; align-items: center; min-width: 0; padding: 4px 10px 4px 6px; }   /* beats the column of the old media box: the open button sits at the right of the player */
-.attachment-audio.file-card > .audio-player { flex: 1 1 280px; width: auto; min-width: 0; }   /* 280px when there is room, shrinks on a phone so the open button stays inside the card */
+.attachment-audio.file-card > .audio-player { flex: 1 1 280px; width: auto; min-width: min(280px, 100%); }   /* the wave needs about 125px for its 44 bars: a narrower player drops the small ones (0.12.0 let it shrink to 48px). On a phone it is no wider than the card, so the open button stays inside */
 .pending-attachment.file-card button { margin-left: 2px; color: var(--muted); font-size: 1.1em; }
 .pending-attachment.file-card button:hover { color: var(--text); }
 

@@ -208,3 +208,12 @@ test("the info cache key never holds a data URL and the cache is bounded", async
   await cards.audioInfo("/m/0.webm", { ...deps, probeDuration: async () => { probes++; return 1; } });
   assert.equal(probes, 1, "the oldest entries were evicted");
 });
+
+test("a sent audio card keeps the player wide enough for the waveform", () => {
+  // 0.12.0 set min-width: 0 here and the wave shrank to 48px, so its 44 bars lost the small ones; the floor is 280px,
+  // capped by the card itself so a phone does not overflow
+  const css = require("node:fs").readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", "filepanel.css"), "utf8");
+  const rule = css.split("\n").find((line) => line.startsWith(".attachment-audio.file-card > .audio-player"));
+  assert.ok(rule, "rule missing");
+  assert.match(rule, /min-width:\s*min\(280px,\s*100%\)/);
+});
