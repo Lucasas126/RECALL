@@ -316,13 +316,14 @@ class DreamManager:
             return None
         return {"session_id": session_id, "started_at": state.state()["last_started_at"], "cancelling": state.pending_cancel() is not None}
 
-    def overview(self, user_id: str, agent_id: str) -> dict | None:
+    def overview(self, user_id: str, agent_id: str, *, count_pending: bool = True) -> dict | None:
         """What the footer shows of one agent: a running session, what is left until the next one and the chats to review.
 
         `{"running": {...}|None, "trigger": hours|daily|cron|chats|messages|None, "next_run": iso|None, "left": n|None,
         "every": n|None, "pending": n}`, or None when the agent cannot dream (no memory) and none runs. An agent with no
         trigger is listed as manual only (`trigger` None). Cheap (small file reads and one stat per chat), because it is
-        built on every chat list poll.
+        built on every chat list poll. With `count_pending=False` the count (which parses the transcripts that changed) is replaced
+        by `pending_rev`, a digest that changes whenever the count can: for the list poll's change digest.
         """
         running = self.running(user_id, agent_id)
         config = self._deps.resolve_agent(user_id, agent_id)
@@ -338,10 +339,12 @@ class DreamManager:
             )
         sources = self._deps.registry(config)
         state_source = sources.dream_state()
-        view = {
-            "running": running, "trigger": trigger, "next_run": None, "left": None, "every": None,
-            "pending": ReviewQueue(sources.conversations(), state_source).pending_count(),
-        }
+        view = {"running": running, "trigger": trigger, "next_run": None, "left": None, "every": None}
+        queue = ReviewQueue(sources.conversations(), state_source)
+        if count_pending:
+            view["pending"] = queue.pending_count()
+        else:
+            view["pending_rev"] = queue.pending_fingerprint()
         if trigger is None:
             return view
         if trigger in ("chats", "messages"):

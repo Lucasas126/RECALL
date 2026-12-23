@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import re
 from datetime import datetime
 
@@ -82,6 +83,18 @@ class ReviewQueue:
             if turns > min(marks.get(chat_id, 0), turns):
                 count += 1
         return count
+
+    def pending_fingerprint(self) -> str:
+        """A short digest that changes whenever `pending_count` can: from one directory scan (mtime and size per transcript),
+        the disposable marks and the watermarks. Parses no transcript, so a list poll can compare it for free."""
+        listing = self._conversations.listing()
+        disposable = self._conversations.disposable_chats()
+        marks = self.watermarks()
+        digest = hashlib.sha1()
+        for chat_id in sorted(listing.files):
+            if chat_id not in disposable:
+                digest.update(f"{chat_id}:{listing.files[chat_id][0]}:{listing.files[chat_id][1]}:{marks.get(chat_id, 0)};".encode())
+        return digest.hexdigest()[:12]
 
     def pending(self) -> list[dict]:
         """Pending chats, the one with the latest activity first: id, title, turn counts, first new turn time and last turn time.

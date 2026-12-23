@@ -5,6 +5,8 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Fix: the chat list poll no longer parses every transcript on a cold start. Its dream digest (`X-Dreams-Rev`) is now built from a directory scan and the review watermarks instead of the pending-chat count, so listing chats costs what it did in 0.11; `GET /api/dreams` still returns the exact `pending` count.
+
 ## 0.12.0 (23 December 2026)
 
 - Web: the dark theme's own background is now a deep navy (`#010911`, surfaces derived from it) and is the first background preset ("Deep navy", replacing "Neutral black"); the light theme is unchanged. The gold accent swatch becomes **Orange** (`#e97b32` dark, `#a84e12` light, both at least AA); a saved `gold` accent loads as `orange`. PWA background and offline page follow the new dark base.

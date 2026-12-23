@@ -5305,7 +5305,7 @@ class ChatService:
         lines += ["", f"_{message(language, hint)}_"]
         return "\n".join(lines)
 
-    def running_dreams(self, user_id: str) -> list[dict]:
+    def running_dreams(self, user_id: str, *, count_pending: bool = True) -> list[dict]:
         """Per agent of the person (and their spaces') that can dream (has memory) or has a running dream: for the footer.
 
         Polled with the chat list, so it stays cheap: `DreamManager.overview` only reads a few small files, and the
@@ -5315,7 +5315,7 @@ class ChatService:
         for owner, _space_id in self._owners_of(user_id):
             for agent_id in self._user(owner).agents:
                 try:
-                    found = self._dream.overview(owner, agent_id)
+                    found = self._dream.overview(owner, agent_id, count_pending=count_pending)
                     if found is None:
                         continue
                     cfg = self._agent_config(owner, agent_id)
