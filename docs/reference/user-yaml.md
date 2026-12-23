@@ -374,7 +374,7 @@ are rejected; key files are paths, never inline secrets.
 
 | type | keys |
 | --- | --- |
-| `ssh` | `host` (name or address), `port` (default 22), `user`, `key_file`, `known_hosts_file` (all required except `port`), `description` and `kind` (optional); strict host-key checking and key-only login are always on |
+| `ssh` | `host` (name or address), `port` (default 22), `user`, `key_file`, `known_hosts_file` (all required except `port`), `description`, `kind` and `encode_commands` (`auto`, `always` or `never`; optional); strict host-key checking and key-only login are always on |
 | `local` | `workdir`, `description` (optional); refused unless `settings.yaml` sets `terminal.allow_local: true` or the server sets `RECALL_TERMINAL_ALLOW_LOCAL=true` |
 
 Every backend also accepts an optional `description` (free text, at most 200 characters, for example `User A's Windows PC, real

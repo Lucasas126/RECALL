@@ -48,8 +48,33 @@ def check_path(path: str) -> str:
     return path.strip()
 
 
+_WINDOWS_PATH = re.compile(r"^(?:[A-Za-z]:[\\/]|[A-Za-z]:$)")
+NOT_WINDOWS = 7  # exit code of a path word for a Windows path on a backend that cannot translate it
+
+
+def is_windows_path(path: str) -> bool:
+    """`C:\\Users\\x`, `C:/x` or `G:`: a drive path, which a POSIX shell would read as a relative name."""
+    return bool(_WINDOWS_PATH.match(path))
+
+
+def windows_path_word(path: str) -> str:
+    """A shell word that turns a drive path into the backend's own form: `wslpath -u` (WSL), `cygpath -u` (Git Bash,
+    Cygwin), or the path with forward slashes where the shell is MSYS/Cygwin; any other backend gets an empty word,
+    so the snippet that uses it stops with exit code 7 instead of working on a file literally named `C:\\...`."""
+    quoted = shlex.quote(path)
+    slashes = shlex.quote(path.replace("\\", "/"))
+    return (
+        f'"$(wslpath -u -- {quoted} 2>/dev/null || cygpath -u -- {quoted} 2>/dev/null || '
+        f'case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) printf %s {slashes};; esac)"'
+    )
+
+
 def shell_path(path: str) -> str:
-    """A shell word for `path`; a leading `~` expands to $HOME (relative paths hang from the working directory)."""
+    """A shell word for `path`; a leading `~` expands to $HOME (relative paths hang from the working directory).
+
+    A Windows drive path is translated by the backend (`windows_path_word`)."""
+    if is_windows_path(path):
+        return windows_path_word(path)
     if path == "~":
         return '"$HOME"'
     if path.startswith("~/"):
@@ -121,7 +146,7 @@ def sandbox_read(session: TerminalSession, path: str, offset: int = 1, limit: in
     path = _checked(session, "sandbox_read", path)
     offset, limit = max(1, int(offset)), max(1, min(int(limit), MAX_READ_LINES))
     script = "\n".join([
-        "f=" + shell_path(path),
+        "f=" + shell_path(path) + _windows_guard(path),
         f'[ -e "$f" ] || exit {_MISSING}',
         f'[ -d "$f" ] && exit {_IS_DIR}',
         _BINARY_CHECK,
@@ -176,7 +201,7 @@ def fetch_bytes(session: TerminalSession, path: str, max_bytes: int, *, tool: st
 
     path = _checked(session, tool, path)
     script = "\n".join([
-        "f=" + shell_path(path),
+        "f=" + shell_path(path) + _windows_guard(path),
         f'[ -e "$f" ] || exit {_MISSING}',
         f'[ -d "$f" ] && exit {_IS_DIR}',
         'n=$(wc -c < "$f" | tr -d " ")',
@@ -200,13 +225,27 @@ def fetch_bytes(session: TerminalSession, path: str, max_bytes: int, *, tool: st
 
 
 # ---------------------------------------------------------------------- write
+def _windows_guard(path: str) -> str:
+    if not is_windows_path(path):
+        return ""
+    return f'\n[ -n "$f" ] || {{ echo "cannot use the Windows path on this backend: use a path of its own shell" >&2; exit {NOT_WINDOWS}; }}\n'.rstrip("\n")
+
+
 def _write_script(path: str) -> str:
+    """Write stdin to `path` atomically: a temporary file NEXT TO the target, then `mv`.
+
+    `${d%/}` keeps a target in `/` from becoming a template `//...`; when the directory refuses a new file (a read-only
+    or foreign mount, a directory the user cannot extend) but the file itself is writable, it is written in place."""
     p = shell_path(path)
     return (
-        f"f={p}\n"
-        f'[ -d "$f" ] && exit {_IS_DIR}\n'
-        'd=$(dirname -- "$f") && mkdir -p -- "$d" || exit 2\n'
-        't=$(mktemp "$d/.recall-tmp-XXXXXX") || exit 2\n'
+        f"f={p}" + _windows_guard(path) + "\n"
+        + f'[ -d "$f" ] && exit {_IS_DIR}\n'
+        'd=$(dirname -- "$f"); [ -n "$d" ] || d=.\n'
+        'mkdir -p -- "$d" || exit 2\n'
+        't=$(mktemp "${d%/}/.recall-tmp-XXXXXX" 2>/dev/null) || {\n'
+        '  if [ -f "$f" ] && [ -w "$f" ]; then cat > "$f" && exit 0; exit 2; fi\n'
+        '  echo "cannot create a temporary file in $d (no write permission there)" >&2; exit 2\n'
+        '}\n'
         'if ! cat > "$t"; then rm -f -- "$t"; exit 2; fi\n'
         'if [ -e "$f" ]; then chmod --reference="$f" "$t" 2>/dev/null || true; else chmod 644 "$t"; fi\n'
         'mv -f -- "$t" "$f" || { rm -f -- "$t"; exit 2; }'
@@ -315,7 +354,7 @@ def patch_text(text: str, old: str, new: str, replace_all: bool = False) -> tupl
 def sandbox_patch(session: TerminalSession, path: str, old: str, new: str, replace_all: bool = False) -> str:
     path = _checked(session, "sandbox_patch", path)
     fetch = "\n".join([
-        "f=" + shell_path(path),
+        "f=" + shell_path(path) + _windows_guard(path),
         f'[ -e "$f" ] || exit {_MISSING}',
         f'[ -d "$f" ] && exit {_IS_DIR}',
         f'[ "$(wc -c < "$f")" -le {MAX_FILE_BYTES} ] || exit 2',
@@ -371,7 +410,7 @@ def sandbox_search(session: TerminalSession, pattern: str, path: str = ".", glob
         hide = "".join(f" -not -name {shlex.quote(n)}" for n in skip_names)
         hide += "".join(f" -not -path {shlex.quote('*/' + d + '/*')}" for d in skip_dirs)
         script = (
-            f"f={p}\n[ -e \"$f\" ] || exit {_MISSING}\n"
+            f"f={p}{_windows_guard(path)}\n[ -e \"$f\" ] || exit {_MISSING}\n"
             f"find \"$f\"{name}{hide} -not -path '*/.git/*' 2>/dev/null | tail -n +{offset + 1} | head -n {cap}"
         )
         display = f"find files named {pattern} in {path}"
@@ -380,7 +419,7 @@ def sandbox_search(session: TerminalSession, pattern: str, path: str = ".", glob
         include += "".join(f" --exclude={shlex.quote(n)}" for n in skip_names)
         include += "".join(f" --exclude-dir={shlex.quote(d)}" for d in skip_dirs)
         script = (
-            f"f={p}\n[ -e \"$f\" ] || exit {_MISSING}\n"
+            f"f={p}{_windows_guard(path)}\n[ -e \"$f\" ] || exit {_MISSING}\n"
             f"grep -rIn -E --exclude-dir=.git{include} -e {shlex.quote(pattern)} -- \"$f\" | tail -n +{offset + 1} | head -n {cap}"
         )
         display = f"search {pattern} in {path}" + (f" ({glob})" if glob else "")

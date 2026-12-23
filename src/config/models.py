@@ -539,6 +539,9 @@ class SshBackendConfig(BaseModel):
     # `sandbox`: a disposable machine whose mistakes cost little; `machine`: one of the user's real machines. Approval
     # rules can match the kind, and a blanket allow on a machine is admin-only (docs/architecture/permissions.md).
     kind: Literal["sandbox", "machine"] = "machine"
+    # How the command reaches the remote shell. `auto`: plain commands as before, any command with quotes, `$`, parentheses
+    # or a newline as base64 (a Windows layer between ssh and bash, such as WSL2, rewrites quotes); `always` / `never`.
+    encode_commands: Literal["auto", "always", "never"] = "auto"
 
     @property
     def backend_kind(self) -> str:

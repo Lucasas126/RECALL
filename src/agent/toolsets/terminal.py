@@ -15,6 +15,7 @@ from src.terminal import files
 from src.terminal.audit import audit_path
 from src.terminal.backends import Backend, build_backend
 from src.terminal.output import clean
+from src.terminal.powershell import check_shell
 from src.terminal.rules import RuleSet
 from src.terminal.session import TerminalSession
 from src.utils.i18n import InputError
@@ -24,6 +25,11 @@ from src.utils.uploads import UploadStore, sanitise_name
 logger = get_logger("terminal")
 
 BACKEND_HELP = "which backend (machine) to use; omit for the default"
+SHELL_HELP = (
+    "'bash' (default) or 'powershell'. Use 'powershell' to run a PowerShell script on a Windows backend: the command "
+    "is then the script as written, with no quoting problems, so do not call powershell.exe by hand. Scripts over "
+    "about 10,000 characters are refused: write a .ps1 with sandbox_write and run it from a short script"
+)
 
 TERMINAL_NOTICE = (
     "## Terminal\n\n"
@@ -141,10 +147,11 @@ def build_terminal_tools(
 
     @tool
     def terminal(
-        command: Annotated[str, "shell command, run with bash on the backend; non-interactive, nothing is typed into it"],
+        command: Annotated[str, "shell command, run with bash on the backend (with shell=powershell: a PowerShell script); non-interactive, nothing is typed into it"],
         timeout: Annotated[int | None, "seconds before the command is killed (default and maximum are set by the system)"] = None,
         workdir: Annotated[str | None, "working directory on the backend (default: the backend's workdir)"] = None,
         backend: Annotated[str | None, BACKEND_HELP] = None,
+        shell: Annotated[str | None, SHELL_HELP] = None,
     ) -> str:
         """Run a shell command on a backend and wait for it. A command that takes longer than the timeout is killed:
         start those with `process_start` and follow them with `process_read` / `process_wait`.
@@ -156,7 +163,11 @@ def build_terminal_tools(
         session, error = pick(backend)
         if session is None:
             return error
-        result, denial = session.run("terminal", command, command, cwd=workdir or None, timeout=timeout)
+        try:
+            shell = check_shell(shell)
+        except ValueError as exc:
+            return f"error: {exc}"
+        result, denial = session.run("terminal", command, command, cwd=workdir or None, timeout=timeout, shell=shell)
         if denial:
             return denial
         limit = session.output_limit

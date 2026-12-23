@@ -12,6 +12,7 @@ from src.providers.cancellation import GenerationCancelled
 from src.terminal.audit import audit_writable, write_audit
 from src.terminal.backends import Backend, LocalBackend, Result
 from src.terminal.context import current_run
+from src.terminal import powershell
 from src.terminal.policy import Assessment, assess
 from src.terminal.protected import ProtectedPaths, build_protected
 from src.terminal.approvals import Learn
@@ -157,7 +158,7 @@ class TerminalSession:
     # ------------------------------------------------------------------ policy
     def decide(
         self, tool: str, display: str, assessment: Assessment, cwd: str, detail: str = "", *, command: str = "",
-        path: str = "",
+        path: str = "", shell: str = "bash",
     ) -> Ruling:
         """Allow, ask or deny one action: the fixed floor first, then the approval rules (see `src.terminal.rules`)."""
         if assessment.level == "protected":  # before every rule and before the unattended handling
@@ -175,7 +176,7 @@ class TerminalSession:
         mode = run.mode() if run is not None else "normal"
         kind = tool_kind(tool)
         action = Action(
-            kind, command if kind == "terminal" else "", path, self.name, self.kind, dangerous, assessment.reason,
+            kind, command if kind == "terminal" else "", path, self.name, self.kind, dangerous, assessment.reason, shell,
         )
         # unrestricted never asks: it needs the verdict as if somebody could answer, to tell `ask` (runs) from `deny`
         decision = evaluate(self.rules, action, attended=attended or mode == "unrestricted")
@@ -339,11 +340,13 @@ class TerminalSession:
     # ------------------------------------------------------------------ execution
     def authorize(
         self, tool: str, display: str, command: str, *, cwd: str | None = None, assessment: Assessment | None = None,
-        preapproved: bool = False, detail: str = "", path: str = "",
+        preapproved: bool = False, detail: str = "", path: str = "", shell: str = "bash",
     ) -> tuple[tuple[str, Ruling, Assessment, str] | None, str | None]:
         """The checks before anything runs: validation, the fixed floor, the approval rules and the audit file.
 
         Returns ((cwd, ruling, assessment, decision), None) when the action may run, else (None, text for the model).
+        With `shell="powershell"` `command` is the PowerShell SCRIPT as written: it is what is assessed, matched by the
+        rules, shown on the card and audited (the base64 of `-EncodedCommand` is built only in `run`).
         Refusals are audited here; the caller audits the run itself.
         """
         cwd = cwd or self.workdir
@@ -353,20 +356,24 @@ class TerminalSession:
         if len(command) > MAX_COMMAND_CHARS:
             self._audit(tool, display, cwd, "denied:invalid", None, 0.0)
             return None, f"error: command is longer than {MAX_COMMAND_CHARS} characters; use sandbox_write for large content"
-        verdict = assessment or assess(
-            command, None, self.protected(), self.local_cwd(cwd) if self.local else None,
+        if shell == "powershell" and (too_long := powershell.check_size(command, cwd)):
+            self._audit(tool, display, cwd, "denied:invalid", None, 0.0, shell=shell)
+            return None, too_long
+        check = powershell.assess_script if shell == "powershell" else assess
+        verdict = assessment or check(
+            command, None, self.protected(), self.local_cwd(powershell.bash_cwd(cwd)) if self.local else None,
         )
         try:
             if preapproved and verdict.level != "protected":  # the second step of an operation whose first step was already authorized
                 ruling = Ruling(True, "", "approved:same-operation")
             else:
-                ruling = self.decide(tool, display, verdict, cwd, detail, command=command, path=path)
+                ruling = self.decide(tool, display, verdict, cwd, detail, command=command, path=path, shell=shell)
         except GenerationCancelled:
-            self._audit(tool, display, cwd, "cancelled", None, 0.0, verdict=verdict.level)
+            self._audit(tool, display, cwd, "cancelled", None, 0.0, verdict=verdict.level, shell=shell)
             raise
         decision = ruling.label
         if not ruling.allowed:
-            self._audit(tool, display, cwd, decision, None, 0.0, verdict=verdict.level, ruling=ruling)
+            self._audit(tool, display, cwd, decision, None, 0.0, verdict=verdict.level, ruling=ruling, shell=shell)
             logger.info("terminal %s/%s not run (%s): %s", self.agent_id, self.name, decision, display[:200])
             return None, ruling.text
         if not audit_writable(self.audit_file):  # fail closed: nothing runs that cannot be recorded
@@ -380,25 +387,33 @@ class TerminalSession:
     def run(
         self, tool: str, display: str, command: str, *, cwd: str | None = None, timeout: int | float | None = None,
         stdin: bytes | str | None = None, assessment: Assessment | None = None, preapproved: bool = False,
-        detail: str = "", path: str = "",
+        detail: str = "", path: str = "", shell: str = "bash",
     ) -> tuple[Result | None, str | None]:
         """Authorize and execute; returns (result, None) or (None, denial text for the model).
 
         `detail` is extra text for the approval card only (a preview of what a file tool will write); it is not audited.
         `path` is the resolved target of a file tool, for the `path` match of the approval rules.
+        `shell="powershell"`: `command` is a PowerShell script; the backend gets `powershell.exe -EncodedCommand ...` and the
+        CLIXML noise is removed from the output. Everything before the backend (policy, rules, card, audit) sees the script.
         """
         allowed, denial = self.authorize(
             tool, display, command, cwd=cwd, assessment=assessment, preapproved=preapproved, detail=detail, path=path,
+            shell=shell,
         )
         if denial is not None:
             return None, denial
         cwd, ruling, verdict, decision = allowed
         started = time.monotonic()
-        result = self.backend.run(command, cwd, self.timeout_for(timeout), stdin)
+        if shell == "powershell":
+            result = self.backend.run(powershell.wire_command(command, cwd), powershell.bash_cwd(cwd),
+                                      self.timeout_for(timeout), stdin)
+            result.stderr, result.stdout = powershell.strip_clixml(result.stderr), powershell.strip_clixml(result.stdout)
+        else:
+            result = self.backend.run(command, cwd, self.timeout_for(timeout), stdin)
         elapsed = time.monotonic() - started
         result.approval = self.approval_note(decision, ruling)
         self._audit(tool, display, cwd, decision, result.exit_code, elapsed, timed_out=result.timed_out, verdict=verdict.level,
-                    ruling=ruling, cancelled=result.cancelled)
+                    ruling=ruling, cancelled=result.cancelled, shell=shell)
         logger.info(
             "terminal %s/%s [%s] %s exit=%s decision=%s %.1fs: %s",
             self.user_id, self.agent_id, self.name, tool, result.exit_code, decision, elapsed, display[:200],
@@ -413,8 +428,10 @@ class TerminalSession:
 
     def _audit(self, tool: str, command: str, cwd: str, decision: str, exit_code: int | None, elapsed: float,
                *, timed_out: bool = False, verdict: str | None = None, ruling: Ruling | None = None,
-               cancelled: bool = False) -> bool:
+               cancelled: bool = False, shell: str = "bash") -> bool:
         extra: dict = {"verdict": verdict} if verdict else {}
+        if shell != "bash":
+            extra["shell"] = shell
         if cancelled:
             extra["cancelled"] = True
         if ruling is not None:  # which layer and rule decided, what they said, and the approval card that was answered

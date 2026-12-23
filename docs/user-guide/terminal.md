@@ -111,6 +111,7 @@ terminal_backends:
     key_file: /app/.config/keys/pc_ed25519
     known_hosts_file: /app/.config/keys/pc_known_hosts
     description: User A's Windows PC, real files, Git Bash
+    # encode_commands: auto                # auto (default) | always | never; see "Commands with quotes and parentheses"
   # here:                                  # only with settings.yaml terminal.allow_local: true
   #   type: local
   #   workdir: /srv/recall-workspace
@@ -458,6 +459,31 @@ files**: start with no allow rule for it, so every command waits for your tap. E
 6. **Pin the host key and test**, as for the sandbox: `ssh-keyscan 192.0.2.20 > ./config/keys/pc_known_hosts`, declare the backend
    in `terminal_backends` (example above) and run `terminal-test --backend pc`.
 7. **The PC must be on and awake** when the agent uses it; otherwise calls fail with exit code 255 (ssh failed). Dreams never use it.
+
+### PowerShell on a Windows backend
+
+Calling `powershell.exe` by hand through the login shell loses quotes, `$` and parentheses (bash and PowerShell both parse the line). Instead the agent passes the script as written with `shell: "powershell"` on `terminal` (and `process_start`); the default `bash` is unchanged.
+
+- RECALL encodes the script as UTF-16LE base64 and runs `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand <base64>` through the backend. Base64 has no character a shell can change. The script starts with a line that makes the output UTF-8; the rest is yours (no `$ErrorActionPreference` or `$ProgressPreference` is added).
+- **What approvals see**: the policy, the approval rules, the approval card, the reviewer and the audit trail always get the readable script, never the base64 (the audit line has `"shell": "powershell"`). A script is judged as ONE unit written `powershell: <script>` for command rules, so a rule for a bash command never allows a script, and `exact` rules and "approve always" match the whole script only. A recursive delete of a drive, a profile or a system folder is blocked outright; other recursive deletes, restarts, registry deletes, `Invoke-Expression`, stopping processes or services and similar are `dangerous`. The bash checks run on the text too. The check is best effort, like the bash one.
+- **Working directory**: a Windows path (`C:\work`, `G:/data`) in `workdir` becomes `Set-Location -LiteralPath` inside the script (bash starts in `~`); a POSIX path (`/mnt/c/work`) is used by the bash wrapper as usual.
+- **Size**: the Windows command line holds about 32,000 characters and base64 is 2.7 times the script, so a script over about 10,000 characters is refused with a message (write it with `sandbox_write` and run it from a short script). Nothing falls back to stdin: a stdin race on Windows OpenSSH was reported.
+- **Output**: the `#< CLIXML ... </Objs>` blocks `powershell.exe` writes to stderr are removed (progress and information records are dropped; error text is kept as plain text).
+- The `powershell.exe` program must be on the login shell's PATH (WSL2 and Git Bash on Windows normally have it).
+
+### Commands with quotes and parentheses (`encode_commands`)
+
+On a Windows host a layer between `ssh` and `bash` (WSL2, the OpenSSH default shell) parses the command line again: parentheses give `syntax error near unexpected token '('` and single quotes are rewritten, so quoting with `shlex.quote` is not enough. The ssh backend option `encode_commands` decides how the command travels:
+
+- `auto` (default): a command made only of letters, digits, spaces and `_ . / : = , @ % + - | & ; >` goes as before (`bash -lc '...'`, no change). Anything else (a quote, `$`, parenthesis, backtick, backslash or newline) goes as base64.
+- `always`: every command as base64 (use it if a plain command is also mangled on that machine). `never`: always `bash -lc '...'`.
+- The base64 form is `bash -lc 'echo <b64> | base64 -d > /tmp/recall-cmd-<id>.sh && bash -l /tmp/recall-cmd-<id>.sh'`. The inner line has only characters that survived the layer; the single quotes make it one argument even when the SSH default shell of the Windows machine is Windows PowerShell 5.1 (which rejects a bare `&&`); the same line works with a bash default shell. The script deletes its own file on its first line, runs as a file (so the command's stdin is untouched) and `cd` runs inside it. Requires `base64` on the machine (coreutils, Git for Windows and WSL have it).
+- **Exit codes**: every remote line ends with `; exit $LASTEXITCODE`, added by RECALL (never part of the command that is judged, approved or audited). A PowerShell default shell turns the exit code of the bash it starts into 1 unless it is passed on this way; in a bash default shell the variable is empty and `exit` returns the status of the command before it, so nothing changes there. This covers plain commands, base64 commands and `process_start`.
+- Why `auto` and not opt-in: the failure is silent for the model and the plain path stays byte-for-byte the old one. Approvals, rules, cards, the reviewer and the audit trail always see the readable command: the encoding is added at the last step, inside the backend. It also applies to `process_start` (the pid file and `setsid` logic are kept) and to the file tools' scripts (their content still arrives on stdin).
+
+### File tools and Windows paths
+
+The file tools write the temporary file next to the target (and fall back to writing a writable file in place when the directory refuses a new file, with a clear message when it cannot). A drive path (`C:\Users\x\f.txt`, `G:/x`) is translated by the backend with `wslpath -u` (WSL2) or `cygpath -u` (Git Bash); a backend with neither refuses it with a clear message instead of creating a file named like the path. A `/mnt/c/...` path works on WSL2 directly.
 
 See the [security notes](../deployment/security.md#terminal-sandbox) before enabling it.
 
