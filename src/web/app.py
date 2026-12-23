@@ -737,7 +737,7 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
         response.headers["X-Total-Chats"] = str(total)
         # the footer's dream indicator rides on this poll as a short digest; the page fetches /api/dreams only when it changes
         # (a header with a row per agent could pass a proxy's header limit)
-        response.headers["X-Dreams-Rev"] = _dreams_revision(service.running_dreams(user_id))
+        response.headers["X-Dreams-Rev"] = _dreams_revision(service.running_dreams(user_id, count_pending=False))
         return chats
 
     @app.get("/api/dreams")
