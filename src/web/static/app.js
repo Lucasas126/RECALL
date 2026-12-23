@@ -1962,14 +1962,17 @@ async function showApp(user) {
     }
     await refreshPreferences();
     if (session !== state.session) return;
-    await selectAgent(state.preferences.agent_id);
+    // the sidebar list loads in the background: a chat to restore never waits for it, and a failed request is left to the
+    // next poll
+    await selectAgent(state.preferences.agent_id, { list: false });
+    if (session === state.session) refreshChats().catch(() => {});
     if (!IS_PANE && session === state.session && state.agentId && !(await restoreChat(route))) {
       // no chat to reopen: a new chat opens with the default agent, not the last selected one
       const agentId = defaultAgentId(state.preferences, state.user.agents);
       if (agentId && agentId !== state.agentId) {
         await savePreferences({ agent_id: agentId });
         if (session !== state.session) return;
-        await selectAgent(agentId);
+        await selectAgent(agentId, { list: false });
       }
       if (session === state.session) await newChat();
     }
@@ -2206,7 +2209,7 @@ async function restoreChat(route) {
     if (target.agentId !== state.agentId) {
       await savePreferences({ agent_id: target.agentId });
       if (session !== state.session) return true;
-      await selectAgent(target.agentId);
+      await selectAgent(target.agentId, { list: false });
     }
     await openChat(target.chatId);
     if (session !== state.session) return true;
