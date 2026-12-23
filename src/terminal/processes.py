@@ -126,28 +126,35 @@ class ProcessRegistry:
         """The record in `path` (a copy), decoded again only if the file changed since the last read."""
         key = str(path)
         try:
-            info = path.stat()  # follows links exactly like the read below; taken before it, so a race only costs a re-read
-            signature = (info.st_mtime_ns, info.st_ctime_ns, info.st_size, info.st_ino)
+            info = path.stat()  # follows links like the open below; only used to recognise an unchanged file
             with self._list_cache_lock:
                 cached = self._list_cache.get(key)
-                if cached is not None and cached[0] == signature:
-                    return _clone(cached[1])
-            record = json.loads(path.read_text(encoding="utf-8"))
+            if cached is not None and cached[0] == self._signature(info):
+                return _clone(cached[1])  # cached values are never modified, so cloning needs no lock
+            with open(path, encoding="utf-8") as handle:
+                signature = self._signature(os.fstat(handle.fileno()))  # the signature of the content actually read
+                record = json.loads(handle.read())
         except (OSError, ValueError):
             with self._list_cache_lock:
                 self._list_cache.pop(key, None)
             return None
+        stored = _clone(record)  # outside the lock
         with self._list_cache_lock:
-            self._list_cache[key] = (signature, _clone(record))
+            self._list_cache.pop(key, None)
+            while len(self._list_cache) >= LIST_CACHE_MAX:  # bounded while filling, oldest first
+                del self._list_cache[next(iter(self._list_cache))]
+            self._list_cache[key] = (signature, stored)
         return record
 
+    @staticmethod
+    def _signature(info: os.stat_result) -> tuple:
+        return (info.st_mtime_ns, info.st_ctime_ns, info.st_size, info.st_ino)
+
     def _prune_list_cache(self, prefix: str, seen: set[str]) -> None:
-        """Forget deleted records of this folder and keep the cache within LIST_CACHE_MAX (oldest first)."""
+        """Forget the cached records of this folder whose file is gone."""
         with self._list_cache_lock:
             for key in [k for k in self._list_cache if k.startswith(prefix) and k not in seen]:
                 del self._list_cache[key]
-            while len(self._list_cache) > LIST_CACHE_MAX:
-                del self._list_cache[next(iter(self._list_cache))]
 
     def subscribe_finish(self, callback) -> None:
         self._on_finish.append(callback)

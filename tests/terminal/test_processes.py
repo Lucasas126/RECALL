@@ -165,3 +165,29 @@ class ListCacheTests(unittest.TestCase):
         with unittest.mock.patch.object(processes, "LIST_CACHE_MAX", 3):
             self.registry.list("user-a")
         self.assertLessEqual(len(self.registry._list_cache), 3)
+
+    def test_the_cache_never_exceeds_its_bound_while_filling(self) -> None:
+        from src.terminal import processes
+        for i in range(6):
+            self.put(f"p0000000{i}")
+        sizes = []
+        real = processes._clone
+        def spy(value):
+            sizes.append(len(self.registry._list_cache))
+            return real(value)
+        with unittest.mock.patch.object(processes, "LIST_CACHE_MAX", 2), unittest.mock.patch.object(processes, "_clone", spy):
+            self.registry.list("user-a")
+        self.assertLessEqual(max(sizes), 2)
+        self.assertLessEqual(len(self.registry._list_cache), 2)
+
+    def test_the_signature_comes_from_the_content_read(self) -> None:
+        import os
+        self.put("p0000000a")
+        path = self.registry._record_path("user-a", "p0000000a")
+        real_stat = Path.stat
+        def stale_stat(self_path, *args, **kwargs):  # a path stat that lies about an old file
+            result = real_stat(self_path, *args, **kwargs)
+            return os.stat_result((result.st_mode, result.st_ino + 1, *tuple(result)[2:]))
+        with unittest.mock.patch.object(Path, "stat", stale_stat):
+            self.registry.list("user-a")
+        self.assertEqual(self.registry._list_cache[str(path)][0][3], os.stat(path).st_ino)
