@@ -56,14 +56,10 @@
     return peaks.map((p) => (loudest > 0 ? Math.max(MIN_BAR, Math.sqrt(p / loudest)) : MIN_BAR));
   }
 
-  // The order cards are shown in: pictures, then video, audio, documents, data files; largest first inside a kind, and the
-  // original order between equals. Returns the indexes of `attachments`; the list itself is never reordered.
-  const KIND_RANK = { image: 0, video: 1, audio: 2, document: 3, data: 4 };
+  // The order cards are shown in: the order they were added or sent, oldest first (left, then down). Returns the indexes of
+  // `attachments`; the list itself is never reordered.
   function displayOrder(attachments) {
-    return attachments.map((a, i) => i).sort((x, y) => {
-      const a = attachments[x], b = attachments[y];
-      return (KIND_RANK[a.modality] ?? 5) - (KIND_RANK[b.modality] ?? 5) || (Number(b.size) || 0) - (Number(a.size) || 0) || x - y;
-    });
+    return attachments.map((a, i) => i);
   }
 
   // ------------------------------------------------------------------ duration and waveform
@@ -132,7 +128,12 @@
   }
 
   // ------------------------------------------------------------------ the player
-  let playing = null;  // one player at a time
+  // Every player whose sound is running, not just the last: a card rebuilt by a redraw leaves its old one playing unseen, and
+  // starting another must stop all of them. One sound at a time.
+  const sounding = new Set();
+  function stopAllAudio() { [...sounding].forEach((p) => p.pause()); }
+  // a card removed from the page (a recording deleted from the composer) must not keep playing
+  function stopDetachedAudio() { [...sounding].forEach((p) => { if (p.element.isConnected === false) p.pause(); }); }
 
   function svg(path) {
     const node = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -149,7 +150,7 @@
   function buildAudioPlayer({ src, labels, title, voice = false, duration = null, deps = null }) {
     const hint = voice ? voiceNoteSeconds(title) : null;
     let length = duration ?? null;
-    let peaks = null, filled = -1, shownPlaying = null, speedIndex = 0, audio = null, pendingSeek = null, frame = 0, dragging = false;
+    let wanted = 0, peaks = null, filled = -1, shownPlaying = null, speedIndex = 0, audio = null, pendingSeek = null, frame = 0, dragging = false;
 
     const root_ = document.createElement("div");
     root_.className = "audio-player";
@@ -208,20 +209,37 @@
     }
     function tick() { paint(); frame = audio && !audio.paused ? requestAnimationFrame(tick) : 0; }
 
+    let resolving = false;  // asking the browser for the real length of a recording
+    const resolvingNow = () => resolving;
     function ensureAudio() {
       if (audio) return audio;
       audio = new Audio();
       audio.preload = "metadata";
       audio.src = src;
       audio.playbackRate = SPEEDS[speedIndex];
-      audio.addEventListener("loadedmetadata", () => {
+      // A recording has no length in its header (duration Infinity) and the browser treats it as unseekable: setting
+      // currentTime snaps back to 0, so a click on the wave did nothing. Seeking far past the end makes it work out the real
+      // length; once it is known, the wanted position is applied.
+      const applySeek = () => {
         if (pendingSeek !== null) { audio.currentTime = pendingSeek; pendingSeek = null; }
         if (length === null && Number.isFinite(audio.duration)) { length = audio.duration; }
         paint();
+      };
+      audio.addEventListener("loadedmetadata", () => {
+        if (audio.duration !== Infinity) { applySeek(); return; }
+        resolving = true;
+        wanted = pendingSeek ?? 0; pendingSeek = null;
+        audio.currentTime = 1e101;
       });
-      audio.addEventListener("play", () => { if (playing && playing !== api) playing.pause(); playing = api; tick(); });
-      audio.addEventListener("pause", () => { if (playing === api) playing = null; paint(); });
-      audio.addEventListener("ended", () => { audio.currentTime = 0; paint(); });
+      audio.addEventListener("durationchange", () => {
+        if (!resolving || !Number.isFinite(audio.duration)) return;
+        resolving = false;
+        pendingSeek = wanted;
+        applySeek();
+      });
+      audio.addEventListener("play", () => { [...sounding].forEach((other) => { if (other !== api) other.pause(); }); sounding.add(api); tick(); });
+      audio.addEventListener("pause", () => { sounding.delete(api); paint(); });
+      audio.addEventListener("ended", () => { sounding.delete(api); audio.currentTime = 0; paint(); });
       audio.addEventListener("timeupdate", () => { if (audio.paused) paint(); });
       audio.addEventListener("error", () => { time.textContent = "!"; });
       return audio;
@@ -229,7 +247,7 @@
     function seekTo(seconds) {
       const span = total();
       const at = Math.max(0, span ? Math.min(span, seconds) : seconds);
-      if (audio && audio.readyState >= 1) audio.currentTime = at; else { pendingSeek = at; ensureAudio(); }
+      if (audio && audio.readyState >= 1 && audio.duration !== Infinity && !resolvingNow()) audio.currentTime = at; else { pendingSeek = at; wanted = at; ensureAudio(); }
       paint();
     }
     const api = {
@@ -324,7 +342,7 @@
     anchor.addEventListener("click", hidePreview);
   }
 
-  const api = { BARS, SPEEDS, formatClock, voiceNoteSeconds, fileKind, computePeaks, displayOrder, audioInfo, buildAudioPlayer, attachPreview, cacheKey, _clearCache: () => infoCache.clear() };
+  const api = { BARS, SPEEDS, formatClock, voiceNoteSeconds, fileKind, computePeaks, displayOrder, stopAllAudio, stopDetachedAudio, audioInfo, buildAudioPlayer, attachPreview, cacheKey, _clearCache: () => infoCache.clear() };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.AttachmentCards = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

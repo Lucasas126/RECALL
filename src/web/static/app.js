@@ -10684,7 +10684,8 @@ function renderPendingAttachments() {
     box.id = "pending-attachments";
     $("composer").insertBefore(box, $("input"));
   }
-  box.replaceChildren(...(state.attachments.length ? globalThis.AttachmentCards.displayOrder(state.attachments) : []).map((index) => {
+  const cardsInOrder = state.attachments.length ? globalThis.AttachmentCards.displayOrder(state.attachments) : [];
+  box.replaceChildren(...cardsInOrder.map((index) => {
     const attachment = state.attachments[index];
     const item = document.createElement("span");
     item.className = "pending-attachment";
@@ -10726,6 +10727,7 @@ function renderPendingAttachments() {
     item.append(remove);
     return item;
   }));
+  globalThis.AttachmentCards?.stopDetachedAudio();  // a recording removed from the row stops sounding
 }
 
 // What the early transcription of a pending recording heard: "Transcribing…", then the text in a box the person can
@@ -10917,6 +10919,7 @@ function voiceCancelStart() {
   if (voice.recorder) { voice.discard = true; voice.recorder.stop(); }  // already recording, only waiting for sound
 }
 async function voiceStart() {
+  globalThis.AttachmentCards?.stopAllAudio();  // what is playing would be picked up by the microphone
   const attempt = ++voice.attempt;
   const cancelled = () => attempt !== voice.attempt;
   voice.starting = true;

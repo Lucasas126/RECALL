@@ -73,18 +73,15 @@ test("a file that cannot be read at all has no length and no error", async () =>
   assert.deepEqual(none, { duration: null, peaks: null });
 });
 
-test("display order: pictures, video, audio, documents, data; largest first; stable; the list is not reordered", () => {
+test("display order is the order the cards were added or sent, whatever their kind or size", () => {
   const list = [
     { modality: "document", name: "small.pdf", size: 10 },
     { modality: "audio", name: "a.webm", size: 5 },
     { modality: "image", name: "small.png", size: 1 },
-    { modality: "document", name: "big.pdf", size: 900 },
-    { modality: "image", name: "big.png", size: 50 },
-    { modality: "data", name: "d.csv" },
-    { modality: "document", name: "same1.txt", size: 10 },
+    { modality: "audio", name: "b.webm", size: 900 },
   ];
   const copy = JSON.stringify(list);
-  assert.deepEqual(cards.displayOrder(list).map((i) => list[i].name), ["big.png", "small.png", "a.webm", "big.pdf", "small.pdf", "same1.txt", "d.csv"]);
+  assert.deepEqual(cards.displayOrder(list).map((i) => list[i].name), ["small.pdf", "a.webm", "small.png", "b.webm"]);
   assert.equal(JSON.stringify(list), copy);
 });
 
@@ -216,4 +213,47 @@ test("a sent audio card keeps the player wide enough for the waveform", () => {
   const rule = css.split("\n").find((line) => line.startsWith(".attachment-audio.file-card > .audio-player"));
   assert.ok(rule, "rule missing");
   assert.match(rule, /min-width:\s*min\(280px,\s*100%\)/);
+});
+
+test("starting a second player stops every other one, even one whose card was redrawn", () => {
+  const audios = fakeDom();
+  const labels = { title: "x", play: "Play", pause: "Pause", seek: "Seek", speed: "Speed" };
+  const deps = { fetchBytes: async () => null, decode: async () => {}, probeDuration: async () => null };
+  const make = (src) => cards.buildAudioPlayer({ src, title: "x.webm", duration: 10, labels, deps });
+  const a1 = make("blob:a"), a2 = make("blob:a"), b = make("blob:b");  // a2 is the redrawn copy of a1
+  const click = (p) => p.element.children.find((c) => c.className === "ap-play").listeners.click.forEach((f) => f());
+  click(a1); click(a2);
+  assert.equal(audios.filter((x) => !x.paused).length, 1, "the first copy stopped when the second started");
+  click(b);
+  assert.equal(audios.filter((x) => !x.paused).length, 1, "only b sounds");
+  cards.stopAllAudio();
+  assert.equal(audios.filter((x) => !x.paused).length, 0, "stopAllAudio silences everything (recording starts)");
+});
+
+test("a card taken out of the page stops sounding", () => {
+  const audios = fakeDom();
+  const labels = { title: "x", play: "Play", pause: "Pause", seek: "Seek", speed: "Speed" };
+  const p = cards.buildAudioPlayer({ src: "blob:z", title: "x.webm", duration: 10, labels, deps: { fetchBytes: async () => null, decode: async () => {}, probeDuration: async () => null } });
+  p.element.isConnected = true;
+  p.element.children.find((c) => c.className === "ap-play").listeners.click.forEach((f) => f());
+  cards.stopDetachedAudio();
+  assert.equal(audios[0].paused, false, "still on the page: keeps playing");
+  p.element.isConnected = false;
+  cards.stopDetachedAudio();
+  assert.equal(audios[0].paused, true);
+});
+
+test("a click on the wave of a recording without a length lands where it was made", () => {
+  const audios = fakeDom();
+  const labels = { title: "x", play: "Play", pause: "Pause", seek: "Seek", speed: "Speed" };
+  const p = cards.buildAudioPlayer({ src: "blob:r", title: "x.webm", duration: 10, labels, deps: { fetchBytes: async () => null, decode: async () => {}, probeDuration: async () => null } });
+  const wave = p.element.children.find((c) => c.className === "ap-wave");
+  wave.listeners.pointerdown.forEach((f) => f({ clientX: 50, pointerId: 1 }));  // half of a 100px wave, 10 s known: 5 s
+  const media = audios[0];
+  media.duration = Infinity; media.readyState = 1;
+  media.listeners.loadedmetadata.forEach((f) => f());
+  assert.equal(media.currentTime, 1e101, "the browser is asked to find the real end");
+  media.currentTime = 12; media.duration = 12;  // what the browser does
+  media.listeners.durationchange.forEach((f) => f());
+  assert.equal(media.currentTime, 5, "then it goes to the clicked point");
 });
