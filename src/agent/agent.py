@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import threading
 from datetime import datetime
-from time import perf_counter
+from time import monotonic, perf_counter
 from contextlib import ExitStack, closing
 from typing import Callable, Iterator, Optional, Union
 
@@ -53,6 +53,7 @@ from src.service.mentions import reply_label
 logger = get_logger("agent")
 _CHANNEL_NAMES = {"web": "web UI", "telegram": "telegram"}  # how a message channel reads in the model context
 
+CONTEXT_WINDOW_RETRY_SECONDS = 60  # wait before asking the provider again after an unknown context window
 # appended to the context on the final tool hop to force a direct answer
 _FINAL_NUDGE = "Stop calling tools. Answer the user now using what you already have."
 # rounds left (this one included) at which the model is warned that the tool budget is about to run out
@@ -247,6 +248,7 @@ class Agent:
         self._mcp_notes: list[str] = []
         self._mcp_tool_names: frozenset[str] = frozenset()  # this turn's MCP tools: a class a disposable chat refuses
         self._max_context = None  # model context window, fetched lazily from the provider
+        self._max_context_failed_at: Optional[float] = None  # monotonic time of the last failed lookup
         self.open_chat(chat_id)
         logger.debug(
             "initialized agent user=%s agent=%s provider=%s model=%s",
@@ -340,6 +342,7 @@ class Agent:
         self.zdr_required = chat_zdr(self.config.require_zdr, model, selection.zdr if selection is not None else None)
         if model != self.config.models.chat:
             self._max_context = None
+            self._max_context_failed_at = None
         self._route_provider(model)
         self.config.models = self.config.models.model_copy(update={"chat": model})
         effort = conversations.reasoning_effort_selection(chat_id)
@@ -413,6 +416,7 @@ class Agent:
         model = selection.id if selection else models.chat
         if model != self.config.models.chat:
             self._max_context = None
+            self._max_context_failed_at = None
             self._ctx_input_tokens = None
             self._prev_breakdown = None
         self._route_provider(model)
@@ -1580,8 +1584,17 @@ class Agent:
         return ctx
 
     def _ensure_max_context(self) -> None:
-        if self._max_context is None:
-            self._max_context = self.provider.context_window(self.config.models.chat) or 0
+        if self._max_context is not None:
+            return
+        failed = self._max_context_failed_at
+        if failed is not None and monotonic() - failed < CONTEXT_WINDOW_RETRY_SECONDS:
+            return
+        window = self.provider.context_window(self.config.models.chat)
+        if window:
+            self._max_context, self._max_context_failed_at = window, None
+        else:
+            # unknown (transient failure): leave it unset, readers use `or 0`, retry after a delay
+            self._max_context_failed_at = monotonic()
 
     def _format_usage_report(
         self, context: list[dict], reply: str, reasoning: str, api_usage
