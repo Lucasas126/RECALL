@@ -5,6 +5,8 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Fix: reloading a page with a chat to restore no longer waits for the chat list. The list loads in the background, so a slow or timed-out first request cannot leave the chat unrestored and the composer disabled.
+- Fix: concurrent dream indicator requests on a cold load share one `GET /api/dreams`; the newest digest is fetched once after it lands.
 - Fix: the chat list poll no longer parses every transcript on a cold start. Its dream digest (`X-Dreams-Rev`) is now built from a directory scan and the review watermarks instead of the pending-chat count, so listing chats costs what it did in 0.11; `GET /api/dreams` still returns the exact `pending` count.
 
 ## 0.12.0 (23 December 2026)
