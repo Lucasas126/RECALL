@@ -13244,13 +13244,13 @@ function renderDreamIndex(changes, events, summary, trace) {
   const body = element("div", { className: "dream-index-body" },
     ...(groups.length ? groups : [element("p", { className: "model-note", textContent: tr("Nothing was changed.") })]), counters, ...(errorList ? [errorList] : []));
   // always open on a wide screen; an accordion above the steps on a phone
-  const wide = globalThis.matchMedia("(min-width: 901px)");
+  const wide = dreamIndexLayout.wide();
   const box = element("details", { className: "dream-index-box" }, element("summary", { textContent: tr("What changed ({count})", { count: formatCount(changes.length) }) }), body);
   const sync = () => { box.open = wide.matches || state.dream.open.has("index"); };
   sync();
   box.querySelector("summary").addEventListener("click", (event) => { if (wide.matches) event.preventDefault(); });  // wide: the column only folds sideways
   box.addEventListener("toggle", () => { if (!wide.matches) { if (box.open) state.dream.open.add("index"); else state.dream.open.delete("index"); } });
-  wide.addEventListener?.("change", sync);
+  dreamIndexLayout.onWideChange(sync);
   const aside = element("div", { className: "dream-index" }, box);  // not <aside>: the app styles every aside as its sidebar drawer
   // wide screen only: fold the column sideways into a thin rail (the choice is remembered)
   const toggle = element("button", { type: "button", className: "dream-index-toggle",
@@ -13278,10 +13278,29 @@ function renderDreamIndex(changes, events, summary, trace) {
       aside.style.setProperty("--dream-index-max", `${Math.max(160, scroller.clientHeight - top - 16)}px`);
     };
     fit();
-    new ResizeObserver(fit).observe(scroller);
+    dreamIndexLayout.observe(scroller, fit);
   });
   return aside;
 }
+
+// One media query and one resize observer serve every redraw of the dream view (the last drawn index is the one they drive)
+const dreamIndexLayout = {
+  _wide: null, _sync: null, _observer: null, _fit: null,
+  wide() {
+    if (!this._wide) {
+      this._wide = globalThis.matchMedia("(min-width: 901px)");
+      this._wide.addEventListener?.("change", () => this._sync?.());
+    }
+    return this._wide;
+  },
+  onWideChange(sync) { this._sync = sync; },
+  observe(scroller, fit) {
+    this._fit = fit;
+    if (!this._observer) this._observer = new ResizeObserver(() => this._fit?.());
+    this._observer.disconnect();
+    this._observer.observe(scroller);
+  },
+};
 
 const dreamIndexFolded = () => localStorage.getItem("dreamIndexFolded") === "true";
 
