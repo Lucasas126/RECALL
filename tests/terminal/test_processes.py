@@ -4,6 +4,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 from src.terminal.backends import scrubbed_env
@@ -107,3 +108,60 @@ class RegistryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ListCacheTests(unittest.TestCase):
+    """`list` must not decode again records that did not change on disk."""
+
+    def setUp(self) -> None:
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.registry = ProcessRegistry(Path(self.dir.name))
+
+    def put(self, pid: str, **extra) -> dict:
+        record = {"id": pid, "user": "user-a", "chat_id": "c1", "state": "exited", "started": 1.0,
+                  "meta": {"tags": ["a"]}, **extra}
+        self.registry._save(record)
+        return record
+
+    def decodes_during(self, call) -> int:
+        import json as json_module
+        from unittest import mock
+        real = json_module.loads
+        with mock.patch("src.terminal.processes.json.loads", side_effect=real) as spy:
+            call()
+        return spy.call_count
+
+    def test_an_unchanged_record_is_not_decoded_again(self) -> None:
+        self.put("p0000000a")
+        self.put("p0000000b")
+        self.assertEqual(len(self.registry.list("user-a")), 2)
+        self.assertEqual(self.decodes_during(lambda: self.registry.list("user-a")), 0)
+
+    def test_a_record_replaced_by_another_writer_is_seen(self) -> None:
+        self.put("p0000000a")
+        self.registry.list("user-a")
+        self.put("p0000000a", state="lost", extra="x" * 50)
+        self.assertEqual(self.registry.list("user-a")[0]["state"], "lost")
+
+    def test_a_deleted_record_disappears(self) -> None:
+        self.put("p0000000a")
+        self.registry.list("user-a")
+        self.registry._record_path("user-a", "p0000000a").unlink()
+        self.assertEqual(self.registry.list("user-a"), [])
+
+    def test_a_returned_record_can_be_mutated_without_poisoning_the_cache(self) -> None:
+        self.put("p0000000a")
+        first = self.registry.list("user-a")[0]
+        first["state"] = "running"
+        first["meta"]["tags"].append("poison")
+        second = self.registry.list("user-a")[0]
+        self.assertEqual((second["state"], second["meta"]["tags"]), ("exited", ["a"]))
+
+    def test_the_cache_is_bounded(self) -> None:
+        from src.terminal import processes
+        for i in range(5):
+            self.put(f"p0000000{i}")
+        with unittest.mock.patch.object(processes, "LIST_CACHE_MAX", 3):
+            self.registry.list("user-a")
+        self.assertLessEqual(len(self.registry._list_cache), 3)
