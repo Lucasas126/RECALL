@@ -281,3 +281,18 @@ class ToolTests(PagingFixture):
         self.add(chat_id, "late")
         funcs["dream_mark_reviewed"](chat_id=chat_id)
         self.assertEqual(self.queue.pending()[0]["new_turns"], 2)
+
+
+class ContextTests(PagingFixture):
+    def test_context_turns_is_honoured(self) -> None:
+        chat_id = self.chat("a", "b", "c", "d", "e")
+        self.queue.mark_reviewed(chat_id, 4)
+        self.assertEqual(len(self.queue.read(chat_id, context_turns=0)["context"]), 0)
+        self.assertEqual(len(self.queue.read(chat_id, context_turns=1)["context"]), 1)
+        self.assertEqual(len(self.queue.read(chat_id, context_turns=3)["context"]), 3)
+
+    def test_an_end_page_with_long_context_obeys_a_lowered_cap(self) -> None:
+        chat_id = self.chat("c" * 5000, "d" * 5000)
+        part = self.queue.read(chat_id, after=2, max_chars=NOTE_RESERVE + 1500)
+        self.assertEqual(part["turns"], [])
+        self.assertLessEqual(len(part_json(part)), 1500)

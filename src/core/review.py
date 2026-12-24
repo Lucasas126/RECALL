@@ -187,7 +187,7 @@ class ReviewQueue:
         cap = (max_chars or part_cap()) - NOTE_RESERVE
         header = {"chat_id": chat_id, "title": title[:TITLE_CHARS], "total_turns": total, "reviewed_until": stored}
         for with_context in (True, False):
-            context = self._context(turns, index) if with_context and not begin else []
+            context = self._context(turns, index, max(0, context_turns)) if with_context and not begin else []
             try:
                 shown, until, next_offset = self._page(turns, index, begin, max(1, max_turns), cap, header, context)
             except ValueError:
@@ -259,6 +259,8 @@ class ReviewQueue:
             elif not shown:
                 raise ValueError(f"turn {position + 1} does not fit in a read part of {cap} characters")
             break
+        if not shown and not fits(shown, until, next_offset):
+            raise ValueError("the context does not fit in a read part")  # an end page still obeys the cap
         return shown, until, next_offset
 
     def mark_reviewed(self, chat_id: str, until: int, now: datetime | None = None) -> int:
