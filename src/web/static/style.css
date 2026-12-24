@@ -2126,3 +2126,18 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
   .dream-change-head { flex-wrap: wrap; }
   .dream-change-head code { flex: 1 1 100%; order: 5; white-space: normal; overflow-wrap: anywhere; }
 }
+
+/* Telling two subscriptions apart: each provider has its own colour, tag and card; the collapsed button shows one tagged pair of dots per provider */
+#claude-usage { --prov-claude: var(--accent); --prov-chatgpt: #5aa9c7; }
+.usage-provider[data-provider="claude_subscription"], .usage-dot-group[data-provider="claude_subscription"] { --prov: var(--prov-claude); }
+.usage-provider[data-provider="chatgpt_subscription"], .usage-dot-group[data-provider="chatgpt_subscription"] { --prov: var(--prov-chatgpt); }
+#usage-dots-subscriptions.multi { gap: 8px; }
+.usage-dot-group { display: inline-flex; align-items: center; gap: 4px; }
+.usage-dot-group + .usage-dot-group { padding-left: 8px; border-left: 1px solid var(--line-strong); }
+.usage-dot-tag { font: 700 9px/1 var(--mono); letter-spacing: .04em; color: var(--prov); }
+#usage-dots-subscriptions .usage-dot[hidden] { display: none; }
+#usage-metrics { display: grid; gap: 8px; }
+.usage-provider[data-provider] { padding: 7px 9px 8px; border: 1px solid var(--line); border-left: 3px solid var(--prov, var(--line-strong)); border-radius: 6px; background: var(--panel); }
+.usage-provider[data-provider] .usage-account { display: flex; gap: 7px; align-items: center; border-bottom: 0; padding-bottom: 0; }
+.usage-account-text { overflow: hidden; text-overflow: ellipsis; }
+.usage-badge { flex: none; padding: 1px 5px; border-radius: 4px; font: 700 9px/1.4 var(--mono); letter-spacing: .05em; color: var(--on-accent); background: var(--prov, var(--muted)); }

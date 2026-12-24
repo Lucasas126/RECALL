@@ -37,6 +37,12 @@ class UsagePopoverTests(unittest.TestCase):
         self.assertNotIn("usage-chevron", CSS + HTML)
         self.assertNotIn('localStorage.setItem("claude-usage-open"', JS)
 
+    def test_two_subscriptions_are_told_apart_by_colour_and_tag(self) -> None:
+        self.assertIn("usage-dot-group", JS)
+        self.assertIn("usage-badge", JS)
+        self.assertIn('.usage-provider[data-provider="chatgpt_subscription"]', CSS)
+        self.assertIn("border-left: 3px solid var(--prov", CSS)
+
 
 if __name__ == "__main__":
     unittest.main()
