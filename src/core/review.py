@@ -16,18 +16,19 @@ CONTEXT_CHARS = 3000  # most text of all the context turns of a part
 TITLE_CHARS = 200
 
 
+def content_text(content: object) -> str:
+    """The text of a turn's content: strings as they are, list parts keep their text and media become `[attachment]`."""
+    if isinstance(content, list):
+        content = " ".join(
+            str(part.get("text", "")) if isinstance(part, dict) and part.get("type") == "text" else "[attachment]"
+            for part in content
+        )
+    return str(content or "")
+
+
 def turn_text(turn: dict) -> str:
     """The whole text of a turn, attachments shown as `[attachment]`."""
-    content = turn.get("content")
-    if isinstance(content, list):
-        parts = []
-        for part in content:
-            if isinstance(part, dict) and part.get("type") == "text":
-                parts.append(str(part.get("text", "")))
-            else:
-                parts.append("[attachment]")
-        content = " ".join(parts)
-    return str(content or "")
+    return content_text(turn.get("content"))
 
 
 def part_json(part: dict) -> str:
