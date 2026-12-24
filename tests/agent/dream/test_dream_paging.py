@@ -187,3 +187,57 @@ class WrapperTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ToolTests(PagingFixture):
+    def tools(self):
+        from src.agent.toolsets.dream import build_review_tools
+        read_until: dict[str, int] = {}
+        offsets: dict[str, int] = {}
+        funcs = {f.tool_spec["function"]["name"]: f for f in build_review_tools(self.queue, read_until, [], read_offsets=offsets)}
+        return funcs, read_until, offsets
+
+    def test_repeated_calls_deliver_the_whole_turn_and_marking_waits_for_it(self) -> None:
+        text = "".join(f"{n:06d}|" for n in range(40_000))
+        chat_id = self.chat("one", text)
+        funcs, read_until, offsets = self.tools()
+        parts = []
+        while True:
+            part = json.loads(funcs["dream_read_chat"](chat_id=chat_id))
+            parts.append(part)
+            if part["remaining_after"]:
+                self.assertEqual(part["read_until"], 1)  # the cut turn is not counted as read
+                self.assertEqual(offsets[chat_id], part["next_offset"])
+                self.assertIn("cut at character", part["note"])
+            else:
+                break
+        self.assertEqual(self.rebuild(parts), {1: "one", 2: text})
+        self.assertNotIn(chat_id, offsets)
+        self.assertEqual(funcs["dream_mark_reviewed"](chat_id=chat_id), f"marked {chat_id} reviewed up to turn 2.")
+
+    def test_a_half_read_turn_is_not_marked(self) -> None:
+        chat_id = self.chat("one", "k" * 100_000)
+        funcs, read_until, offsets = self.tools()
+        funcs["dream_read_chat"](chat_id=chat_id)
+        self.assertEqual(funcs["dream_mark_reviewed"](chat_id=chat_id), f"marked {chat_id} reviewed up to turn 1.")
+        self.assertEqual(self.queue.watermarks()[chat_id], 1)
+        self.assertEqual(self.queue.pending()[0]["new_turns"], 1)
+
+    def test_a_reread_note_carries_turn_and_offset_and_leaves_the_normal_cursor(self) -> None:
+        chat_id = self.chat("one", "k" * 100_000)
+        self.queue.mark_reviewed(chat_id, 2)
+        funcs, read_until, offsets = self.tools()
+        first = json.loads(funcs["dream_read_chat"](chat_id=chat_id, from_turn=1))
+        self.assertIn(f"from_turn=2, from_offset={first['next_offset']}", first["note"])
+        second = json.loads(funcs["dream_read_chat"](chat_id=chat_id, from_turn=2, from_offset=first["next_offset"]))
+        self.assertEqual(second["turns"][0]["fragment"]["from"], first["next_offset"])
+        self.assertEqual((read_until, offsets), ({}, {}))
+
+    def test_the_final_tool_string_stays_under_the_cap_with_its_note(self) -> None:
+        chat_id = self.chat("one", '"é\\' * 40_000)
+        funcs, _, _ = self.tools()
+        while True:
+            out = funcs["dream_read_chat"](chat_id=chat_id)
+            self.assertLessEqual(len(out), PART_CHARS)
+            if not json.loads(out)["remaining_after"]:
+                break
