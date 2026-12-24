@@ -128,12 +128,12 @@ class ReviewQueueTests(DreamFixture):
         self.assertNotIn("reread", self.queue.read(chat_id))
 
     def test_a_part_stops_at_the_char_budget_and_the_next_one_continues(self) -> None:
-        from src.core.review import PART_CHARS, TURN_CHARS
-        chat_id = self.chat(*["w" * TURN_CHARS for _ in range(30)])
+        from src.core.review import PART_CHARS, part_json
+        chat_id = self.chat(*["w" * 4000 for _ in range(30)])
         part = self.queue.read(chat_id)
         self.assertLess(part["read_until"], 30)
-        self.assertLessEqual(sum(len(turn["content"]) for turn in part["turns"]), PART_CHARS)
-        following = self.queue.read(chat_id, after=part["read_until"])
+        self.assertLessEqual(len(part_json(part)), PART_CHARS)
+        following = self.queue.read(chat_id, after=part["read_until"], offset=part.get("next_offset", 0))
         self.assertEqual(following["turns"][0]["n"], part["read_until"] + 1)
 
     def test_deleted_chats_are_dropped_and_order_is_oldest_first(self) -> None:
