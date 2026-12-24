@@ -83,9 +83,9 @@ watermark per chat:
   that before it saves something as open. reads them
   (`dream_read_chat`, returns only the unreviewed turns plus a little context;
   calling it again for the same chat continues with the next part, so a long
-  chat is read to its end before it is marked) and calls
-  `dream_mark_reviewed(chat_id)` when done. marking stores the turn count
-  captured by the session's last read of the chat, so messages that arrive
+  chat is read to its end before it is marked; a very long turn is split into pieces and nothing is cut) and calls
+  `dream_mark_reviewed(chat_id)` when done. marking stores the last turn fully read (a half-read turn is
+  never marked; the session keeps its position inside it, a restart replays it), so messages that arrive
   during the dream stay pending.
 - a session that fails, hits its budget, times out or is cancelled leaves the
   rest pending; most recent first next time.
@@ -197,7 +197,7 @@ read (scoped to the agent, existing guards apply):
 - `dream_pending`, `dream_read_chat` (at most 40 new turns per call, plus 2
   turns of context; long chats are read in parts, each call continuing the
   last; with `from_turn` it rereads any chat, also one already reviewed, from
-  that turn, and nothing is marked), `dream_mark_reviewed`, `dream_finish`
+  that turn, `from_offset` continues inside a split turn, and nothing is marked), `dream_mark_reviewed`, `dream_finish`
   (ends the session)
 - the memory read tools (`query_memory`, `search`, `list_memories`, `read`,
   tags) over the palace, conversations and `agent:` files. [Disposable

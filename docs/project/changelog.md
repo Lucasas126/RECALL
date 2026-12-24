@@ -5,6 +5,8 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Dream: `dream_read_chat`, `read_chat_part` and `dream_delegate` no longer cut a turn at 4000 characters. A part is sized by its final tool JSON (40,000 characters, escaping and notes included); a turn that does not fit is split (`fragment`, `next_offset`) and the next call continues inside it, so the end of a long message is always seen. `remaining_after` counts a half-delivered turn, only whole turns are ever marked reviewed, and a reread continues with `from_turn` plus the new `from_offset`. The session keeps its place in a half-read turn through marks and compaction; a restart replays from the last stored mark. Context turns are shortened to 1000 characters each.
+
 ## 0.12.0 (23 December 2026)
 
 - Web: the dark theme's own background is now a deep navy (`#010911`, surfaces derived from it) and is the first background preset ("Deep navy", replacing "Neutral black"); the light theme is unchanged. The gold accent swatch becomes **Orange** (`#e97b32` dark, `#a84e12` light, both at least AA); a saved `gold` accent loads as `orange`. PWA background and offline page follow the new dark base.

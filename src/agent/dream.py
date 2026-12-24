@@ -95,11 +95,11 @@ of it: if the palace is in good shape, say so and finish.
 ### The review
 1. `dream_pending` lists the chats with unreviewed turns, the most recent first.
 2. Go through them in that order, `dream_read_chat` for each; long chats come in parts: call it again with the same
-   chat_id until `remaining_after` is 0. Read every pending chat, even short or trivial ones: you can only mark what
+   chat_id until `remaining_after` is 0 (a very long turn comes in pieces marked `fragment`; the next call continues inside it). Read every pending chat, even short or trivial ones: you can only mark what
    you read. One chat at a time: finish, save and mark one before you open the next.
    To look again at a chat already reviewed (a dream task may ask you to reread chats), call `dream_read_chat`
-   with `from_turn` (1 = the start) and continue from the part's `read_until` + 1 until `remaining_after` is 0: it
-   shows clean, whole turns and nothing is marked. Do not read `conversations:` files with `read`: their lines
+   with `from_turn` (1 = the start) and continue as the part's `note` says (`from_turn`, plus `from_offset` when a
+   very long turn was split) until `remaining_after` is 0: it shows clean text and nothing is marked. Do not read `conversations:` files with `read`: their lines
    are raw records cut at 2000 characters, with attachment data, so you would miss text and waste tokens.
 3. A recent chat often settles what an older one left open (a bug fixed, a question answered, a plan changed). What
    you read first is the latest word: when an older chat mentions a problem, check against what you already read
