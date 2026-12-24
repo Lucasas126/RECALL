@@ -76,9 +76,9 @@ def progress_note(
     lines = ["Review progress (exact, kept by RECALL):"]
     if reviewed:
         lines.append("- Marked reviewed this session: " + ", ".join(reviewed))
-    partly = {chat: turn for chat, turn in read_until.items() if chat not in reviewed}
+    offsets = read_offsets or {}
+    partly = {chat: turn for chat, turn in read_until.items() if chat not in reviewed or offsets.get(chat)}
     if partly:
-        offsets = read_offsets or {}
         lines.append("- Read but not marked yet (chat: read up to turn): "
                      + ", ".join(f"{chat}: {turn}" + (f" (turn {turn + 1} is read up to character {offsets[chat]}; "
                                                       "dream_read_chat continues there)" if offsets.get(chat) else "")
