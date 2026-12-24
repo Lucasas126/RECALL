@@ -42,3 +42,17 @@ test("selectAgent keeps filling the list by default", () => {
   assert.match(app, /async function selectAgent\(agentId, \{ list = true \} = \{\}\)/);
   assert.match(app, /if \(list\) await refreshChats\(\);/);
 });
+
+test("the drop hints go away whenever the drag ends, is cancelled, leaves the window or returns to the sidebar", () => {
+  const body = grab(split, "const hideDrop", "const carries");
+  assert.match(body, /document\.addEventListener\("dragend"[^\n]*hideDrop\(\)/, "a dragend anywhere clears the overlay");
+  assert.match(body, /document\.addEventListener\("drop"[^\n]*hideDrop\(\)/, "a drop anywhere (even on an invalid target) clears it");
+  assert.match(body, /document\.addEventListener\("dragleave"[\s\S]*?relatedTarget === null[\s\S]*?hideDrop\(\)/, "leaving the window clears it");
+  assert.match(body, /document\.addEventListener\("dragenter"[\s\S]*?sidebar\.contains\(event\.target\)[\s\S]*?drop\.hidden = true/, "back over the sidebar hides the overlay");
+  assert.match(body, /drop\.hidden = false; \}/, "entering the overlay again shows it");
+});
+
+test("a file dropped on the chat keeps its own drag handling", () => {
+  assert.match(app, /window\.addEventListener\("dragend", clear\)/);
+  assert.match(grab(split, "const carries", "// each pane learns"), /if \(!carries\(event\)\) return;/, "the overlay ignores drags that carry files");
+});

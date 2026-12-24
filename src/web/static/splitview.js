@@ -685,7 +685,8 @@
       // ---- drag and drop: the overlay exists from the start of the drag, because frames swallow drag events
       let dragging = false;
       let dragged = null;                  // the chat being dragged, to know whether it is already open
-      const hideDrop = () => { dragging = false; dragged = null; cool(); drop.hidden = true; drop.classList.remove("live"); dropNote.hidden = true; clearHint(); zoneLeft.classList.remove("hot"); zoneRight.classList.remove("hot"); };
+      let overMain = false;                // the drag has been over the overlay: going back to the sidebar then hides it
+      const hideDrop = () => { dragging = false; dragged = null; overMain = false; cool(); drop.hidden = true; drop.classList.remove("live"); dropNote.hidden = true; clearHint(); zoneLeft.classList.remove("hot"); zoneRight.classList.remove("hot"); };
       list.addEventListener("dragstart", (event) => {
         const li = event.target.closest?.("li");
         const chat = li && rowChat(li);
@@ -710,6 +711,19 @@
         }, 0);
       });
       list.addEventListener("dragend", hideDrop);
+      // Safety nets: the row's own dragend never arrives when the row was re-rendered mid-drag, and a drag that ends over the
+      // sidebar, outside the window or on any other target must not leave the hints on the panes.
+      const sidebar = list.closest("#sidebar") || list;
+      document.addEventListener("dragend", () => { if (dragging) hideDrop(); }, true);
+      document.addEventListener("drop", () => { if (dragging) hideDrop(); });   // bubbling: the overlay's own drop runs first and reads what it needs
+      document.addEventListener("dragleave", (event) => {
+        if (dragging && event.relatedTarget === null && (event.clientX <= 0 || event.clientY <= 0 || event.clientX >= root.innerWidth || event.clientY >= root.innerHeight)) hideDrop();
+      });
+      document.addEventListener("dragenter", (event) => {
+        if (!dragging) return;
+        if (sidebar.contains(event.target)) { if (overMain) { drop.hidden = true; clearHint(); zoneLeft.classList.remove("hot"); zoneRight.classList.remove("hot"); } return; }
+        if (drop.contains(event.target)) { overMain = true; drop.hidden = false; }
+      });
       const carries = (event) => [...(event.dataTransfer?.types ?? [])].includes(CHAT_MIME);
       drop.addEventListener("dragover", (event) => {
         if (!carries(event)) return;
