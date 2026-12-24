@@ -35,7 +35,7 @@ class DreamCompactionTests(DreamFixture):
         return DreamRunner(_config(**dream), provider, self.sources, session_id="20261103-040000-abcd", trigger="manual")
 
     def test_warning_then_compaction_keeps_progress_and_saves_tokens(self) -> None:
-        chat_id = self.chat(*["word " * 1500 for _ in range(6)])
+        chat_id = self.chat(*["word " * 800 for _ in range(6)])
         big = {"prompt_tokens": 7_000, "completion_tokens": 10}
         provider = WindowProvider([
             {"tool_calls": [_call("c1", "dream_pending")], "usage": {"prompt_tokens": 3_000, "completion_tokens": 5}},
