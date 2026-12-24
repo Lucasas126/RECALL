@@ -14791,8 +14791,30 @@ function renderUsage() {
   $("usage-dots-separator").hidden = !shown.separator;
   $("usage-dot-openrouter").hidden = !shown.openrouter;
   if (!providers.length && !openRouter) body.append(element("p", { className: "model-note", textContent: profileText("noUsage") }));
-  for (const dot of box.querySelectorAll(".usage-dot")) { dot.dataset.level = ""; dot.title = ""; }
-  for (const [key, entry] of Object.entries(usageSummary(providers))) {
+  // with two or more subscriptions the collapsed button shows one tagged pair of dots per provider
+  const group = $("usage-dots-subscriptions");
+  group.querySelectorAll(".usage-dot-group").forEach((node) => node.remove());
+  const multi = providers.length > 1;
+  group.classList.toggle("multi", multi);
+  if (multi) {
+    for (const dot of group.querySelectorAll(":scope > .usage-dot")) dot.hidden = true;
+    for (const provider of providers) {
+      const tag = provider.provider === "chatgpt_subscription" ? "GPT" : "CLA";
+      const node = element("span", { className: "usage-dot-group", title: tr(provider.label || "") });
+      node.dataset.provider = provider.provider;
+      node.append(element("span", { className: "usage-dot-tag", textContent: tag }));
+      for (const item of provider.windows) {
+        const dot = element("i", { className: "usage-dot" });
+        dot.dataset.window = item.key;
+        dot.dataset.level = usageLevel(item.percent);
+        dot.title = `${tr(provider.label || "")} - ${tr(USAGE_LABELS[item.key] ?? item.key)}: ${Math.round(item.percent)}%`;
+        node.append(dot);
+      }
+      group.append(node);
+    }
+  } else for (const dot of group.querySelectorAll(":scope > .usage-dot")) dot.hidden = false;
+  for (const dot of box.querySelectorAll(".usage-dot")) { if (!multi || dot.closest(".usage-dot-group") === null) { dot.dataset.level = ""; dot.title = ""; } }
+  for (const [key, entry] of multi ? [] : Object.entries(usageSummary(providers))) {
     const dot = box.querySelector(`.usage-dot[data-window="${key}"]`);
     if (!dot) continue;
     dot.dataset.level = usageLevel(entry.percent);
@@ -14805,8 +14827,13 @@ function renderUsage() {
   }
   for (const provider of providers) {
     const section = element("section", { className: "usage-provider" });
+    section.dataset.provider = provider.provider || "";
     const header = usageHeader(provider);
-    if (header) section.append(element("div", { className: "usage-account", textContent: header, title: header }));
+    if (header) {
+      const head = element("div", { className: "usage-account", title: header });
+      head.append(element("span", { className: "usage-badge", textContent: provider.provider === "chatgpt_subscription" ? "GPT" : "CLA" }), element("span", { className: "usage-account-text", textContent: header }));
+      section.append(head);
+    }
     for (const item of provider.windows) {
       const percent = Math.round(item.percent);
       const level = usageLevel(item.percent);
