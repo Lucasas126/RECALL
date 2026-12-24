@@ -37,6 +37,11 @@ class UsagePopoverTests(unittest.TestCase):
         self.assertNotIn("usage-chevron", CSS + HTML)
         self.assertNotIn('localStorage.setItem("claude-usage-open"', JS)
 
+    def test_context_panel_stays_on_screen_on_narrow_screens(self) -> None:
+        block = CSS[CSS.rindex("@media (max-width: 800px) {\n  #under-composer { position: relative; }"):]
+        self.assertIn("#context-usage { position: static; }", block)
+        self.assertIn("#context-usage-body { left: 0; right: auto; }", block)
+
 
 if __name__ == "__main__":
     unittest.main()

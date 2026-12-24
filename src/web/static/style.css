@@ -2126,3 +2126,10 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
   .dream-change-head { flex-wrap: wrap; }
   .dream-change-head code { flex: 1 1 100%; order: 5; white-space: normal; overflow-wrap: anywhere; }
 }
+
+/* Narrow screens: the context ring sits mid-row, so its panel (anchored to the ring, right edge) ran off the left side of the screen; anchor it to the strip instead, at the left gutter */
+@media (max-width: 800px) {
+  #under-composer { position: relative; }
+  #context-usage { position: static; }
+  #context-usage-body { left: 0; right: auto; }
+}
