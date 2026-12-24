@@ -241,3 +241,43 @@ class ToolTests(PagingFixture):
             self.assertLessEqual(len(out), PART_CHARS)
             if not json.loads(out)["remaining_after"]:
                 break
+
+    def test_marking_a_prefix_keeps_the_partial_cursor(self) -> None:
+        chat_id = self.chat("one", "k" * 100_000)
+        funcs, read_until, offsets = self.tools()
+        first = json.loads(funcs["dream_read_chat"](chat_id=chat_id))
+        funcs["dream_mark_reviewed"](chat_id=chat_id)
+        self.assertEqual((read_until[chat_id], offsets[chat_id]), (1, first["next_offset"]))
+        second = json.loads(funcs["dream_read_chat"](chat_id=chat_id))
+        self.assertEqual(second["turns"][0]["fragment"]["from"], first["next_offset"])
+
+    def test_marking_without_a_new_complete_turn_is_refused(self) -> None:
+        chat_id = self.chat("one", "k" * 100_000)
+        self.queue.mark_reviewed(chat_id, 1)
+        funcs, _, _ = self.tools()
+        funcs["dream_read_chat"](chat_id=chat_id)  # only a piece of turn 2
+        self.assertTrue(funcs["dream_mark_reviewed"](chat_id=chat_id).startswith("error: no new turn"))
+        self.assertEqual(self.queue.watermarks()[chat_id], 1)
+
+    def test_from_offset_without_from_turn_is_refused_and_changes_nothing(self) -> None:
+        chat_id = self.chat("one", "k" * 100_000)
+        funcs, read_until, offsets = self.tools()
+        self.assertTrue(funcs["dream_read_chat"](chat_id=chat_id, from_offset=50).startswith("error:"))
+        self.assertEqual((read_until, offsets), ({}, {}))
+
+    def test_a_restart_replays_from_the_durable_mark(self) -> None:
+        chat_id = self.chat("one", "k" * 100_000)
+        funcs, _, _ = self.tools()
+        funcs["dream_read_chat"](chat_id=chat_id)
+        funcs["dream_mark_reviewed"](chat_id=chat_id)
+        fresh, _, _ = self.tools()  # new session: no cursor
+        part = json.loads(fresh["dream_read_chat"](chat_id=chat_id))
+        self.assertEqual((part["turns"][0]["n"], part["turns"][0]["fragment"]["from"]), (2, 0))
+
+    def test_arrivals_during_a_partial_read_stay_pending(self) -> None:
+        chat_id = self.chat("one", "k" * 100_000)
+        funcs, _, _ = self.tools()
+        funcs["dream_read_chat"](chat_id=chat_id)
+        self.add(chat_id, "late")
+        funcs["dream_mark_reviewed"](chat_id=chat_id)
+        self.assertEqual(self.queue.pending()[0]["new_turns"], 2)
