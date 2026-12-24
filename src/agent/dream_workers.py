@@ -5,7 +5,7 @@ model loop with a fresh context, and the worker returns structured notes. Worker
 `read_chat_part` (the chat they were given, in parts) plus the dream's memory read tools (and web, when the dream has
 it). They never write, never mark, never start tasks; the dream reads their notes, writes what matters and marks the
 chats. Their tokens count toward the session budget. The reading position each worker reached is handed back to the
-dream (`read_until`), so `dream_mark_reviewed` works as if the dream had read the chat itself.
+dream (`read_until`, plus the offset inside a turn that was only half delivered), so `dream_mark_reviewed` works as if the dream had read the chat itself.
 """
 from __future__ import annotations
 
@@ -71,6 +71,7 @@ class WorkerOutcome:
     chat_id: str
     notes: str = ""
     read_until: Optional[int] = None
+    read_offset: int = 0  # where the half-delivered turn `read_until + 1` goes on
     finished: bool = False
     steps: int = 0
     tokens_in: int = 0
@@ -97,21 +98,30 @@ class WorkerBudget:
             self.spent += tokens
 
 
+def _confirm(state: dict) -> None:
+    """A part the worker's model has now seen counts as read; a part delivered but never seen does not."""
+    if state["delivered"] is not None:
+        state["read_until"], state["read_offset"], state["finished"] = state["delivered"]
+        state["delivered"] = None
+
+
 def _read_tool(queue: ReviewQueue, chat_id: str, state: dict, reread_from: Optional[int] = None):
     @tool
     def read_chat_part(
         max_turns: Annotated[int, "how many turns to return (default 40); the part also stops at about 40k chars"] = 40,
     ) -> str:
         """Read the next part of the chat you were given. Call it again until 'remaining_after' is 0."""
+        after, offset = state["cursor"]
+        cursor = {"after": after, "offset": offset}
         if reread_from is not None:  # a reviewed chat: start at that turn, then continue part by part
-            part = queue.read(chat_id, max_turns=max(1, min(max_turns, 200)), after=state.get("read_until"),
-                              from_turn=reread_from)
-        else:
-            part = queue.read(chat_id, max_turns=max(1, min(max_turns, 200)), after=state.get("read_until"))
-        state["read_until"] = part["read_until"]
-        state["finished"] = part["remaining_after"] == 0
+            cursor["from_turn"] = reread_from
+        part = queue.read(chat_id, max_turns=max(1, min(max_turns, 200)), **cursor)
+        state["cursor"] = (part["read_until"], part.get("next_offset", 0))
+        state["delivered"] = (*state["cursor"], part["remaining_after"] == 0)  # confirmed once a model call has seen it
         if not part["turns"]:
             part["note"] = "you reached the end of this chat: write your notes now"
+        elif part.get("next_offset"):
+            part["note"] = f"turn {part['read_until'] + 1} is cut here: call read_chat_part again, it continues there"
         return json.dumps(part, ensure_ascii=False)
 
     return read_chat_part
@@ -121,10 +131,12 @@ def run_worker(
     *, provider, model: str, zdr: bool, agent_name: str, queue: ReviewQueue, chat_id: str, start_after: Optional[int],
     tools: list, focus: str, index: str, budget: WorkerBudget, stop: Callable[[], bool],
     call_tool: Callable[[dict, str, dict], tuple[str, bool]], reread_from: Optional[int] = None,
+    start_offset: int = 0,
 ) -> WorkerOutcome:
     """One worker: read `chat_id` to its end with a fresh context and return its notes."""
     outcome = WorkerOutcome(chat_id=chat_id)
-    state: dict = {"read_until": start_after, "finished": False}
+    state: dict = {"read_until": start_after, "read_offset": start_offset, "finished": False,
+                   "cursor": (start_after, start_offset), "delivered": None}
     funcs = [_read_tool(queue, chat_id, state, reread_from), *tools]
     specs = [func.tool_spec for func in funcs]
     handlers = {func.tool_spec["function"]["name"]: func for func in funcs}
@@ -152,6 +164,7 @@ def run_worker(
                 break
             outcome.steps += 1
             result = provider.invoke(messages, model, stream=False, reasoning=False, tools=specs, zdr=zdr) or {}
+            _confirm(state)
             usage = result.get("usage") or {}
             step_in = usage.get("prompt_tokens") or sum(len(str(m.get("content"))) for m in messages) // 4
             step_out = usage.get("completion_tokens") or len(result.get("response") or "") // 4
@@ -192,6 +205,7 @@ def run_worker(
     except Exception as exc:  # reported to the dream, never raised
         outcome.error = f"{type(exc).__name__}: {exc}"
     outcome.read_until = state["read_until"]
+    outcome.read_offset = state["read_offset"]
     outcome.finished = bool(state["finished"])
     return outcome
 
@@ -204,12 +218,14 @@ def _close_with_notes(outcome: WorkerOutcome, provider, model: str, zdr: bool, m
     """
     if state["read_until"] is None:
         return  # it read nothing: nothing to write about
-    where = ("the end of the chat" if state["finished"] else f"turn {state['read_until']}")
+    where = ("the end of the chat" if state["finished"] else
+             f"turn {state['read_until']}" + (f" and part of turn {state['read_until'] + 1}" if state["read_offset"] else ""))
     messages.append({"role": "user", "content": (
         f"Your reading budget is used up; you read up to {where}. Do not call tools: write your notes now on what "
         "you read, in the format above, and say where you stopped if it was not the end.")})
     try:
         result = provider.invoke(messages, model, stream=False, reasoning=False, zdr=zdr) or {}
+        _confirm(state)
     except Exception as exc:  # the limit stays the reported reason; this only adds why the notes are missing
         outcome.error += f" (closing notes failed: {type(exc).__name__}: {exc})"
         return
@@ -228,19 +244,23 @@ def run_workers(chat_ids: list[str], one: Callable[[str], WorkerOutcome]) -> lis
         return list(pool.map(one, chat_ids))
 
 
+def _partial(item: WorkerOutcome) -> str:
+    return f" and the first {item.read_offset} characters of turn {item.read_until + 1}" if item.read_offset else ""
+
+
 def report(outcomes: list[WorkerOutcome], reread: bool = False) -> str:
     """What the dream gets back: per chat, the notes and whether it may mark the chat reviewed."""
     parts = []
     for item in outcomes:
         if reread:  # an already reviewed chat: there is nothing to mark
             status = ("reread to its end" if item.finished else
-                      f"reread up to turn {item.read_until} ({item.error or 'stopped early'})" if item.read_until else
+                      f"reread up to turn {item.read_until}{_partial(item)} ({item.error or 'stopped early'})" if item.read_until or item.read_offset else
                       f"not read ({item.error or 'no part read'})") + "; nothing to mark, save what matters"
         elif item.finished:
             status = "read to its end: after saving what matters, call dream_mark_reviewed for it"
-        elif item.read_until:
-            status = (f"read only up to turn {item.read_until} ({item.error or 'stopped early'}); marking it now "
-                      "stores that point, the rest stays pending")
+        elif item.read_until or item.read_offset:
+            status = (f"read only up to turn {item.read_until}{_partial(item)} ({item.error or 'stopped early'}); marking it now "
+                      "stores the last whole turn, the rest stays pending")
         else:
             status = f"not read ({item.error or 'no part read'})"
         if item.finished and item.error:  # read to the end, but its notes were written at a limit

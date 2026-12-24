@@ -234,13 +234,13 @@ def delegation_allowed(config: ResolvedAgent) -> bool:
 def build_dream_tools(
     host: _ToolHost, queue: ReviewQueue, read_until: dict[str, int], reviewed: list[str],
     web_client: TavilyClient | None, finish: dict | None = None,
-    open_tasks: Callable[[], list[str]] | None = None,
+    open_tasks: Callable[[], list[str]] | None = None, read_offsets: dict[str, int] | None = None,
 ) -> tuple[list[dict], dict[str, Callable[..., str]]]:
     """The dream toolset: review queue (with `dream_finish`, which ends the session) and memory reads; palace edits
     only with the `memory_edit` group, own-file edits only with `self`; optional web/folder reads; never a terminal."""
     groups = set(host.config.tool_groups or ())  # the agent's chat tool groups cap what a dream may write
     caps = dream_capabilities(host.config.level)  # ... and so does its level: the dream table of the design
-    funcs = list(build_review_tools(queue, read_until, reviewed, finish, open_tasks))
+    funcs = list(build_review_tools(queue, read_until, reviewed, finish, open_tasks, read_offsets))
     if caps.memory_read:
         funcs.extend((*build_memory_tools(host), *build_tag_tools(host)))
     if "memory_edit" in groups and caps.memory_edit:
@@ -538,7 +538,8 @@ class DreamRunner:
         return False
 
     def _compact(
-        self, messages: list[dict], compact: dict, read_until: dict[str, int], reviewed: list[str], step: int,
+        self, messages: list[dict], compact: dict, read_until: dict[str, int], read_offsets: dict[str, int],
+        reviewed: list[str], step: int,
     ) -> list[dict]:
         """Replace the older part of the session with notes written by the dream model; on failure, drop it and
         keep only the exact review progress."""
@@ -566,7 +567,7 @@ class DreamRunner:
             failed = f"{type(exc).__name__}: {exc}"
         if failed:
             notes = previous or "(the notes of the earlier part could not be written; check the journal and the palace)"
-        progress = dream_compaction.progress_note(read_until, reviewed, self._safe_pending_list())
+        progress = dream_compaction.progress_note(read_until, reviewed, self._safe_pending_list(), read_offsets)
         opening = dream_compaction.original_opening(messages[1])
         new = dream_compaction.compacted_messages([messages[0], opening, *messages[2:]], cut, notes, progress)
         compact["warned_at"] = None
@@ -580,7 +581,7 @@ class DreamRunner:
         return new
 
     def _delegate_tool(
-        self, handlers: dict, read_until: dict[str, int], worker_tokens: dict, used: Callable[[], int],
+        self, handlers: dict, read_until: dict[str, int], read_offsets: dict[str, int], worker_tokens: dict, used: Callable[[], int],
         steps_ref: Callable[[], int],
     ):
         """`dream_delegate`: read-only workers, each reading one pending chat to its end in a fresh context."""
@@ -630,7 +631,8 @@ class DreamRunner:
                     provider=runner._worker_provider or runner.provider, model=runner.worker_model,
                     zdr=runner.config.require_zdr and not is_subscription(runner.worker_model),
                     agent_name=runner.config.name or runner.config.id, queue=runner._queue, chat_id=chat_id,
-                    start_after=None if reread else read_until.get(chat_id), tools=list(worker_handlers.values()),
+                    start_after=None if reread else read_until.get(chat_id),
+                    start_offset=0 if reread else read_offsets.get(chat_id, 0), tools=list(worker_handlers.values()),
                     focus=focus, index=index, budget=budget, stop=lambda: runner._check_stop() is not None, call_tool=call,
                     reread_from=max(1, int(from_turn)) if reread else None,
                 )
@@ -638,8 +640,15 @@ class DreamRunner:
             runner._event("delegate_started", steps_ref(), chats=ids, model=runner.worker_model)
             outcomes = dream_workers.run_workers(ids, one)
             for item in outcomes:
-                if item.read_until and not reread:  # a reread never moves the review queue
-                    read_until[item.chat_id] = max(read_until.get(item.chat_id, 0), item.read_until)
+                if item.read_until is not None and not reread:  # a reread never moves the review queue
+                    here = (read_until.get(item.chat_id, 0), read_offsets.get(item.chat_id, 0))
+                    there = (item.read_until, item.read_offset)
+                    if there >= here:  # never behind what the dream itself already read
+                        read_until[item.chat_id] = item.read_until
+                        if item.read_offset:
+                            read_offsets[item.chat_id] = item.read_offset
+                        else:
+                            read_offsets.pop(item.chat_id, None)
                 runner._event(
                     "delegate_finished", steps_ref(), chat_id=item.chat_id, finished=item.finished,
                     read_until=item.read_until, worker_steps=item.steps,
@@ -760,6 +769,7 @@ class DreamRunner:
         dream = self.config.dream
         reviewed: list[str] = []
         read_until: dict[str, int] = {}
+        read_offsets: dict[str, int] = {}  # chat -> character where the half-delivered turn goes on
         finish: dict = {}  # filled by dream_finish: the only way, besides the limits, to end the session
         steps = tool_calls = errors = tokens_in = tokens_out = 0
         status: DreamStatus = "completed"
@@ -795,12 +805,13 @@ class DreamRunner:
             shown = set(tasks)
             specs, handlers = build_dream_tools(
                 host, self._queue, read_until, reviewed, self._web_client, finish,
-                open_tasks=lambda: [task for task in self._open_tasks() if task in shown],
+                open_tasks=lambda: [task for task in self._open_tasks() if task in shown], read_offsets=read_offsets,
             )
             if delegation_allowed(self.config):
                 worker_tokens = {"spent": 0}
                 delegate = self._delegate_tool(
-                    handlers, read_until, worker_tokens, lambda: tokens_in + tokens_out, steps_ref=lambda: steps,
+                    handlers, read_until, read_offsets, worker_tokens, lambda: tokens_in + tokens_out,
+                    steps_ref=lambda: steps,
                 )
                 specs.append(delegate.tool_spec)
                 handlers[delegate.tool_spec["function"]["name"]] = delegate
@@ -839,7 +850,7 @@ class DreamRunner:
                         warning_at = self._now()
                     self._event("wrap_up_warning", steps + 1, reason=kind, text=text, **data)
                 if self._compaction_due(messages, compact, last_input):
-                    messages = self._compact(messages, compact, read_until, reviewed, steps)
+                    messages = self._compact(messages, compact, read_until, read_offsets, reviewed, steps)
                     tokens_in += compact.pop("tokens_in", 0)
                     tokens_out += compact.pop("tokens_out", 0)
                     last_input = 0  # the next count is estimated from the new, shorter context
