@@ -5,6 +5,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Fix: in a small window, a tablet, a phone or a compact tab the chat name stays in the header (it disappeared below 800 px of window or 560 px of chat panel even with room to spare). It shows on one line in the room the other buttons leave and slides slowly back and forth when it is wider, like in the split view panels (same code); it hides only when no room is left.
 - Web: in the split view, the "drop here" hints of the panes now disappear whenever the drag of a chat ends, is cancelled, leaves the window, ends on any other target or goes back over the sidebar.
 
 ## 0.12.0 (23 December 2026)

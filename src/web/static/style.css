@@ -711,7 +711,7 @@ details.msg.task-wake { align-self: flex-start; padding: 6px 12px; border-style:
 #agent-label { color: var(--muted); font: 600 .6875rem/1 var(--sans); letter-spacing: .14em; text-transform: uppercase; }
 #agent-title { font: 600 var(--s0)/1.1 var(--sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #agent-chevron { color: var(--muted); font-size: .7rem; flex-shrink: 0; }
-/* the open chat's name beside the agent, editable in place; desktop only (the narrow header has no room) */
+/* the open chat's name beside the agent, editable in place; it takes the room the rest of the header leaves */
 #chat-title-wrap { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto; }
 #chat-title-wrap::before { content: "/"; color: var(--line); font-size: 1.4em; font-weight: 300; line-height: 1; }
 #chat-title-wrap[hidden], #chat-title-input[hidden] { display: none; }
@@ -734,7 +734,6 @@ html.resizing-header, html.resizing-header * { cursor: row-resize !important; us
   #chat-title, #chat-title-input { font-size: calc(var(--s0) + (var(--header-h, 60px) - 60px) * .06); }
   #header-resizer { display: block; }
 }
-@media (max-width: 800px) { #chat-title-wrap { display: none; } }
 .msg.assistant[data-author]::before { content: attr(data-author); display: block; margin-bottom: 8px; color: var(--accent); font: 600 .6875rem/1 var(--sans); letter-spacing: .12em; text-transform: uppercase; white-space: nowrap; }
 .msg.assistant[data-author=""]::before { display: none; }
 .msg.user[data-author]::before { content: attr(data-author); display: block; margin-bottom: 4px; color: var(--muted); font-size: .75em; font-weight: 650; }
@@ -1318,10 +1317,6 @@ select.warning { border-color: var(--warn); color: var(--warn); }
   #chat-make-visible, #chat-make-disposable { padding: 0; min-width: 44px; justify-content: center; gap: 0; }
   #chat-make-visible-text, #chat-make-disposable-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
-/* a narrow chat panel (small window, or a wide file panel): the chat title goes first, so the agent keeps its name */
-@container main (max-width: 560px) {
-  #chat-title-wrap { display: none; }
-}
 /* very narrow: the agent name gives up room (ellipsis) so the actions never leave the bar; its small label goes */
 @container main (max-width: 480px) {
   #model-bar > #agent-banner { flex-shrink: 1; }
@@ -1332,12 +1327,20 @@ select.warning { border-color: var(--warn); color: var(--warn); }
   #chat-linked-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 
-/* chat panes (split view): the title always shows, on one line; when it is wider than its room it slides back and forth like the composer hint (app.js measures) */
-html.pane #chat-title-wrap { display: flex; flex: 0 1 auto; min-width: 0; }
+/* compact chat panel (a small window, a tablet, a phone, a wide file panel) and chat panes (split view): the title always shows,
+   on one line, in whatever room the other header items leave; when it is wider than that room it slides back and forth like the
+   composer hint (app.js measures). It gives way only when the room is really gone (the wrap clips to nothing). */
+html.pane #chat-title-wrap { display: flex; flex: 0 1 auto; min-width: 0; overflow: hidden; }
 html.pane #chat-title { overflow: hidden; }
 html.pane #chat-title-text { display: block; flex: 0 1 auto; min-width: 0; white-space: nowrap; -webkit-line-clamp: unset; line-clamp: unset; -webkit-box-orient: initial; }
 html.pane #chat-title-text.scrolling { overflow: visible; text-overflow: clip; animation: input-hint-marquee var(--hint-duration, 12s) ease-in-out infinite; }
-@media (prefers-reduced-motion: reduce) { html.pane #chat-title-text.scrolling { animation: none; overflow: hidden; text-overflow: ellipsis; } }
+@container main (max-width: 700px) {
+  #chat-title-wrap { overflow: hidden; }
+  #chat-title { overflow: hidden; }
+  #chat-title-text { display: block; flex: 0 1 auto; min-width: 0; white-space: nowrap; -webkit-line-clamp: unset; line-clamp: unset; -webkit-box-orient: initial; }
+  #chat-title-text.scrolling { overflow: visible; text-overflow: clip; animation: input-hint-marquee var(--hint-duration, 12s) ease-in-out infinite; }
+}
+@media (prefers-reduced-motion: reduce) { #chat-title-text.scrolling { animation: none; overflow: hidden; text-overflow: ellipsis; } }
 
 /* Sidebar: date groups */
 #chat-list .chat-section { display: flex; align-items: center; gap: 10px; margin: 16px 0 4px; padding: 0 0 0 8px; border: 0; font: 600 .6875rem/1 var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); cursor: default; }

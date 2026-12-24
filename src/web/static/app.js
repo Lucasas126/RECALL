@@ -5820,13 +5820,14 @@ function renderChatHeader(chat) {
   $("chat-title-edit").innerHTML = headerChat.turns > 0 ? ICONS.pencil : "";
   measureChatTitle();
 }
-// In a chat pane the title is one line; wider than its room, it slides like the composer hint.
+// In a chat pane or a compact header the title is one line (CSS); wider than its room, it slides like the composer hint.
 function measureChatTitle() {
   const text = $("chat-title-text");
   if (!text) return;
   const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
   // scrollWidth also counts the overflow while it slides, so the class stays put: removing it would restart the animation on every poll
-  const shift = typeof IS_PANE !== "undefined" && IS_PANE ? hintShift(text.scrollWidth, text.clientWidth, reduced) : 0;
+  const oneLine = typeof getComputedStyle === "function" && getComputedStyle(text).whiteSpace === "nowrap";   // the wide header wraps to two lines instead
+  const shift = oneLine ? hintShift(text.scrollWidth, text.clientWidth, reduced) : 0;
   if (!shift) { text.classList.remove("scrolling"); return; }
   const duration = `${hintDuration(shift)}s`;
   if (text.classList.contains("scrolling") && text.style.getPropertyValue("--hint-shift") === `${shift}px` && text.style.getPropertyValue("--hint-duration") === duration) return;
