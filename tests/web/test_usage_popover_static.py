@@ -43,9 +43,11 @@ class UsagePopoverTests(unittest.TestCase):
         self.assertIn('.usage-provider[data-provider="chatgpt_subscription"]', CSS)
         self.assertIn("border-left: 3px solid var(--prov", CSS)
 
+    def test_context_panel_stays_on_screen_on_narrow_screens(self) -> None:
+        block = CSS[CSS.rindex("@media (max-width: 800px) {\n  #under-composer { position: relative; }"):]
+        self.assertIn("#context-usage { position: static; }", block)
+        self.assertIn("#context-usage-body { left: 0; right: auto; }", block)
 
-if __name__ == "__main__":
-    unittest.main()
 
     def test_many_profiles_use_a_drop_down(self) -> None:
         self.assertIn("if (config.profiles.length > 2) {", JS)
@@ -56,3 +58,7 @@ if __name__ == "__main__":
         self.assertNotIn("deactivate", JS)
         self.assertNotIn("Profiles off", JS + HTML)
         self.assertNotIn("No active profile", JS + HTML)
+
+
+if __name__ == "__main__":
+    unittest.main()

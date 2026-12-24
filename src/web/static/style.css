@@ -2141,3 +2141,10 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 .usage-provider[data-provider] .usage-account { display: flex; gap: 7px; align-items: center; border-bottom: 0; padding-bottom: 0; }
 .usage-account-text { overflow: hidden; text-overflow: ellipsis; }
 .usage-badge { flex: none; padding: 1px 5px; border-radius: 4px; font: 700 9px/1.4 var(--mono); letter-spacing: .05em; color: var(--on-accent); background: var(--prov, var(--muted)); }
+
+/* Narrow screens: the context ring sits mid-row, so its panel (anchored to the ring, right edge) ran off the left side of the screen; anchor it to the strip instead, at the left gutter */
+@media (max-width: 800px) {
+  #under-composer { position: relative; }
+  #context-usage { position: static; }
+  #context-usage-body { left: 0; right: auto; }
+}
