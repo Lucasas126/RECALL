@@ -46,7 +46,7 @@ A `<chat_id>.disposable.json` sidecar (`{"created_at": ...}`, never a `.jsonl`) 
 [disposable chat](../user-guide/memory.md#disposable-chats): `ConversationsSource.is_disposable`,
 `disposable_chats`, `set_disposable`, `expires_at` (last activity, the transcript's mtime, plus
 the retention) and `expired_disposable`; `summary` reports `disposable` and `expires_at`.
-`ReviewQueue` skips these chats, the index skips them (and drops the chunks of a chat that became
+`ReviewQueue` pages a chat by its final tool JSON (40,000 characters) and splits a turn that does not fit, so no text is cut; `read_until` counts whole turns and `next_offset` the split one (session-only, never stored). It skips these chats, the index skips them (and drops the chunks of a chat that became
 disposable on the next reconcile or at once via `forget_chat`), `build_tools(disposable=True)`
 omits the write tools, and `ChatService` deletes expired ones lazily and from the scheduler.
 A `<chat_id>.hidden.json` sidecar marks a hidden chat (`is_hidden`, `hidden_chats`, `set_hidden`, `create(hidden=True)`;

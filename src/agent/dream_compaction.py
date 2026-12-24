@@ -70,14 +70,19 @@ def plan(messages: list[dict]) -> Optional[Plan]:
     return Plan(tail_start=last) if last > 2 else None
 
 
-def progress_note(read_until: dict[str, int], reviewed: list[str], pending: list[dict]) -> str:
+def progress_note(
+    read_until: dict[str, int], reviewed: list[str], pending: list[dict], read_offsets: dict[str, int] | None = None,
+) -> str:
     lines = ["Review progress (exact, kept by RECALL):"]
     if reviewed:
         lines.append("- Marked reviewed this session: " + ", ".join(reviewed))
-    partly = {chat: turn for chat, turn in read_until.items() if chat not in reviewed}
+    offsets = read_offsets or {}
+    partly = {chat: turn for chat, turn in read_until.items() if chat not in reviewed or offsets.get(chat)}
     if partly:
         lines.append("- Read but not marked yet (chat: read up to turn): "
-                     + ", ".join(f"{chat}: {turn}" for chat, turn in partly.items()))
+                     + ", ".join(f"{chat}: {turn}" + (f" (turn {turn + 1} is read up to character {offsets[chat]}; "
+                                                      "dream_read_chat continues there)" if offsets.get(chat) else "")
+                                 for chat, turn in partly.items()))
     if pending:
         lines.append(f"- Still pending: {len(pending)} chat(s): "
                      + ", ".join(str(item.get("chat_id")) for item in pending[:30]))

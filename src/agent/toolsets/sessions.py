@@ -4,7 +4,7 @@ import json
 from typing import TYPE_CHECKING, Annotated, Callable
 
 from src.agent.tooling import tool
-from src.core.review import untrusted_text
+from src.core.review import content_text, untrusted_text
 
 if TYPE_CHECKING:
     from src.agent.agent import Agent
@@ -118,16 +118,6 @@ def build_session_tools(agent: Agent) -> list[Callable[..., str]]:
     return [session_search, read_chat]
 
 
-def turn_text(content: object) -> str:
-    """The text of a turn: strings as they are, list parts keep their text and media become `[attachment]`."""
-    if isinstance(content, list):
-        content = " ".join(
-            str(part.get("text", "")) if isinstance(part, dict) and part.get("type") == "text" else "[attachment]"
-            for part in content
-        )
-    return str(content or "")
-
-
 def render_chat_part(chat: str, turns: list[dict], from_turn: int, max_turns: int, text_offset: int = 0) -> str:
     """Turns `from_turn`.. of a chat as bounded text (at most `_PART_CHARS`), ending with how to continue."""
     total = len(turns)
@@ -144,7 +134,7 @@ def render_chat_part(chat: str, turns: list[dict], from_turn: int, max_turns: in
     note = ""
     while number <= total and len(out) < count:
         turn = turns[number - 1]
-        text = turn_text(turn.get("content"))
+        text = content_text(turn.get("content"))
         begin = skip if len(out) == 0 else 0
         piece = text[begin : begin + _TURN_CHARS]
         more = begin + len(piece) < len(text)

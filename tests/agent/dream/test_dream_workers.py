@@ -217,3 +217,124 @@ RoutedProvider.invoke = _capture
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PagedHandoffTests(DreamFixture):
+    runner = DreamWorkerTests.runner
+
+    """A long turn crossing parts: handoff between the dream and its workers, failures, rereads, stop and restart."""
+
+    BIG = "".join(f"{n:06d}|" for n in range(30_000))
+
+    def worker(self, chat, script, **kwargs):
+        from src.agent import dream_workers
+        provider = RoutedProvider([])
+        steps = list(script)
+
+        def invoke(messages, model, **kw):
+            step = steps.pop(0) if steps else {"response": "notes"}
+            if isinstance(step, Exception):
+                raise step
+            return step
+
+        provider.invoke = invoke
+        calls = []
+
+        def call_tool(handlers, name, args):
+            calls.append(json.loads(handlers[name](**args)))
+            return json.dumps(calls[-1]), False
+
+        outcome = dream_workers.run_worker(
+            provider=provider, model="m", zdr=False, agent_name="Aria", queue=self.queue, chat_id=chat, tools=[],
+            focus="", index="", budget=dream_workers.WorkerBudget(cap=0, used=lambda: 0), stop=lambda: False,
+            call_tool=call_tool, start_after=kwargs.pop("start_after", None), **kwargs)
+        return outcome, calls
+
+    @staticmethod
+    def read_call(call_id="w"):
+        return {"tool_calls": [{"id": call_id, "name": "read_chat_part", "arguments": "{}"}]}
+
+    def test_a_worker_failing_before_the_model_saw_a_page_hands_back_the_last_seen_position(self) -> None:
+        chat = self.chat("one", self.BIG)
+        outcome, calls = self.worker(chat, [self.read_call(), self.read_call(), RuntimeError("provider down")])
+        self.assertEqual(len(calls), 2)
+        first, second = calls
+        # the second page was delivered but its model call failed: only the first one counts as read
+        self.assertEqual((outcome.read_until, outcome.read_offset), (1, first["next_offset"]))
+        self.assertLess(outcome.read_offset, second["next_offset"])
+        self.assertFalse(outcome.finished)
+        self.assertIn("provider down", outcome.error)
+
+    def test_a_worker_resumes_from_the_dreams_offset_and_hands_its_own_back(self) -> None:
+        chat = self.chat("one", self.BIG)
+        dream_part = self.queue.read(chat)
+        outcome, calls = self.worker(chat, [self.read_call(), {"response": "n"}],
+                                     start_after=dream_part["read_until"], start_offset=dream_part["next_offset"])
+        self.assertEqual(calls[0]["turns"][0]["fragment"]["from"], dream_part["next_offset"])
+        self.assertEqual(outcome.read_offset, calls[0]["next_offset"])
+        self.assertFalse(outcome.finished)
+
+    def test_the_dream_never_moves_behind_its_own_cursor_and_takes_a_workers_offset(self) -> None:
+        chat = self.chat("one", self.BIG)
+        provider = RoutedProvider([
+            {"tool_calls": [_call("d1", "dream_delegate", chat_ids=[chat])]},
+            {"tool_calls": [_call("m1", "dream_mark_reviewed", chat_id=chat)]},
+            _finish("done"),
+        ])
+        summary = self.runner(provider, _config(delegate=True)).run()
+        # the worker read the whole long turn (many pages): the dream may mark it
+        self.assertEqual(summary["chats_reviewed"], [chat])
+        self.assertEqual(self.queue.watermarks()[chat], 2)
+
+    def test_a_delegate_reread_crosses_a_long_turn_and_marks_nothing(self) -> None:
+        chat = self.chat("one", self.BIG, "three")
+        self.queue.mark_reviewed(chat, 3)
+        provider = RoutedProvider([
+            {"tool_calls": [_call("d1", "dream_delegate", chat_ids=[chat], from_turn=1)]},
+            _finish("done"),
+        ])
+        summary = self.runner(provider, _config(delegate=True)).run()
+        last = max(provider.worker_calls, key=len)  # each worker call repeats the earlier tool results
+        parts = [json.loads(m["content"]) for m in last if m.get("role") == "tool"]
+        pieces = [(turn["n"], turn.get("fragment")) for part in parts for turn in part["turns"] if turn["n"] == 2]
+        self.assertGreater(len(pieces), 1)
+        ends = [piece[1]["to"] for piece in pieces]
+        starts = [piece[1]["from"] for piece in pieces]
+        self.assertEqual(starts[1:], ends[:-1])  # no gap or overlap across worker parts
+        self.assertEqual(ends[-1], len(self.BIG))
+        self.assertTrue(all(part["reread"] for part in parts))
+        self.assertEqual((summary["chats_reviewed"], self.queue.watermarks()[chat]), ([], 3))
+
+    def test_a_partly_read_worker_turn_is_not_marked_in_the_same_batch(self) -> None:
+        chat = self.chat("one", self.BIG)
+        provider = RoutedProvider([
+            {"tool_calls": [_call("d1", "dream_delegate", chat_ids=[chat]),
+                            _call("m1", "dream_mark_reviewed", chat_id=chat)]},
+            _finish("done"),
+        ])
+        with patch("src.agent.dream_workers.WORKER_MAX_STEPS", 2):  # the worker stops inside the long turn
+            self.runner(provider, _config(delegate=True)).run()
+        self.assertEqual(self.queue.watermarks().get(chat, 0), 1)  # never past the last whole turn
+
+    def test_a_stopped_session_replays_a_partial_turn_from_the_durable_mark(self) -> None:
+        chat = self.chat("one", self.BIG)
+        provider = RoutedProvider([
+            {"tool_calls": [_call("r1", "dream_read_chat", chat_id=chat)]},
+            {"tool_calls": [_call("m1", "dream_mark_reviewed", chat_id=chat)]},
+            {"tool_calls": [_call("m2", "dream_mark_reviewed", chat_id=chat)]},
+        ])
+        runner = self.runner(provider, _config())
+        runner._stop.reason = None
+        runner.run()  # the script ends without the whole turn read
+        self.assertEqual(self.queue.watermarks()[chat], 1)
+        part = self.queue.read(chat)  # the next session starts from the durable mark
+        self.assertEqual((part["turns"][0]["n"], part["turns"][0]["fragment"]["from"]), (2, 0))
+
+
+class ProgressNoteTests(unittest.TestCase):
+    def test_a_chat_marked_up_to_a_prefix_still_shows_its_partial_cursor(self) -> None:
+        from src.agent.dream_compaction import progress_note
+        note = progress_note({"c1": 1}, ["c1"], [], {"c1": 1234})
+        self.assertIn("c1: 1", note)
+        self.assertIn("character 1234", note)
+        self.assertNotIn("character", progress_note({"c1": 1}, ["c1"], [], {}))

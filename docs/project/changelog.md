@@ -7,6 +7,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 - Fix: in a small window, a tablet, a phone or a compact tab the chat name stays in the header (it disappeared below 800 px of window or 560 px of chat panel even with room to spare). It shows on one line in the room the other buttons leave and slides slowly back and forth when it is wider, like in the split view panels (same code); it hides only when no room is left.
 - Web: in the split view, the "drop here" hints of the panes now disappear whenever the drag of a chat ends, is cancelled, leaves the window, ends on any other target or goes back over the sidebar.
+- Dream: `dream_read_chat`, `read_chat_part` and `dream_delegate` no longer cut a turn at 4000 characters. A part is sized by its final tool JSON (40,000 characters, escaping and notes included); a turn that does not fit is split (`fragment`, `next_offset`) and the next call continues inside it, so the end of a long message is always seen. `remaining_after` counts a half-delivered turn, only whole turns are ever marked reviewed, and a reread continues with `from_turn` plus the new `from_offset`. The session keeps its place in a half-read turn through marks and compaction; a restart replays from the last stored mark. Context turns are shortened to 1000 characters each.
 
 ## 0.12.0 (23 December 2026)
 

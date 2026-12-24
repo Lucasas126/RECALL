@@ -35,7 +35,7 @@ class DreamCompactionTests(DreamFixture):
         return DreamRunner(_config(**dream), provider, self.sources, session_id="20261103-040000-abcd", trigger="manual")
 
     def test_warning_then_compaction_keeps_progress_and_saves_tokens(self) -> None:
-        chat_id = self.chat(*["word " * 1500 for _ in range(6)])
+        chat_id = self.chat(*["word " * 800 for _ in range(6)])
         big = {"prompt_tokens": 7_000, "completion_tokens": 10}
         provider = WindowProvider([
             {"tool_calls": [_call("c1", "dream_pending")], "usage": {"prompt_tokens": 3_000, "completion_tokens": 5}},
@@ -64,6 +64,48 @@ class DreamCompactionTests(DreamFixture):
         # reading continued where it stopped and the chat ended reviewed
         self.assertEqual(summary["chats_reviewed"], [chat_id])
         self.assertEqual(self.queue.pending(), [])
+
+    def test_compaction_keeps_the_position_inside_a_split_turn(self) -> None:
+        big = "".join(f"{n:06d}|" for n in range(30_000))
+        chat_id = self.chat("one", big)
+        big_usage = {"prompt_tokens": 14_000, "completion_tokens": 5}
+        provider = WindowProvider([
+            {"tool_calls": [_call("c1", "dream_read_chat", chat_id=chat_id)], "usage": big_usage},
+            {"tool_calls": [_call("c2", "dream_mark_reviewed", chat_id=chat_id)], "usage": big_usage},  # prefix mark
+            {"tool_calls": [_call("c3", "dream_pending")], "usage": big_usage},
+            {"tool_calls": [_call("c4", "dream_read_chat", chat_id=chat_id)], "usage": {"prompt_tokens": 3_000, "completion_tokens": 5}},
+            _finish("done"),
+        ], window=16_000)
+        self.runner(provider).run()
+        self.assertTrue(any(event["type"] == "compacted" for event in self.events()))
+        first = next(m for m in provider.calls[1]["messages"] if m.get("name") == "dream_read_chat")
+        second = next(m for m in provider.calls[4]["messages"][::-1] if m.get("name") == "dream_read_chat")
+        reads = [json.loads(first["content"]), json.loads(second["content"])]
+        # after the compaction the read continues exactly where the first piece ended
+        self.assertEqual(reads[1]["turns"][0]["fragment"]["from"], reads[0]["next_offset"])
+        notes = [m["content"] for call in provider.calls for m in call["messages"] if "[CONTEXT COMPACTED]" in str(m.get("content"))]
+        self.assertTrue(any(f"character {reads[0]['next_offset']}" in text for text in notes))
+
+    def test_a_real_cancel_mid_read_marks_only_whole_turns(self) -> None:
+        big = "".join(f"{n:06d}|" for n in range(30_000))
+        chat_id = self.chat("one", big)
+
+        def cancel_after_first_read(messages):
+            self.state.request_cancel("20261103-040000-abcd")
+            return {"tool_calls": [_call("m1", "dream_mark_reviewed", chat_id=chat_id)]}
+
+        provider = WindowProvider([
+            {"tool_calls": [_call("c1", "dream_read_chat", chat_id=chat_id)]},
+            cancel_after_first_read,
+            _finish("never"),
+        ], window=200_000)
+        runner = self.runner(provider)
+        summary = runner.run()
+        self.assertEqual(summary["status"], "cancelled")
+        self.assertLessEqual(self.queue.watermarks().get(chat_id, 0), 1)  # never past the last whole turn
+        part = self.queue.read(chat_id)  # a new session replays the unfinished turn from its start
+        self.assertEqual(part["turns"][0]["n"], self.queue.watermarks().get(chat_id, 0) + 1)
+        self.assertEqual(part["turns"][0].get("fragment", {"from": 0})["from"], 0)
 
     def test_no_compaction_when_the_context_stays_small(self) -> None:
         chat_id = self.chat("hi", "hello")
