@@ -93,6 +93,11 @@ def build_router(service, current_user: Callable, grants: FileGrants) -> APIRout
             return Response(data, media_type=mime, headers=headers)
         return await run_in_threadpool(lambda: respond(run))
 
+    @router.get("/api/files/git/project")
+    async def git_project(request: Request, root: str = "", path: str = "", agent: str = Depends(agent_param),
+                          owner: str = Depends(owner_of)):
+        return await run_in_threadpool(lambda: respond(lambda: panel(request, agent, owner).git_project(root, path)))
+
     @router.get("/api/files/pdf-page")
     async def pdf_page(request: Request, root: str = "", path: str = "", page: int = 1, width: int = 800,
                        agent: str = Depends(agent_param), owner: str = Depends(owner_of)):

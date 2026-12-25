@@ -28,6 +28,21 @@ Backends in `file_panel.open_backends` (default `local`, `dev`) are open; any ot
 - `GET /api/files/content?agent=&root=&path=[&download=1]` -> the raw bytes with the right `Content-Type`, `X-Content-Type-Options: nosniff`,
   `Content-Security-Policy: sandbox` for html and svg, `Content-Disposition: inline` (`attachment` with `download=1`). 413 above
   `file_panel.max_file_mib` (default 25).
+- `GET /api/files/git/project?agent=&root=backend:NAME&path=` -> read-only Git discovery of the project folder `path` (relative to
+  the backend's working folder, `""` is that folder) on a granted terminal backend; sources are refused (400). Answer:
+  `{"root","path","head":{"state":"branch"|"detached"|"unborn","branch":str|null,"commit":sha|null},"branches":[{"name","commit","current","worktree":path|null}],"worktrees":[{"path","head","branch","state":"branch"|"detached"|"unborn"|"bare","current","locked","prunable"}],"hidden_worktrees":N,"truncated":bool}`.
+  Code: `src/service/git_projects.py` (checks) and `git_project_scripts.py` (fixed scripts). Same backend grant, protected paths
+  and audit trail as the other backend routes (`file_panel_git_root`, `_git_common`, `_git_read`); nothing is written or persisted.
+  Order: (1) the canonical project root and its Git directory (a `.git` folder, or a one-line `gitdir:` file) are resolved without
+  starting Git; (2) the common directory of a linked worktree is resolved and its back link verified; every one of these must be
+  inside the working folder and not protected; (3) only then Git runs, pinned to those directories, with user and system config
+  ignored, hooks, fsmonitor, pager, prompts and lazy fetch off, for the HEAD and `refs/heads`. Worktrees come from the common
+  directory's own records (bounded by `file_panel.max_entries` while scanning); the candidates are validated in Python first (absolute, normalized, inside the working folder, not protected) and only those are opened for the back-link check (`file_panel_git_verify`); one outside the working folder, missing or protected
+  is only counted in `hidden_worktrees`; a listed worktree must also point back (its `.git` file names its record), or it is hidden. The folder must be the project root. Anything ambiguous is refused with
+  `unsupported_layout` (symlinked `.git`, `worktrees` folder, config or HEAD, malformed or unterminated one-line files, object alternates, an `[include]` section in the repository or worktree config, control characters or tabs in paths, forged or partial
+  worktree records, cut output). Branches and worktrees are capped (`truncated`). Error `code`: `not_git_repository`,
+  `not_project_root`, `unsupported_layout` (400), `git_unavailable`, `not_found` (404), `outside_authorized_folder`, `protected_path` (403).
+  Commits, diffs, remote branches and checkout are out of scope.
 - `GET /api/files/pdf-page?agent=&root=&path=&page=N&width=PX` -> `image/png` of the 1-based page (`width` clamped to 200..2000, default 800);
   404 for a page out of range, 400 when the file is not a PDF.
 - `POST /api/files/grant?agent=` with `{"backend":"NAME"}` -> `{"ok":true}`; 404 when the agent has no such backend.

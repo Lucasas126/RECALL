@@ -134,7 +134,19 @@ class FilePanel:
             raise FileError(404, "unknown root")
         return "source", self.sources.get(root)
 
+    def backend_session(self, root: str):
+        """The terminal session of a granted `backend:NAME` root; sources and unknown or ungranted roots are refused."""
+        kind, target = self._target(root)
+        if kind != "backend":
+            raise FileError(400, "a terminal backend is required")
+        return target
+
     # ------------------------------------------------------------------ operations
+    def git_project(self, root: str, path: str) -> dict:
+        from src.service.git_projects import discover
+
+        return discover(self, root, path)
+
     def list(self, root: str, path: str) -> dict:
         path = clean_path(path)
         kind, target = self._target(root)

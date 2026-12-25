@@ -5,6 +5,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- File panel API: new read-only `GET /api/files/git/project` discovers the HEAD (branch, detached or unborn), local branches and linked worktrees of a project folder on a granted terminal backend. It runs fixed, bounded Git reads with no hooks, config, pager, prompts or writes, keeps to the backend's working folder and audits each call. No UI yet. See [file panel API](../architecture/file-panel-api.md).
 - Chat: `task_wait` and `process_wait` return early when a message waits in the web queue (already pending or queued meanwhile), so it reaches the next model call without cancelling anything; running tasks and processes keep running and still notify. Telegram and send-now are unchanged.
 - Web: in the file panel a click on a file in the explorer opens a replaceable preview tab (italic name) instead of piling up tabs. Double-click the file or the tab, or use the Keep tab button, to keep it; opening an already open file just shows it. Cards, agent files and uploads open kept tabs as before.
 - Fix: in a small window, a tablet, a phone or a compact tab the chat name stays in the header (it disappeared below 800 px of window or 560 px of chat panel even with room to spare). It shows on one line in the room the other buttons leave and slides slowly back and forth when it is wider, like in the split view panels (same code); it hides only when no room is left.
