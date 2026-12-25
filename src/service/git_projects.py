@@ -1,109 +1,97 @@
 """Read-only discovery of one Git project on a terminal backend (logic behind `/api/files/git/project`).
 
-One fixed script per request, run through the file panel's audited backend path. It never writes, fetches, checks out or
-runs a hook, pager or helper: the user's and the system's Git configuration are ignored, repository-level settings that
-could start a program are overridden, and only `rev-parse`, `symbolic-ref`, `for-each-ref` and `worktree list` are used.
-The selected folder must be the project root; its Git directory and common directory, and every worktree path that is
-reported, must lie inside the backend's working folder (the panel root), so nothing outside it is ever disclosed.
+Three audited backend runs, each only after the previous answer was checked here (see `git_project_scripts.py`):
+1. the canonical project root and its Git directory, resolved without starting Git, must lie inside the backend's working
+   folder and not be protected;
+2. the common directory (linked worktrees) gets the same checks, plus the link back from the worktree;
+3. only then Git runs, pinned to those directories, for the HEAD and `refs/heads`; worktrees are read from the common
+   directory's own records, and any worktree outside the working folder, missing or protected is only counted.
+Anything ambiguous (symlinked `.git`, odd gitfile, alternates, control characters, partial records, cut output) is refused.
+Nothing is written; user and system Git configuration, hooks, pager, prompts and lazy fetch are off.
 """
 from __future__ import annotations
 
 import posixpath
+import re
 
 from src.config.settings import FILE_PANEL
 from src.service.files import FileError, clean_path
+from src.service.git_project_scripts import COMMON, READ, ROOT, assign
 
-_ZERO = "0" * 40
 _HEADS = "refs/heads/"
-
-# Fixed script; `__PATH__` is the shell-quoted project path, `__LIMIT__` the branch cap. Exit codes: 3 no such folder,
-# 5 folder outside the working folder, 6 not a repository, 7 not the project root, 8 Git directory outside, 10 no git.
-_SCRIPT = r"""
-command -v git >/dev/null 2>&1 || exit 10
-unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES \
-  GIT_NAMESPACE GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_EXEC_PATH GIT_EXTERNAL_DIFF GIT_SSH \
-  GIT_SSH_COMMAND GIT_ASKPASS GIT_CEILING_DIRECTORIES
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 \
-  GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1 GIT_PAGER=cat PAGER=cat GIT_ALLOW_PROTOCOL=none \
-  HOME=/nonexistent XDG_CONFIG_HOME=/nonexistent
-git() {
-  command git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.pager=cat -c core.untrackedCache=false \
-    --no-pager --no-optional-locks "$@"
-}
-inside() { case "$1" in "$2"|"$2"/*) return 0;; esac; [ "$2" = / ]; }
-f=__PATH__
-base=$(pwd -P) || exit 2
-root=$(cd -P -- "$f" 2>/dev/null && pwd -P) || exit 3
-inside "$root" "$base" || exit 5
-cd -P -- "$root" || exit 3
-parent=${base%/*}
-export GIT_CEILING_DIRECTORIES="${parent:-/}"
-if [ ! -e .git ]; then
-  if git rev-parse --git-dir >/dev/null 2>&1; then exit 7; fi
-  exit 6
-fi
-top=$(git rev-parse --show-toplevel 2>/dev/null) || exit 11
-top=$(cd -P -- "$top" 2>/dev/null && pwd -P) || exit 11
-[ "$top" = "$root" ] || exit 7
-gitdir=$(cd -P -- "$(git rev-parse --git-dir)" 2>/dev/null && pwd -P) || exit 11
-common=$(cd -P -- "$(git rev-parse --git-common-dir)" 2>/dev/null && pwd -P) || exit 11
-inside "$gitdir" "$base" && inside "$common" "$base" || exit 8
-branches=$(git for-each-ref --count=__LIMIT__ '--format=%(refname)%09%(objectname)' refs/heads) || exit 11
-trees=$(git worktree list --porcelain) || exit 11
-printf '@BASE %s\n@ROOT %s\n' "$base" "$root"
-printf '@REF %s\n' "$(git symbolic-ref -q HEAD 2>/dev/null)"
-printf '@HEAD %s\n' "$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)"
-printf '@BRANCHES\n%s\n@WORKTREES\n' "$branches"
-while IFS= read -r line; do
-  printf '%s\n' "$line"
-  case "$line" in
-    "worktree "*) p=${line#worktree }; r=$(cd -P -- "$p" 2>/dev/null && pwd -P); printf 'real %s\n' "$r";;
-  esac
-done <<EOF_TREES
-$trees
-EOF_TREES
-"""
-
+_SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 _ERRORS = {
     3: (404, "not found", "not_found"),
     5: (403, "outside the authorized folder", "outside_authorized_folder"),
     6: (400, "not a git repository", "not_git_repository"),
     7: (400, "select the project root folder", "not_project_root"),
     8: (403, "outside the authorized folder", "outside_authorized_folder"),
+    9: (400, "unsupported repository layout", "unsupported_layout"),
     10: (404, "git is not available on this backend", "git_unavailable"),
 }
 
 
-def _state(ref: str, commit: str) -> tuple[str, str | None]:
-    """('branch'|'unborn'|'detached', branch name) for a symbolic HEAD and the commit it resolves to."""
-    if ref.startswith(_HEADS):
-        return ("branch" if commit else "unborn"), ref[len(_HEADS):]
-    return "detached", None
+def _unsupported() -> FileError:
+    return FileError(400, "unsupported repository layout", code="unsupported_layout")
 
 
 def _inside(path: str, base: str) -> bool:
     return base == "/" or path == base or path.startswith(base + "/")
 
 
-def _blocks(lines: list[str]) -> list[dict[str, str]]:
-    """The `worktree list --porcelain` blocks (plus our `real` line) as key -> value dicts."""
-    blocks: list[dict[str, str]] = []
-    current: dict[str, str] = {}
-    for line in lines:
+def _stage(panel, session, tool: str, display: str, script: str) -> str:
+    result = panel._run(session, tool, display, script)
+    if result.exit_code != 0:
+        status, message, code = _ERRORS.get(result.exit_code, (400, "cannot read the project", "git_failed"))
+        raise FileError(status, message, code=code)
+    if getattr(result, "truncated", False):
+        raise _unsupported()
+    return result.stdout
+
+
+def _fields(out: str, names: tuple[str, ...]) -> dict[str, str]:
+    """`@NAME value` lines, exactly the expected names once each."""
+    found: dict[str, str] = {}
+    for line in out.split("\n"):
         if not line:
-            if current:
-                blocks.append(current)
-            current = {}
             continue
         key, _, value = line.partition(" ")
-        if key == "worktree" and current:
-            blocks.append(current)
-            current = {}
-        if key in ("worktree", "real", "HEAD", "branch", "detached", "bare", "locked", "prunable"):
-            current[key] = value
-    if current:
-        blocks.append(current)
-    return blocks
+        if not key.startswith("@") or key[1:] not in names or key[1:] in found:
+            raise _unsupported()
+        found[key[1:]] = value
+    if set(found) != set(names):
+        raise _unsupported()
+    return found
+
+
+def _guard(session, base: str, *paths: str) -> None:
+    """Refuse an absolute path outside the working folder or a protected one, naming nothing."""
+    protected = session.protected()
+    for path in paths:
+        if not path.startswith("/") or not _inside(path, base):
+            raise FileError(403, "outside the authorized folder", code="outside_authorized_folder")
+        rel = "." if path == base else posixpath.relpath(path, base)
+        if protected is not None and any(protected.reason(c, session.local_cwd()) is not None for c in (rel, path)):
+            raise FileError(403, "protected path", code="protected_path")
+
+
+def _head(line: str) -> tuple[str, str | None]:
+    """('ref', branch) or ('sha', commit) for the first line of a HEAD file."""
+    if line.startswith("ref: " + _HEADS) and len(line) > len("ref: " + _HEADS):
+        return "ref", line[len("ref: " + _HEADS):]
+    if _SHA.match(line):
+        return "sha", line
+    raise _unsupported()
+
+
+def _state(line: str, branches: dict[str, str], more: bool) -> tuple[str, str | None, str | None]:
+    """(state, branch, commit) of a worktree from its HEAD file and the branch -> commit map."""
+    kind, value = _head(line)
+    if kind == "sha":
+        return "detached", None, value
+    if value in branches:
+        return "branch", value, branches[value]
+    return ("branch", value, None) if more else ("unborn", value, None)
 
 
 def discover(panel, root: str, path: str) -> dict:
@@ -111,75 +99,103 @@ def discover(panel, root: str, path: str) -> dict:
     path = clean_path(path)
     session = panel.backend_session(root)
     panel._protected(session, path)
-    limit = FILE_PANEL.max_entries
-    script = _SCRIPT.replace("__PATH__", panel._word(path)).replace("__LIMIT__", str(int(limit) + 1))
-    result = panel._run(session, "file_panel_git_project", f"git project {path or '.'}", script)
-    if result.exit_code != 0:
-        status, message, code = _ERRORS.get(result.exit_code, (400, "cannot read the project", "git_failed"))
-        raise FileError(status, message, code=code)
-    return _parse(panel, session, root, path, result.stdout, limit, bool(getattr(result, "truncated", False)))
+    limit = int(FILE_PANEL.max_entries)
+
+    first = _fields(_stage(panel, session, "file_panel_git_root", f"git project {path or '.'}",
+                           assign(f=("./" + path) if path.startswith("-") else (path or ".")) + ROOT), ("BASE", "ROOT", "GITDIR"))
+    base, project, gitdir = first["BASE"], first["ROOT"], first["GITDIR"]
+    _guard(session, base, project, gitdir)
+
+    scope = assign(base=base, root=project, gitdir=gitdir)
+    second = _fields(_stage(panel, session, "file_panel_git_common", "git project common", scope + COMMON),
+                     ("COMMON", "LINKED"))
+    common, linked = second["COMMON"], second["LINKED"]
+    if linked not in ("0", "1"):
+        raise _unsupported()
+    _guard(session, base, common)
+
+    script = scope + assign(common=common, linked=linked, limit=limit) + READ
+    return _assemble(session, root, path, base, project, _stage(panel, session, "file_panel_git_read", "git project read", script),
+                     limit)
 
 
-def _parse(panel, session, root: str, path: str, out: str, limit: int, cut: bool) -> dict:
-    sections: dict[str, list[str]] = {"": []}
+def _sections(out: str) -> tuple[dict[str, str], list[str], list[str], bool]:
     meta: dict[str, str] = {}
-    key = ""
+    branches: list[str] = []
+    trees: list[str] = []
+    more = False
+    target: list[str] | None = None
     for line in out.split("\n"):
-        if line in ("@BRANCHES", "@WORKTREES"):
-            key = line[1:]
-            sections[key] = []
-        elif line.startswith(("@BASE ", "@ROOT ", "@REF ", "@HEAD ")):
-            name, _, value = line.partition(" ")
-            meta[name[1:]] = value
+        if not line:
+            continue
+        if line == "@BRANCHES":
+            target = branches
+        elif line == "@WORKTREES":
+            target = trees
+        elif line == "@MORE" and target is trees:
+            more = True
+        elif line.startswith(("@REF", "@HEAD")) and target is None:
+            key, _, value = line.partition(" ")
+            if key[1:] in meta:
+                raise _unsupported()
+            meta[key[1:]] = value
+        elif target is not None:
+            target.append(line)
         else:
-            sections.setdefault(key, []).append(line)
-    for needed in ("BASE", "ROOT", "REF", "HEAD"):
-        if needed not in meta and needed not in ("REF", "HEAD"):
-            raise FileError(400, "cannot read the project", code="git_failed")
-    base, project = meta["BASE"], meta["ROOT"]
-    ref, commit = meta.get("REF", ""), meta.get("HEAD", "")
-    state, branch = _state(ref, commit)
+            raise _unsupported()
+    if target is not trees or set(meta) != {"REF", "HEAD"}:
+        raise _unsupported()
+    return meta, branches, trees, more
+
+
+def _assemble(session, root: str, path: str, base: str, project: str, out: str, limit: int) -> dict:
+    meta, lines, trees, more = _sections(out)
+    truncated = more
+    branch_list: list[tuple[str, str]] = []
+    for line in lines:
+        name, tab, sha = line.partition("\t")
+        if not tab or not name.startswith(_HEADS) or not _SHA.match(sha):
+            raise _unsupported()
+        branch_list.append((name[len(_HEADS):], sha))
+    if len(branch_list) > limit:
+        branch_list, truncated = branch_list[:limit], True
+    commits = dict(branch_list)
+    branches_cut = len(lines) > limit
+
+    ref, commit = meta["REF"], meta["HEAD"]
+    if commit and not _SHA.match(commit):
+        raise _unsupported()
+    if ref and not ref.startswith(_HEADS):
+        raise _unsupported()
+    current = ref[len(_HEADS):] if ref else None
+    head_state = "detached" if not ref else ("branch" if commit else "unborn")
 
     protected = session.protected()
     worktrees: list[dict] = []
     hidden = 0
-    truncated = cut
-    for block in _blocks(sections.get("WORKTREES", [])):
-        original = block.get("worktree", "")
-        real = block.get("real") or posixpath.normpath(original)
-        rel = "" if real == base else posixpath.relpath(real, base) if _inside(real, base) else None
-        if rel is None or (protected is not None and any(
-                protected.reason(candidate, session.local_cwd()) is not None for candidate in {rel, real, original})):
+    for line in trees:
+        parts = line.split("\t")
+        if parts[0] == "M" and len(parts) == 3:
+            real, locked, headline = parts[1], False, parts[2]
+        elif parts[0] == "W" and len(parts) == 4 and parts[2] in ("0", "1"):
+            real, locked, headline = parts[1], parts[2] == "1", parts[3]
+        else:
+            raise _unsupported()
+        state, branch, sha = _state(headline, commits, branches_cut)
+        if real == "-" or not real.startswith("/") or not _inside(real, base):
             hidden += 1
             continue
-        if len(worktrees) >= limit:
-            truncated = True
+        rel = "." if real == base else posixpath.relpath(real, base)
+        if protected is not None and any(protected.reason(c, session.local_cwd()) is not None for c in (rel, real)):
+            hidden += 1
             continue
-        head = block.get("HEAD", "")
-        wt_branch = block.get("branch", "")
-        if "bare" in block:
-            wt_state, wt_name = "bare", None
-        elif "detached" in block:
-            wt_state, wt_name = "detached", None
-        else:
-            wt_state, wt_name = _state(wt_branch, "" if not head or head == _ZERO else head)
-        worktrees.append({
-            "path": rel, "head": None if not head or head == _ZERO else head, "branch": wt_name, "state": wt_state,
-            "current": real == project, "locked": "locked" in block, "prunable": "prunable" in block,
-        })
+        worktrees.append({"path": "" if rel == "." else rel, "head": sha, "branch": branch, "state": state,
+                          "current": real == project, "locked": locked})
+    if len(worktrees) > limit:
+        worktrees, truncated = worktrees[:limit], True
     holders = {w["branch"]: w["path"] for w in reversed(worktrees) if w["branch"]}
-
-    branches: list[dict] = []
-    for line in sections.get("BRANCHES", []):
-        name, _, sha = line.partition("\t")
-        if not name.startswith(_HEADS) or not sha:
-            continue
-        if len(branches) >= limit:
-            truncated = True
-            break
-        short = name[len(_HEADS):]
-        branches.append({"name": short, "commit": sha, "current": short == branch, "worktree": holders.get(short)})
+    branches = [{"name": n, "commit": s, "current": n == current, "worktree": holders.get(n)} for n, s in branch_list]
     return {
-        "root": root, "path": path, "head": {"state": state, "branch": branch, "commit": commit or None},
+        "root": root, "path": path, "head": {"state": head_state, "branch": current, "commit": commit or None},
         "branches": branches, "worktrees": worktrees, "hidden_worktrees": hidden, "truncated": truncated,
     }

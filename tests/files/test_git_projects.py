@@ -97,10 +97,10 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual([b["name"] for b in body["branches"]], ["feature/x", "main"])
         self.assertEqual([b["name"] for b in body["branches"] if b["current"]], ["main"])
         self.assertEqual(body["worktrees"], [{"path": "proj", "head": sha, "branch": "main", "state": "branch", "current": True,
-                                              "locked": False, "prunable": False}])
+                                              "locked": False}])
         self.assertEqual(body["hidden_worktrees"], 0)
         self.assertEqual((body["root"], body["path"], body["truncated"]), ("backend:atlas", "proj", False))
-        self.assertIn("file_panel_git_project", self.audit.read_text(encoding="utf-8"))
+        self.assertIn("file_panel_git_read", self.audit.read_text(encoding="utf-8"))
 
     def test_unborn_head(self) -> None:
         self.repo(commit=False)
@@ -257,6 +257,154 @@ class DiscoveryTests(unittest.TestCase):
         self.assertFalse(marker.exists())
         self.assertTrue(repo.exists())
 
+    # ------------------------------------------------------------------ fail closed, checked before Git runs
+    def git_calls(self) -> Path:
+        """Put a `git` shim first on PATH that records every start; returns the log file."""
+        shim = self.tmp / "shim"
+        shim.mkdir()
+        log = self.tmp / "git-calls"
+        script = shim / "git"
+        script.write_text(f"#!/bin/sh\necho \"$@\" >> '{log}'\nexec '{GIT}' \"$@\"\n", encoding="utf-8")
+        script.chmod(0o755)
+        self.session.backend = ShellBackend(path=f"{shim}:{os.environ['PATH']}")
+        return log
+
+    def test_protected_git_dir_is_refused_before_git_starts(self) -> None:
+        self.repo()
+        log = self.git_calls()
+        self.session.rules = Mock(reason=lambda path, cwd=".": "a secret" if path.endswith("proj/.git") else None)
+        error = self.refused()
+        self.assertEqual((error.status, error.body["code"]), (403, "protected_path"))
+        self.assertFalse(log.exists())
+
+    def test_protected_common_dir_of_a_linked_worktree_is_refused_before_git_starts(self) -> None:
+        repo = self.repo()
+        git(repo, "worktree", "add", "-q", "-b", "topic", str(self.work / "wt"))
+        log = self.git_calls()
+        self.session.rules = Mock(reason=lambda path, cwd=".": "a secret" if path.endswith("proj/.git") else None)
+        error = self.refused("wt")
+        self.assertEqual(error.body["code"], "protected_path")
+        self.assertFalse(log.exists())
+
+    def test_protected_worktree_git_dir_is_refused_before_git_starts(self) -> None:
+        repo = self.repo()
+        git(repo, "worktree", "add", "-q", "-b", "topic", str(self.work / "wt"))
+        log = self.git_calls()
+        self.session.rules = Mock(reason=lambda path, cwd=".": "a secret" if "/.git/worktrees/" in path else None)
+        error = self.refused("wt")
+        self.assertEqual(error.body["code"], "protected_path")
+        self.assertFalse(log.exists())
+
+    def test_git_runs_only_after_every_check(self) -> None:
+        self.repo()
+        log = self.git_calls()
+        self.find()
+        self.assertTrue(log.exists())
+        for call in log.read_text(encoding="utf-8").splitlines():
+            self.assertTrue(call.split()[0:1] != ["rev-parse"] or "--git-dir" not in call, call)
+
+    def test_symlinked_git_entry_is_unsupported(self) -> None:
+        repo = self.repo()
+        shutil.move(repo / ".git", self.work / "real-git")
+        os.symlink(self.work / "real-git", repo / ".git")
+        self.assertEqual(self.refused().body["code"], "unsupported_layout")
+
+    def test_malformed_gitfile_is_unsupported(self) -> None:
+        repo = self.work / "proj"
+        repo.mkdir()
+        for text in ("nonsense\n", "gitdir: \n", "gitdir: /nonexistent\n", "gitdir: a\ngitdir: b\n"):
+            (repo / ".git").write_text(text, encoding="utf-8")
+            self.assertEqual(self.refused().body["code"], "unsupported_layout", text)
+
+    def test_object_alternates_are_unsupported(self) -> None:
+        repo = self.repo()
+        (repo / ".git" / "objects" / "info").mkdir(parents=True, exist_ok=True)
+        (repo / ".git" / "objects" / "info" / "alternates").write_text("/elsewhere/objects\n", encoding="utf-8")
+        self.assertEqual(self.refused().body["code"], "unsupported_layout")
+
+    def test_gitfile_pointing_at_a_foreign_repository_is_refused(self) -> None:
+        other = self.tmp / "foreign"
+        other.mkdir()
+        git(other, "init", "-q", "-b", "main")
+        project = self.work / "proj"
+        project.mkdir()
+        (project / ".git").write_text(f"gitdir: {other / '.git'}\n", encoding="utf-8")
+        error = self.refused()
+        self.assertEqual(error.body["code"], "outside_authorized_folder")
+        self.assertNotIn("foreign", str(error.body))
+
+    def test_gitfile_to_a_non_worktree_gitdir_inside_is_unsupported(self) -> None:
+        repo = self.repo("main-repo")
+        project = self.work / "proj"
+        project.mkdir()
+        (project / ".git").write_text(f"gitdir: {repo / '.git'}\n", encoding="utf-8")
+        git(repo, "config", "extensions.worktreeConfig", "false")
+        body = self.find()  # a gitfile naming a plain repository is not a linked worktree: it must not claim it
+        self.assertEqual([w["current"] for w in body["worktrees"]].count(True), 0)
+
+    def test_forged_worktree_records_are_ignored_or_refused(self) -> None:
+        repo = self.repo()
+        git(repo, "worktree", "add", "-q", "-b", "topic", str(self.work / "wt"))
+        entry = next((repo / ".git" / "worktrees").iterdir())
+        (entry / "gitdir").write_text("relative/.git\n", encoding="utf-8")
+        self.assertEqual(self.refused().body["code"], "unsupported_layout")
+        (entry / "gitdir").write_text(f"{self.work / 'wt' / '.git'}\n", encoding="utf-8")
+        (entry / "HEAD").write_text("garbage\n", encoding="utf-8")
+        self.assertEqual(self.refused().body["code"], "unsupported_layout")
+
+    def test_worktree_record_with_a_missing_folder_is_only_counted(self) -> None:
+        repo = self.repo()
+        git(repo, "worktree", "add", "-q", "-b", "topic", str(self.work / "wt"))
+        shutil.rmtree(self.work / "wt")
+        body = self.find()
+        self.assertEqual([w["path"] for w in body["worktrees"]], ["proj"])
+        self.assertEqual(body["hidden_worktrees"], 1)
+
+    def test_linked_worktree_whose_back_link_does_not_match_is_refused(self) -> None:
+        repo = self.repo()
+        git(repo, "worktree", "add", "-q", "-b", "topic", str(self.work / "wt"))
+        other = self.work / "wt2"
+        shutil.copytree(self.work / "wt", other, symlinks=True)  # a copy that claims the same worktree record
+        self.assertEqual(self.refused("wt2").body["code"], "unsupported_layout")
+
+    def test_control_characters_in_a_folder_name_are_refused(self) -> None:
+        self.repo("new\x01line")
+        self.assertEqual(self.refused("new\x01line").body["code"], "unsupported_layout")
+
+    def test_template_markers_in_the_folder_name_are_data(self) -> None:
+        self.repo("__LIMIT__")
+        self.assertEqual(self.find("__LIMIT__")["head"]["branch"], "main")
+        self.repo("x$(limit)")
+        self.assertEqual(self.find("x$(limit)")["head"]["branch"], "main")
+
+    def test_worktree_scan_is_bounded_at_the_source(self) -> None:
+        repo = self.repo()
+        for i in range(4):
+            git(repo, "worktree", "add", "-q", "--detach", str(self.work / f"w{i}"))
+        with patch("src.service.git_projects.FILE_PANEL", Mock(max_entries=2)):
+            body = self.find()
+        self.assertTrue(body["truncated"])
+        self.assertLessEqual(len(body["worktrees"]), 2)
+
+    def test_cut_output_is_refused(self) -> None:
+        self.repo()
+        real = self.session.backend.run
+
+        def cut(*args, **kwargs):
+            result = real(*args, **kwargs)
+            result.truncated = True
+            return result
+
+        self.session.backend.run = cut
+        self.assertEqual(self.refused().body["code"], "unsupported_layout")
+
+    def test_unusual_worktree_paths_are_framed_safely_or_refused(self) -> None:
+        repo = self.repo()
+        git(repo, "worktree", "add", "-q", "-b", "odd", str(self.work / "a b'\"$x"))
+        self.assertIn("a b'\"$x", [w["path"] for w in self.find()["worktrees"]])
+        git(repo, "worktree", "add", "-q", "-b", "tabbed", str(self.work / "a\ttab"))  # the record separator: ambiguous
+        self.assertEqual(self.refused().body["code"], "unsupported_layout")
+
 
 class AccessTests(PanelFixture):
     """The route goes through the same grants and audit as the rest of the file panel."""
@@ -282,7 +430,7 @@ class AccessTests(PanelFixture):
         response = self.project()
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()["code"], "not_git_repository")
-        self.assertIn("file_panel_git_project", self.audit.read_text(encoding="utf-8"))
+        self.assertIn("file_panel_git_root", self.audit.read_text(encoding="utf-8"))
 
     def test_sources_and_unknown_roots_are_refused(self) -> None:
         self.assertEqual(self.project(root="notes").status_code, 400)
