@@ -283,6 +283,19 @@ test("a merge shows a labelled parent selector of pressed buttons that call back
   assert.equal(plain.all((n) => n.attrs.role === "group" && /parent/i.test(n.attrs["aria-label"] || "")).length, 0);
 });
 
+test("while another parent loads the parent choice stays drawn with the same keys, so the keyboard focus survives the redraw", async () => {
+  const parents = [hex(11), hex(12)];
+  const slow = deferred(); let n = 0;
+  const ctl = make({ gitCommit: (a, r, p, c, par) => (++n === 1 ? Promise.resolve(answer(merge, parents, par)) : slow.promise) });
+  await ctl.open("backend:orion", "app", { commit: merge, parents });
+  ctl.setParent(2);
+  const out = gcv.draw(helpers, gc.view(ctl.state), noop);
+  assert.ok(out.all((n) => n.attrs.role === "status").length >= 1);
+  const buttons = out.all((n) => n.tag === "button" && /^parent:/.test(n.dataset.gp || ""));
+  assert.deepEqual(buttons.map((b) => [b.dataset.gp, b.attrs["aria-pressed"]]), [["parent:1", "false"], ["parent:2", "true"]]);
+  assert.equal(out.all((n) => n.className.includes("fp-chrow-dif")).length, 0, "no file of the other parent is shown");
+});
+
 test("files use the same four tracks as the branch comparison: name, +, - and status, with empty slots kept", async () => {
   const out = await drawn(std);
   const rows = out.all((n) => n.className.includes("fp-chrow-dif"));
@@ -406,6 +419,15 @@ test("the commit CSS: Geist Mono with normal tracking for ids, a focus ring on r
   assert.match(css, /\.fp-cid[^{]*\{[^}]*font-family:\s*var\(--mono\)[^}]*letter-spacing:\s*normal/);
   assert.match(css, /\.fp-cdetail\b/);
   assert.doesNotMatch(css, /\.fp-hrow:hover/);
+});
+
+test("the commit detail gets the same grid track sizes as Changes (the variables are not scoped to .fp-changes only)", () => {
+  const css = fs.readFileSync(path.join(STATIC, "filepanel.css"), "utf8");
+  for (const v of ["--ch-g", "--ch-gap", "--ch-n"]) {
+    const rule = css.split("\n").find((l) => l.includes(`${v}:`) && /^\.fp-changes/.test(l));
+    assert.ok(rule, `${v} defined`);
+    assert.match(rule.split("{")[0], /\.fp-cdetail/, `${v} also applies to the commit detail`);
+  }
 });
 
 test("every interface string of the commit files has a Spanish translation", () => {

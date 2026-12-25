@@ -274,7 +274,7 @@ button.fp-agenttab[aria-selected="true"]:not(.icon-btn):not(.link):not(.primary)
 .fp-gitnav { display: inline-flex; margin: 0 8px 8px; padding: 2px; gap: 2px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg); }
 .fp-gitseg, button.fp-gitseg:not(.icon-btn):not(.link):not(.primary) { min-height: 0; height: 26px; padding: 0 12px; font-size: var(--s-1); border: 0; border-radius: 5px; background: none; color: var(--muted); cursor: pointer; }
 .fp-gitseg[aria-pressed="true"], button.fp-gitseg[aria-pressed="true"]:not(.icon-btn):not(.link):not(.primary) { background: var(--raised); color: var(--text); font-weight: 600; }
-.fp-changes { --ch-g: 20px; --ch-gap: 6px; }
+.fp-changes, .fp-cdetail { --ch-g: 20px; --ch-gap: 6px; }
 .fp-chbar { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--panel); }
 .fp-chbar .fp-spacer { flex: 1; }
 .fp-chbar .icon-btn { width: 28px; height: 28px; }
@@ -306,7 +306,7 @@ button.fp-chfold:hover:not(:disabled) { background: var(--raised); }
 .fp-gitcount { margin-left: 6px; font-family: var(--mono); font-size: var(--s-2); letter-spacing: normal; color: var(--muted); font-weight: 400; }
 
 /* ---- branch comparison: name | + | - | status, same fixed tracks at every depth; words (binary, submodule, mode) span the two number tracks */
-.fp-changes { --ch-n: 6.5ch; }
+.fp-changes, .fp-cdetail { --ch-n: 6.5ch; }
 .fp-chrow-dif { column-gap: 2px; grid-template-columns: minmax(0, 1fr) var(--ch-n) var(--ch-n) var(--ch-g); font-family: var(--mono); letter-spacing: normal; }
 .fp-chcell-add, .fp-chcell-del, .fp-chcell-meta { font-family: var(--mono); font-size: var(--s-2); letter-spacing: normal; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .fp-chcell-add { color: var(--tok-add); } .fp-chcell-del { color: var(--tok-del); }

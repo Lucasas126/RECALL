@@ -37,7 +37,31 @@
 
     const body = el("div", "fp-cbody");
     wrap.append(body);
-    if (v.status === "loading") { const n = el("p", "fp-note", t("Reading the commit…")); n.setAttribute("role", "status"); body.append(n); return wrap; }
+    const parentChoice = () => {
+      const set = el("div", "fp-cparents");
+      set.setAttribute("role", "group");
+      set.setAttribute("aria-label", t("Compare with parent"));
+      set.append(el("span", "fp-cplabel", t("Compare with parent")));
+      for (const p of v.parents) {
+        const b = el("button", "fp-chsegbtn fp-cpbtn");
+        b.type = "button";
+        b.dataset.gp = `parent:${p.index}`;
+        b.title = p.label;
+        b.setAttribute("aria-pressed", String(p.checked));
+        b.append(`${p.index} \u00b7 `, el("span", "fp-cid", p.short));
+        b.addEventListener("click", () => on.setParent(p.index));
+        set.append(b);
+      }
+      return set;
+    };
+    if (v.status === "loading") {
+      // the parent choice stays while another parent reads, so the keyboard focus is not lost to the redraw
+      if (v.parents.length) { const info = el("div", "fp-cinfo"); info.append(parentChoice()); body.append(info); }
+      const n = el("p", "fp-note", t("Reading the commit…"));
+      n.setAttribute("role", "status");
+      body.append(n);
+      return wrap;
+    }
     if (v.status !== "ready") {
       if (v.error) {
         const n = el("p", "fp-note fp-error", v.error.message);
@@ -71,23 +95,7 @@
       full.setAttribute("tabindex", "0");
       info.append(el("p", "fp-note", t("Could not copy by itself: select the id.")), full);
     }
-    if (v.parents.length) {
-      const set = el("div", "fp-cparents");
-      set.setAttribute("role", "group");
-      set.setAttribute("aria-label", t("Compare with parent"));
-      set.append(el("span", "fp-cplabel", t("Compare with parent")));
-      for (const p of v.parents) {
-        const b = el("button", "fp-chsegbtn fp-cpbtn");
-        b.type = "button";
-        b.dataset.gp = `parent:${p.index}`;
-        b.title = p.label;
-        b.setAttribute("aria-pressed", String(p.checked));
-        b.append(`${p.index} \u00b7 `, el("span", "fp-cid", p.short));
-        b.addEventListener("click", () => on.setParent(p.index));
-        set.append(b);
-      }
-      info.append(set);
-    }
+    if (v.parents.length) info.append(parentChoice());
     body.append(info);
 
     // totals and the list/tree controls
