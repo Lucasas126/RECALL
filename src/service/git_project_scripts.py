@@ -181,6 +181,17 @@ exit 0
 """
 STATUS_PREFLIGHT = _HELPERS + STATUS_PREFLIGHT_BODY
 
+# Exits 13 when any local config file or pack marks a partial clone (Git could fetch lazily). needs: common, gitdir.
+_NO_PARTIAL = r"""
+for cf in "$common/config" "$common/config.worktree" "$gitdir/config.worktree"; do
+  [ -e "$cf" ] || continue
+  keys=$(command git config --file "$cf" --no-includes --name-only --list 2>/dev/null) || exit 9
+  printf '%s\n' "$keys" | grep -q -i -E '^extensions\.partialclone$|^core\.partialclonefilter$|^remote\..*\.(promisor|partialclonefilter)$'
+  [ "$?" = 1 ] || exit 13
+done
+for p in "$common"/objects/pack/*.promisor; do [ -e "$p" ] && exit 13; done
+"""
+
 # needs: base, root, gitdir, common, limit (digits: maximum bytes of raw `git status` output), all already validated.
 # Runs the preflight in a subshell that must end with 0, then, in the same invocation, one `git status --porcelain=v2 -z`
 # (renames, untracked files, no submodule traversal, no optional locks so the index is never rewritten). Wire contract on
@@ -194,13 +205,7 @@ case "$limit" in ''|*[!0-9]*) exit 9;; esac
 [ "$?" = 0 ] || exit 9
 """ + _PINNED + r"""
 cd -P -- "$root" 2>/dev/null || exit 9
-for cf in "$common/config" "$common/config.worktree" "$gitdir/config.worktree"; do
-  [ -e "$cf" ] || continue
-  keys=$(command git config --file "$cf" --no-includes --name-only --list 2>/dev/null) || exit 9
-  printf '%s\n' "$keys" | grep -q -i -E '^extensions\.partialclone$|^core\.partialclonefilter$|^remote\..*\.(promisor|partialclonefilter)$'
-  [ "$?" = 1 ] || exit 13
-done
-for p in "$common"/objects/pack/*.promisor; do [ -e "$p" ] && exit 13; done
+""" + _NO_PARTIAL + r"""
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/recall-status.XXXXXX") || exit 11
 trap 'rm -rf "$tmp"' EXIT
 {
@@ -219,4 +224,39 @@ enc=$(tr -d '\n' < "$tmp/enc") || exit 11
 [ "${#enc}" = "$(( (size + 2) / 3 * 4 ))" ] || exit 11
 printf '%s' "$enc" | base64 -d | cmp -s - "$tmp/out" || exit 11
 printf '@STATUS 1\n@BYTES %s\n@DATA\n%s\n@END\n' "$size" "$enc"
+"""
+
+# needs: base, root, gitdir, common, ref (all validated by the caller except `ref`, a local branch name). Resolves, with no
+# revision expression, no network and no write, the immutable commit ids of `refs/heads/<ref>`, of HEAD and of their one
+# merge base. Same preflight and partial clone refusal as STATUS. Exit 0 prints, each line ending with LF:
+#   @COMPARE 1 / @REF refs/heads/<ref> / @REFOID <oid> / @HEADOID <oid> / @BASEOID <oid> / @DETACHED <0|1> / @END
+# Failure prints nothing on stdout: 9 unsafe config or layout, 10 no git, 11 git failed, 13 partial clone, 14 invalid
+# reference name, 15 no such local branch, 16 HEAD is unborn, 17 shallow repository, 18 no common history, 19 several
+# merge bases (ambiguous).
+COMPARE_BASE = _HELPERS + r"""
+( """ + STATUS_PREFLIGHT_BODY + r""" )
+[ "$?" = 0 ] || exit 9
+""" + _PINNED + r"""
+cd -P -- "$root" 2>/dev/null || exit 9
+""" + _NO_PARTIAL + r"""
+oid() { case "$1" in ''|*[!0-9a-f]*) return 1;; esac; [ "${#1}" = 40 ] || [ "${#1}" = 64 ]; }
+case "$ref" in ''|-*|/*|*/|*[!A-Za-z0-9._/-]*|*..*|*.lock|*//*) exit 14;; esac
+git check-ref-format "refs/heads/$ref" >/dev/null 2>&1 || exit 14
+if git symbolic-ref -q HEAD >/dev/null 2>&1; then detached=0; else detached=1; fi
+headoid=$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)
+if ! oid "$headoid"; then
+  [ "$detached" = 0 ] && exit 16
+  exit 11
+fi
+git show-ref --verify -q "refs/heads/$ref" >/dev/null 2>&1 || exit 15
+[ -e "$common/shallow" ] && exit 17
+refoid=$(git rev-parse -q --verify "refs/heads/$ref^{commit}" 2>/dev/null) && oid "$refoid" || exit 11
+bases=$(git merge-base --all "$refoid" "$headoid" 2>/dev/null)
+rc=$?
+if [ "$rc" = 1 ] && [ -z "$bases" ]; then exit 18; fi
+[ "$rc" = 0 ] || exit 11
+[ "$(printf '%s\n' "$bases" | wc -l | tr -d ' ')" = 1 ] || exit 19
+oid "$bases" || exit 11
+printf '@COMPARE 1\n@REF refs/heads/%s\n@REFOID %s\n@HEADOID %s\n@BASEOID %s\n@DETACHED %s\n@END\n' \
+  "$ref" "$refoid" "$headoid" "$bases" "$detached"
 """
