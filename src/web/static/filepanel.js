@@ -404,6 +404,7 @@ function tabDropIndex(centers, x) {
       addGitPin: (agent, rootId, path) => request("git/pins", { agent }, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ root: rootId, path }),
       }).then((r) => r.json()),
+      gitHistory: (agent, rootId, path, { skip, tip } = {}) => request("git/history", { agent, root: rootId, path, skip, tip }).then((r) => r.json()),
       gitCompare: (agent, rootId, path, ref) => request("git/compare", { agent, root: rootId, path, ref }).then((r) => r.json()),
       gitStatus: (agent, rootId, path) => request("git/status", { agent, root: rootId, path }).then((r) => r.json()),
       removeGitPin: (agent, rootId, path) => request("git/pins", { agent, root: rootId, path }, { method: "DELETE" }).then((r) => r.json()),
@@ -446,6 +447,7 @@ function tabDropIndex(centers, x) {
       book: '<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/>',
       server: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/>',
       chevron: '<path d="m6 9 6 6 6-6"/>',
+      warn: '<path d="M12 4 2.8 19h18.4zM12 10v4m0 3h.01"/>',
       chevronright: '<path d="m9 6 6 6-6 6"/>',
       list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
       tree: '<path d="M4 5h6M4 12h6M4 19h6M7 5v14M10 12h10M10 19h10"/>',
@@ -588,7 +590,8 @@ function tabDropIndex(centers, x) {
       let navButtons = null;
       const gitProjects = root.GitProjects ? root.GitProjects.createGitProjects({ client, t, onChange: () => renderExplorer() }) : null;
       const gitChanges = root.GitChanges ? root.GitChanges.createGitChanges({ client, t, onChange: () => renderExplorer() }) : null;
-      let gitView = "files";   // "files" | "changes": what an explicitly opened Git project shows under its header
+      const gitHistory = root.GitHistory ? root.GitHistory.createGitHistory({ client, t, onChange: () => renderExplorer() }) : null;
+      let gitView = "files";   // "files" | "changes" | "history": what an explicitly opened Git project shows under its header
       const validStop = (stop) => stop.kind !== "tab" || Boolean(store.get(stop.id));
       const here = () => (explorer.root ? { kind: "loc", root: explorer.root, path: explorer.path } : null);
       function syncNav() {
@@ -611,7 +614,7 @@ function tabDropIndex(centers, x) {
         const token = ++explorer.token;
         if (explorer.agent && explorer.agent !== agent) explorer.hist = historyNew();  // another agent: another history
         if (gitProjects && gitProjects.state.agent !== agent) gitProjects.reset(agent);
-        if (gitChanges && gitChanges.state.agent !== agent) { gitView = "files"; gitChanges.reset(agent); }
+        if (gitChanges && gitChanges.state.agent !== agent) { gitView = "files"; gitChanges.reset(agent); gitHistory?.reset(agent); }
         explorer.agent = agent;
         explorer.state = "loading";
         renderExplorer();
@@ -638,7 +641,7 @@ function tabDropIndex(centers, x) {
         explorer.root = rootId;
         explorer.path = normalizePath(path);
         gitProjects?.navigated(rootId, explorer.path);
-        if (gitChanges && gitView !== "files") { gitView = "files"; gitChanges.forget(); }   // moving to a folder shows its files
+        if (gitChanges && gitView !== "files") { gitView = "files"; gitChanges.forget(); gitHistory?.forget(); }   // moving to a folder shows its files
         if (remember) record(here());
         explorer.state = "loading";
         renderExplorer();
@@ -729,7 +732,7 @@ function tabDropIndex(centers, x) {
             nav.append(button);
           });
           bar.append(nav);
-          bar.append(iconButton("refresh", t("Refresh"), () => { if (gitView === "changes" && gitProjects?.state.active) gitChanges.refresh(gitProjects.state.active.root, gitProjects.state.active.path); else loadList(explorer.root, explorer.path); if (gitProjects && gitProjects.state.pins.status !== "loading" && explorer.roots.some((r) => r.kind === "backend")) gitProjects.loadPins(); }));
+          bar.append(iconButton("refresh", t("Refresh"), () => { if (gitView === "history" && gitProjects?.state.active) gitHistory.restart(); else if (gitView === "changes" && gitProjects?.state.active) gitChanges.refresh(gitProjects.state.active.root, gitProjects.state.active.path); else loadList(explorer.root, explorer.path); if (gitProjects && gitProjects.state.pins.status !== "loading" && explorer.roots.some((r) => r.kind === "backend")) gitProjects.loadPins(); }));
           const sortButton = iconButton("sort", t("Sort by"));
           sortButton.setAttribute("aria-haspopup", "menu");
           sortButton.setAttribute("aria-expanded", "false");
@@ -755,6 +758,13 @@ function tabDropIndex(centers, x) {
             setView: (id) => { focusKey = `view:${id}`; gitChanges.setView(id); },
             toggleFolder: (path) => { focusKey = `fold:${path}`; gitChanges.toggleFolder(path); },
             foldAll: (paths, folded) => gitChanges.setAllFolders(paths, folded),
+          }));
+        } else if (gitView === "history" && gitHistory && gitProjects?.state.active) {
+          list.setAttribute("aria-busy", String(gitHistory.state.status === "loading"));
+          const header = root.GitProjects.view(gitProjects.state, { root: explorer.root, path: explorer.path, rootInfo: explorer.roots.find((r) => r.id === explorer.root) }, t).branch;
+          list.append(root.GitHistoryView.draw({ el, icon, t }, root.GitHistory.view(gitHistory.state, t, { headerLabel: header?.label }), {
+            loadMore: () => { focusKey = root.GitHistoryView.MORE_KEY; gitHistory.loadMore(); },
+            restart: () => { focusKey = "history:restart"; gitHistory.restart(); },
           }));
         } else if (explorer.state === "loading") list.append(el("p", "fp-note", t("Loading…")));
         else if (explorer.state === "error") {
@@ -791,7 +801,11 @@ function tabDropIndex(centers, x) {
         focusKey = "branch";
         await loadList(rootId, path);
       }
-      // The project's own sections. Only the wired ones are offered: Files and Changes (History is added when it is wired).
+      // The project's own sections: Files, Changes and History, each read only on an explicit action. Leaving one drops its answers.
+      function loadHistory() {
+        const active = gitProjects.state.active;
+        if (active) gitHistory.open(active.root, active.path);
+      }
       function loadChanges() {
         const active = gitProjects.state.active;
         if (active) gitChanges.load(active.root, active.path);
@@ -800,8 +814,11 @@ function tabDropIndex(centers, x) {
         if (id === gitView) return;
         gitView = id;
         focusKey = `section:${id}`;
+        if (id !== "changes") gitChanges.forget();
+        if (id !== "history") gitHistory?.forget();
         if (id === "changes") loadChanges();
-        else { gitChanges.forget(); renderExplorer(); }
+        else if (id === "history") loadHistory();
+        else renderExplorer();
       }
       function gitSection() {
         const gp = root.GitProjects;
@@ -864,7 +881,7 @@ function tabDropIndex(centers, x) {
             const nav = el("div", "fp-gitnav");
             nav.setAttribute("role", "group");
             nav.setAttribute("aria-label", t("Project sections"));
-            for (const [id, label] of [["files", t("Files")], ["changes", t("Changes")]]) {
+            for (const [id, label] of [["files", t("Files")], ["changes", t("Changes")], ...(gitHistory ? [["history", t("History")]] : [])]) {
               const b = el("button", "fp-gitseg", label);
               const count = id === "changes" ? root.GitChanges.tabCount(gitChanges.state) : null;
               if (count) { b.append(el("span", "fp-gitcount", count.label)); b.setAttribute("aria-label", root.GitChangesView.tabAria({ t }, label, count)); }

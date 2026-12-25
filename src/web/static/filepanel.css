@@ -324,3 +324,24 @@ button.fp-chfold:hover:not(:disabled) { background: var(--raised); }
 .fp-chadd { color: var(--tok-add); } .fp-chdel { color: var(--tok-del); }
 .fp-chline { align-items: center; }
 .fp-chrow-dif .fp-chname { padding-right: 6px; }
+
+/* ---- History: flat timeline (dot rail on the left, one row per commit, no hover: rows do nothing yet) */
+.fp-history { min-width: 0; }
+.fp-timeline { list-style: none; margin: 0; padding: 4px 4px 0; }
+.fp-hrow { position: relative; display: block; padding: 6px 10px 6px 34px; }
+.fp-hrow::before { content: ""; position: absolute; left: 17px; top: 0; bottom: 0; width: 1px; background: var(--line); }
+.fp-hrow:first-child::before { top: 18px; }
+.fp-hrow:last-child::before { bottom: calc(100% - 18px); }
+.fp-hdot { position: absolute; left: 13px; top: 14px; width: 9px; height: 9px; border-radius: 50%; background: var(--line-strong); }
+.fp-hdot-merge { background: var(--bg); box-shadow: inset 0 0 0 2px var(--line-strong); }
+.fp-hsubject { display: block; font-size: var(--s-1); line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fp-hmeta { display: flex; gap: 6px; color: var(--muted); font-size: var(--s-2); white-space: nowrap; overflow: hidden; }
+.fp-hwho { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.fp-hsha { font-family: var(--mono); letter-spacing: normal; }
+.fp-hmore { display: flex; align-items: center; gap: 8px; padding: 10px 14px 14px; color: var(--muted); font-size: var(--s-2); }
+.fp-hend { margin: 0; }
+.fp-hbtn, button.fp-hbtn:not(.icon-btn):not(.link):not(.primary) { min-height: 0; height: 30px; padding: 0 12px; font-size: var(--s-1); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); cursor: pointer; }
+.fp-hbtn:hover:not(:disabled) { background: var(--raised); }
+.fp-spin { width: 14px; height: 14px; border: 2px solid var(--line-strong); border-top-color: var(--text); border-radius: 50%; animation: fp-spin .8s linear infinite; }
+@keyframes fp-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .fp-spin { animation: none; } }
