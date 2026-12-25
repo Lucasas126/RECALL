@@ -192,6 +192,7 @@ function tabDropIndex(centers, x) {
   return index;
 }
   const TABS_KEY = "filePanelTabs";
+  const DOUBLE_CLICK_MS = 600;
   function createTabStore(storage) {
     let counter = 0;
     const store = {
@@ -199,20 +200,37 @@ function tabDropIndex(centers, x) {
       active: "files",
       find(card) { const key = tabKey(card); return store.tabs.find((tab) => tab.key === key) || null; },
       get(id) { return store.tabs.find((tab) => tab.id === id) || null; },
-      // The person opens a document: the tab is added if new and shown.
-      open(card, { focus = true } = {}) {
+      // The person opens a document: the tab is added if new and shown. A `preview` tab is the one replaceable tab of an
+      // agent: opening another preview for that agent takes its place (`replaced` is the id of the tab that went away).
+      // Opening a document that is already a tab only shows it; a plain open of a preview tab keeps it.
+      open(card, { focus = true, preview = false } = {}) {
         let tab = store.find(card);
         const created = !tab;
+        let replaced = null;
         if (!tab) {
+          const agent = card.agent || "";
           tab = {
             id: `fp${++counter}`, key: tabKey(card), root: card.root, path: normalizePath(card.path),
-            name: card.name || baseName(card.path) || card.path, kind: card.kind || null, agent: card.agent || "", dot: false,
+            name: card.name || baseName(card.path) || card.path, kind: card.kind || null, agent, dot: false, preview,
           };
-          store.tabs.push(tab);
-        }
+          const old = preview ? store.tabs.findIndex((other) => other.preview && other.agent === agent) : -1;
+          if (old >= 0) {
+            replaced = store.tabs[old].id;
+            store.tabs.splice(old, 1, tab);
+            if (store.active === replaced) store.active = tab.id;
+          } else store.tabs.push(tab);
+        } else if (!preview && tab.preview) tab.preview = false;
         if (focus) store.focus(tab.id);
         store.save();
-        return { tab, created };
+        return { tab, created, replaced };
+      },
+      // The person keeps a preview tab: it is permanent from now on.
+      keep(id) {
+        const tab = store.get(id);
+        if (!tab || !tab.preview) return false;
+        tab.preview = false;
+        store.save();
+        return true;
       },
       // An agent shows a file while the panel is up: the tab appears without taking the focus from the one in use.
       // `buttonDot` tells the caller to mark the button that opens a closed panel.
@@ -252,7 +270,7 @@ function tabDropIndex(centers, x) {
       save() {
         try {
           storage?.setItem(TABS_KEY, JSON.stringify({
-            tabs: store.tabs.map(({ root, path, name, kind, agent }) => ({ root, path, name, kind, agent })),
+            tabs: store.tabs.map(({ root, path, name, kind, agent, preview }) => ({ root, path, name, kind, agent, preview: Boolean(preview) })),
             active: store.active === "files" ? -1 : store.tabs.findIndex((tab) => tab.id === store.active),
           }));
         } catch { /* storage may be blocked */ }
@@ -262,7 +280,7 @@ function tabDropIndex(centers, x) {
           const saved = JSON.parse(storage?.getItem(TABS_KEY) || "null");
           if (!saved || !Array.isArray(saved.tabs)) return;
           for (const item of saved.tabs) {
-            if (item && typeof item.root === "string" && typeof item.path === "string") store.open(item, { focus: false });
+            if (item && typeof item.root === "string" && typeof item.path === "string") store.open(item, { focus: false, preview: item.preview === true });
           }
           store.active = store.tabs[saved.active]?.id || "files";
         } catch { /* a damaged value is ignored */ }
@@ -706,8 +724,10 @@ function tabDropIndex(centers, x) {
         main.addEventListener("click", () => {
           if (isDir) loadList(explorer.root, joinPath(explorer.path, entry.name));
           else if (binary) download(explorer.root, joinPath(explorer.path, entry.name), explorer.agent);
-          else openCard({ root: explorer.root, path: joinPath(explorer.path, entry.name), name: entry.name, agent: explorer.agent });
+          else openCard({ root: explorer.root, path: joinPath(explorer.path, entry.name), name: entry.name, agent: explorer.agent }, { preview: true });
         });
+        // a second click that still reaches the row keeps the preview (the first one usually already shows the document)
+        if (!isDir && !binary) main.addEventListener("dblclick", () => keepKey(main.dataset.key));
         row.append(main);
         if (binary) {
           const link = iconButton("download", t("Download {name}", { name: entry.name }));
@@ -819,8 +839,10 @@ function tabDropIndex(centers, x) {
           button.append(badge);
         }
         button.append(el("span", "fp-tab-label", item.name));
+        if (item.preview) button.classList.add("fp-tab-preview");
         if (!item.fixed) button.title = `${shared.agents.length > 1 && item.agent ? `${agentName(item.agent)} \u00b7 ` : ""}${item.root}:${item.path}`;
         button.addEventListener("click", () => activate(item.id));
+        if (item.preview) button.addEventListener("dblclick", () => keepTab(item.id));
         button.addEventListener("auxclick", (event) => { if (event.button === 1 && !item.fixed) { event.preventDefault(); closeTab(item.id); } });
         button.addEventListener("mousedown", (event) => { if (event.button === 1) event.preventDefault(); });
         wrap.append(button);
@@ -930,11 +952,22 @@ function tabDropIndex(centers, x) {
         });
       }
     }
-    function closeTab(id) {
+    function dropPanel(id) {
       const entry = panels.get(id);
-      entry?.dispose?.();
-      entry?.panel.remove();
+      if (!entry) return;
+      entry.closed = true;
+      entry.dispose?.();
+      entry.panel.remove();
       panels.delete(id);
+    }
+    function keepTab(id) {
+      if (!store.keep(id)) return;
+      panels.get(id)?.syncKeep?.();
+      renderTabs();
+    }
+    const keepKey = (key) => { const tab = store.tabs.find((other) => other.key === key); if (tab) keepTab(tab.id); };
+    function closeTab(id) {
+      dropPanel(id);
       store.close(id);
       if (store.active !== "files" && !panels.has(store.active)) buildDocPanel(store.get(store.active));
       renderTabs();
@@ -1084,16 +1117,33 @@ function tabDropIndex(centers, x) {
       title.append(el("strong", "fp-docname", tab.name), el("span", "fp-docpath", `${AGENT_ROOTS.has(tab.root) ? `${agentName(tab.agent)} · ` : ""}${tab.root}:${tab.path}`));
       const actions = el("div", "fp-docactions");
       const docBody = el("div", "fp-docbody");
-      const entry = { panel, loaded: false, docBody, info: null, dispose: null, render: null };
+      const entry = { panel, loaded: false, closed: false, docBody, info: null, dispose: null, render: null, syncKeep: null };
       const dl = iconButton("download", t("Download"), () => download(tab.root, tab.path, tab.agent));
       const refresh = iconButton("refresh", t("Refresh"), () => entry.render());
       entry.actions = actions;
-      actions.append(dl, refresh);
+      const keep = iconButton("check", t("Keep tab"), () => keepTab(tab.id));
+      entry.syncKeep = () => { keep.hidden = !tab.preview; panel.classList.toggle("fp-doc-preview", Boolean(tab.preview)); };
+      entry.syncKeep();
+      actions.append(keep, dl, refresh);
       header.append(title, actions);
+      wireDoubleClickGuard(panel, tab);
       panel.append(header, docBody);
       entry.render = () => renderDocument(tab, entry);
       panels.set(tab.id, entry);
       body.append(panel);
+    }
+    // The click that opens a preview hides the explorer, so the second click of a double-click lands on the document:
+    // for a moment after the opening it keeps the preview and does not select or activate anything in the document.
+    function wireDoubleClickGuard(panel, tab) {
+      const inGuard = (event) => tab.preview && event.detail >= 2 && Date.now() - (tab.openedAt || 0) < DOUBLE_CLICK_MS;
+      for (const type of ["mousedown", "click", "dblclick"]) {
+        panel.addEventListener(type, (event) => {
+          if (!inGuard(event)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (type !== "mousedown") keepTab(tab.id);
+        }, true);
+      }
     }
     function note(text, error = false) {
       const p = el("p", error ? "fp-note fp-error" : "fp-note", text);
@@ -1108,12 +1158,15 @@ function tabDropIndex(centers, x) {
       target.setAttribute("aria-busy", "true");
       try {
         const info = await client.info(tab.agent, tab.root, tab.path);
+        if (entry.closed) return;
         entry.info = info;
         tab.kind = info.kind;
         const stamp = Date.now();
         const view = await viewerFor(tab, info, entry, stamp);
+        if (entry.closed) { entry.dispose?.(); entry.dispose = null; return; }
         target.replaceChildren(view);
       } catch (error) {
+        if (entry.closed) return;
         target.replaceChildren(note(error.code === "declined" ? t("Browsing was not allowed.") : error.message, true));
       } finally {
         target.removeAttribute("aria-busy");
@@ -1280,10 +1333,13 @@ function tabDropIndex(centers, x) {
     }
 
     // ---- opening documents
-    function openCard(card, { focus = true } = {}) {
+    function openCard(card, { focus = true, preview = false } = {}) {
       if (IS_PANE_PAGE) { splitApi()?.filesCard?.({ ...card, agent: card.agent || currentAgent() }, false); return null; }
       if (!isOpen()) setOpen(true);
-      const { tab } = store.open({ ...card, agent: card.agent || currentAgent() }, { focus });
+      const { tab, created, replaced } = store.open({ ...card, agent: card.agent || currentAgent() }, { focus, preview });
+      if (replaced) dropPanel(replaced);
+      if (created) tab.openedAt = Date.now();
+      if (!preview) panels.get(tab.id)?.syncKeep?.();
       if (!panels.has(tab.id) && focus) buildDocPanel(tab);
       if (focus) rememberFocus(tab.id);
       renderTabs();
@@ -1295,6 +1351,7 @@ function tabDropIndex(centers, x) {
       if (IS_PANE_PAGE) { splitApi()?.filesCard?.({ ...card, agent: card.agent || currentAgent() }, true); return null; }
       const { tab, buttonDot } = store.receive({ ...card, agent: card.agent || currentAgent() }, { panelOpen: isOpen() });
       if (buttonDot && toggle) toggle.dataset.dot = "1";
+      panels.get(tab.id)?.syncKeep?.();
       if (isOpen()) renderTabs();
       return tab;
     }
