@@ -300,6 +300,7 @@ button.fp-chfold:hover:not(:disabled) { background: var(--raised); }
 .fp-chfrom, .fp-chdir { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--s-2); min-width: 0; }
 .fp-chconf { color: var(--danger); }
 .fp-chcell { display: flex; justify-content: flex-end; align-items: center; min-width: 0; }
-.fp-glyph { display: inline-grid; place-items: center; width: var(--ch-g); height: 16px; font-size: .72rem; }
+.fp-glyph { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: var(--ch-g); height: 16px; border: 1px solid transparent; border-radius: 4px; font-size: .72rem; line-height: 1; }
 .fp-glyph-M { color: var(--warn); } .fp-glyph-A, .fp-glyph-U { color: var(--ok); } .fp-glyph-D, .fp-glyph-conflict { color: var(--danger); } .fp-glyph-R, .fp-glyph-C, .fp-glyph-T { color: var(--muted); }
-.fp-glyph-staged { border: 1px solid currentColor; border-radius: 4px; }
+.fp-glyph-staged { border-color: currentColor; }
+.fp-gitcount { margin-left: 6px; font-family: var(--mono); font-size: var(--s-2); letter-spacing: normal; color: var(--muted); font-weight: 400; }

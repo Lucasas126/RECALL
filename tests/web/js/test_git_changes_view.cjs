@@ -88,7 +88,35 @@ test("every new interface string has a Spanish translation", () => {
   const i18n = fs.readFileSync(path.join(__dirname, "..", "..", "..", "src", "utils", "i18n.py"), "utf8");
   const sources = ["gitchanges.js", "gitchangesview.js"].map((f) => fs.readFileSync(path.join(STATIC, f), "utf8")).join("\n");
   const keys = new Set([...sources.matchAll(/\bt\("((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]));
-  for (const label of ["Expand all folders", "Collapse all folders", "Project sections", "Changes"]) keys.add(label);
+  for (const label of ["Expand all folders", "Collapse all folders", "Project sections", "Changes", "{label}, {n} changed paths", "{label}, at least {n} changed paths"]) keys.add(label);
   assert.ok(keys.size > 15);
   for (const key of keys) assert.ok(i18n.includes(`"${key}": "`), `missing Spanish for: ${key}`);
+});
+
+test("an untracked or conflicting row draws one glyph with one label; the staged cell is empty", async () => {
+  const root = await drawn([entry("n.txt", { kind: "untracked", unstaged: null }), entry("c.py", { kind: "conflict", unstaged: null, conflict: "UU" })], "tree");
+  for (const row of root.all((n) => n.className === "fp-chrow")) {
+    assert.equal(row.children[1].children.length, 0, "staged cell empty");
+    assert.equal(row.children[2].children.length, 1, "one glyph on the right");
+    assert.equal((row.attrs["aria-label"].match(/Untracked|In conflict/g) || []).length, 1, row.attrs["aria-label"]);
+  }
+});
+
+test("the tab label is built from the count and says when the list is partial", () => {
+  assert.equal(gv.tabLabel(helpers, "Changes", null), "Changes");
+  assert.equal(gv.tabLabel(helpers, "Changes", { n: 5, partial: false, label: "5" }), "Changes 5");
+  assert.match(gv.tabAria(helpers, "Changes", { n: 5, partial: true, label: "5+" }), /at least 5/);
+  assert.equal(gv.tabAria(helpers, "Changes", { n: 5, partial: false, label: "5" }), "Changes, 5 changed paths");
+});
+
+test("staged and plain glyphs share one box model, so a boxed mark and a plain one of the same letter sit at the same height", () => {
+  const css = fs.readFileSync(path.join(STATIC, "filepanel.css"), "utf8");
+  const rule = (sel) => (css.match(new RegExp(`(?:^|\\n)${sel.replace(/[.\[\]"-]/g, "\\$&")}\\s*\\{([^}]*)\\}`)) || [])[1] || "";
+  const base = rule(".fp-glyph");
+  assert.match(base, /border:\s*1px solid transparent/, "the plain glyph reserves the border");
+  assert.match(base, /line-height:\s*1\b/, "no inherited line height pushes the letter down");
+  const staged = rule(".fp-glyph-staged");
+  assert.match(staged, /border-color:\s*currentColor/);
+  assert.doesNotMatch(staged, /(^|[;\s])(padding|height|width|line-height)\s*:/, "the boxed glyph changes only the border colour");
+  assert.match(base, /box-sizing:\s*border-box/);
 });

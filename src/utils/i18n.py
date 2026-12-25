@@ -1254,6 +1254,8 @@ _SPANISH = {
     "Remove {name} from saved projects": "Quitar {name} de los proyectos guardados",
     "Project folder": "Carpeta del proyecto",
     "Project sections": "Secciones del proyecto",
+    "{label}, {n} changed paths": "{label}, {n} rutas con cambios",
+    "{label}, at least {n} changed paths": "{label}, al menos {n} rutas con cambios",
     "This project has too many changes to list here.": "Este proyecto tiene demasiados cambios para listarlos aquí.",
     "The status of this project could not be read.": "No se pudo leer el estado de este proyecto.",
     "Partial clones are not supported here.": "Los clones parciales no son compatibles aquí.",

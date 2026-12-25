@@ -17,7 +17,9 @@
   const byName = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
   // The mark of one side of an entry: `letter` is what is drawn, `label` already translated, `staged` styles it.
+  // A conflict or an untracked path has no staged side: it is one mark, on the right-hand (not staged) side.
   function mark(entry, side, t = defaultT) {
+    if ((entry.kind === "conflict" || entry.kind === "untracked") && side === "staged") return null;
     if (entry.kind === "conflict") return { letter: "!", tone: "conflict", label: t("In conflict: {code}", { code: entry.conflict || "" }), staged: false };
     if (entry.kind === "untracked") return { letter: "U", tone: "untracked", label: t("Untracked"), staged: false };
     const state = side === "staged" ? entry.staged : entry.unstaged;
@@ -121,14 +123,24 @@
   }
 
   // What the Changes section draws. Text is translated with `t`.
-  function view(state, t = defaultT) {
+  // How many paths the last answer lists (one per path, both sides together), for the section tab: only for a fresh, ready answer.
+  function tabCount(state) {
+    if (state.status !== "ready" || !state.data) return null;
+    const n = (state.data.entries || []).length;
+    const partial = Boolean(state.data.partial);
+    return { n, partial, label: partial ? `${n}+` : String(n) };
+  }
+
+  // `opts.headerLabel`: the branch the project header already shows; the head line is dropped when it would only repeat it.
+  function view(state, t = defaultT, opts = {}) {
     const data = state.status === "ready" ? state.data : null;
     const base = { status: state.status, mode: state.view, error: state.error, head: null, partial: false, empty: false, groups: [], rows: [], dirPaths: [], allFolded: false, note: "" };
     if (!data) return base;
     const entries = data.entries || [];
     const out = { ...base, partial: Boolean(data.partial), empty: entries.length === 0 };
     const upstream = data.upstream ? { name: data.upstream, ahead: data.ahead, behind: data.behind } : null;
-    out.head = { label: GitProjects.headLabel(data.head, t), upstream };
+    const label = GitProjects.headLabel(data.head, t);
+    out.head = !upstream && opts.headerLabel && opts.headerLabel === label ? null : { label, upstream };
     if (state.view === "tree") {
       const tree = treeRows(entries, state.folded, t);
       Object.assign(out, { rows: tree.rows, dirPaths: tree.dirPaths, allFolded: tree.dirPaths.length > 0 && tree.dirPaths.every((p) => state.folded.has(p)) });
@@ -137,7 +149,7 @@
     return out;
   }
 
-  const api = { mark, groups, treeRows, createGitChanges, view };
+  const api = { mark, groups, treeRows, createGitChanges, tabCount, view };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.GitChanges = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

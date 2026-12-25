@@ -36,8 +36,8 @@
     bar.append(toggle);
     wrap.append(bar);
 
-    if (v.status === "loading" && !v.head) { const n = el("p", "fp-note", t("Reading the status…")); n.setAttribute("role", "status"); wrap.append(n); return wrap; }
-    if (v.status === "error" || (v.status === "idle" && !v.head)) {
+    if (v.status === "loading") { const n = el("p", "fp-note", t("Reading the status…")); n.setAttribute("role", "status"); wrap.append(n); return wrap; }
+    if (v.status !== "ready") {
       if (v.error) { const n = el("p", "fp-note fp-error", v.error.message); n.setAttribute("role", "alert"); wrap.append(n); }
       return wrap;
     }
@@ -127,7 +127,13 @@
     return wrap;
   }
 
-  const api = { draw, INDENT_PX };
+  // The text of a section tab with its count (plain text; the panel draws the number in its own span) and its spoken name.
+  const tabLabel = ({ t }, label, count) => (count ? `${label} ${count.label}` : label);
+  const tabAria = ({ t }, label, count) => {
+    if (!count) return label;
+    return count.partial ? t("{label}, at least {n} changed paths", { label, n: count.n }) : t("{label}, {n} changed paths", { label, n: count.n });
+  };
+  const api = { draw, INDENT_PX, tabLabel, tabAria };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.GitChangesView = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

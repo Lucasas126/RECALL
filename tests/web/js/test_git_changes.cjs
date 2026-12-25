@@ -194,3 +194,54 @@ test("a status that is too large, unreadable or from a partial clone gets a frie
   assert.equal(ctl.state.error.kind, "too_large");
   assert.notEqual(ctl.state.error.message, "the status is too large");
 });
+
+test("untracked and conflict entries have one mark, in the right-hand column only; staged + unstaged stay dual", () => {
+  const un = entry("n.txt", { kind: "untracked", unstaged: null });
+  const co = entry("c.py", { kind: "conflict", unstaged: null, conflict: "UU" });
+  for (const e of [un, co]) {
+    assert.equal(gc.mark(e, "staged"), null, e.kind);
+    assert.ok(gc.mark(e, "unstaged"), e.kind);
+  }
+  const rows = gc.treeRows([un, co, entry("both.py", { staged: "modified", unstaged: "modified" })]).rows.filter((r) => r.type === "file");
+  const byName = Object.fromEntries(rows.map((r) => [r.name, r]));
+  assert.equal(byName["n.txt"].staged, null);
+  assert.equal(byName["n.txt"].unstaged.letter, "U");
+  assert.equal(byName["c.py"].staged, null);
+  assert.equal(byName["c.py"].unstaged.letter, "!");
+  assert.ok(byName["both.py"].staged && byName["both.py"].unstaged);
+  assert.equal(gc.groups([un])[0].items[0].mark.letter, "U");
+});
+
+test("the head line repeats nothing: hidden when it equals the header and there is no upstream", async () => {
+  const a = make({ gitStatus: async () => status([]) });
+  await a.ctl.load("backend:orion", "app");
+  assert.equal(gc.view(a.ctl.state, undefined, { headerLabel: "main" }).head, null);
+  assert.equal(gc.view(a.ctl.state, undefined, { headerLabel: "other" }).head.label, "main");   // HEAD moved: still useful
+  assert.equal(gc.view(a.ctl.state).head.label, "main");                                         // no header known: shown
+  const b = make({ gitStatus: async () => status([], { upstream: "origin/main", ahead: 1, behind: 0 }) });
+  await b.ctl.load("backend:orion", "app");
+  assert.deepEqual(gc.view(b.ctl.state, undefined, { headerLabel: "main" }).head.upstream, { name: "origin/main", ahead: 1, behind: 0 });
+});
+
+test("tab count: unique entries of a fresh answer, flagged when partial, absent while loading, failing or unknown", async () => {
+  const entries = sample();   // dates.py is both staged and unstaged: one entry, not two
+  const { ctl } = make({ gitStatus: async () => status(entries) });
+  assert.equal(gc.tabCount(ctl.state), null);
+  await ctl.load("backend:orion", "app");
+  assert.deepEqual(gc.tabCount(ctl.state), { n: 5, partial: false, label: "5" });
+  const again = ctl.load("backend:orion", "app");
+  assert.equal(gc.tabCount(ctl.state), null);   // the old number would be stale
+  await again;
+  assert.equal(gc.tabCount(ctl.state).n, 5);
+  const p = make({ gitStatus: async () => status(entries, { partial: true }) });
+  await p.ctl.load("backend:orion", "app");
+  assert.deepEqual(gc.tabCount(p.ctl.state), { n: 5, partial: true, label: "5+" });
+  const z = make({ gitStatus: async () => status([]) });
+  await z.ctl.load("backend:orion", "app");
+  assert.equal(gc.tabCount(z.ctl.state).n, 0);
+  const f = make({ gitStatus: async () => { throw fail(502, "x", "status_unreadable"); } });
+  await f.ctl.load("backend:orion", "app");
+  assert.equal(gc.tabCount(f.ctl.state), null);
+  ctl.reset("other_agent");
+  assert.equal(gc.tabCount(ctl.state), null);
+});

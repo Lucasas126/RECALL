@@ -744,7 +744,8 @@ function tabDropIndex(centers, x) {
         list.setAttribute("aria-busy", String(explorer.state === "loading"));
         if (gitView === "changes" && gitChanges && gitProjects?.state.active) {
           list.setAttribute("aria-busy", String(gitChanges.state.status === "loading"));
-          list.append(root.GitChangesView.draw({ el, icon, t }, root.GitChanges.view(gitChanges.state, t), {
+          const header = root.GitProjects.view(gitProjects.state, { root: explorer.root, path: explorer.path, rootInfo: explorer.roots.find((r) => r.id === explorer.root) }, t).branch;
+          list.append(root.GitChangesView.draw({ el, icon, t }, root.GitChanges.view(gitChanges.state, t, { headerLabel: header?.label }), {
             setView: (id) => { focusKey = `view:${id}`; gitChanges.setView(id); },
             toggleFolder: (path) => { focusKey = `fold:${path}`; gitChanges.toggleFolder(path); },
             foldAll: (paths, folded) => gitChanges.setAllFolders(paths, folded),
@@ -859,6 +860,8 @@ function tabDropIndex(centers, x) {
             nav.setAttribute("aria-label", t("Project sections"));
             for (const [id, label] of [["files", t("Files")], ["changes", t("Changes")]]) {
               const b = el("button", "fp-gitseg", label);
+              const count = id === "changes" ? root.GitChanges.tabCount(gitChanges.state) : null;
+              if (count) { b.append(el("span", "fp-gitcount", count.label)); b.setAttribute("aria-label", root.GitChangesView.tabAria({ t }, label, count)); }
               b.type = "button";
               b.dataset.gp = `section:${id}`;
               b.setAttribute("aria-pressed", String(gitView === id));
