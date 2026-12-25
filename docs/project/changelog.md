@@ -5,6 +5,10 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Web: the agents list in the side panel shows each agent's profile picture (or its initial), and the sections Agents, Shared agents and Hidden agents are clearer bars with an accent, a count and a fold button; the folded sections are remembered per browser.
+- Fix: the dream, usage and context panels close on any press outside them (the dream panel stayed open after using a select box).
+- Fix: the maskable and touch app icons use the current theme background (`#010911`) instead of the old grey.
+- Fix: the side panel footer buttons shrink instead of disappearing when the panel is narrow.
 - Chat: `task_wait` and `process_wait` return early when a message waits in the web queue (already pending or queued meanwhile), so it reaches the next model call without cancelling anything; running tasks and processes keep running and still notify. Telegram and send-now are unchanged.
 - Fix: in a small window, a tablet, a phone or a compact tab the chat name stays in the header (it disappeared below 800 px of window or 560 px of chat panel even with room to spare). It shows on one line in the room the other buttons leave and slides slowly back and forth when it is wider, like in the split view panels (same code); it hides only when no room is left.
 - Web: in the split view, the "drop here" hints of the panes now disappear whenever the drag of a chat ends, is cancelled, leaves the window, ends on any other target or goes back over the sidebar.
