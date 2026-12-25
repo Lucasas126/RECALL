@@ -17,7 +17,10 @@ import re
 from src.config.settings import FILE_PANEL
 from src.service.files import FileError, clean_path
 from src.service.git_compare import CompareTooLarge, GitCompareError, decode_compare, parse_compare
-from src.service.git_project_scripts import COMMON, COMPARE_DIFF, READ, ROOT, STATUS, VERIFY, assign
+from src.service.git_commit import CommitRequestError, GitCommitError, commit_request, decode_commit
+from src.service.git_history import (GitHistoryError, HistoryRequestError, HistoryTooDeep, decode_history,
+                                     history_request, parse_history)
+from src.service.git_project_scripts import COMMIT_DIFF, COMMON, COMPARE_DIFF, HISTORY, READ, ROOT, STATUS, VERIFY, assign
 from src.service.git_status import GitStatusError, StatusTooLarge, decode_envelope, parse_status
 
 STATUS_MAX_ENTRIES = 5000  # records of one status answer
@@ -361,4 +364,108 @@ def compare(panel, root: str, path: str, ref: str = "") -> dict:
                    "mode_only": f.mode_only} for f in parsed.files],
         "totals": {"files": t.files, "additions": t.additions, "deletions": t.deletions, "binary": t.binary},
         "partial": parsed.partial, "exclusions": ["submodule_contents", "working_tree"],
+    }
+
+
+HISTORY_RAW_LIMIT = 192 * 1024
+_HISTORY_ERRORS = {
+    12: (413, "the history page is too large", "history_too_large"),
+    13: (400, "partial clones are not supported", "partial_clone_unsupported"),
+    16: (409, "the repository has no commits yet", "unborn_head"),
+    17: (400, "shallow repositories are not supported", "shallow_unsupported"),
+    20: (400, "invalid history position", "invalid_tip"),
+    21: (409, "the history position is no longer part of HEAD", "stale_history"),
+}
+_COMMIT_ERRORS = {
+    **_HISTORY_ERRORS,
+    12: (413, "the commit is too large", "commit_too_large"),
+    20: (400, "invalid commit", "invalid_commit"),
+    21: (404, "no such commit in the current history", "commit_not_found"),
+    22: (400, "invalid parent", "invalid_parent"),
+}
+
+
+def _number(value: str, name: str) -> int | None:
+    """An optional decimal query value (digits only, at most 9); anything else is `invalid_<name>`."""
+    if value in ("", None):
+        return None
+    if not isinstance(value, str) or not value.isascii() or not value.isdigit() or len(value) > 9:
+        raise FileError(400, f"invalid {name}", code=f"invalid_{name}")
+    return int(value)
+
+
+def history(panel, root: str, path: str, count: str = "", skip: str = "", tip: str = "") -> dict:
+    """One page of the commits reachable from HEAD, newest first in topological order (id, parents, author name, time, subject).
+
+    Reads Git history under the same backend access, scope checks, protected paths and audit as `status`. The first page has no
+    `tip` and anchors the listing at HEAD; the next pages send back that `tip` with `skip`, so commits made meanwhile do not
+    shift them. A `tip` HEAD no longer reaches is `stale_history`. No patches, bodies or emails.
+    """
+    try:
+        n, offset, tip = history_request(_number(count, "count"), _number(skip, "skip"), tip or "")
+    except HistoryRequestError as exc:
+        name = str(exc).split()[1] if str(exc).startswith("invalid") else "skip"
+        raise FileError(400, str(exc), code=f"invalid_{name}") from None
+    path, session, base, project, _, common, _, scope = _scope(panel, root, path)
+    result = panel._run(session, "file_panel_git_history", "git commit history",
+                        scope + assign(common=common, count=n, skip=offset, tip=tip, limit=HISTORY_RAW_LIMIT) + HISTORY)
+    if result.exit_code != 0:
+        status_code, message, code = _HISTORY_ERRORS.get(result.exit_code) or _ERRORS.get(
+            result.exit_code, (400, "cannot read the project", "git_failed"))
+        raise FileError(status_code, message, code=code)
+    if getattr(result, "truncated", False):
+        raise _unsupported()
+    try:
+        header, raw = decode_history(result.stdout, HISTORY_RAW_LIMIT, offset, tip)
+        page = parse_history(raw, header, n)
+    except HistoryTooDeep:
+        raise FileError(413, "the history is too deep to page further", code="history_too_deep") from None
+    except GitHistoryError:
+        raise FileError(502, "cannot read the history", code="history_unreadable") from None
+    return {
+        "root": root, "path": path, "head": {"commit": header.head_oid, "detached": header.detached}, "tip": header.tip_oid,
+        "skip": header.skip, "count": n,
+        "commits": [{"commit": c.oid, "parents": list(c.parents), "author": c.author, "time": c.time, "subject": c.subject}
+                    for c in page.commits],
+        "more": page.more, "next_skip": page.next_skip,
+    }
+
+
+def commit_detail(panel, root: str, path: str, commit: str, parent: str = "") -> dict:
+    """One commit reachable from HEAD and its changed files against a parent (1-based index, default the first).
+
+    Same access, scope, protected paths (either rename side, before the totals) and audit as `compare`. A root commit is
+    compared with the empty tree and takes no parent. The parent is chosen by index in the commit's own parent list, never by id.
+    """
+    try:
+        commit, index = commit_request(commit, _number(parent, "parent") if parent not in ("", None) else None)
+    except CommitRequestError as exc:
+        name = "commit" if "commit" in str(exc) else "parent"
+        raise FileError(400, f"invalid {name}", code=f"invalid_{name}") from None
+    path, session, base, project, _, common, _, scope = _scope(panel, root, path)
+    result = panel._run(session, "file_panel_git_commit", "git commit detail",
+                        scope + assign(common=common, commit=commit, parent="" if index is None else index,
+                                       limit=COMPARE_RAW_LIMIT) + COMMIT_DIFF)
+    if result.exit_code != 0:
+        status_code, message, code = _COMMIT_ERRORS.get(result.exit_code) or _ERRORS.get(
+            result.exit_code, (400, "cannot read the project", "git_failed"))
+        raise FileError(status_code, message, code=code)
+    if getattr(result, "truncated", False):
+        raise _unsupported()
+    try:
+        detail = decode_commit(result.stdout, COMPARE_RAW_LIMIT, commit, index, _hider(session, project, base), COMPARE_MAX_FILES)
+    except CompareTooLarge:
+        raise FileError(*_COMPARE_ERRORS[12][:2], code=_COMPARE_ERRORS[12][2]) from None
+    except GitCommitError:
+        raise FileError(502, "cannot read the commit", code="commit_unreadable") from None
+    c, cmp_, t = detail.commit, detail.comparison, detail.comparison.totals
+    return {
+        "root": root, "path": path, "head": {"commit": detail.head_oid, "detached": detail.detached},
+        "commit": {"commit": c.oid, "parents": list(c.parents), "author": c.author, "time": c.time, "subject": c.subject},
+        "parent": detail.parent, "base": detail.base_oid,
+        "files": [{"path": f.path, "status": f.status, "old_path": f.old_path, "old_mode": f.old_mode, "new_mode": f.new_mode,
+                   "additions": f.additions, "deletions": f.deletions, "binary": f.binary, "submodule": f.submodule,
+                   "mode_only": f.mode_only} for f in cmp_.files],
+        "totals": {"files": t.files, "additions": t.additions, "deletions": t.deletions, "binary": t.binary},
+        "partial": cmp_.partial, "exclusions": ["submodule_contents", "patches"],
     }

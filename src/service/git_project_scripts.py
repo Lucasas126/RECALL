@@ -233,6 +233,16 @@ trap 'rm -rf "$tmp"' EXIT
 printf '@STATUS 1\n@BYTES %s\n@DATA\n%s\n@END\n' "$size" "$enc"
 """
 
+# Shared start of the scripts that read Git history: preflight, pinned Git, partial clone refusal and the `oid` check.
+_GIT_READY = r"""
+( """ + STATUS_PREFLIGHT_BODY + r""" )
+[ "$?" = 0 ] || exit 9
+""" + _PINNED + r"""
+cd -P -- "$root" 2>/dev/null || exit 9
+""" + _NO_PARTIAL + r"""
+oid() { case "$1" in ''|*[!0-9a-f]*) return 1;; esac; [ "${#1}" = 40 ] || [ "${#1}" = 64 ]; }
+"""
+
 # Resolves `ref` (a local branch name), HEAD and their unique merge base without revision expressions, network or writes.
 # Same preflight, pinned Git and partial clone refusal as STATUS. needs: base, root, gitdir, common, ref (all validated by
 # the caller except `ref`). Sets refoid, headoid, baseoid, detached. Exit codes: 9 unsafe config or layout, 10 no git,
@@ -241,13 +251,7 @@ printf '@STATUS 1\n@BYTES %s\n@DATA\n%s\n@END\n' "$size" "$enc"
 # The name may be any valid UTF-8 Git allows in a branch (for example `mejora/a\u00f1adir`): control characters and non UTF-8
 # bytes are refused here, `git check-ref-format` decides the rest, and it is only ever used as the quoted, fully qualified
 # `refs/heads/<ref>`; it is never expanded, evaluated or parsed as a revision.
-_COMPARE_RESOLVE = _HELPERS + r"""
-( """ + STATUS_PREFLIGHT_BODY + r""" )
-[ "$?" = 0 ] || exit 9
-""" + _PINNED + r"""
-cd -P -- "$root" 2>/dev/null || exit 9
-""" + _NO_PARTIAL + r"""
-oid() { case "$1" in ''|*[!0-9a-f]*) return 1;; esac; [ "${#1}" = 40 ] || [ "${#1}" = 64 ]; }
+_COMPARE_RESOLVE = _HELPERS + _GIT_READY + r"""
 utf8() {
   b1=$(printf '[\200-\277]')
   pat=$(printf '([\001-\177]|[\302-\337]%s|\340[\240-\277]%s|[\341-\354]%s%s|\355[\200-\237]%s|[\356\357]%s%s|\360[\220-\277]%s%s|[\361-\363]%s%s%s|\364[\200-\217]%s%s)*' \
@@ -303,4 +307,126 @@ trap 'rm -rf "$tmp"' EXIT
 """ + _FRAME_CHECK + r"""
 printf '@COMPARE 1\n@REF refs/heads/%s\n@REFOID %s\n@HEADOID %s\n@BASEOID %s\n@DETACHED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
   "$ref" "$refoid" "$headoid" "$baseoid" "$detached" "$size" "$enc"
+"""
+
+# needs: base, root, gitdir, common, count (digits, 1 to 200 commits per page), skip (digits, at most 7), tip (empty for the
+# first page, else a full object id returned by an earlier page), limit (digits: maximum raw bytes), all validated by the
+# caller except as checked here. Same preflight, pinned Git and partial clone refusal as STATUS. Lists the commits reachable
+# from `tip` (HEAD when empty; the id is resolved here and a continuation `tip` must be a commit that HEAD still reaches), in
+# `--topo-order`, skipping `skip` and returning at most `count + 1` (the extra one only tells the caller more exist). Only the
+# id, parent ids, author display name, author time (seconds) and subject are read: no email, body, patch, note, signature
+# or mailmap. Raw output is five NUL terminated fields per commit. Exit codes of `_COMPARE_RESOLVE` that apply (9, 10, 11, 12,
+# 13, 16, 17) plus 20 `tip` is not an object id of the repository's width, 21 `tip` is not a commit reachable from HEAD.
+# Wire contract on success, every line ending with LF:
+#   @HISTORY 1 / @HEADOID <oid> / @TIPOID <oid> / @SKIP <n> / @DETACHED <0|1> / @BYTES <n> / @DATA / <one base64 line> / @END
+HISTORY = _HELPERS + _GIT_READY + r"""
+case "$limit" in ''|*[!0-9]*) exit 9;; esac
+case "$count" in ''|*[!0-9]*) exit 9;; esac
+case "$skip" in ''|*[!0-9]*) exit 9;; esac
+[ "${#count}" -le 3 ] && [ "$count" -ge 1 ] && [ "$count" -le 200 ] || exit 9
+[ "${#skip}" -le 7 ] || exit 9
+if git symbolic-ref -q HEAD >/dev/null 2>&1; then detached=0; else detached=1; fi
+headoid=$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)
+if ! oid "$headoid"; then
+  [ "$detached" = 0 ] && exit 16
+  exit 11
+fi
+[ -e "$common/shallow" ] && exit 17
+if [ -n "$tip" ]; then
+  oid "$tip" && [ "${#tip}" = "${#headoid}" ] || exit 20
+  [ "$(git rev-parse -q --verify "$tip^{commit}" 2>/dev/null)" = "$tip" ] || exit 21
+  git merge-base --is-ancestor "$tip" "$headoid" >/dev/null 2>&1
+  case "$?" in 0) ;; 1) exit 21;; *) exit 11;; esac
+else
+  tip=$headoid
+fi
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/recall-history.XXXXXX") || exit 11
+trap 'rm -rf "$tmp"' EXIT
+{
+  git -c i18n.logOutputEncoding=UTF-8 -c log.showSignature=false -c core.quotePath=false log --topo-order -z --no-mailmap \
+    --no-notes --no-color --no-decorate --no-show-signature --no-abbrev --max-count="$((count + 1))" --skip="$skip" \
+    --format='%H%x00%P%x00%an%x00%at%x00%s' "$tip" -- 2>/dev/null
+  echo $? > "$tmp/rc"
+} | head -c "$((limit + 1))" > "$tmp/out"
+[ "$?" = 0 ] || exit 11
+""" + _FRAME_CHECK + r"""
+printf '@HISTORY 1\n@HEADOID %s\n@TIPOID %s\n@SKIP %s\n@DETACHED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
+  "$headoid" "$tip" "$skip" "$detached" "$size" "$enc"
+"""
+
+# needs: as `HISTORY` but with commit (a full object id of the repository's width), parent (empty for the default, else
+# digits: the 1-based index into the commit's own parent list) and limit (digits: maximum raw bytes of the diff) instead of
+# count, skip and tip. The commit must be a commit that HEAD reaches (HEAD itself counts); it is never an expression and the
+# parent is never an id from the caller: the parent list is read from the commit itself. The diff is the one of
+# `COMPARE_DIFF` (`diff-tree -r -z --raw --numstat -M`) from the selected parent to the commit; a root commit is compared with
+# the empty tree (computed without writing) and takes no selector. No patch, body, email or file content is returned.
+# Exit codes of `HISTORY` plus 22 invalid parent selector (not digits, zero, beyond the parent list, or any selector on a
+# root commit) and 12 for output over `limit`, or metadata over 16 KiB. Exit 0 prints, each line ending with LF:
+#   @COMMIT 1 / @HEADOID <oid> / @COMMITOID <oid> / @PARENTS <oids separated by space, empty for a root> /
+#   @PARENT <index, empty for a root> / @BASEOID <oid of the parent, or of the empty tree> / @DETACHED <0|1> /
+#   @META <one base64 line: the five NUL terminated fields of one `HISTORY` record> / @BYTES <n> / @DATA / <base64> / @END
+COMMIT_DIFF = _HELPERS + _GIT_READY + r"""
+case "$limit" in ''|*[!0-9]*) exit 9;; esac
+case "$parent" in *[!0-9]*) exit 22;; esac
+[ "${#parent}" -le 3 ] || exit 22
+if git symbolic-ref -q HEAD >/dev/null 2>&1; then detached=0; else detached=1; fi
+headoid=$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)
+if ! oid "$headoid"; then
+  [ "$detached" = 0 ] && exit 16
+  exit 11
+fi
+[ -e "$common/shallow" ] && exit 17
+oid "$commit" && [ "${#commit}" = "${#headoid}" ] || exit 20
+[ "$(git rev-parse -q --verify "$commit^{commit}" 2>/dev/null)" = "$commit" ] || exit 21
+git merge-base --is-ancestor "$commit" "$headoid" >/dev/null 2>&1
+case "$?" in 0) ;; 1) exit 21;; *) exit 11;; esac
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/recall-commit.XXXXXX") || exit 11
+trap 'rm -rf "$tmp"' EXIT
+{
+  git -c i18n.logOutputEncoding=UTF-8 -c log.showSignature=false -c core.quotePath=false log -1 --no-walk -z --no-mailmap \
+    --no-notes --no-color --no-decorate --no-show-signature --no-abbrev --format='%H%x00%P%x00%an%x00%at%x00%s' "$commit" -- \
+    2>/dev/null
+  echo $? > "$tmp/mrc"
+} | head -c 16385 > "$tmp/meta"
+[ "$?" = 0 ] || exit 11
+msize=$(wc -c < "$tmp/meta" | tr -d ' ')
+case "$msize" in ''|*[!0-9]*) exit 11;; esac
+[ "$msize" -gt 16384 ] && exit 12
+[ "$msize" -gt 0 ] && [ "$(cat "$tmp/mrc" 2>/dev/null)" = 0 ] || exit 11
+base64 < "$tmp/meta" > "$tmp/menc" || exit 11
+meta=$(tr -d '\n' < "$tmp/menc") || exit 11
+[ "${#meta}" = "$(( (msize + 2) / 3 * 4 ))" ] || exit 11
+printf '%s' "$meta" | base64 -d | cmp -s - "$tmp/meta" || exit 11
+# the parent list comes from the bounded record above (second NUL terminated field), checked here once more
+[ "$(tr -cd '\000' < "$tmp/meta" | wc -c | tr -d ' ')" = 5 ] || exit 11
+parents=$(tr '\000' '\n' < "$tmp/meta" | sed -n 2p) || exit 11
+[ "$(tr '\000' '\n' < "$tmp/meta" | sed -n 1p)" = "$commit" ] || exit 11
+for p in $parents; do oid "$p" && [ "${#p}" = "${#headoid}" ] || exit 11; done
+set -- $parents
+count=$#
+if [ "$count" = 0 ]; then
+  [ -z "$parent" ] || exit 22
+  index=
+  baseoid=$(git hash-object -t tree --stdin < /dev/null 2>/dev/null) && oid "$baseoid" || exit 11
+else
+  [ -n "$parent" ] || parent=1
+  [ "${parent#0}" = "$parent" ] && [ "$parent" -le "$count" ] || exit 22
+  index=$parent
+  shift "$((parent - 1))"
+  baseoid=$1
+fi
+{
+  if [ "$count" = 0 ]; then
+    git -c diff.renames=true -c diff.renameLimit=1000 -c diff.ignoreSubmodules=all -c core.quotePath=false -c diff.external= \
+      diff-tree --root --no-commit-id -r -z --raw --numstat -M --no-ext-diff --no-textconv --no-color --no-abbrev "$commit" -- 2>/dev/null
+  else
+    git -c diff.renames=true -c diff.renameLimit=1000 -c diff.ignoreSubmodules=all -c core.quotePath=false -c diff.external= \
+      diff-tree -r -z --raw --numstat -M --no-ext-diff --no-textconv --no-color --no-abbrev "$baseoid" "$commit" -- 2>/dev/null
+  fi
+  echo $? > "$tmp/rc"
+} | head -c "$((limit + 1))" > "$tmp/out"
+[ "$?" = 0 ] || exit 11
+""" + _FRAME_CHECK + r"""
+printf '@COMMIT 1\n@HEADOID %s\n@COMMITOID %s\n@PARENTS %s\n@PARENT %s\n@BASEOID %s\n@DETACHED %s\n@META %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
+  "$headoid" "$commit" "$parents" "$index" "$baseoid" "$detached" "$meta" "$size" "$enc"
 """
