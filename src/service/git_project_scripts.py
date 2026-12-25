@@ -380,29 +380,43 @@ oid "$commit" && [ "${#commit}" = "${#headoid}" ] || exit 20
 [ "$(git rev-parse -q --verify "$commit^{commit}" 2>/dev/null)" = "$commit" ] || exit 21
 git merge-base --is-ancestor "$commit" "$headoid" >/dev/null 2>&1
 case "$?" in 0) ;; 1) exit 21;; *) exit 11;; esac
-parents=$(git log -1 --no-walk --no-mailmap --format=%P "$commit" -- 2>/dev/null) || exit 11
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/recall-commit.XXXXXX") || exit 11
+trap 'rm -rf "$tmp"' EXIT
+{
+  git -c i18n.logOutputEncoding=UTF-8 -c log.showSignature=false -c core.quotePath=false log -1 --no-walk -z --no-mailmap \
+    --no-notes --no-color --no-decorate --no-show-signature --no-abbrev --format='%H%x00%P%x00%an%x00%at%x00%s' "$commit" -- \
+    2>/dev/null
+  echo $? > "$tmp/mrc"
+} | head -c 16385 > "$tmp/meta"
+[ "$?" = 0 ] || exit 11
+msize=$(wc -c < "$tmp/meta" | tr -d ' ')
+case "$msize" in ''|*[!0-9]*) exit 11;; esac
+[ "$msize" -gt 16384 ] && exit 12
+[ "$msize" -gt 0 ] && [ "$(cat "$tmp/mrc" 2>/dev/null)" = 0 ] || exit 11
+base64 < "$tmp/meta" > "$tmp/menc" || exit 11
+meta=$(tr -d '\n' < "$tmp/menc") || exit 11
+[ "${#meta}" = "$(( (msize + 2) / 3 * 4 ))" ] || exit 11
+printf '%s' "$meta" | base64 -d | cmp -s - "$tmp/meta" || exit 11
+# the parent list comes from the bounded record above (second NUL terminated field), checked here once more
+[ "$(tr -cd '\000' < "$tmp/meta" | wc -c | tr -d ' ')" = 5 ] || exit 11
+parents=$(tr '\000' '\n' < "$tmp/meta" | sed -n 2p) || exit 11
+[ "$(tr '\000' '\n' < "$tmp/meta" | sed -n 1p)" = "$commit" ] || exit 11
 for p in $parents; do oid "$p" && [ "${#p}" = "${#headoid}" ] || exit 11; done
 set -- $parents
-if [ "$#" = 0 ]; then
+count=$#
+if [ "$count" = 0 ]; then
   [ -z "$parent" ] || exit 22
   index=
   baseoid=$(git hash-object -t tree --stdin < /dev/null 2>/dev/null) && oid "$baseoid" || exit 11
 else
   [ -n "$parent" ] || parent=1
-  [ "${parent#0}" = "$parent" ] && [ "$parent" -le "$#" ] || exit 22
+  [ "${parent#0}" = "$parent" ] && [ "$parent" -le "$count" ] || exit 22
   index=$parent
-  eval "baseoid=\${$index}"
+  shift "$((parent - 1))"
+  baseoid=$1
 fi
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/recall-commit.XXXXXX") || exit 11
-trap 'rm -rf "$tmp"' EXIT
-git -c i18n.logOutputEncoding=UTF-8 -c log.showSignature=false -c core.quotePath=false log -1 --no-walk -z --no-mailmap \
-  --no-notes --no-color --no-decorate --no-show-signature --no-abbrev --format='%H%x00%P%x00%an%x00%at%x00%s' "$commit" -- \
-  2>/dev/null | head -c 16385 > "$tmp/meta"
-[ "$(wc -c < "$tmp/meta" | tr -d ' ')" -le 16384 ] || exit 12
-[ -s "$tmp/meta" ] || exit 11
-meta=$(base64 < "$tmp/meta" | tr -d '\n') || exit 11
 {
-  if [ "$#" = 0 ]; then
+  if [ "$count" = 0 ]; then
     git -c diff.renames=true -c diff.renameLimit=1000 -c diff.ignoreSubmodules=all -c core.quotePath=false -c diff.external= \
       diff-tree --root --no-commit-id -r -z --raw --numstat -M --no-ext-diff --no-textconv --no-color --no-abbrev "$commit" -- 2>/dev/null
   else
