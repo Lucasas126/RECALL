@@ -192,7 +192,6 @@ function tabDropIndex(centers, x) {
   return index;
 }
   const TABS_KEY = "filePanelTabs";
-  const DOUBLE_CLICK_MS = 600;
   function createTabStore(storage) {
     let counter = 0;
     const store = {
@@ -721,10 +720,14 @@ function tabDropIndex(centers, x) {
         main.append(icon(fileIconName(entry.name, isDir)), el("span", "fp-name", entry.name),
           el("span", "fp-size", isDir ? "" : formatSize(entry.size)), el("span", "fp-date", formatDate(entry.mtime)));
         if (isDir) main.classList.add("fp-dir");
-        main.addEventListener("click", () => {
+        main.addEventListener("click", (event) => {
+          openGesture = null;
           if (isDir) loadList(explorer.root, joinPath(explorer.path, entry.name));
           else if (binary) download(explorer.root, joinPath(explorer.path, entry.name), explorer.agent);
-          else openCard({ root: explorer.root, path: joinPath(explorer.path, entry.name), name: entry.name, agent: explorer.agent }, { preview: true });
+          else {
+            const tab = openCard({ root: explorer.root, path: joinPath(explorer.path, entry.name), name: entry.name, agent: explorer.agent }, { preview: true });
+            if (tab?.preview) noteOpenGesture(event, tab.id);
+          }
         });
         // a second click that still reaches the row keeps the preview (the first one usually already shows the document)
         if (!isDir && !binary) main.addEventListener("dblclick", () => keepKey(main.dataset.key));
@@ -1126,24 +1129,46 @@ function tabDropIndex(centers, x) {
       entry.syncKeep();
       actions.append(keep, dl, refresh);
       header.append(title, actions);
-      wireDoubleClickGuard(panel, tab);
       panel.append(header, docBody);
       entry.render = () => renderDocument(tab, entry);
       panels.set(tab.id, entry);
       body.append(panel);
     }
-    // The click that opens a preview hides the explorer, so the second click of a double-click lands on the document:
-    // for a moment after the opening it keeps the preview and does not select or activate anything in the document.
-    function wireDoubleClickGuard(panel, tab) {
-      const inGuard = (event) => tab.preview && event.detail >= 2 && Date.now() - (tab.openedAt || 0) < DOUBLE_CLICK_MS;
-      for (const type of ["mousedown", "click", "dblclick"]) {
-        panel.addEventListener(type, (event) => {
-          if (!inGuard(event)) return;
+    // The click that opens a preview hides the explorer, so the second click of a double-click lands on the document.
+    // Only that gesture is taken: the native second click (detail 2) at the same spot and button as the opening click,
+    // with nothing else pressed in the panel since. Any other press clears it, so a double-click that selects a word is untouched.
+    const GESTURE_SLOP_PX = 8;
+    let openGesture = null;
+    let swallowClick = false;
+    function noteOpenGesture(event, id) {
+      openGesture = event.detail === 1 && event.isTrusted !== false ? { id, button: event.button, x: event.clientX, y: event.clientY } : null;
+    }
+    function takesGesture(event) {
+      const g = openGesture;
+      if (!g || event.detail !== 2 || event.button !== g.button) return false;
+      const tab = store.get(g.id);
+      return Boolean(tab && tab.preview && store.active === g.id)
+        && Math.abs(event.clientX - g.x) <= GESTURE_SLOP_PX && Math.abs(event.clientY - g.y) <= GESTURE_SLOP_PX;
+    }
+    function wireOpenGesture() {
+      panelEl.addEventListener("mousedown", (event) => {
+        swallowClick = false;
+        if (takesGesture(event)) {
           event.preventDefault();
           event.stopPropagation();
-          if (type !== "mousedown") keepTab(tab.id);
+          swallowClick = true;
+          keepTab(openGesture.id);
+        }
+        openGesture = null;
+      }, true);
+      for (const type of ["click", "dblclick"]) {
+        panelEl.addEventListener(type, (event) => {
+          if (!swallowClick) return;
+          event.stopPropagation();
+          if (type === "dblclick") swallowClick = false;
         }, true);
       }
+      panelEl.addEventListener("keydown", () => { openGesture = null; }, true);
     }
     function note(text, error = false) {
       const p = el("p", error ? "fp-note fp-error" : "fp-note", text);
@@ -1338,7 +1363,6 @@ function tabDropIndex(centers, x) {
       if (!isOpen()) setOpen(true);
       const { tab, created, replaced } = store.open({ ...card, agent: card.agent || currentAgent() }, { focus, preview });
       if (replaced) dropPanel(replaced);
-      if (created) tab.openedAt = Date.now();
       if (!preview) panels.get(tab.id)?.syncKeep?.();
       if (!panels.has(tab.id) && focus) buildDocPanel(tab);
       if (focus) rememberFocus(tab.id);
@@ -1402,6 +1426,7 @@ function tabDropIndex(centers, x) {
       wireTabKeys();
       panelEl.tabIndex = -1;
       wireNavigation();
+      wireOpenGesture();
       wireResizer(document.getElementById("filepanel-resizer"));
       document.getElementById("fp-close").addEventListener("click", () => setOpen(false));
       toggle?.addEventListener("click", () => setOpen(!isOpen()));
