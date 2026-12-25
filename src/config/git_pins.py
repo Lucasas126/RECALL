@@ -23,7 +23,7 @@ class GitPinsError(UserMessageError, RuntimeError):
     """Git project shortcuts could not be read, validated or saved."""
 
 
-class GitPinsFull(UserMessageError, ValueError):
+class GitPinsFull(UserMessageError, RuntimeError):
     """The user already saved the maximum number of Git project shortcuts."""
 
     code = "git_pins_full"
