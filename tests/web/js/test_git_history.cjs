@@ -342,3 +342,17 @@ test("the panel offers History next to Files and Changes and loads it only on th
   for (const f of ["githistory.js", "githistoryview.js"]) { assert.ok(sw.includes(`/static/${f}`), `${f} in the service worker`); assert.ok(html.includes(`/static/${f}`), `${f} in index.html`); }
   assert.ok(html.indexOf("githistory.js") < html.indexOf("filepanel.js"));
 });
+
+test("while a page loads, the load more slot stays a focus target with the same key, so the keyboard focus survives every redraw", async () => {
+  const slow = deferred();
+  let n = 0;
+  const ctl = gh.createGitHistory({ client: { gitHistory: () => (++n === 1 ? Promise.resolve(page(1, 3)) : slow.promise) } });
+  ctl.reset("example_agent");
+  await ctl.open("backend:orion", "app");
+  ctl.loadMore();
+  const root = gv.draw(helpers, gh.view(ctl.state, undefined, { now: NOW }), {});
+  const slot = root.all((x) => x.dataset.gp === "history:more")[0];
+  assert.ok(slot, "a node with the focus key exists while loading");
+  assert.notEqual(slot.tag, "button");
+  assert.equal(slot.attrs.tabindex, "-1");
+});

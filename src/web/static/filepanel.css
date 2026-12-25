@@ -345,3 +345,5 @@ button.fp-chfold:hover:not(:disabled) { background: var(--raised); }
 .fp-spin { width: 14px; height: 14px; border: 2px solid var(--line-strong); border-top-color: var(--text); border-radius: 50%; animation: fp-spin .8s linear infinite; }
 @keyframes fp-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .fp-spin { animation: none; } }
+.fp-hloading { display: inline-flex; align-items: center; gap: 8px; }
+.fp-hloading:focus, .fp-hend:focus { outline: none; }

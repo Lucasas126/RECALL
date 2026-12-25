@@ -62,7 +62,11 @@
     if (v.loadingMore) {
       const spin = el("span", "fp-spin");
       spin.setAttribute("aria-hidden", "true");
-      foot.append(spin, t("Loading more…"));
+      const slot = el("span", "fp-hloading");   // keeps the focus key of the button it replaces
+      slot.dataset.gp = MORE_KEY;
+      slot.setAttribute("tabindex", "-1");
+      slot.append(spin, t("Loading more…"));
+      foot.append(slot);
     } else if (v.more || v.moreError) {
       if (v.moreError) { const a = el("span", "fp-error", v.moreError.message); a.setAttribute("role", "alert"); foot.append(a, " "); }
       foot.append(button(MORE_KEY, v.moreError ? t("Try again") : t("Load more"), () => on.loadMore()));
