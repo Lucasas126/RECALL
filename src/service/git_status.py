@@ -190,8 +190,7 @@ def parse_status(raw: bytes, hide: Callable[[str], bool] | None = None, max_entr
                 path, _ = _path(fields[-1])
                 entry = StatusEntry(path, "conflict", conflict=xy)
             else:
-                modes = 3 if kind == b"1 " else 3
-                if not all(_MODE.fullmatch(m) for m in rest[:modes]) or not all(_OID.fullmatch(o) for o in rest[modes:modes + 2]):
+                if not all(_MODE.fullmatch(m) for m in rest[:3]) or not all(_OID.fullmatch(o) for o in rest[3:5]):
                     raise _fail("record")
                 if kind == b"1 ":
                     if len(rest) != 5:
