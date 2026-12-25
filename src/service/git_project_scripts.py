@@ -147,3 +147,31 @@ printf '%s\n' "$pairs" | while IFS=$tab read -r rec dir; do
   printf 'ok\t%s\n' "$dir"
 done
 """
+
+# needs: common, gitdir (already checked). Validates every local config file Git would read for a status call: the common
+# `config`, the common `config.worktree` and, for a linked worktree, its own `config.worktree`. Each must be a plain
+# file (no symlink), at most 64 KiB, without NUL bytes, parse with `git config --file ... --no-includes` and set no
+# include, filter or command-running key. Global and system config are off and nothing else is loaded. Prints nothing;
+# exit 0 safe, 9 unsafe or unreadable (fail closed), 10 no git.
+STATUS_PREFLIGHT = _HELPERS + r"""
+unset GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_CONFIG \
+  GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_DIR GIT_COMMON_DIR GIT_EXEC_PATH
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 HOME=/nonexistent XDG_CONFIG_HOME=/nonexistent
+cfgok() {
+  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  size=$(wc -c < "$1" | tr -d ' ')
+  [ "$size" -le 65536 ] || return 1
+  [ "$(tr -d '\000' < "$1" | wc -c | tr -d ' ')" = "$size" ] || return 1
+  keys=$(command git config --file "$1" --no-includes --name-only --list 2>/dev/null) || return 1
+  printf '%s\n' "$keys" | grep -q -i -E \
+    '^(include|includeif)\.|^filter\.|^core\.(fsmonitor|hookspath|sshcommand|pager|editor|askpass|gitproxy)$|^diff\.external$|^diff\..*\.(textconv|command)$'
+  [ "$?" = 1 ]
+}
+cfgopt() { [ ! -e "$1" ] && [ ! -L "$1" ] && return 0; cfgok "$1"; }
+bad "$common" && exit 9
+bad "$gitdir" && exit 9
+cfgok "$common/config" || exit 9
+cfgopt "$common/config.worktree" || exit 9
+[ "$gitdir" = "$common" ] || cfgopt "$gitdir/config.worktree" || exit 9
+exit 0
+"""
