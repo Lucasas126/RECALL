@@ -123,6 +123,8 @@ class ParallelRecallTests(unittest.TestCase):
 
     def test_no_match_turn_keeps_the_query_only(self) -> None:
         def reply(*args, **kwargs):
+            # the search must be done before the answer ends, otherwise it counts as late (skipped)
+            self.assertTrue(self.agent._assoc_job.wait(3))
             yield "content", "Hi"
             yield {"usage": {"prompt_tokens": 10, "completion_tokens": 5}}
 
