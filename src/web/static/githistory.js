@@ -105,7 +105,7 @@
       const short = shortSha(c.commit);
       const author = c.author || "";
       const label = [subject, short, author, when, merge ? t("merge commit") : ""].filter(Boolean).join(", ");
-      return { id: c.commit, short, subject, author, when, merge, mergeLabel: merge ? t("merge") : "", label };
+      return { id: c.commit, parents: (c.parents || []).slice(), short, subject, author, when, merge, mergeLabel: merge ? t("merge") : "", label };
     }) : [];
     const empty = ready && rows.length === 0;
     const unborn = state.status === "error" && state.error?.kind === "unborn";

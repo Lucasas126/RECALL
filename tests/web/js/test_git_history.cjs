@@ -222,17 +222,19 @@ async function drawn(client, { more, on = {}, steps = [] } = {}) {
   return gv.draw(helpers, gh.view(ctl.state, undefined, { now: NOW, headerLabel: "feature" }), { loadMore() {}, restart() {}, ...on });
 }
 
-test("the timeline is a flat list of non-interactive rows: no buttons, links or click handlers on a commit", async () => {
+test("the timeline rows hold one button each (the commit detail); the dots and the rail are decoration", async () => {
   const root = await drawn({ gitHistory: async () => page(1, 3, { extra: (n) => (n === 2 ? { parents: [oid(1), oid(50)] } : {}) }) });
   const items = root.all((n) => n.tag === "li");
   assert.equal(items.length, 3);
   for (const li of items) {
-    assert.equal(li.all((n) => n.tag === "button" || n.tag === "a" || Object.keys(n.handlers).length > 0).length, 0);
-    assert.ok(li.attrs["aria-label"]);
+    assert.equal(li.all((n) => n.tag === "a").length, 0);
+    const buttons = li.all((n) => n.tag === "button");
+    assert.equal(buttons.length, 1);
+    assert.ok(buttons[0].attrs["aria-label"]);
   }
   assert.equal(items[1].all((n) => n.className.includes("fp-hdot-merge")).length, 1);
   assert.equal(items[0].all((n) => n.className.includes("fp-hdot-merge")).length, 0);
-  assert.match(items[1].attrs["aria-label"], /merge commit/);
+  assert.match(items[1].all((n) => n.tag === "button")[0].attrs["aria-label"], /merge commit/);
   assert.ok(items[0].all((n) => n.className.includes("fp-hsha") && n.text === "1000000").length === 1);
 });
 
@@ -308,12 +310,12 @@ test("the sources use no markup injection and no timers", () => {
   }
 });
 
-test("the timeline CSS: fixed dot rail, mono short id with normal tracking, merge dot hollow, rows not interactive", () => {
+test("the timeline CSS: fixed dot rail, mono short id with normal tracking, merge dot hollow", () => {
   const css = fs.readFileSync(path.join(STATIC, "filepanel.css"), "utf8");
   assert.match(css, /\.fp-hsha[^{]*\{[^}]*font-family:\s*var\(--mono\)[^}]*letter-spacing:\s*normal/);
   assert.match(css, /\.fp-hdot-merge\s*\{[^}]*box-shadow:\s*inset/);
-  assert.match(css, /\.fp-hrow\s*\{[^}]*padding:[^}]*34px/);
-  assert.doesNotMatch(css, /\.fp-hrow:hover/);
+  assert.match(css, /\.fp-hrowbtn[^{]*\{[^}]*padding:[^}]*34px/);
+  assert.doesNotMatch(css, /\.fp-hrow:hover/, "the hover belongs to the row button");
 });
 
 test("every new interface string of the history files has a Spanish translation", () => {
