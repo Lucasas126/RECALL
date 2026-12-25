@@ -2,9 +2,9 @@
 // (like the light/dark theme) so it is applied without network and applied as data-accent on <html>.
 // The accent is one of the named swatches or "custom": any colour picked with the colour input, whose variables are derived
 // here for the current theme (kept at least AA, 4.5:1, against the theme's surfaces, like the swatches).
-// A custom background colour works the same way: the user picks a colour and declares it a "dark" or "light" base (the app
-// cannot tell), the base sets data-theme (so every theme rule follows it) and the text colours, and the surfaces, borders and
-// code background are derived from the colour as inline variables. The stored light/dark theme is kept and comes back on reset.
+// A custom background colour works the same way, with one optional slot per theme (dark and light): the active theme (the
+// toggle, or the system setting when automatic) applies its own slot and never changes because of it. The slot is the base, so
+// the text colours follow the theme, and the surfaces, borders and code background are derived from the colour as inline variables.
 // This file is loaded synchronously in <head>, so the saved values are applied before first paint (no flash).
 (() => {
   "use strict";
@@ -12,11 +12,13 @@
   const ACCENT_KEY = "recall.accent";
   const CUSTOM_KEY = "recall.accentColor";
   const DEFAULT_CUSTOM = "#ff6b9d";
-  const BG_COLOR_KEY = "recall.bgColor";
-  const BG_MODE_KEY = "recall.bgMode";
+  const BG_KEYS = { dark: "recall.bgDark", light: "recall.bgLight" };
+  const THEMES = ["dark", "light"];
+  // the single background of earlier versions (colour + base) is not migrated: its keys are just removed
+  for (const old of ["recall.bgColor", "recall.bgMode"]) { try { localStorage.removeItem(old); } catch { /* private mode */ } }
   const BG_TEXT = { dark: { text: "#ededed", muted: "#a8a8a8" }, light: { text: "#161616", muted: "#4a4a45" } };
   const BG_VARIABLES = ["--bg", "--panel", "--raised", "--side", "--code-bg", "--line", "--line-strong", "--text", "--muted"];
-  // one click sets colour and base: dark and light examples
+  // one click sets the colour of its slot: five dark and five light examples
   const BACKGROUND_PRESETS = [
     { name: "Deep navy", color: "#010911", mode: "dark" }, { name: "Midnight blue", color: "#1b2a41", mode: "dark" },
     { name: "Forest green", color: "#14261f", mode: "dark" }, { name: "Plum", color: "#2a1a2e", mode: "dark" },
@@ -113,42 +115,40 @@
   }
 
   const surfacesFor = (theme) => {
-    if (!background.color) return SURFACES[theme];
-    const variables = backgroundVariables(background.color, background.mode);
+    if (!background[theme]) return SURFACES[theme];
+    const variables = backgroundVariables(background[theme], theme);
     return [variables["--bg"], variables["--panel"], variables["--raised"]];
   };
   const prefersLight = () => { try { return matchMedia("(prefers-color-scheme: light)").matches; } catch { return false; } };
-  const currentTheme = () => (background.color ? background.mode : root.dataset.theme === "light" || (!root.dataset.theme && prefersLight()) ? "light" : "dark");
+  const currentTheme = () => (root.dataset.theme === "light" || (!root.dataset.theme && prefersLight()) ? "light" : "dark");
   // "gold" was a swatch before it became "orange": a saved choice keeps working
   const accentId = (value) => (value === "gold" ? "orange" : value);
   const validColour = (value) => (HEX.test(value ?? "") ? value.toLowerCase() : null);
 
   let custom = validColour(read(CUSTOM_KEY)) ?? DEFAULT_CUSTOM;
-  const validMode = (value) => (value === "dark" || value === "light" ? value : null);
-  // the custom background: colour and base, or colour null for the theme's own background
-  const background = { color: null, mode: "dark" };
-  const guessMode = (hex) => (luminance(hex) > 0.4 ? "light" : "dark");
+  // the custom background of each theme: a colour, or null for that theme's own background
+  const background = { dark: null, light: null };
 
   function applyBackground() {
     for (const name of BG_VARIABLES) root.style.removeProperty(name);
-    if (!background.color) {
-      if (root.dataset.bg === undefined) return;   // nothing to undo: the theme is the page's own
-      delete root.dataset.bg;
-      const stored = read("theme");
-      if (stored === "light" || stored === "dark") root.dataset.theme = stored; else delete root.dataset.theme;
-      return;
-    }
-    root.dataset.bg = background.mode;
-    root.dataset.theme = background.mode;
-    for (const [name, value] of Object.entries(backgroundVariables(background.color, background.mode))) root.style.setProperty(name, value);
+    const theme = currentTheme(), color = background[theme];
+    if (!color) { delete root.dataset.bg; return; }
+    root.dataset.bg = theme;
+    for (const [name, value] of Object.entries(backgroundVariables(color, theme))) root.style.setProperty(name, value);
   }
-  function setBackground(color, mode) {
-    background.color = validColour(color);
-    background.mode = validMode(mode) ?? (background.color ? guessMode(background.color) : "dark");
+  function setBackground(theme, color) {
+    background[theme] = validColour(color);
     applyBackground();
     if (root.dataset.accent === "custom") applyCustom();
   }
-  setBackground(read(BG_COLOR_KEY), read(BG_MODE_KEY));
+  const setBackgrounds = (dark, light) => {
+    background.dark = validColour(dark);
+    background.light = validColour(light);
+    applyBackground();
+    if (root.dataset.accent === "custom") applyCustom();
+  };
+  const forget = (key) => { try { localStorage.removeItem(key); } catch { /* idem */ } };
+  setBackgrounds(read(BG_KEYS.dark), read(BG_KEYS.light));
 
   function clearCustomVariables() { for (const name of VARIABLES) root.style.removeProperty(name); }
   function applyCustom() {
@@ -175,20 +175,19 @@
   const notify = () => { for (const listener of listeners) { try { listener(snapshot()); } catch { /* best effort */ } } };
   const snapshot = () => {
     const accent = accentId(read(ACCENT_KEY));
-    return { accent: accent === "custom" || ACCENTS.includes(accent) ? accent : null, accent_color: validColour(read(CUSTOM_KEY)), background_color: validColour(read(BG_COLOR_KEY)), background_mode: validMode(read(BG_MODE_KEY)) };
+    return { accent: accent === "custom" || ACCENTS.includes(accent) ? accent : null, accent_color: validColour(read(CUSTOM_KEY)), background_dark: validColour(read(BG_KEYS.dark)), background_light: validColour(read(BG_KEYS.light)) };
   };
   globalThis.recallAppearance = {
     snapshot,
     presets: BACKGROUND_PRESETS,
     onChange: (listener) => { listeners.push(listener); },
     // apply values from the server (keys left out or null are kept) and refresh the local copy
-    apply({ accent, accent_color: colour, background_color: bgColour, background_mode: bgMode } = {}, { background: replaceBackground = false } = {}) {
-      if (bgColour !== undefined || bgMode !== undefined || replaceBackground) {
-        const picked = validColour(bgColour);
-        if (picked) write(BG_COLOR_KEY, picked); else { try { localStorage.removeItem(BG_COLOR_KEY); } catch { /* idem */ } }
-        const mode = validMode(bgMode);
-        if (mode) write(BG_MODE_KEY, mode); else { try { localStorage.removeItem(BG_MODE_KEY); } catch { /* idem */ } }
-        setBackground(picked, mode);
+    apply({ accent, accent_color: colour, background_dark: bgDark, background_light: bgLight } = {}, { background: replaceBackground = false } = {}) {
+      if (bgDark !== undefined || bgLight !== undefined || replaceBackground) {
+        const dark = validColour(bgDark), light = validColour(bgLight);
+        if (dark) write(BG_KEYS.dark, dark); else forget(BG_KEYS.dark);
+        if (light) write(BG_KEYS.light, light); else forget(BG_KEYS.light);
+        setBackgrounds(dark, light);
       }
       const picked = validColour(colour);
       if (picked) { custom = picked; write(CUSTOM_KEY, picked); }
@@ -200,12 +199,12 @@
 
   // Another document of this app on the same origin (a split-view pane, another tab) changed the choice: the storage event fires
   // here, not there, so take the new values from the local copy and apply them at once, without a reload.
-  const STORED_KEYS = [ACCENT_KEY, CUSTOM_KEY, BG_COLOR_KEY, BG_MODE_KEY];
+  const STORED_KEYS = [ACCENT_KEY, CUSTOM_KEY, BG_KEYS.dark, BG_KEYS.light];
   try {
     addEventListener("storage", (event) => {
       if (event.key !== null && !STORED_KEYS.includes(event.key)) return;
       custom = validColour(read(CUSTOM_KEY)) ?? DEFAULT_CUSTOM;
-      setBackground(read(BG_COLOR_KEY), read(BG_MODE_KEY));
+      setBackgrounds(read(BG_KEYS.dark), read(BG_KEYS.light));
       setAccent(read(ACCENT_KEY));
       repaint();
     });
@@ -213,8 +212,8 @@
 
   // the derived variables depend on the theme: recompute when it changes (the toggle, or the system setting when automatic)
   const retheme = () => {
-    // a custom background decides the theme: undo a change of data-theme made while it is on
-    if (background.color && root.dataset.theme !== background.mode) { root.dataset.theme = background.mode; return; }
+    // the theme changed: its own slot (or its own default background) applies
+    applyBackground();
     if (root.dataset.accent === "custom") applyCustom();
     paintBackground();
   };
@@ -307,61 +306,60 @@
       extra: (hex) => { if (customSwatch) { customSwatch.style.setProperty("--d", hex); customSwatch.style.setProperty("--l", hex); } },
     });
 
-    // ---- background colour: the same picker, a dark/light base, preset swatches and a reset; applied live and kept like the accent
-    const bgReset = $("background-reset"), bgNote = $("background-warning"), presetBox = $("background-presets");
-    const bgModes = [...document.querySelectorAll('input[name="background-mode"]')];
-    const presetButtons = [];
-    for (const preset of BACKGROUND_PRESETS) {
-      if (!presetBox) break;
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "bg-preset";
-      button.dataset.mode = preset.mode;
-      button.dataset.colour = preset.color;
-      button.style.background = preset.color;
-      button.setAttribute("aria-label", `${preset.name} (${preset.mode} base)`);
-      button.title = `${preset.name} (${preset.mode})`;
-      button.addEventListener("click", () => commitBackground(preset.color, preset.mode));
-      presetBox.append(button);
-      presetButtons.push([preset, button]);
-    }
-    const backgroundPicker = colourPicker("background", {
-      trigger: $("appearance-background-color"),
-      get: () => background.color,
-      fallback: "#010911",
-      set: (hex) => commitBackground(hex, background.color ? background.mode : null, false),
-      describe: (hex) => ({ preview: hex ?? "transparent", note: "" }),
+    // ---- background colours: one block per theme, each with its presets, the same picker, a reset; applied live and kept like the accent
+    const slotUi = THEMES.map((theme) => {
+      const id = `background-${theme}`;
+      const reset = $(`${id}-reset`), note = $(`${id}-warning`), presetBox = $(`${id}-presets`);
+      const buttons = [];
+      for (const preset of BACKGROUND_PRESETS) {
+        if (!presetBox) break;
+        if (preset.mode !== theme) continue;
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "bg-preset";
+        button.dataset.mode = preset.mode;
+        button.dataset.colour = preset.color;
+        button.style.background = preset.color;
+        button.setAttribute("aria-label", preset.name);
+        button.title = preset.name;
+        button.addEventListener("click", () => commit(preset.color));
+        presetBox.append(button);
+        buttons.push([preset, button]);
+      }
+      const picker = colourPicker(id, {
+        trigger: $(`appearance-${id}`),
+        get: () => background[theme],
+        fallback: theme === "dark" ? "#010911" : "#fafafa",
+        set: (hex) => commit(hex, false),
+        describe: (hex) => ({ preview: hex ?? "transparent", note: "" }),
+      });
+      const paint = () => {
+        for (const [preset, button] of buttons) {
+          const active = background[theme] === preset.color;
+          button.setAttribute("aria-pressed", String(active));
+          button.classList.toggle("active", active);
+        }
+        if (reset) reset.disabled = !background[theme];
+        if (note) note.textContent = background[theme] && contrast(BG_TEXT[theme].text, background[theme]) < MIN_CONTRAST ? "The text may be hard to read on this colour." : "";
+        picker.paint();
+      };
+      function commit(color, resync = true) {
+        setBackground(theme, color);
+        if (background[theme]) write(BG_KEYS[theme], background[theme]); else forget(BG_KEYS[theme]);
+        if (resync) picker.sync(); else paint();
+        accentPicker.paint();
+        notify();
+      }
+      reset?.addEventListener("click", () => commit(null));
+      return { paint, sync: picker.sync };
     });
-    paintBackground = () => {
-      for (const radio of bgModes) radio.checked = !!background.color && radio.value === background.mode;
-      for (const [preset, button] of presetButtons) {
-        const active = background.color === preset.color && background.mode === preset.mode;
-        button.setAttribute("aria-pressed", String(active));
-        button.classList.toggle("active", active);
-      }
-      if (bgReset) bgReset.disabled = !background.color;
-      if (bgNote) {
-        bgNote.textContent = background.color && contrast(BG_TEXT[background.mode].text, background.color) < MIN_CONTRAST
-          ? `The text may be hard to read: this colour does not look like a ${background.mode} base.` : "";
-      }
-      backgroundPicker.paint();
-    };
-    function commitBackground(color, mode, resync = true) {
-      setBackground(color, mode);
-      if (background.color) { write(BG_COLOR_KEY, background.color); write(BG_MODE_KEY, background.mode); }
-      else { try { localStorage.removeItem(BG_COLOR_KEY); localStorage.removeItem(BG_MODE_KEY); } catch { /* idem */ } }
-      if (resync) backgroundPicker.sync(); else paintBackground();
-      accentPicker.paint();
-      notify();
-    }
-    for (const radio of bgModes) radio.addEventListener("change", () => { if (radio.checked && background.color) commitBackground(background.color, radio.value); });
-    bgReset?.addEventListener("click", () => commitBackground(null, null));
+    paintBackground = () => { for (const slot of slotUi) slot.paint(); };
 
     accentPicker.paint();
     paintBackground();
     repaint = () => {
       accentPicker.sync();
-      backgroundPicker.sync();
+      for (const slot of slotUi) slot.sync();
       paintBackground();
       for (const radio of radios) radio.checked = radio.value === root.dataset.accent;
     };
