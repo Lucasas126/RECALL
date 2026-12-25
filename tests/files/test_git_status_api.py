@@ -146,6 +146,13 @@ class StatusApiTests(PanelFixture):
         self.assertEqual(r.status_code, 400)
         self.assertEqual(r.json()["code"], "unsupported_layout")
 
+    def test_too_many_entries_is_413_not_a_parse_error(self) -> None:
+        for i in range(6):
+            (self.repo / f"u{i}.txt").write_text("x")
+        with patch("src.service.git_projects.STATUS_MAX_ENTRIES", 3):
+            r = self.get()
+        self.assertEqual((r.status_code, r.json()["code"]), (413, "status_too_large"))
+
     def test_invalid_wire_data_is_a_generic_error(self) -> None:
         real = self.session.backend.run
 

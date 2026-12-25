@@ -22,6 +22,10 @@ class GitStatusError(ValueError):
     """The status data is malformed, truncated, over a limit or could not be filtered."""
 
 
+class StatusTooLarge(GitStatusError):
+    """The status holds more entries than allowed: a size limit, not malformed data."""
+
+
 @dataclass(frozen=True)
 class StatusEntry:
     path: str
@@ -165,7 +169,7 @@ def parse_status(raw: bytes, hide: Callable[[str], bool] | None = None, max_entr
         i += 1
         seen += 1
         if seen > max_entries:
-            raise _fail("too many entries")
+            raise StatusTooLarge("git status has too many entries")
         kind = token[:2]
         entry: StatusEntry
         if kind == b"? ":

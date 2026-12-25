@@ -17,8 +17,9 @@ import re
 from src.config.settings import FILE_PANEL
 from src.service.files import FileError, clean_path
 from src.service.git_project_scripts import COMMON, READ, ROOT, STATUS, VERIFY, assign
-from src.service.git_status import GitStatusError, decode_envelope, parse_status
+from src.service.git_status import GitStatusError, StatusTooLarge, decode_envelope, parse_status
 
+STATUS_MAX_ENTRIES = 5000  # records of one status answer
 STATUS_RAW_LIMIT = 192 * 1024  # bytes of raw `git status`; the wire form is base64, 4/3 of it plus a short envelope
 _HEADS = "refs/heads/"
 _SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
@@ -96,25 +97,32 @@ def _state(line: str, branches: dict[str, str], more: bool) -> tuple[str, str | 
     return ("branch", value, None) if more else ("unborn", value, None)
 
 
-def discover(panel, root: str, path: str) -> dict:
-    """HEAD, local branches and linked worktrees of the project folder `path` of backend root `root`."""
+def _scope(panel, root: str, path: str) -> tuple[str, object, str, str, str, str, str, str]:
+    """Authorize and resolve a project folder: (path, session, base, project, gitdir, common, linked, scope).
+
+    The grant, the protected folder and the two audited backend stages (`ROOT`, `COMMON`) with their checks, in that order;
+    `scope` is the assignment text every later script starts with. Shared by discovery and status.
+    """
     path = clean_path(path)
     session = panel.backend_session(root)
     panel._protected(session, path)
-    limit = int(FILE_PANEL.max_entries)
-
     first = _fields(_stage(panel, session, "file_panel_git_root", f"git project {path or '.'}",
                            assign(f=("./" + path) if path.startswith("-") else (path or ".")) + ROOT), ("BASE", "ROOT", "GITDIR"))
     base, project, gitdir = first["BASE"], first["ROOT"], first["GITDIR"]
     _guard(session, base, project, gitdir)
-
     scope = assign(base=base, root=project, gitdir=gitdir)
-    second = _fields(_stage(panel, session, "file_panel_git_common", "git project common", scope + COMMON),
-                     ("COMMON", "LINKED"))
+    second = _fields(_stage(panel, session, "file_panel_git_common", "git project common", scope + COMMON), ("COMMON", "LINKED"))
     common, linked = second["COMMON"], second["LINKED"]
     if linked not in ("0", "1"):
         raise _unsupported()
     _guard(session, base, common)
+    return path, session, base, project, gitdir, common, linked, scope
+
+
+def discover(panel, root: str, path: str) -> dict:
+    """HEAD, local branches and linked worktrees of the project folder `path` of backend root `root`."""
+    limit = int(FILE_PANEL.max_entries)
+    path, session, base, project, _, common, linked, scope = _scope(panel, root, path)
 
     script = scope + assign(common=common, linked=linked, limit=limit) + READ
     out = _stage(panel, session, "file_panel_git_read", "git project read", script)
@@ -248,20 +256,7 @@ def status(panel, root: str, path: str) -> dict:
     declared in `exclusions`. There is no "clean" answer: an empty `entries` with `partial` false and the declared
     exclusions is all the caller may conclude.
     """
-    path = clean_path(path)
-    session = panel.backend_session(root)
-    panel._protected(session, path)
-    first = _fields(_stage(panel, session, "file_panel_git_root", f"git project {path or '.'}",
-                           assign(f=("./" + path) if path.startswith("-") else (path or ".")) + ROOT), ("BASE", "ROOT", "GITDIR"))
-    base, project, gitdir = first["BASE"], first["ROOT"], first["GITDIR"]
-    _guard(session, base, project, gitdir)
-    scope = assign(base=base, root=project, gitdir=gitdir)
-    second = _fields(_stage(panel, session, "file_panel_git_common", "git project common", scope + COMMON), ("COMMON", "LINKED"))
-    common = second["COMMON"]
-    if second["LINKED"] not in ("0", "1"):
-        raise _unsupported()
-    _guard(session, base, common)
-
+    path, session, base, project, _, common, _, scope = _scope(panel, root, path)
     result = panel._run(session, "file_panel_git_status", "git project status",
                         scope + assign(common=common, limit=STATUS_RAW_LIMIT) + STATUS)
     if result.exit_code != 0:
@@ -278,7 +273,9 @@ def status(panel, root: str, path: str) -> dict:
         return protected is not None and any(protected.reason(c, session.local_cwd()) is not None for c in (shown, full))
 
     try:
-        parsed = parse_status(decode_envelope(result.stdout, STATUS_RAW_LIMIT), hide)
+        parsed = parse_status(decode_envelope(result.stdout, STATUS_RAW_LIMIT), hide, STATUS_MAX_ENTRIES)
+    except StatusTooLarge:
+        raise FileError(*_STATUS_ERRORS[12][:2], code=_STATUS_ERRORS[12][2]) from None
     except GitStatusError:
         raise FileError(502, "cannot read the status", code="status_unreadable") from None
     state = "detached" if parsed.detached else ("unborn" if parsed.unborn else "branch")

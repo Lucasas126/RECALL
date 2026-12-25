@@ -2,7 +2,7 @@
 import base64
 import unittest
 
-from src.service.git_status import GitStatusError, decode_envelope, parse_status
+from src.service.git_status import GitStatusError, StatusTooLarge, decode_envelope, parse_status
 
 OID = "a" * 40
 SUB = "N..."
@@ -173,8 +173,9 @@ class ParseTests(unittest.TestCase):
 
     def test_record_limit(self):
         raw = records(*[f"? f{i}" for i in range(50)])
-        with self.assertRaises(GitStatusError):
+        with self.assertRaises(StatusTooLarge):
             parse_status(raw, max_entries=49)
+        self.assertTrue(issubclass(StatusTooLarge, GitStatusError))
         self.assertEqual(len(parse_status(raw, max_entries=50).entries), 50)
 
 
