@@ -5,6 +5,7 @@
 "use strict";
 
 (function (root) {
+  const GitChanges = (typeof module !== "undefined" && module.exports) ? require("./gitchanges.js") : root.GitChanges;
   const GitChangesView = (typeof module !== "undefined" && module.exports) ? require("./gitchangesview.js") : root.GitChangesView;
   const BACK_KEY = "commit:back";
 
@@ -101,7 +102,7 @@
     // totals and the list/tree controls
     const bar = el("div", "fp-chbar");
     const sum = el("div", "fp-chline fp-ctotals");
-    sum.append(el("span", "", v.baseText), el("span", "", t("{n} files", { n: v.totals.files })));
+    sum.append(el("span", "", v.baseText), el("span", "", GitChanges.filesLabel(v.totals.files, t)));
     const nums = el("span", "fp-mono");
     nums.append(el("span", "fp-chadd", `+${v.totals.additions}`), " ", el("span", "fp-chdel", `\u2212${v.totals.deletions}`));
     sum.append(nums);

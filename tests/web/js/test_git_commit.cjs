@@ -430,6 +430,39 @@ test("the commit detail gets the same grid track sizes as Changes (the variables
   }
 });
 
+// Spanish dictionary read from i18n.py, so the test sees what the panel really shows
+const spanish = () => {
+  const i18n = fs.readFileSync(path.join(__dirname, "..", "..", "..", "src", "utils", "i18n.py"), "utf8");
+  const map = new Map([...i18n.matchAll(/^\s+"((?:[^"\\]|\\.)*)": "((?:[^"\\]|\\.)*)",?$/gm)].map((m) => [m[1], m[2]]));
+  return (text, v) => String(map.get(text) ?? text).replace(/\{(\w+)\}/g, (_, k) => v?.[k] ?? "");
+};
+test("the file total says 1 file / 1 archivo, and 0 or many in the plural, in the commit detail and in the branch comparison", async () => {
+  const es = spanish();
+  const cases = [[0, "0 files", "0 archivos"], [1, "1 file", "1 archivo"], [2, "2 files", "2 archivos"], [11, "11 files", "11 archivos"]];
+  for (const [n, en, sp] of cases) {
+    const files = Array.from({ length: n }, (_, i) => file(`f${i}.txt`));
+    const ctl = make({ gitCommit: async () => answer(single, [hex(9)], 1, files) });
+    await ctl.open("backend:orion", "app", { commit: single, parents: [hex(9)] });
+    for (const [t, want] of [[helpers.t, en], [es, sp]]) {
+      const out = gcv.draw({ ...helpers, t }, gc.view(ctl.state, t, { now: NOW }), noop);
+      const spans = out.all((x) => x.className.includes("fp-ctotals"))[0].children.map((c) => c.textContent);
+      assert.ok(spans.includes(want), `${want}: ${spans.join("|")}`);
+    }
+  }
+  const gcgv = require(path.join(STATIC, "gitchangesview.js"));
+  const gch = require(path.join(STATIC, "gitchanges.js"));
+  for (const [n, en, sp] of cases) {
+    const ctl = gch.createGitChanges({ client: { gitStatus: async () => ({ entries: [], head: {} }), gitCompare: async () => ({ reference: { name: "main" }, merge_base: hex(5), files: Array.from({ length: n }, (_, i) => file(`f${i}.txt`)), totals: { files: n, additions: 0, deletions: 0 } }) } });
+    ctl.reset("example_agent");
+    await ctl.load("backend:orion", "app");
+    await ctl.setMode("compare");
+    for (const [t, want] of [[helpers.t, en], [es, sp]]) {
+      const out = gcgv.draw({ ...helpers, t }, gch.view(ctl.state, t, { branches: [] }), { setMode() {}, setView() {}, foldAll() {} });
+      assert.ok(out.all((x) => x.tag === "span" && x.text === want).length === 1, `${want}`);
+    }
+  }
+});
+
 test("every interface string of the commit files has a Spanish translation", () => {
   const i18n = fs.readFileSync(path.join(__dirname, "..", "..", "..", "src", "utils", "i18n.py"), "utf8");
   const keys = new Set();

@@ -1301,6 +1301,7 @@ _SPANISH = {
     "This branch": "Esta rama",
     "against": "frente a",
     "Reference branch: {name}": "Rama de referencia: {name}",
+    "{n} file": "{n} archivo",
     "{n} files": "{n} archivos",
     "base {id}": "base {id}",
     "Changed files": "Archivos con cambios",

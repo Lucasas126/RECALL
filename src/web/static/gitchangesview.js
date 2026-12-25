@@ -4,6 +4,7 @@
 "use strict";
 
 (function (root) {
+  const GitChanges = (typeof module !== "undefined" && module.exports) ? require("./gitchanges.js") : root.GitChanges;
   const INDENT_PX = 14;   // nesting moves only the name cell; the right-hand tracks stay where they are (see filepanel.css)
 
   // One file of a comparison (also the files of one commit): name cell and the fixed +, -, status tracks. `h` is { el, icon, t }.
@@ -150,7 +151,7 @@
     if (isCompare && v.compare.totals) {
       const tot = v.compare.totals;
       const line = el("div", "fp-chline");
-      line.append(el("span", "", t("{n} files", { n: tot.files })));
+      line.append(el("span", "", GitChanges.filesLabel(tot.files, t)));
       const sum = el("span", "fp-mono");
       sum.append(el("span", "fp-chadd", `+${tot.additions}`), " ", el("span", "fp-chdel", `\u2212${tot.deletions}`));
       line.append(sum, el("span", "", t("base {id}", { id: "" }).trim()), el("span", "fp-mono", v.compare.base));

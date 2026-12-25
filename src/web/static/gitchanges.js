@@ -239,7 +239,10 @@
     return out;
   }
 
-  const api = { mark, groups, treeRows, diffFields, createGitChanges, tabCount, view };
+  // "1 file" / "2 files" (0 is plural): two strings, so every language can translate both forms.
+  const filesLabel = (n, t = defaultT) => (n === 1 ? t("{n} file", { n }) : t("{n} files", { n }));
+
+  const api = { filesLabel, mark, groups, treeRows, diffFields, createGitChanges, tabCount, view };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.GitChanges = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);
