@@ -341,7 +341,7 @@ function tabDropIndex(centers, x) {
   // ---- the API client. A backend that is not open answers 403 { error: "approval_required", backend }: the person is
   // asked once, the grant is posted and the request retried. Concurrent requests for one backend share one question.
   class FilesError extends Error {
-    constructor(message, status, code, backend) { super(message); this.status = status; this.code = code; this.backend = backend; }
+    constructor(message, status, code, backend, reason) { super(message); this.status = status; this.code = code; this.backend = backend; this.reason = reason; }
   }
   function createFilesClient({ fetchFn, confirm, t = (text, values) => String(text).replace(/\{(\w+)\}/g, (_, key) => values?.[key] ?? "") }) {
     const asking = new Map();
@@ -353,7 +353,7 @@ function tabDropIndex(centers, x) {
     const url = (endpoint, params) => `/api/files/${endpoint}?${query(params)}`;
     async function failure(response) {
       const body = await response.json().catch(() => ({}));
-      return new FilesError(typeof body.error === "string" ? body.error : `HTTP ${response.status}`, response.status, body.error, body.backend);
+      return new FilesError(typeof body.error === "string" ? body.error : `HTTP ${response.status}`, response.status, body.error, body.backend, typeof body.code === "string" ? body.code : undefined);
     }
     async function grant(backend, agent) {
       if (!asking.has(backend)) {
@@ -375,9 +375,9 @@ function tabDropIndex(centers, x) {
       return asking.get(backend);
     }
     // Returns the Response of a successful request.
-    async function request(endpoint, params) {
+    async function request(endpoint, params, init = {}) {
       for (let attempt = 0; ; attempt++) {
-        const response = await fetchFn(url(endpoint, params), { credentials: "same-origin" });
+        const response = await fetchFn(url(endpoint, params), { credentials: "same-origin", ...init });
         if (response.ok) return response;
         const error = await failure(response);
         if (error.status === 403 && error.code === "approval_required" && error.backend && attempt < 1) {
@@ -398,6 +398,13 @@ function tabDropIndex(centers, x) {
       info: (agent, rootId, path) => request("info", { agent, root: rootId, path }).then((r) => r.json()),
       contentUrl: (agent, rootId, path, extra = {}) => url("content", { agent, root: rootId, path, ...extra }),
       pdfPageUrl: (agent, rootId, path, page, width) => url("pdf-page", { agent, root: rootId, path, page, width }),
+      // saved Git projects: the list reads local storage only; the project and the save run a fresh discovery (and may ask for the approval)
+      gitPins: (agent) => request("git/pins", { agent }).then((r) => r.json()),
+      gitProject: (agent, rootId, path) => request("git/project", { agent, root: rootId, path }).then((r) => r.json()),
+      addGitPin: (agent, rootId, path) => request("git/pins", { agent }, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ root: rootId, path }),
+      }).then((r) => r.json()),
+      removeGitPin: (agent, rootId, path) => request("git/pins", { agent, root: rootId, path }, { method: "DELETE" }).then((r) => r.json()),
     };
   }
 
