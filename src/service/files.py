@@ -157,6 +157,16 @@ class FilePanel:
 
         return compare(self, root, path, ref)
 
+    def git_history(self, root: str, path: str, count: str = "", skip: str = "", tip: str = "") -> dict:
+        from src.service.git_projects import history
+
+        return history(self, root, path, count, skip, tip)
+
+    def git_commit(self, root: str, path: str, commit: str, parent: str = "") -> dict:
+        from src.service.git_projects import commit_detail
+
+        return commit_detail(self, root, path, commit, parent)
+
     def list(self, root: str, path: str) -> dict:
         path = clean_path(path)
         kind, target = self._target(root)
