@@ -448,6 +448,7 @@ function tabDropIndex(centers, x) {
       check: '<path d="m5 12 5 5 9-10"/>',
       more: '<path d="M6 12h.01M12 12h.01M18 12h.01"/>',
       wrap: '<path d="M4 6h16M4 12h13a3 3 0 0 1 0 6h-4m0 0 2-2m-2 2 2 2M4 18h5"/>',
+      branch: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 5-12 2-12 7"/>',
     };
     const icon = (name) => {
       const span = document.createElement("span");
@@ -523,14 +524,21 @@ function tabDropIndex(centers, x) {
       menu.setAttribute("role", "menu");
       if (label) menu.setAttribute("aria-label", label);
       for (const item of items) {
+        if (item.heading) { menu.append(el("div", "fp-menuhead", item.heading)); continue; }
         const button = el("button", "fp-menuitem");
         button.type = "button";
         button.setAttribute("role", item.checked === undefined ? "menuitem" : "menuitemradio");
         if (item.checked !== undefined) button.setAttribute("aria-checked", String(item.checked));
-        button.append(item.icon ? icon(item.icon) : el("span", "fp-icon fp-icon-gap"), el("span", "fp-menutext", item.label));
+        const text = el("span", "fp-menutext", item.label);
+        if (item.detail) text.append(el("small", "fp-menudetail", item.detail));
+        button.append(item.icon ? icon(item.icon) : el("span", "fp-icon fp-icon-gap"), text);
         if (item.hint) button.title = item.hint;
         if (item.checked) button.append(icon("check"));
-        button.addEventListener("click", () => { closeMenu(); item.onPick(); });
+        if (item.info) {   // information only: readable and focusable, does nothing
+          button.setAttribute("aria-disabled", "true");
+          button.classList.add("fp-menuinfo");
+          button.addEventListener("click", () => {});
+        } else button.addEventListener("click", () => { closeMenu(); item.onPick(); });
         menu.append(button);
       }
       document.body.append(menu);
@@ -567,6 +575,7 @@ function tabDropIndex(centers, x) {
     function createExplorer(opts) {
       const explorer = { agent: null, roots: [], root: null, path: "", entries: [], truncated: false, state: "idle", error: "", token: 0, sortBy: "name", desc: false, hist: historyNew() };
       let navButtons = null;
+      const gitProjects = root.GitProjects ? root.GitProjects.createGitProjects({ client, t, onChange: () => renderExplorer() }) : null;
       const validStop = (stop) => stop.kind !== "tab" || Boolean(store.get(stop.id));
       const here = () => (explorer.root ? { kind: "loc", root: explorer.root, path: explorer.path } : null);
       function syncNav() {
@@ -588,6 +597,7 @@ function tabDropIndex(centers, x) {
       async function loadRoots(agent) {
         const token = ++explorer.token;
         if (explorer.agent && explorer.agent !== agent) explorer.hist = historyNew();  // another agent: another history
+        if (gitProjects && gitProjects.state.agent !== agent) gitProjects.reset(agent);
         explorer.agent = agent;
         explorer.state = "loading";
         renderExplorer();
@@ -595,6 +605,7 @@ function tabDropIndex(centers, x) {
           const data = await client.roots(agent);
           if (token !== explorer.token) return;
           explorer.roots = data.roots || [];
+          if (gitProjects && explorer.roots.some((r) => r.kind === "backend") && gitProjects.state.pins.status === "idle") gitProjects.loadPins();   // local list only
           const kept = explorer.root && explorer.roots.some((r) => r.id === explorer.root);
           const saved = kept ? explorer.root : explorer.roots[0]?.id || null;
           explorer.root = saved;
@@ -612,6 +623,7 @@ function tabDropIndex(centers, x) {
         const token = ++explorer.token;
         explorer.root = rootId;
         explorer.path = normalizePath(path);
+        gitProjects?.navigated(rootId, explorer.path);
         if (remember) record(here());
         explorer.state = "loading";
         renderExplorer();
@@ -699,7 +711,7 @@ function tabDropIndex(centers, x) {
             nav.append(button);
           });
           bar.append(nav);
-          bar.append(iconButton("refresh", t("Refresh"), () => loadList(explorer.root, explorer.path)));
+          bar.append(iconButton("refresh", t("Refresh"), () => { loadList(explorer.root, explorer.path); if (gitProjects && gitProjects.state.pins.status !== "loading" && explorer.roots.some((r) => r.kind === "backend")) gitProjects.loadPins(); }));
           const sortButton = iconButton("sort", t("Sort by"));
           sortButton.setAttribute("aria-haspopup", "menu");
           sortButton.setAttribute("aria-expanded", "false");
@@ -709,6 +721,8 @@ function tabDropIndex(centers, x) {
           bar.append(sortButton);
         }
         nodes.push(bar);
+        const gitNode = gitSection();
+        if (gitNode) nodes.push(gitNode);
         const list = el("div", "fp-list");
         list.setAttribute("aria-busy", String(explorer.state === "loading"));
         if (explorer.state === "loading") list.append(el("p", "fp-note", t("Loading…")));
@@ -736,6 +750,114 @@ function tabDropIndex(centers, x) {
         nodes.push(list);
         filesBody.replaceChildren(...nodes);
         markSelected();
+        if (gitProjects) restoreGitFocus(filesBody);
+      }
+      // ---- saved Git projects (state and rules in gitprojects.js; this is only the drawing and the wiring)
+      let focusKey = "";
+      async function openProject(rootId, path) {   // a fresh discovery first; the folder is shown only when it succeeded
+        const project = await gitProjects.open(rootId, path);
+        if (!project) return;
+        focusKey = "branch";
+        await loadList(rootId, path);
+      }
+      function gitSection() {
+        const gp = root.GitProjects;
+        if (!gitProjects || !explorer.root) return null;
+        const info = explorer.roots.find((r) => r.id === explorer.root);
+        const v = gp.view(gitProjects.state, { root: explorer.root, path: explorer.path, rootInfo: info }, t);
+        if (!v.visible) return null;
+        const keep = (key) => { focusKey = key; };
+        const section = el("section", "fp-git");
+        section.setAttribute("aria-label", t("Git projects"));
+        const head = el("div", "fp-githead");
+        const toggle = el("button", "fp-gitbtn");
+        toggle.type = "button";
+        toggle.dataset.gp = "toggle";
+        toggle.setAttribute("aria-expanded", String(v.expanded));
+        toggle.append(icon("branch"), el("span", "fp-gitlabel", t("Git projects")), el("span", "fp-count", String(v.count)), icon("chevron"));
+        toggle.addEventListener("click", () => { keep("toggle"); gitProjects.setExpanded(!v.expanded); });
+        head.append(toggle);
+        if (v.actions.length) {
+          const more = iconButton("more", t("Project actions"));
+          more.dataset.gp = "actions";
+          more.setAttribute("aria-haspopup", "menu");
+          more.setAttribute("aria-expanded", "false");
+          more.addEventListener("click", () => openMenu(more, v.actions.map((a) => ({
+            label: a.label, icon: a.id === "show" ? "branch" : "folder",
+            onPick: () => {
+              keep("actions");
+              if (a.id === "show") gitProjects.open(explorer.root, explorer.path);
+              else if (a.id === "save-here") gitProjects.save(explorer.root, explorer.path);
+              else gitProjects.remove(explorer.root, explorer.path);
+            },
+          })), { label: t("Project actions"), align: "right" }));
+          head.append(more);
+        }
+        section.append(head);
+        if (v.branch) {
+          const row = el("div", "fp-gitbranch");
+          const pick = el("button", "fp-gitbtn fp-gitpick");
+          pick.type = "button";
+          pick.dataset.gp = "branch";
+          pick.title = t("Branches and worktrees");
+          pick.setAttribute("aria-haspopup", "menu");
+          pick.setAttribute("aria-expanded", "false");
+          pick.append(icon("branch"), el("span", "fp-gitlabel", v.branch.label), icon("chevron"));
+          const { worktrees, branches, notes } = v.branch.choices;
+          pick.addEventListener("click", () => openMenu(pick, [
+            ...(worktrees.length ? [{ heading: t("Worktrees") }] : []),
+            ...worktrees.map((w) => ({
+              label: w.label, detail: w.detail, icon: w.locked ? "lock" : "branch", checked: w.current, hint: w.locked ? t("Locked worktree") : "",
+              info: !w.open,
+              onPick: () => { keep("branch"); openProject(v.branch.root, w.path); },
+            })),
+            ...(branches.length ? [{ heading: t("Branches without a worktree") }] : []),
+            ...branches.map((b) => ({ label: b.label, detail: b.detail, icon: "branch", info: true, checked: b.current ? true : undefined, onPick: () => {} })),
+            ...notes.map((n) => ({ heading: n })),
+          ], { label: t("Branches and worktrees") }));
+          row.append(pick);
+          section.append(row);
+        }
+        if (v.attempt) {
+          const note = el("p", v.attempt.status === "error" ? "fp-note fp-error" : "fp-note", v.attempt.status === "error" ? v.attempt.error.message : t("Checking the project…"));
+          note.setAttribute(v.attempt.status === "error" ? "role" : "aria-live", v.attempt.status === "error" ? "alert" : "polite");
+          section.append(note);
+        }
+        if (v.notice) { const note = el("p", "fp-note fp-error", v.notice.message); note.setAttribute("role", "alert"); section.append(note); }
+        if (v.expanded) {
+          const body = el("div", "fp-gitbody");
+          if (v.pinsError) body.append(el("p", "fp-note fp-error", v.pinsError.message));
+          else if (v.pinsLoading) body.append(el("p", "fp-note", t("Loading…")));
+          else if (v.empty && !v.pins.length) body.append(el("p", "fp-note", t("No saved projects. Use the actions menu to save a folder.")));
+          const ul = el("ul", "fp-entries fp-gitlist");
+          for (const pin of v.pins) {
+            const li = el("li");
+            const rowEl = el("div", "fp-row");
+            const open = el("button", "fp-entry fp-gitpin");
+            open.type = "button";
+            open.dataset.gp = `pin:${pin.key}`;
+            if (pin.here) open.setAttribute("aria-current", "true");
+            open.title = pin.locked ? t("Needs your approval") : pin.detail;
+            const text = el("span", "fp-name", pin.name);
+            text.append(el("small", "fp-menudetail", pin.detail));
+            open.append(icon(pin.locked ? "lock" : "branch"), text, el("span", "fp-size"), el("span", "fp-date"));
+            open.addEventListener("click", () => { keep(open.dataset.gp); openProject(pin.root, pin.path); });
+            const unpin = iconButton("close", t("Remove {name} from saved projects", { name: pin.name }), () => { keep("toggle"); gitProjects.remove(pin.root, pin.path); });
+            rowEl.append(open, unpin);
+            li.append(rowEl);
+            ul.append(li);
+          }
+          if (v.pins.length) body.append(ul);
+          if (v.hiddenNote) body.append(el("p", "fp-note", v.hiddenNote));
+          section.append(body);
+        }
+        return section;
+      }
+      function restoreGitFocus(filesBody) {
+        if (!focusKey) return;
+        const key = focusKey;
+        focusKey = "";
+        for (const node of filesBody.querySelectorAll?.("[data-gp]") || []) if (node.dataset.gp === key) { node.focus?.(); return; }
       }
       function setSort(by, desc) {
         explorer.sortBy = by;

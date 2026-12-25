@@ -233,3 +233,31 @@ button.fp-agenttab[aria-selected="true"]:not(.icon-btn):not(.link):not(.primary)
 
 /* a preview tab is the replaceable one: its name is in italics until it is kept */
 .fp-tab-preview .fp-tab-label { font-style: italic; }
+
+/* ---- saved Git projects: a quiet strip under the explorer toolbar (see gitprojects.js); only shown on a backend folder or when something is saved */
+.fp-git { border-bottom: 1px solid var(--line); background: var(--panel); }
+.fp-githead, .fp-gitbranch { display: flex; align-items: center; gap: 4px; padding: 2px 6px 2px 8px; min-width: 0; }
+.fp-gitbranch { padding-top: 0; padding-bottom: 6px; }
+.fp-gitbtn, button.fp-gitbtn:not(.icon-btn):not(.link):not(.primary) { display: inline-flex; align-items: center; gap: 6px; min-width: 0; min-height: 0; height: 28px; padding: 0 6px; font-size: var(--s-1); font-weight: 500; border: 0; border-radius: var(--radius-sm); background: none; color: var(--muted); cursor: pointer; }
+.fp-githead > .fp-gitbtn { flex: 1; justify-content: flex-start; }
+.fp-gitbtn:hover:not(:disabled), .fp-gitbtn[aria-expanded="true"] { background: var(--raised); color: var(--text); }
+.fp-gitbtn .icon { width: 15px; height: 15px; }
+.fp-gitbtn[data-gp="toggle"] > .fp-icon:last-child { margin-left: auto; }
+.fp-gitbtn[data-gp="toggle"][aria-expanded="true"] > .fp-icon:last-child .icon { transform: rotate(180deg); }
+.fp-gitbtn .fp-icon:last-child .icon { width: 12px; }
+.fp-gitlabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.fp-gitpick, button.fp-gitpick:not(.icon-btn):not(.link):not(.primary) { max-width: 100%; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-family: var(--mono); font-size: var(--s-2); }
+.fp-gitpick .icon { color: var(--accent); }
+.fp-githead > .icon-btn { width: 28px; height: 28px; }
+.fp-gitbody { max-height: 40vh; overflow-y: auto; }
+.fp-gitlist { padding-top: 0; }
+.fp-gitpin .fp-name { display: flex; flex-direction: column; line-height: 1.25; }
+.fp-gitpin[aria-current="true"] { background: var(--accent-soft); }
+.fp-menudetail { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: var(--s-2); font-weight: 400; }
+.fp-menuhead { padding: 6px 8px 2px; color: var(--muted); font-size: var(--s-2); font-weight: 600; }
+.fp-menuinfo, button.fp-menuinfo:not(.icon-btn):not(.link):not(.primary) { cursor: default; color: var(--muted); }
+.fp-menuinfo:hover:not(:disabled) { background: none; }
+.fp-menuinfo:focus-visible { background: var(--raised); }
+.fp-menuitem:has(.fp-menudetail) { min-height: 40px; padding-top: 4px; padding-bottom: 4px; }
+.fp-menutext { white-space: normal; }
+.fp-menutext:not(:has(.fp-menudetail)) { white-space: nowrap; }
