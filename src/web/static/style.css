@@ -1596,6 +1596,9 @@ html.resizing-sidebar #app { transition: none; }
 #agent-list .agent-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .agent-list-avatar { flex-shrink: 0; display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--accent); border-radius: 50%; overflow: hidden; color: var(--accent); font: 600 .8125rem/1 var(--sans); }
 .agent-list-avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.agent-list-initial { display: none; }
+#agent-list { container-type: inline-size; }
+@container (max-width: 250px) { .agent-list-initial { display: grid; } #agent-list button:not(.agent-section-toggle) { gap: 8px; } }
 .agent-list-avatar[data-avatar-style="free"] { border: 0; border-radius: 0; overflow: visible; }
 #agent-list .agent-section-empty { padding: 4px 8px; font-size: .75em; color: var(--muted); }
 /* loading bar over the messages while a chat opens or is created (see beginLoading in app.js) */

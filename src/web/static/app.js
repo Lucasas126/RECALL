@@ -2276,7 +2276,7 @@ function agentListItem(agent) {
   button.type = "button";
   button.className = agent.id === state.agentForm.originalId ? "active" : "";
   const avatar = document.createElement("span");
-  avatar.className = "agent-list-avatar";
+  avatar.className = agent.avatar ? "agent-list-avatar" : "agent-list-avatar agent-list-initial";   // the initial only shows in a narrow panel
   avatar.setAttribute("aria-hidden", "true");
   renderAvatar(avatar, agent.avatar, agent.name);
   const text = document.createElement("span");

@@ -5,7 +5,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
-- Web: the agents list in the side panel shows each agent's profile picture (or its initial), and the sections Agents, Shared agents and Hidden agents are clearer bars with an accent, a count and a fold button; the folded sections are remembered per browser.
+- Web: the agents list in the side panel shows an agent's profile picture when it has one (the initial of every agent only in a narrow panel), and the sections Agents, Shared agents and Hidden agents are clearer bars with an accent, a count and a fold button; the folded sections are remembered per browser.
 - Fix: the dream, usage and context panels close on any press outside them (the dream panel stayed open after using a select box).
 - Fix: the maskable and touch app icons use the current theme background (`#010911`) instead of the old grey.
 - Fix: the side panel footer buttons shrink instead of disappearing when the panel is narrow.
