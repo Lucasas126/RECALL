@@ -353,3 +353,66 @@ trap 'rm -rf "$tmp"' EXIT
 printf '@HISTORY 1\n@HEADOID %s\n@TIPOID %s\n@SKIP %s\n@DETACHED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
   "$headoid" "$tip" "$skip" "$detached" "$size" "$enc"
 """
+
+# needs: as `HISTORY` but with commit (a full object id of the repository's width), parent (empty for the default, else
+# digits: the 1-based index into the commit's own parent list) and limit (digits: maximum raw bytes of the diff) instead of
+# count, skip and tip. The commit must be a commit that HEAD reaches (HEAD itself counts); it is never an expression and the
+# parent is never an id from the caller: the parent list is read from the commit itself. The diff is the one of
+# `COMPARE_DIFF` (`diff-tree -r -z --raw --numstat -M`) from the selected parent to the commit; a root commit is compared with
+# the empty tree (computed without writing) and takes no selector. No patch, body, email or file content is returned.
+# Exit codes of `HISTORY` plus 22 invalid parent selector (not digits, zero, beyond the parent list, or any selector on a
+# root commit) and 12 for output over `limit`, or metadata over 16 KiB. Exit 0 prints, each line ending with LF:
+#   @COMMIT 1 / @HEADOID <oid> / @COMMITOID <oid> / @PARENTS <oids separated by space, empty for a root> /
+#   @PARENT <index, empty for a root> / @BASEOID <oid of the parent, or of the empty tree> / @DETACHED <0|1> /
+#   @META <one base64 line: the five NUL terminated fields of one `HISTORY` record> / @BYTES <n> / @DATA / <base64> / @END
+COMMIT_DIFF = _HELPERS + _GIT_READY + r"""
+case "$limit" in ''|*[!0-9]*) exit 9;; esac
+case "$parent" in *[!0-9]*) exit 22;; esac
+[ "${#parent}" -le 3 ] || exit 22
+if git symbolic-ref -q HEAD >/dev/null 2>&1; then detached=0; else detached=1; fi
+headoid=$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)
+if ! oid "$headoid"; then
+  [ "$detached" = 0 ] && exit 16
+  exit 11
+fi
+[ -e "$common/shallow" ] && exit 17
+oid "$commit" && [ "${#commit}" = "${#headoid}" ] || exit 20
+[ "$(git rev-parse -q --verify "$commit^{commit}" 2>/dev/null)" = "$commit" ] || exit 21
+git merge-base --is-ancestor "$commit" "$headoid" >/dev/null 2>&1
+case "$?" in 0) ;; 1) exit 21;; *) exit 11;; esac
+parents=$(git log -1 --no-walk --no-mailmap --format=%P "$commit" -- 2>/dev/null) || exit 11
+for p in $parents; do oid "$p" && [ "${#p}" = "${#headoid}" ] || exit 11; done
+set -- $parents
+if [ "$#" = 0 ]; then
+  [ -z "$parent" ] || exit 22
+  index=
+  baseoid=$(git hash-object -t tree --stdin < /dev/null 2>/dev/null) && oid "$baseoid" || exit 11
+else
+  [ -n "$parent" ] || parent=1
+  [ "${parent#0}" = "$parent" ] && [ "$parent" -le "$#" ] || exit 22
+  index=$parent
+  eval "baseoid=\${$index}"
+fi
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/recall-commit.XXXXXX") || exit 11
+trap 'rm -rf "$tmp"' EXIT
+git -c i18n.logOutputEncoding=UTF-8 -c log.showSignature=false -c core.quotePath=false log -1 --no-walk -z --no-mailmap \
+  --no-notes --no-color --no-decorate --no-show-signature --no-abbrev --format='%H%x00%P%x00%an%x00%at%x00%s' "$commit" -- \
+  2>/dev/null | head -c 16385 > "$tmp/meta"
+[ "$(wc -c < "$tmp/meta" | tr -d ' ')" -le 16384 ] || exit 12
+[ -s "$tmp/meta" ] || exit 11
+meta=$(base64 < "$tmp/meta" | tr -d '\n') || exit 11
+{
+  if [ "$#" = 0 ]; then
+    git -c diff.renames=true -c diff.renameLimit=1000 -c diff.ignoreSubmodules=all -c core.quotePath=false -c diff.external= \
+      diff-tree --root --no-commit-id -r -z --raw --numstat -M --no-ext-diff --no-textconv --no-color --no-abbrev "$commit" -- 2>/dev/null
+  else
+    git -c diff.renames=true -c diff.renameLimit=1000 -c diff.ignoreSubmodules=all -c core.quotePath=false -c diff.external= \
+      diff-tree -r -z --raw --numstat -M --no-ext-diff --no-textconv --no-color --no-abbrev "$baseoid" "$commit" -- 2>/dev/null
+  fi
+  echo $? > "$tmp/rc"
+} | head -c "$((limit + 1))" > "$tmp/out"
+[ "$?" = 0 ] || exit 11
+""" + _FRAME_CHECK + r"""
+printf '@COMMIT 1\n@HEADOID %s\n@COMMITOID %s\n@PARENTS %s\n@PARENT %s\n@BASEOID %s\n@DETACHED %s\n@META %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
+  "$headoid" "$commit" "$parents" "$index" "$baseoid" "$detached" "$meta" "$size" "$enc"
+"""
