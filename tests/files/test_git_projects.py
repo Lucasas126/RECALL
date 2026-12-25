@@ -495,6 +495,80 @@ class DiscoveryTests(unittest.TestCase):
         os.symlink(copy, config)
         self.assertEqual(self.refused().body["code"], "unsupported_layout")
 
+    # ------------------------------------------------------------------ review round 4: never open unauthorized targets
+    def watch(self) -> tuple[Path, list[str]]:
+        """A `tail` shim logging the files it reads and a recorder of every script sent to the backend."""
+        shim = self.tmp / "tailshim"
+        shim.mkdir()
+        log = self.tmp / "tail-calls"
+        real_tail = shutil.which("tail")
+        script = shim / "tail"
+        script.write_text(f"#!/bin/sh\necho \"$@\" >> '{log}'\nexec '{real_tail}' \"$@\"\n", encoding="utf-8")
+        script.chmod(0o755)
+        self.session.backend = ShellBackend(path=f"{shim}:{os.environ['PATH']}")
+        sent: list[str] = []
+        real = self.session.backend.run
+
+        def run(command, *args, **kwargs):
+            sent.append(command)
+            return real(command, *args, **kwargs)
+
+        self.session.backend.run = run
+        return log, sent
+
+    def linked_outside(self) -> Path:
+        repo = self.repo()
+        outside = self.tmp / "outside-wt"
+        git(repo, "worktree", "add", "-q", "-b", "away", str(outside))
+        return outside
+
+    def test_outside_worktree_is_never_opened(self) -> None:
+        outside = self.linked_outside()
+        log, sent = self.watch()
+        body = self.find()
+        self.assertEqual(body["hidden_worktrees"], 1)
+        self.assertNotIn("outside-wt", "".join(sent[3:]) if len(sent) > 3 else "")
+        self.assertFalse(log.exists() and str(outside) in log.read_text(encoding="utf-8"))
+        self.assertFalse(any(str(outside) in command for command in sent[1:]))
+
+    def test_protected_worktree_is_never_opened(self) -> None:
+        repo = self.repo()
+        git(repo, "worktree", "add", "-q", "-b", "keep", str(self.work / "vault"))
+        self.session.rules = Mock(reason=lambda path, cwd=".": "a secret" if path.endswith("vault") else None)
+        log, sent = self.watch()
+        self.assertEqual(self.find()["hidden_worktrees"], 1)
+        folder = str(self.work / "vault")
+        self.assertFalse(log.exists() and folder in log.read_text(encoding="utf-8"))
+        self.assertFalse(any(folder in command for command in sent[1:]))  # no later stage names it
+
+    def test_symlinked_worktree_path_is_hidden_not_followed(self) -> None:
+        repo = self.repo()
+        git(repo, "worktree", "add", "-q", "-b", "topic", str(self.work / "wt"))
+        entry = next((repo / ".git" / "worktrees").iterdir())
+        os.symlink(self.work / "wt", self.work / "alias")
+        (entry / "gitdir").write_text(f"{self.work / 'alias' / '.git'}\n", encoding="utf-8")
+        body = self.find()
+        self.assertEqual(body["hidden_worktrees"], 1)
+        self.assertEqual([w["path"] for w in body["worktrees"]], ["proj"])
+
+    def test_non_normalized_record_path_is_hidden(self) -> None:
+        repo = self.repo()
+        git(repo, "worktree", "add", "-q", "-b", "topic", str(self.work / "wt"))
+        entry = next((repo / ".git" / "worktrees").iterdir())
+        (entry / "gitdir").write_text(f"{self.work}/x/../wt/.git\n", encoding="utf-8")
+        body = self.find()
+        self.assertEqual((body["hidden_worktrees"], len(body["worktrees"])), (1, 1))
+
+    def test_a_failing_grep_is_not_treated_as_clean(self) -> None:
+        self.repo()
+        shim = self.tmp / "grepshim"
+        shim.mkdir()
+        script = shim / "grep"
+        script.write_text("#!/bin/sh\nexit 2\n", encoding="utf-8")
+        script.chmod(0o755)
+        self.session.backend = ShellBackend(path=f"{shim}:{os.environ['PATH']}")
+        self.assertEqual(self.refused().body["code"], "unsupported_layout")
+
 
 class AccessTests(PanelFixture):
     """The route goes through the same grants and audit as the rest of the file panel."""

@@ -37,7 +37,7 @@ Backends in `file_panel.open_backends` (default `local`, `dev`) are open; any ot
   starting Git; (2) the common directory of a linked worktree is resolved and its back link verified; every one of these must be
   inside the working folder and not protected; (3) only then Git runs, pinned to those directories, with user and system config
   ignored, hooks, fsmonitor, pager, prompts and lazy fetch off, for the HEAD and `refs/heads`. Worktrees come from the common
-  directory's own records (bounded by `file_panel.max_entries` while scanning); one outside the working folder, missing or protected
+  directory's own records (bounded by `file_panel.max_entries` while scanning); the candidates are validated in Python first (absolute, normalized, inside the working folder, not protected) and only those are opened for the back-link check (`file_panel_git_verify`); one outside the working folder, missing or protected
   is only counted in `hidden_worktrees`; a listed worktree must also point back (its `.git` file names its record), or it is hidden. The folder must be the project root. Anything ambiguous is refused with
   `unsupported_layout` (symlinked `.git`, `worktrees` folder, config or HEAD, malformed or unterminated one-line files, object alternates, an `[include]` section in the repository or worktree config, control characters or tabs in paths, forged or partial
   worktree records, cut output). Branches and worktrees are capped (`truncated`). Error `code`: `not_git_repository`,

@@ -16,7 +16,7 @@ import re
 
 from src.config.settings import FILE_PANEL
 from src.service.files import FileError, clean_path
-from src.service.git_project_scripts import COMMON, READ, ROOT, assign
+from src.service.git_project_scripts import COMMON, READ, ROOT, VERIFY, assign
 
 _HEADS = "refs/heads/"
 _SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
@@ -115,8 +115,34 @@ def discover(panel, root: str, path: str) -> dict:
     _guard(session, base, common)
 
     script = scope + assign(common=common, linked=linked, limit=limit) + READ
-    return _assemble(session, root, path, base, project, _stage(panel, session, "file_panel_git_read", "git project read", script),
-                     limit)
+    out = _stage(panel, session, "file_panel_git_read", "git project read", script)
+    return _assemble(panel, session, root, path, (base, project, common, scope), out, limit)
+
+
+def _permitted(session, protected, path: str, base: str) -> bool:
+    """True for a normalized absolute folder inside the working folder that is not protected (nothing was opened yet)."""
+    if not path.startswith("/") or posixpath.normpath(path) != path or not _inside(path, base):
+        return False
+    if any(ord(c) < 32 or ord(c) == 127 for c in path):
+        return False
+    rel = "." if path == base else posixpath.relpath(path, base)
+    return protected is None or all(protected.reason(c, session.local_cwd()) is None for c in (rel, path))
+
+
+def _verify(panel, session, scope: str, common: str, cands: list) -> set[str]:
+    """The candidate folders whose own real path and back link check out, decided on the backend over validated folders only."""
+    if not cands:
+        return set()
+    pairs = "\n".join(f"{rec}\t{real}" for real, rec, _, _ in cands)
+    out = _stage(panel, session, "file_panel_git_verify", "git project verify", scope + assign(common=common, pairs=pairs) + VERIFY)
+    ok = set()
+    for line in out.split("\n"):
+        if line:
+            tag, _, folder = line.partition("\t")
+            if tag != "ok" or folder not in {c[0] for c in cands}:
+                raise _unsupported()
+            ok.add(folder)
+    return ok
 
 
 def _sections(out: str) -> tuple[dict[str, str], list[str], list[str], bool]:
@@ -148,7 +174,8 @@ def _sections(out: str) -> tuple[dict[str, str], list[str], list[str], bool]:
     return meta, branches, trees, more
 
 
-def _assemble(session, root: str, path: str, base: str, project: str, out: str, limit: int) -> dict:
+def _assemble(panel, session, root: str, path: str, where: tuple, out: str, limit: int) -> dict:
+    base, project, common, scope = where
     meta, lines, trees, more = _sections(out)
     truncated = more
     branch_list: list[tuple[str, str]] = []
@@ -171,24 +198,29 @@ def _assemble(session, root: str, path: str, base: str, project: str, out: str, 
     head_state = "detached" if not ref else ("branch" if commit else "unborn")
 
     protected = session.protected()
-    worktrees: list[dict] = []
+    cands: list[tuple[str, str, bool, str]] = []  # (folder, record, locked, HEAD line)
     hidden = 0
     for line in trees:
         parts = line.split("\t")
-        if parts[0] == "M" and len(parts) == 3:
-            real, locked, headline = parts[1], False, parts[2]
-        elif parts[0] == "W" and len(parts) == 4 and parts[2] in ("0", "1"):
-            real, locked, headline = parts[1], parts[2] == "1", parts[3]
+        if parts[0] == "M" and len(parts) == 4:
+            real, rec, locked, headline = parts[1], "-", False, parts[2]
+        elif parts[0] == "W" and len(parts) == 5 and parts[2] in ("0", "1") and parts[4].startswith("/"):
+            real, rec, locked, headline = parts[1], parts[4], parts[2] == "1", parts[3]
         else:
             raise _unsupported()
+        _state(headline, commits, branches_cut)  # a malformed HEAD line refuses the whole answer
+        if not _permitted(session, protected, real, base):
+            hidden += 1
+            continue
+        cands.append((real, rec, locked, headline))
+    verified = _verify(panel, session, scope, common, cands)
+    worktrees: list[dict] = []
+    for real, rec, locked, headline in cands:
+        if real not in verified:
+            hidden += 1
+            continue
         state, branch, sha = _state(headline, commits, branches_cut)
-        if real == "-" or not real.startswith("/") or not _inside(real, base):
-            hidden += 1
-            continue
         rel = "." if real == base else posixpath.relpath(real, base)
-        if protected is not None and any(protected.reason(c, session.local_cwd()) is not None for c in (rel, real)):
-            hidden += 1
-            continue
         worktrees.append({"path": "" if rel == "." else rel, "head": sha, "branch": branch, "state": state,
                           "current": real == project, "locked": locked})
     if len(worktrees) > limit:

@@ -35,8 +35,8 @@ one() {
 noinclude() {
   [ -e "$1" ] || return 0
   [ -f "$1" ] && [ ! -L "$1" ] || return 1
-  grep -q -i -E '\[[[:space:]]*include' "$1" 2>/dev/null && return 1
-  return 0
+  grep -q -i -E '\[[[:space:]]*include' "$1" 2>/dev/null
+  [ "$?" = 1 ]
 }
 """
 
@@ -107,12 +107,10 @@ printf '@HEAD %s\n' "$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)"
 printf '@BRANCHES\n'
 git for-each-ref --count="$((limit + 1))" '--format=%(refname)%09%(objectname)' refs/heads || exit 11
 printf '@WORKTREES\n'
-if [ "${common##*/}" = .git ]; then main=$(realdir "${common%/*}") || main=-
-elif [ "$linked" = 0 ]; then main=$root
-else exit 9; fi
 head=$(one "$common/HEAD") || exit 9
 bad "$head" && exit 9
-printf 'M\t%s\t%s\n' "$main" "$head"
+if [ "${common##*/}" = .git ]; then main=${common%/*}; else main=-; fi
+printf 'M\t%s\t%s\t-\n' "$main" "$head"
 n=0
 [ -L "$common/worktrees" ] && exit 9
 for d in "$common"/worktrees/*/; do
@@ -125,16 +123,27 @@ for d in "$common"/worktrees/*/; do
   back=$(one "$d/gitdir") || exit 9
   bad "$head" && exit 9
   bad "$back" && exit 9
+  bad "$d" && exit 9
   case "$back" in /*/.git) ;; *) exit 9;; esac
-  real=$(realdir "${back%/*}") || real=-
-  if [ "$real" != - ]; then
-    link=$(one "$real/.git") || link=
-    case "$link" in "gitdir: "?*) link=${link#gitdir: };; *) link=;; esac
-    case "$link" in /*) ;; *) link=$real/$link;; esac
-    [ -n "$link" ] && [ "$(realdir "$link")" = "$(realdir "$d")" ] || real=-
-  fi
   lock=0
   [ -e "$d/locked" ] && lock=1
-  printf 'W\t%s\t%s\t%s\n' "$real" "$lock" "$head"
+  printf 'W\t%s\t%s\t%s\t%s\n' "${back%/.git}" "$lock" "$head" "$d"
+done
+"""
+
+# needs: pairs, lines `record<TAB>folder` (`-` as the record for the main worktree) whose folders Python already
+# validated: absolute, normalized, inside the working folder, not protected. Prints `ok<TAB>folder` for a folder that is
+# its own real path and, for a linked one, whose `.git` file names exactly that record. Nothing else is opened.
+VERIFY = _HELPERS + r"""
+tab=$(printf '\t')
+printf '%s\n' "$pairs" | while IFS=$tab read -r rec dir; do
+  [ -n "$dir" ] || continue
+  [ "$(realdir "$dir")" = "$dir" ] || continue
+  if [ "$rec" != - ]; then
+    link=$(one "$dir/.git") || continue
+    case "$link" in "gitdir: /"?*) link=${link#gitdir: };; *) continue;; esac
+    [ "$link" = "$rec" ] || continue
+  fi
+  printf 'ok\t%s\n' "$dir"
 done
 """
