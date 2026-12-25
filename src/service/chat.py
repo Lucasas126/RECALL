@@ -31,6 +31,7 @@ from src.config.agents import AgentConfigError, AgentStore
 from src.config.levels_help import levels_catalog
 from src.config.errors import describe_config_error
 from src.config.levels import Level, backend_min_level, check_agent_level, effective_agent_level, parse_level
+from src.config.git_pins import GitProjectPins
 from src.config.favorites import ModelFavorites
 from pydantic import ValidationError
 from src.config.model_profiles import DEFAULT_PROFILE_ID, ModelProfile, ModelProfiles, default_profile, ModelProfilesStore, Role, SUPPORTED_ROLES
@@ -667,6 +668,7 @@ class ChatService:
         self._mention_runs: dict[tuple[str, str, str], tuple[str, str]] = {}
         self.changes = ChatChanges()  # who watches which chat: see `src/service/live.py`
         self._favorites = ModelFavorites(CONFIG_DIR)
+        self.git_pins = GitProjectPins(CONFIG_DIR)  # saved Git project shortcuts, read by the file panel routes
         self._model_profiles = ModelProfilesStore(CONFIG_DIR)
         self._preferences = UserPreferencesStore(CONFIG_DIR)
         self._agents = AgentStore(CONFIG_DIR, DATA_DIR)

@@ -9,8 +9,9 @@ Agent files are described in [agent.yaml](agent-yaml.md); framework-wide values 
 | `agents/<agent_id>.yaml` | one file per agent, see [agent.yaml](agent-yaml.md) |
 | `preferences.json` | interface preferences shared by web and Telegram (see below) |
 | `openrouter-favorites.json` | favorite models, see [models and providers](../user-guide/models-and-providers.md#favorite-models) |
+| `git-project-pins.json` | saved Git project shortcuts of the file panel: only agent, backend name and folder (see [file panel API](../architecture/file-panel-api.md)) |
 | `mcp/<server_id>/` | the user's MCP credentials, see [MCP servers](../user-guide/mcp.md) |
-| `agents.lock`, `preferences.lock` | coordination files for atomic writes; never delete them between requests |
+| `agents.lock`, `preferences.lock`, `git-project-pins.lock` | coordination files for atomic writes; never delete them between requests |
 
 The `id` must equal the name of the folder (`.config/<user_id>/`); a file whose `id` differs is refused with an error naming both,
 and `python -m src.admin agent check` reports it.

@@ -11,7 +11,8 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict
 
-from src.service.files import FileError, FileGrants, FilePanel
+from src.config.git_pins import GitPinsFull, validate_pin
+from src.service.files import BACKEND_PREFIX, FileError, FileGrants, FilePanel
 from src.utils.file_kinds import file_kind
 
 SID_KEY = "files_sid"
@@ -20,6 +21,12 @@ SID_KEY = "files_sid"
 class GrantIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     backend: str
+
+
+class PinIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    root: str
+    path: str = ""
 
 
 def session_id(request: Request) -> str:
@@ -97,6 +104,53 @@ def build_router(service, current_user: Callable, grants: FileGrants) -> APIRout
     async def git_project(request: Request, root: str = "", path: str = "", agent: str = Depends(agent_param),
                           owner: str = Depends(owner_of)):
         return await run_in_threadpool(lambda: respond(lambda: panel(request, agent, owner).git_project(root, path)))
+
+    def pin_identity(root: str, path: str) -> tuple[str, str]:
+        """(backend name, normalized folder) of a shortcut, validated like the stored form; only `backend:NAME` roots."""
+        if not root.startswith(BACKEND_PREFIX):
+            raise FileError(400, "a terminal backend is required")
+        try:
+            return validate_pin(root[len(BACKEND_PREFIX):], path)
+        except ValueError as exc:
+            raise FileError(400, "invalid project") from exc
+
+    @router.get("/api/files/git/pins")
+    async def list_git_pins(request: Request, agent: str = Depends(agent_param), owner: str = Depends(owner_of),
+                            person: str = Depends(current_user)):
+        """Saved shortcuts of the caller for this agent; reads local storage and grants only, no backend is contacted."""
+        def run():
+            files = panel(request, agent, owner)
+            pins, hidden = [], 0
+            for backend, path in service.git_pins.list(person, agent):
+                if backend in files.sessions:
+                    pins.append({"root": BACKEND_PREFIX + backend, "path": path, "granted": files._granted(backend)})
+                else:
+                    hidden += 1
+            return {"pins": pins, "hidden": hidden}
+        return await run_in_threadpool(lambda: respond(run))
+
+    @router.post("/api/files/git/pins")
+    async def add_git_pin(request: Request, body: PinIn, agent: str = Depends(agent_param), owner: str = Depends(owner_of),
+                          person: str = Depends(current_user)):
+        """Save a shortcut after a successful Git discovery of the folder on a granted backend."""
+        def run():
+            backend, path = pin_identity(body.root, body.path)
+            panel(request, agent, owner).git_project(BACKEND_PREFIX + backend, path)
+            try:
+                created = service.git_pins.add(person, agent, backend, path)
+            except GitPinsFull as exc:
+                raise FileError(409, "too many saved projects", code=exc.code) from exc
+            return {"root": BACKEND_PREFIX + backend, "path": path, "created": created}
+        return await run_in_threadpool(lambda: respond(run))
+
+    @router.delete("/api/files/git/pins")
+    async def remove_git_pin(root: str = "", path: str = "", agent: str = Depends(agent_param),
+                             owner: str = Depends(owner_of), person: str = Depends(current_user)):
+        """Forget a shortcut; needs no grant and no backend."""
+        def run():
+            backend, folder = pin_identity(root, path)
+            return {"root": BACKEND_PREFIX + backend, "path": folder, "removed": service.git_pins.remove(person, agent, backend, folder)}
+        return await run_in_threadpool(lambda: respond(run))
 
     @router.get("/api/files/pdf-page")
     async def pdf_page(request: Request, root: str = "", path: str = "", page: int = 1, width: int = 800,

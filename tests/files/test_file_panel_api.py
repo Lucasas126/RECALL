@@ -12,6 +12,7 @@ os.environ.setdefault("RECALL_SESSION_SECRET", "x")
 
 from fastapi.testclient import TestClient
 
+from src.config.git_pins import GitProjectPins
 from src.core.sources.base import Source
 from src.core.sources.registry import SourceRegistry
 from src.service.files import FileGrants, FilePanel, clean_path, FileError
@@ -89,14 +90,20 @@ class PanelFixture(unittest.TestCase):
         (self.tmp / "outside.txt").write_text("outside", encoding="utf-8")
         os.symlink(self.tmp / "outside.txt", notes / "link.txt")
         self.grants = FileGrants()
+        self.service = _service({"user-a", "user-b"})
+        config = self.tmp / "config"
+        for user in ("user-a", "user-b"):
+            (config / user).mkdir(parents=True)
+        self.service.git_pins = GitProjectPins(config)
 
         def load(service, agent, owner, grants, sid):
+            self.grants = grants  # the app's own grants, the one a request really uses
             return FilePanel(owner, agent, self.registries[owner], self.sessions[owner], grants, sid)
 
         patcher = patch("src.web.files_api.load_panel", side_effect=load)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.app = create_app(_service({"user-a", "user-b"}), dream_scheduler=False)
+        self.app = create_app(self.service, dream_scheduler=False)
         self.client = TestClient(self.app)
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
