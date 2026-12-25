@@ -284,8 +284,8 @@ printf '@COMPARE 1\n@REF refs/heads/%s\n@REFOID %s\n@HEADOID %s\n@BASEOID %s\n@D
 """
 
 # needs: as `_COMPARE_RESOLVE` plus limit (digits: maximum raw bytes of the Git output). Computes the ids itself, never
-# takes one from the caller, then runs one `git diff-tree -r -z --raw --numstat -M` from the merge base to HEAD: no file
-# content, no external diff or text conversion, no submodule traversal, no pager, no write. Raw output is NUL delimited
+# takes one from the caller, then runs one `git diff-tree -r -z --raw --numstat -M` from the merge base to HEAD. Git may read
+# blobs to count lines, but no file content is returned; no external diff or text conversion, no submodule traversal, no pager, no write. Raw output is NUL delimited
 # (`:<old mode> <new mode> <old oid> <new oid> <status><NUL><path>[<NUL><new path>]<NUL>` per entry, then one numstat
 # record per entry: `<added>\t<deleted>\t<path><NUL>`, or `<added>\t<deleted>\t<NUL><old><NUL><new><NUL>` for a rename or
 # copy; `-` counts mean binary). The header is the `@COMPARE` one with `@BYTES <n raw bytes>`, `@DATA`, one base64 line
