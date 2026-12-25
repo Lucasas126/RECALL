@@ -95,3 +95,10 @@ test("narrow screens do not force the panel open and keep the wide choice", () =
   assert.equal(page.isOpen(), false);
   assert.equal(page.data.filePanelSharedOpen, "1");
 });
+
+test("the explorer re-renders keep the keyboard focus on the Git control that had it", () => {
+  const src = readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", "filepanel.js"), "utf8");
+  const start = src.indexOf("function renderExplorer()");
+  const body = src.slice(start, src.indexOf("filesBody.replaceChildren(...nodes)", start));
+  assert.match(body, /document\.activeElement/, "renderExplorer must remember the focused data-gp control before it redraws");
+});
