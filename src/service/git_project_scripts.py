@@ -194,9 +194,12 @@ case "$limit" in ''|*[!0-9]*) exit 9;; esac
 [ "$?" = 0 ] || exit 9
 """ + _PINNED + r"""
 cd -P -- "$root" 2>/dev/null || exit 9
-keys=$(command git config --file "$common/config" --no-includes --name-only --list 2>/dev/null) || exit 9
-printf '%s\n' "$keys" | grep -q -i -E '^extensions\.partialclone$|^core\.partialclonefilter$|^remote\..*\.(promisor|partialclonefilter)$'
-[ "$?" = 1 ] || exit 13
+for cf in "$common/config" "$common/config.worktree" "$gitdir/config.worktree"; do
+  [ -e "$cf" ] || continue
+  keys=$(command git config --file "$cf" --no-includes --name-only --list 2>/dev/null) || exit 9
+  printf '%s\n' "$keys" | grep -q -i -E '^extensions\.partialclone$|^core\.partialclonefilter$|^remote\..*\.(promisor|partialclonefilter)$'
+  [ "$?" = 1 ] || exit 13
+done
 for p in "$common"/objects/pack/*.promisor; do [ -e "$p" ] && exit 13; done
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/recall-status.XXXXXX") || exit 11
 trap 'rm -rf "$tmp"' EXIT
@@ -206,9 +209,14 @@ trap 'rm -rf "$tmp"' EXIT
     --ignore-submodules=all 2>/dev/null
   echo $? > "$tmp/rc"
 } | head -c "$((limit + 1))" > "$tmp/out"
+[ "$?" = 0 ] || exit 11
 size=$(wc -c < "$tmp/out" | tr -d ' ')
+case "$size" in ''|*[!0-9]*) exit 11;; esac
 [ "$size" -gt "$limit" ] && exit 12
 [ "$(cat "$tmp/rc" 2>/dev/null)" = 0 ] || exit 11
-enc=$(base64 < "$tmp/out" | tr -d '\n') || exit 11
+base64 < "$tmp/out" > "$tmp/enc" || exit 11
+enc=$(tr -d '\n' < "$tmp/enc") || exit 11
+[ "${#enc}" = "$(( (size + 2) / 3 * 4 ))" ] || exit 11
+printf '%s' "$enc" | base64 -d | cmp -s - "$tmp/out" || exit 11
 printf '@STATUS 1\n@BYTES %s\n@DATA\n%s\n@END\n' "$size" "$enc"
 """

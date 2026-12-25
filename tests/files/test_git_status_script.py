@@ -47,10 +47,18 @@ class StatusScriptTests(unittest.TestCase):
         self.gitdir = self.root / ".git"
         self.common = self.gitdir
 
-    def run_script(self, limit=65536, hostile_env=None):
+    def shim(self, name, body):
+        d = self.base / "shims"
+        d.mkdir(exist_ok=True)
+        f = d / name
+        f.write_text("#!/bin/sh\n" + body + "\n")
+        f.chmod(0o755)
+        return str(d)
+
+    def run_script(self, limit=65536, hostile_env=None, path=None):
         text = scripts.assign(base=str(self.base), root=str(self.root), gitdir=str(self.gitdir), common=str(self.common),
                               limit=limit) + scripts.STATUS
-        env = {"PATH": os.environ["PATH"], "HOME": str(self.base), **(hostile_env or {})}
+        env = {"PATH": path or os.environ["PATH"], "HOME": str(self.base), **(hostile_env or {})}
         return subprocess.run(["bash", "-c", text], cwd=self.base, env=env, capture_output=True, text=True, timeout=60)
 
     def index_digest(self):
@@ -143,6 +151,35 @@ class StatusScriptTests(unittest.TestCase):
         r = self.run_script()
         self.assertEqual(r.returncode, 13, r.stderr)
         self.assertEqual(r.stdout, "")
+
+    def test_partial_clone_keys_in_every_config_worktree_file(self):
+        bad = "[extensions]\n\tpartialclone = origin\n"
+        (self.common / "config.worktree").write_text(bad)
+        self.assertEqual(self.run_script().returncode, 13)
+        (self.common / "config.worktree").unlink()
+        wt = self.base / "wt"
+        git(self.root, "worktree", "add", "-q", "-b", "side", str(wt))
+        self.root, self.gitdir = wt, self.common / "worktrees" / "wt"
+        self.assertEqual(self.run_script().returncode, 0)
+        (self.gitdir / "config.worktree").write_text("[remote \"origin\"]\n\tpromisor = true\n")
+        r = self.run_script()
+        self.assertEqual((r.returncode, r.stdout), (13, ""))
+
+    def test_pipeline_failures_are_errors_with_empty_stdout(self):
+        real = os.environ["PATH"]
+        for name, body in (
+            ("head", "cat >/dev/null; exit 1"),  # reader dies: output never stored
+            ("head", "cat; exit 1"),              # data passes but the status says failure
+            ("base64", "echo QUJD; exit 1"),      # encoder prints something then fails
+            ("base64", "exit 0"),                 # encoder silently prints nothing
+            ("wc", "echo 0"),                     # size lies
+        ):
+            with self.subTest(name=name, body=body):
+                (self.root / "u.txt").write_text("x")
+                r = self.run_script(path=self.shim(name, body) + ":" + real)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertEqual(r.stdout, "")
+                (self.base / "shims" / name).unlink()
 
     def test_overflow_is_an_error_never_a_truncated_success(self):
         for i in range(60):
