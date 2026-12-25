@@ -55,11 +55,79 @@ test("the label is a whole percent, <1% for a sliver, ? without a window, empty 
   assert.equal(context.label(null), "");
 });
 
-test("the ring is stored and shown per chat, history restores it, Escape and outside click close the popover", () => {
+test("the ring is stored and shown per chat, history restores it, Escape and outside press close the popover", () => {
   assert.match(source, /state\.contexts\.set\(chatKey\(request\.agentId, request\.chatId\), payload\)/);
   assert.match(source, /state\.contexts\.get\(chatKey\(state\.agentId, state\.chatId\)\)/);
   assert.match(source, /m\.usage_data \|\|/);
   assert.match(source, /event\.key === "Escape" && !\$\("context-usage-body"\)\.hidden/);
-  assert.match(source, /!\$\("context-usage"\)\.contains\(event\.target\)/);
+  assert.match(source, /closeOnOutsidePress\(\$\("context-usage"\), \(\) => !\$\("context-usage-body"\)\.hidden, \(\) => setContextOpen\(false\)\)/);
   assert.match(source, /\$\("context-usage-toggle"\)\.setAttribute\("aria-expanded", String\(open\)\)/);
+});
+
+// closeOnOutsidePress run against a fake document and window: what counts as outside, inside and not open.
+function outsidePressHarness() {
+  const listeners = { document: {}, window: {} };
+  const fake = {
+    document: { activeElement: null, addEventListener: (type, fn, capture) => { listeners.document[type] = { fn, capture }; } },
+    window: { addEventListener: (type, fn) => { listeners.window[type] = fn; } },
+  };
+  const sandbox = vm.createContext(fake);
+  vm.runInContext(`${grab("closeOnOutsidePress")}\nthis.closeOnOutsidePress = closeOnOutsidePress;`, sandbox);
+  const box = { contains: (node) => node === inner };
+  const inner = { name: "inner" };
+  const outer = { name: "outer" };
+  let open = true;
+  let closed = 0;
+  sandbox.closeOnOutsidePress(box, () => open, () => { closed += 1; });
+  return {
+    press: (event) => listeners.document.pointerdown.fn(event),
+    capture: () => listeners.document.pointerdown.capture,
+    blur: () => listeners.window.blur(),
+    fake, box, inner, outer, closed: () => closed, setOpen: (value) => { open = value; },
+  };
+}
+
+test("a press outside the popover closes it, a press inside or on the box itself does not", () => {
+  const h = outsidePressHarness();
+  assert.equal(h.capture(), true, "listens in the capture phase");
+  h.press({ target: h.inner, composedPath: () => [h.inner, h.box] });
+  h.press({ target: h.box, composedPath: () => [h.box] });
+  h.press({ target: h.inner });  // no composedPath: falls back to contains
+  assert.equal(h.closed(), 0);
+  h.press({ target: h.outer, composedPath: () => [h.outer] });
+  assert.equal(h.closed(), 1);
+  h.press({ target: h.outer });
+  assert.equal(h.closed(), 2);
+});
+
+test("a press whose target was re-rendered away still counts through the composed path", () => {
+  const h = outsidePressHarness();
+  const detached = { name: "detached" };
+  h.press({ target: detached, composedPath: () => [detached, h.box] });
+  assert.equal(h.closed(), 0);
+});
+
+test("a closed popover ignores presses and blur", () => {
+  const h = outsidePressHarness();
+  h.setOpen(false);
+  h.press({ target: h.outer, composedPath: () => [h.outer] });
+  h.fake.document.activeElement = { tagName: "IFRAME" };
+  h.blur();
+  assert.equal(h.closed(), 0);
+});
+
+test("focus moving into an iframe closes the popover, other focus does not", () => {
+  const h = outsidePressHarness();
+  h.fake.document.activeElement = { tagName: "BUTTON" };
+  h.blur();
+  assert.equal(h.closed(), 0);
+  h.fake.document.activeElement = { tagName: "IFRAME" };
+  h.blur();
+  assert.equal(h.closed(), 1);
+});
+
+test("the three floating panels use the shared outside-press helper", () => {
+  for (const id of ["dream-running", "claude-usage", "context-usage"]) {
+    assert.match(source, new RegExp(`closeOnOutsidePress\\(\\$\\("${id}"\\)`));
+  }
 });
