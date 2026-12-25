@@ -86,8 +86,13 @@ def history_request(count: int | None = None, skip: int | None = None, tip: str 
     return count, skip, tip
 
 
-def decode_history(text: str, max_bytes: int) -> tuple[HistoryHeader, bytes]:
-    """The header and raw bytes (at most `max_bytes`) of a `@HISTORY 1` envelope."""
+def decode_history(text: str, max_bytes: int, want_skip: int | None = None,
+                   want_tip: str | None = None) -> tuple[HistoryHeader, bytes]:
+    """The header and raw bytes (at most `max_bytes`) of a `@HISTORY 1` envelope.
+
+    With `want_skip` and `want_tip` (the validated request; tip empty for a first page) the answer must echo them: same skip and, for
+    a continuation, the same tip; for a first page the tip is HEAD.
+    """
     if not isinstance(text, str):
         raise _fail("envelope")
     if len(text) > ((max_bytes + 2) // 3) * 4 + 1024:
@@ -122,6 +127,10 @@ def decode_history(text: str, max_bytes: int) -> tuple[HistoryHeader, bytes]:
         raise _fail("data") from None
     if len(raw) != count or base64.b64encode(raw).decode() != data:
         raise _fail("data")
+    if want_skip is not None and (int(skip) != want_skip or (want_tip and tip_oid != want_tip)):
+        raise _fail("request")
+    if want_skip is not None and not want_tip and tip_oid != head_oid:
+        raise _fail("request")
     return HistoryHeader(head_oid, tip_oid, int(skip), detached == "1"), raw
 
 

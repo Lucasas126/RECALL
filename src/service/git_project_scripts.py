@@ -316,7 +316,7 @@ printf '@COMPARE 1\n@REF refs/heads/%s\n@REFOID %s\n@HEADOID %s\n@BASEOID %s\n@D
 # `--topo-order`, skipping `skip` and returning at most `count + 1` (the extra one only tells the caller more exist). Only the
 # id, parent ids, author display name, author time (seconds) and subject are read: no email, body, patch, note, signature
 # or mailmap. Raw output is five NUL terminated fields per commit. Exit codes of `_COMPARE_RESOLVE` that apply (9, 10, 11, 12,
-# 13, 16, 17) plus 20 `tip` is not an object id, 21 `tip` is not a commit reachable from HEAD.
+# 13, 16, 17) plus 20 `tip` is not an object id of the repository's width, 21 `tip` is not a commit reachable from HEAD.
 # Wire contract on success, every line ending with LF:
 #   @HISTORY 1 / @HEADOID <oid> / @TIPOID <oid> / @SKIP <n> / @DETACHED <0|1> / @BYTES <n> / @DATA / <one base64 line> / @END
 HISTORY = _HELPERS + _GIT_READY + r"""
@@ -333,7 +333,7 @@ if ! oid "$headoid"; then
 fi
 [ -e "$common/shallow" ] && exit 17
 if [ -n "$tip" ]; then
-  oid "$tip" || exit 20
+  oid "$tip" && [ "${#tip}" = "${#headoid}" ] || exit 20
   [ "$(git rev-parse -q --verify "$tip^{commit}" 2>/dev/null)" = "$tip" ] || exit 21
   git merge-base --is-ancestor "$tip" "$headoid" >/dev/null 2>&1
   case "$?" in 0) ;; 1) exit 21;; *) exit 11;; esac

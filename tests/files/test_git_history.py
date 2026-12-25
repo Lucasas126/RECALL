@@ -328,3 +328,57 @@ class HistoryParserTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HistoryRequestEchoTests(unittest.TestCase):
+    A, B = "a" * 40, "b" * 40
+
+    def frame(self, tip, skip=0, head=None):
+        return frame({"h": head or self.A, "t": tip, "s": skip}, b"")
+
+    def test_answer_must_echo_the_request(self):
+        decode_history(self.frame(self.A), 1024, 0, "")
+        decode_history(self.frame(self.B, 4), 1024, 4, self.B)
+        for text, skip, tip in ((self.frame(self.B, 4), 5, self.B), (self.frame(self.B, 4), 4, "c" * 40),
+                                (self.frame(self.B), 0, "")):
+            with self.subTest(skip=skip, tip=tip), self.assertRaises(GitHistoryError):
+                decode_history(text, 1024, skip, tip)
+
+
+@unittest.skipUnless(GIT, "git not installed")
+class HistoryShapeTests(unittest.TestCase):
+    setUp = HistoryScriptTests.setUp
+    commit = HistoryScriptTests.commit
+    run_script = HistoryScriptTests.run_script
+    page = HistoryScriptTests.page
+    fails = HistoryScriptTests.fails
+
+    def test_tip_of_the_other_object_width_is_refused_before_lookup(self):
+        self.commit()
+        self.fails(20, tip="a" * 64, skip=1)
+        other = self.base / "p256"
+        other.mkdir()
+        git(other, "init", "-q", "--object-format=sha256", "-b", "main")
+        self.root, self.gitdir = other, other / ".git"
+        self.common = self.gitdir
+        self.commit()
+        self.fails(20, tip="a" * 40, skip=1)
+
+    def test_last_and_empty_pages(self):
+        ids = [self.commit() for _ in range(3)]
+        last = self.page(count=2, skip=2, tip=ids[2])
+        self.assertEqual(([c.oid for c in last.commits], last.more, last.next_skip), ([ids[0]], False, None))
+        exact = self.page(count=3)
+        self.assertEqual((len(exact.commits), exact.more), (3, False))
+        empty = self.page(count=2, skip=3, tip=ids[2])
+        self.assertEqual((empty.commits, empty.more, empty.next_skip), ((), False, None))
+
+    def test_tab_and_unicode_subject_roundtrip(self):
+        self.commit("a\tb \u00e9\u65e5")
+        self.assertEqual(self.page().commits[0].subject, "a\tb \u00e9\u65e5")
+
+    def test_email_and_body_never_reach_the_wire(self):
+        self.commit("subject\n\nbody-marker", env={"GIT_AUTHOR_EMAIL": "who@example.invalid"})
+        out = base64.b64decode(self.run_script().stdout.split("\n")[-3])
+        for marker in (b"body-marker", b"example.invalid", b"Committer", b"@"):
+            self.assertNotIn(marker, out)
