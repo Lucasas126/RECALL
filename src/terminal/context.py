@@ -91,6 +91,9 @@ class RunContext:
     agents: Any = None
     # the `automations` tools' port (src/service/automations.AutomationService); None where it is not available
     automations: Any = None
+    # read-only: a queued web message of this chat would join the reply at its next safe boundary. A waiting tool that
+    # opts in returns early when it is True; None where the reply does not take queued messages
+    input_pending: Callable[[], bool] | None = None
 
     # the calls of the tool round in progress (filled by the agent as each call ends, cleared at each checkpoint)
     round_steps: RoundSteps = field(default_factory=RoundSteps)
