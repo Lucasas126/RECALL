@@ -147,6 +147,11 @@ class FilePanel:
 
         return discover(self, root, path)
 
+    def git_status(self, root: str, path: str) -> dict:
+        from src.service.git_projects import status
+
+        return status(self, root, path)
+
     def list(self, root: str, path: str) -> dict:
         path = clean_path(path)
         kind, target = self._target(root)

@@ -90,8 +90,8 @@ bad "$common" && exit 9
 printf '@COMMON %s\n@LINKED %s\n' "$common" "$linked"
 """
 
-# needs: base, root, gitdir, common, linked, limit (all checked)
-READ = _HELPERS + r"""
+# Pinned Git environment and wrapper shared by the scripts that run Git. needs: gitdir, common, root.
+_PINNED = r"""
 unset GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_CONFIG \
   GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_EXEC_PATH GIT_EXTERNAL_DIFF GIT_SSH GIT_SSH_COMMAND GIT_ASKPASS
 export GIT_DIR=$gitdir GIT_COMMON_DIR=$common GIT_WORK_TREE=$root GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
@@ -101,6 +101,10 @@ git() {
   command git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.pager=cat -c core.untrackedCache=false \
     --no-pager --no-optional-locks "$@"
 }
+"""
+
+# needs: base, root, gitdir, common, linked, limit (all checked)
+READ = _HELPERS + _PINNED + r"""
 one "$gitdir/HEAD" >/dev/null && one "$common/HEAD" >/dev/null || exit 9
 printf '@REF %s\n' "$(git symbolic-ref -q HEAD 2>/dev/null)"
 printf '@HEAD %s\n' "$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)"
@@ -146,4 +150,73 @@ printf '%s\n' "$pairs" | while IFS=$tab read -r rec dir; do
   fi
   printf 'ok\t%s\n' "$dir"
 done
+"""
+
+# needs: common, gitdir (already checked). Validates every local config file Git would read for a status call: the common
+# `config`, the common `config.worktree` and, for a linked worktree, its own `config.worktree`. Each must be a plain
+# file (no symlink), at most 64 KiB, without NUL bytes, parse with `git config --file ... --no-includes` and set no
+# include, filter or command-running key. Global and system config are off and nothing else is loaded. Prints nothing;
+# exit 0 safe, 9 unsafe or unreadable (fail closed), 10 no git.
+STATUS_PREFLIGHT_BODY = r"""
+unset GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_CONFIG \
+  GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_DIR GIT_COMMON_DIR GIT_EXEC_PATH
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 HOME=/nonexistent XDG_CONFIG_HOME=/nonexistent
+cfgok() {
+  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  size=$(wc -c < "$1" | tr -d ' ')
+  [ "$size" -le 65536 ] || return 1
+  [ "$(tr -d '\000' < "$1" | wc -c | tr -d ' ')" = "$size" ] || return 1
+  keys=$(command git config --file "$1" --no-includes --name-only --list 2>/dev/null) || return 1
+  printf '%s\n' "$keys" | grep -q -i -E \
+    '^(include|includeif)\.|^filter\.|^core\.(fsmonitor|hookspath|sshcommand|pager|editor|askpass|gitproxy)$|^diff\.external$|^diff\..*\.(textconv|command)$'
+  [ "$?" = 1 ]
+}
+cfgopt() { [ ! -e "$1" ] && [ ! -L "$1" ] && return 0; cfgok "$1"; }
+bad "$common" && exit 9
+bad "$gitdir" && exit 9
+cfgok "$common/config" || exit 9
+cfgopt "$common/config.worktree" || exit 9
+[ "$gitdir" = "$common" ] || cfgopt "$gitdir/config.worktree" || exit 9
+exit 0
+"""
+STATUS_PREFLIGHT = _HELPERS + STATUS_PREFLIGHT_BODY
+
+# needs: base, root, gitdir, common, limit (digits: maximum bytes of raw `git status` output), all already validated.
+# Runs the preflight in a subshell that must end with 0, then, in the same invocation, one `git status --porcelain=v2 -z`
+# (renames, untracked files, no submodule traversal, no optional locks so the index is never rewritten). Wire contract on
+# success (exit 0), every line ends with LF:
+#   @STATUS 1 / @BYTES <n raw bytes> / @DATA / <one base64 line, no wrapping, empty when n is 0> / @END
+# Failure prints nothing on stdout: 9 unsafe config or layout, 10 no git, 11 git failed, 12 output over `limit`,
+# 13 partial clone (Git could fetch lazily).
+STATUS = _HELPERS + r"""
+case "$limit" in ''|*[!0-9]*) exit 9;; esac
+( """ + STATUS_PREFLIGHT_BODY + r""" )
+[ "$?" = 0 ] || exit 9
+""" + _PINNED + r"""
+cd -P -- "$root" 2>/dev/null || exit 9
+for cf in "$common/config" "$common/config.worktree" "$gitdir/config.worktree"; do
+  [ -e "$cf" ] || continue
+  keys=$(command git config --file "$cf" --no-includes --name-only --list 2>/dev/null) || exit 9
+  printf '%s\n' "$keys" | grep -q -i -E '^extensions\.partialclone$|^core\.partialclonefilter$|^remote\..*\.(promisor|partialclonefilter)$'
+  [ "$?" = 1 ] || exit 13
+done
+for p in "$common"/objects/pack/*.promisor; do [ -e "$p" ] && exit 13; done
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/recall-status.XXXXXX") || exit 11
+trap 'rm -rf "$tmp"' EXIT
+{
+  git -c status.renames=true -c status.showUntrackedFiles=normal -c status.submoduleSummary=false \
+    -c diff.ignoreSubmodules=all -c core.quotePath=false status --porcelain=v2 -z --branch --untracked-files=normal \
+    --ignore-submodules=all 2>/dev/null
+  echo $? > "$tmp/rc"
+} | head -c "$((limit + 1))" > "$tmp/out"
+[ "$?" = 0 ] || exit 11
+size=$(wc -c < "$tmp/out" | tr -d ' ')
+case "$size" in ''|*[!0-9]*) exit 11;; esac
+[ "$size" -gt "$limit" ] && exit 12
+[ "$(cat "$tmp/rc" 2>/dev/null)" = 0 ] || exit 11
+base64 < "$tmp/out" > "$tmp/enc" || exit 11
+enc=$(tr -d '\n' < "$tmp/enc") || exit 11
+[ "${#enc}" = "$(( (size + 2) / 3 * 4 ))" ] || exit 11
+printf '%s' "$enc" | base64 -d | cmp -s - "$tmp/out" || exit 11
+printf '@STATUS 1\n@BYTES %s\n@DATA\n%s\n@END\n' "$size" "$enc"
 """

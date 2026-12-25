@@ -105,6 +105,11 @@ def build_router(service, current_user: Callable, grants: FileGrants) -> APIRout
                           owner: str = Depends(owner_of)):
         return await run_in_threadpool(lambda: respond(lambda: panel(request, agent, owner).git_project(root, path)))
 
+    @router.get("/api/files/git/status")
+    async def git_status(request: Request, root: str = "", path: str = "", agent: str = Depends(agent_param),
+                         owner: str = Depends(owner_of)):
+        return await run_in_threadpool(lambda: respond(lambda: panel(request, agent, owner).git_status(root, path)))
+
     def pin_identity(root: str, path: str) -> tuple[str, str]:
         """(backend name, normalized folder) of a shortcut, validated like the stored form; only `backend:NAME` roots."""
         if not root.startswith(BACKEND_PREFIX):
