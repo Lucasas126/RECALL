@@ -16,7 +16,8 @@ import re
 
 from src.config.settings import FILE_PANEL
 from src.service.files import FileError, clean_path
-from src.service.git_project_scripts import COMMON, READ, ROOT, STATUS, VERIFY, assign
+from src.service.git_compare import CompareTooLarge, GitCompareError, decode_compare, parse_compare
+from src.service.git_project_scripts import COMMON, COMPARE_DIFF, READ, ROOT, STATUS, VERIFY, assign
 from src.service.git_status import GitStatusError, StatusTooLarge, decode_envelope, parse_status
 
 STATUS_MAX_ENTRIES = 5000  # records of one status answer
@@ -249,6 +250,18 @@ _STATUS_ERRORS = {
 }
 
 
+def _hider(session, project: str, base: str):
+    """`hide(rel)` for paths relative to the project root: True when the path is protected (checked as shown and absolute)."""
+    protected = session.protected()
+
+    def hide(rel: str) -> bool:
+        full = posixpath.normpath(posixpath.join(project, rel))
+        shown = "." if full == base else posixpath.relpath(full, base)
+        return protected is not None and any(protected.reason(c, session.local_cwd()) is not None for c in (shown, full))
+
+    return hide
+
+
 def status(panel, root: str, path: str) -> dict:
     """Working tree status of the project folder `path`: the same validated scope as `discover`, one fixed bounded Git run.
 
@@ -265,12 +278,7 @@ def status(panel, root: str, path: str) -> dict:
         raise FileError(status_code, message, code=code)
     if getattr(result, "truncated", False):
         raise _unsupported()
-    protected = session.protected()
-
-    def hide(rel: str) -> bool:
-        full = posixpath.normpath(posixpath.join(project, rel))
-        shown = "." if full == base else posixpath.relpath(full, base)
-        return protected is not None and any(protected.reason(c, session.local_cwd()) is not None for c in (shown, full))
+    hide = _hider(session, project, base)
 
     try:
         parsed = parse_status(decode_envelope(result.stdout, STATUS_RAW_LIMIT), hide, STATUS_MAX_ENTRIES)
@@ -285,4 +293,74 @@ def status(panel, root: str, path: str) -> dict:
         "entries": [{"path": e.path, "kind": e.kind, "staged": e.staged, "unstaged": e.unstaged, "orig_path": e.orig_path,
                      "is_dir": e.is_dir, "conflict": e.conflict} for e in parsed.entries],
         "partial": parsed.partial, "exclusions": ["submodules"],
+    }
+
+
+COMPARE_DEFAULT_REF = "main"
+COMPARE_MAX_FILES = 5000
+COMPARE_RAW_LIMIT = 192 * 1024
+_COMPARE_ERRORS = {
+    12: (413, "the comparison is too large", "compare_too_large"),
+    13: (400, "partial clones are not supported", "partial_clone_unsupported"),
+    14: (400, "invalid reference", "invalid_reference"),
+    15: (404, "no such local branch", "reference_not_found"),
+    16: (409, "the repository has no commits yet", "unborn_head"),
+    17: (400, "shallow repositories are not supported", "shallow_unsupported"),
+    18: (409, "no common history with the reference", "no_common_history"),
+    19: (409, "the merge base is ambiguous", "ambiguous_merge_base"),
+}
+
+
+def compare_ref(ref: str) -> str:
+    """The reference name to compare against (default `main`), checked before any backend is contacted.
+
+    A plain local branch name only: strict UTF-8, no control characters or leading dash, at most 255 bytes. Git applies its own
+    rules inside the script; the name is never a revision expression there.
+    """
+    ref = ref or COMPARE_DEFAULT_REF
+    try:
+        size = len(ref.encode("utf-8"))
+    except UnicodeEncodeError:
+        size = 0
+    if not 0 < size <= 255 or ref.startswith(("-", "/")) or any(ord(c) < 32 or ord(c) == 127 for c in ref):
+        raise FileError(400, "invalid reference", code="invalid_reference")
+    return ref
+
+
+def compare(panel, root: str, path: str, ref: str = "", *, history_access: bool = False) -> dict:
+    """Committed changes of the current HEAD since its unique merge base with the local branch `ref` (default `main`).
+
+    Reads Git history (paths and metadata of commits, never file content), which the live-folder grant does not name: it is
+    refused with `history_not_authorized` unless the caller passes `history_access=True`, and nothing is contacted before
+    that. Same scope checks, protected paths (either side of a rename, before the totals), audit and bounds as `status`.
+    Working tree, index and untracked files are never part of it; the ids come from the repository, never from the caller.
+    """
+    ref = compare_ref(ref)
+    if not history_access:
+        raise FileError(403, "reading Git history is not authorized", code="history_not_authorized")
+    path, session, base, project, _, common, _, scope = _scope(panel, root, path)
+    result = panel._run(session, "file_panel_git_compare", "git branch comparison",
+                        scope + assign(common=common, ref=ref, limit=COMPARE_RAW_LIMIT) + COMPARE_DIFF)
+    if result.exit_code != 0:
+        status_code, message, code = _COMPARE_ERRORS.get(result.exit_code) or _ERRORS.get(
+            result.exit_code, (400, "cannot read the project", "git_failed"))
+        raise FileError(status_code, message, code=code)
+    if getattr(result, "truncated", False):
+        raise _unsupported()
+    try:
+        header, raw = decode_compare(result.stdout, COMPARE_RAW_LIMIT, ref)
+        parsed = parse_compare(raw, header, _hider(session, project, base), COMPARE_MAX_FILES)
+    except CompareTooLarge:
+        raise FileError(*_COMPARE_ERRORS[12][:2], code=_COMPARE_ERRORS[12][2]) from None
+    except GitCompareError:
+        raise FileError(502, "cannot read the comparison", code="compare_unreadable") from None
+    t = parsed.totals
+    return {
+        "root": root, "path": path, "reference": {"name": header.ref, "commit": header.ref_oid},
+        "head": {"commit": header.head_oid, "detached": header.detached}, "merge_base": header.base_oid,
+        "files": [{"path": f.path, "status": f.status, "old_path": f.old_path, "old_mode": f.old_mode, "new_mode": f.new_mode,
+                   "additions": f.additions, "deletions": f.deletions, "binary": f.binary, "submodule": f.submodule,
+                   "mode_only": f.mode_only} for f in parsed.files],
+        "totals": {"files": t.files, "additions": t.additions, "deletions": t.deletions, "binary": t.binary},
+        "partial": parsed.partial, "exclusions": ["submodules", "working_tree"],
     }

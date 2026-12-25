@@ -152,6 +152,11 @@ class FilePanel:
 
         return status(self, root, path)
 
+    def git_compare(self, root: str, path: str, ref: str = "", *, history_access: bool = False) -> dict:
+        from src.service.git_projects import compare
+
+        return compare(self, root, path, ref, history_access=history_access)
+
     def list(self, root: str, path: str) -> dict:
         path = clean_path(path)
         kind, target = self._target(root)
