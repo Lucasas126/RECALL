@@ -306,8 +306,8 @@ button.fp-chfold:hover:not(:disabled) { background: var(--raised); }
 .fp-gitcount { margin-left: 6px; font-family: var(--mono); font-size: var(--s-2); letter-spacing: normal; color: var(--muted); font-weight: 400; }
 
 /* ---- branch comparison: name | + | - | status, same fixed tracks at every depth; words (binary, submodule, mode) span the two number tracks */
-.fp-changes { --ch-n: 7ch; }
-.fp-chrow-dif { grid-template-columns: minmax(0, 1fr) var(--ch-n) var(--ch-n) var(--ch-g); font-family: var(--mono); letter-spacing: normal; }
+.fp-changes { --ch-n: 6.5ch; }
+.fp-chrow-dif { column-gap: 2px; grid-template-columns: minmax(0, 1fr) var(--ch-n) var(--ch-n) var(--ch-g); font-family: var(--mono); letter-spacing: normal; }
 .fp-chcell-add, .fp-chcell-del, .fp-chcell-meta { font-family: var(--mono); font-size: var(--s-2); letter-spacing: normal; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .fp-chcell-add { color: var(--tok-add); } .fp-chcell-del { color: var(--tok-del); }
 .fp-chcell-meta { grid-column: 2 / 4; color: var(--muted); font-family: var(--sans); }
@@ -323,3 +323,4 @@ button.fp-chfold:hover:not(:disabled) { background: var(--raised); }
 .fp-chrefname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .fp-chadd { color: var(--tok-add); } .fp-chdel { color: var(--tok-del); }
 .fp-chline { align-items: center; }
+.fp-chrow-dif .fp-chname { padding-right: 6px; }

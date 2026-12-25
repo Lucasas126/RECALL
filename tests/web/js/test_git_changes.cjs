@@ -430,7 +430,7 @@ test("diff rows: status letter, + and − from the answer, a word instead of cou
   const f = gc.diffFields(file("src/a.py", { additions: 27, deletions: 0, status: "added", old_mode: null }));
   assert.equal(f.mark.letter, "A");
   assert.equal(f.mark.staged, false);
-  assert.deepEqual([f.add, f.del, f.meta], ["+27", "\u22120", null]);
+  assert.deepEqual([f.add, f.del, f.meta], ["+27", "", null], "a zero side is hidden, the slot stays");
   assert.match(f.label, /src\/a\.py/);
   assert.match(f.label, /27/);
   const bin = gc.diffFields(file("i.png", { binary: true, additions: null, deletions: null }));
@@ -461,4 +461,13 @@ test("the shared tree works for comparisons: changed paths only, chains join, fo
   v = gc.view(ctl.state);
   assert.ok(v.rows.some((r) => r.type === "file" && r.name === "dates.py"), "the local tree is not folded by the comparison fold");
   assert.ok(v.rows.every((r) => r.type !== "dir" || r.open), "no local folder is folded");
+});
+
+test("a zero count is hidden per side, never both slots dropped; the spoken label keeps the real numbers", () => {
+  const onlyDel = gc.diffFields(file("old.py", { status: "deleted", additions: 0, deletions: 9 }));
+  assert.deepEqual([onlyDel.add, onlyDel.del], ["", "\u22129"]);
+  const none = gc.diffFields(file("same.py", { status: "renamed", old_path: "was.py", additions: 0, deletions: 0 }));
+  assert.deepEqual([none.add, none.del, none.meta], ["", "", null]);
+  assert.match(none.label, /0 added, 0 removed/);
+  assert.equal(gc.diffFields(file("big.py", { additions: 12034, deletions: 11 })).add, "+12034");
 });

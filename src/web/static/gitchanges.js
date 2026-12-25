@@ -181,7 +181,7 @@
     else if (file.submodule) { meta = { word: t("submodule"), mono: false }; counts = t("submodule"); }
     else if (file.mode_only) { meta = { word: `${String(file.old_mode || "").slice(-3)}\u2192${String(file.new_mode || "").slice(-3)}`, mono: true }; counts = t("only the mode changes"); }
     else {
-      add = `+${file.additions ?? 0}`; del = `\u2212${file.deletions ?? 0}`;
+      add = file.additions ? `+${file.additions}` : ""; del = file.deletions ? `\u2212${file.deletions}` : "";   // a zero side is hidden, its slot stays
       counts = t("{a} added, {d} removed", { a: file.additions ?? 0, d: file.deletions ?? 0 });
     }
     const label = [file.path, file.old_path ? t("renamed from {path}", { path: file.old_path }) : "", state, counts].filter(Boolean).join(", ");

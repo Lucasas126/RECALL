@@ -162,7 +162,8 @@ test("compare rows: name, + , \u2212 and status in the fixed tracks; words repla
   const rows = root.all((n) => n.className.split(" ").includes("fp-chrow-dif"));
   assert.equal(rows.length, 3);
   assert.deepEqual(rows[0].children.map((c) => c.className.split(" ")[1]), ["fp-chname-x", "fp-chcell-add", "fp-chcell-del", "fp-chcell-st"].map((s, i) => (i === 0 ? undefined : s)));
-  assert.deepEqual(rows[0].children.slice(1).map((c) => c.textContent), ["+27", "\u22120", "A"]);
+  assert.deepEqual(rows[0].children.slice(1).map((c) => c.textContent), ["+27", "", "A"]);
+  assert.equal(rows[0].children.length, 4, "the empty slot is kept");
   for (const r of rows.slice(1)) assert.ok(r.children.some((c) => c.className.includes("fp-chcell-meta")), r.attrs["aria-label"]);
   assert.match(rows[1].children[1].textContent, /binary/);
   assert.equal(rows[2].children[1].textContent, "644\u2192755");
@@ -204,5 +205,13 @@ test("the comparison CSS keeps four fixed tracks in mono at the row font so numb
   assert.match(rule(".fp-chrow-dif"), /font-family:\s*var\(--mono\)/);
   assert.match(css, /\.fp-chcell-meta\s*\{[^}]*grid-column:\s*2\s*\/\s*4/);
   assert.match(css, /\.fp-chcell-st\s*\{[^}]*grid-column:\s*-2\s*\/\s*-1/);
-  assert.match(css, /--ch-n:\s*7ch/);
+  assert.match(css, /--ch-n:\s*6\.5ch/);
+});
+
+test("number tracks fit a five-digit count and the + / \u2212 gap is narrow", () => {
+  const css = fs.readFileSync(path.join(STATIC, "filepanel.css"), "utf8");
+  const width = Number((css.match(/--ch-n:\s*([0-9.]+)ch/g) || []).pop().match(/([0-9.]+)ch/)[1]);
+  assert.ok(width >= 6.5, "+12034 is six characters wide");
+  const gap = (css.match(/\.fp-chrow-dif\s*\{[^}]*column-gap:\s*(\d+)px/) || [])[1];
+  assert.ok(gap && Number(gap) <= 4, "narrow column gap for comparison rows");
 });
