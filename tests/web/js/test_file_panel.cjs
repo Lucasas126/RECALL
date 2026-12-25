@@ -386,3 +386,51 @@ test("preview tabs: the flag survives a reload; closing a preview works like any
   first.close(prev.id);
   assert.equal(first.tabs.length, 1);
 });
+
+// the opening gesture of a preview: only the native second click of the same double-click is taken
+const press = (extra = {}) => ({ detail: 1, button: 0, clientX: 100, clientY: 50, isTrusted: true, ...extra });
+const activePreview = (id) => (candidate) => candidate === id;
+
+test("open gesture: the second click at the same spot is taken, then its clicks are swallowed once", () => {
+  const g = fp.createOpenGesture();
+  g.note(press(), "fp1");
+  assert.equal(g.take(press({ detail: 2, clientX: 103, clientY: 46 }), activePreview("fp1")), "fp1");
+  assert.equal(g.swallow({ detail: 2 }, "click"), true);
+  assert.equal(g.swallow({ detail: 2 }, "dblclick"), true);
+  assert.equal(g.swallow({ detail: 1 }, "click"), false);   // the suppression ended with the dblclick
+});
+
+test("open gesture: another button, a far spot, a plain press or a tab that is no longer the active preview is not taken", () => {
+  const take = (second, active = "fp1") => { const g = fp.createOpenGesture(); g.note(press(), "fp1"); return g.take(second, activePreview(active)); };
+  assert.equal(take(press({ detail: 2, button: 2 })), null);
+  assert.equal(take(press({ detail: 2, clientX: 100 + fp.GESTURE_SLOP_PX + 1 })), null);
+  assert.equal(take(press({ detail: 1 })), null);
+  assert.equal(take(press({ detail: 3 })), null);
+  assert.equal(take(press({ detail: 2 }), "fp2"), null);
+});
+
+test("open gesture: any earlier press, key or click without a pointer disarms it", () => {
+  const g = fp.createOpenGesture();
+  g.note(press(), "fp1");
+  assert.equal(g.take(press({ detail: 1 }), activePreview("fp1")), null);                // an unrelated press in the document
+  assert.equal(g.take(press({ detail: 2 }), activePreview("fp1")), null);                // so its double-click only selects a word
+  g.note(press(), "fp1");
+  g.clear();                                                                           // a key press
+  assert.equal(g.take(press({ detail: 2 }), activePreview("fp1")), null);
+  g.note(press(), "fp1");
+  assert.equal(g.take(press({ detail: 2 }), activePreview("fp1")), "fp1");
+  assert.equal(g.swallow({ detail: 0 }, "click"), false);                              // a keyboard click is never swallowed
+  assert.equal(g.swallow({ detail: 2 }, "click"), false);                              // and the suppression is gone
+  g.note(press(), "fp1");
+  g.take(press({ detail: 2 }), activePreview("fp1"));
+  g.clear();
+  assert.equal(g.swallow({ detail: 2 }, "click"), false);
+});
+
+test("open gesture: a synthetic or non-first opening click arms nothing", () => {
+  const g = fp.createOpenGesture();
+  g.note(press({ isTrusted: false }), "fp1");
+  assert.equal(g.take(press({ detail: 2 }), activePreview("fp1")), null);
+  g.note(press({ detail: 2 }), "fp1");
+  assert.equal(g.take(press({ detail: 2 }), activePreview("fp1")), null);
+});

@@ -191,6 +191,34 @@ function tabDropIndex(centers, x) {
   for (const center of centers) if (x > center) index += 1;
   return index;
 }
+  // The opening click of a preview and the native second click of its double-click, as one short-lived gesture: `note`
+  // after the opening click, `take` on the next mousedown (it returns the tab id when that press is the second click:
+  // native count 2, same button, close to the first, tab still the active preview) and `swallow` for the click events
+  // that follow it. Any other press, key or click without a pointer (detail 0) clears it, so nothing stays armed.
+  const GESTURE_SLOP_PX = 8;
+  function createOpenGesture() {
+    let open = null;
+    let swallowing = false;
+    return {
+      note(event, id) {
+        open = event.detail === 1 && event.isTrusted !== false ? { id, button: event.button, x: event.clientX, y: event.clientY } : null;
+      },
+      take(event, isActivePreview) {
+        const g = open;
+        open = null;
+        swallowing = Boolean(g) && event.detail === 2 && event.button === g.button && isActivePreview(g.id)
+          && Math.abs(event.clientX - g.x) <= GESTURE_SLOP_PX && Math.abs(event.clientY - g.y) <= GESTURE_SLOP_PX;
+        return swallowing ? g.id : null;
+      },
+      swallow(event, type) {
+        if (!swallowing) return false;
+        if (type === "dblclick") swallowing = false;
+        else if (event.detail === 0) { swallowing = false; return false; }
+        return true;
+      },
+      clear() { open = null; swallowing = false; },
+    };
+  }
   const TABS_KEY = "filePanelTabs";
   function createTabStore(storage) {
     let counter = 0;
@@ -375,7 +403,7 @@ function tabDropIndex(centers, x) {
 
   const api = {
     parseCsv, normalizePath, joinPath, parentPath, breadcrumbs, collapseCrumbs, SORT_CHOICES, sameSort, fileIconName, pickAgent, baseName, formatSize, formatDate, sortEntries, guessKind, orderRoots, isLockedRoot,
-    tabDropIndex, codeLanguageFor, extension, tabKey, HISTORY_CAP, historyNew, historyPush, historyStep, historyCan, sameStop, createTabStore, createFilesClient, FilesError, CSV_MAX_ROWS, TEXT_MAX_CHARS,
+    tabDropIndex, createOpenGesture, GESTURE_SLOP_PX, codeLanguageFor, extension, tabKey, HISTORY_CAP, historyNew, historyPush, historyStep, historyCan, sameStop, createTabStore, createFilesClient, FilesError, CSV_MAX_ROWS, TEXT_MAX_CHARS,
   };
 
   // ------------------------------------------------------------------ the panel (browser only)
@@ -721,12 +749,12 @@ function tabDropIndex(centers, x) {
           el("span", "fp-size", isDir ? "" : formatSize(entry.size)), el("span", "fp-date", formatDate(entry.mtime)));
         if (isDir) main.classList.add("fp-dir");
         main.addEventListener("click", (event) => {
-          openGesture = null;
+          gesture.clear();
           if (isDir) loadList(explorer.root, joinPath(explorer.path, entry.name));
           else if (binary) download(explorer.root, joinPath(explorer.path, entry.name), explorer.agent);
           else {
             const tab = openCard({ root: explorer.root, path: joinPath(explorer.path, entry.name), name: entry.name, agent: explorer.agent }, { preview: true });
-            if (tab?.preview) noteOpenGesture(event, tab.id);
+            if (tab?.preview) gesture.note(event, tab.id);
           }
         });
         // a second click that still reaches the row keeps the preview (the first one usually already shows the document)
@@ -1135,40 +1163,26 @@ function tabDropIndex(centers, x) {
       body.append(panel);
     }
     // The click that opens a preview hides the explorer, so the second click of a double-click lands on the document.
-    // Only that gesture is taken: the native second click (detail 2) at the same spot and button as the opening click,
-    // with nothing else pressed in the panel since. Any other press clears it, so a double-click that selects a word is untouched.
-    const GESTURE_SLOP_PX = 8;
-    let openGesture = null;
-    let swallowClick = false;
-    function noteOpenGesture(event, id) {
-      openGesture = event.detail === 1 && event.isTrusted !== false ? { id, button: event.button, x: event.clientX, y: event.clientY } : null;
-    }
-    function takesGesture(event) {
-      const g = openGesture;
-      if (!g || event.detail !== 2 || event.button !== g.button) return false;
-      const tab = store.get(g.id);
-      return Boolean(tab && tab.preview && store.active === g.id)
-        && Math.abs(event.clientX - g.x) <= GESTURE_SLOP_PX && Math.abs(event.clientY - g.y) <= GESTURE_SLOP_PX;
-    }
+    // Only that gesture is taken (see createOpenGesture); everything else, such as a double-click that selects a word, is untouched.
+    const gesture = createOpenGesture();
     function wireOpenGesture() {
+      const isActivePreview = (id) => Boolean(store.get(id)?.preview) && store.active === id;
       panelEl.addEventListener("mousedown", (event) => {
-        swallowClick = false;
-        if (takesGesture(event)) {
-          event.preventDefault();
+        const id = gesture.take(event, isActivePreview);
+        if (id) {
+          event.preventDefault();   // no word selection, no focus change
           event.stopPropagation();
-          swallowClick = true;
-          keepTab(openGesture.id);
+          keepTab(id);
         }
-        openGesture = null;
       }, true);
       for (const type of ["click", "dblclick"]) {
         panelEl.addEventListener(type, (event) => {
-          if (!swallowClick) return;
+          if (!gesture.swallow(event, type)) return;
+          event.preventDefault();   // a link or control under the pointer does not act
           event.stopPropagation();
-          if (type === "dblclick") swallowClick = false;
         }, true);
       }
-      panelEl.addEventListener("keydown", () => { openGesture = null; }, true);
+      panelEl.addEventListener("keydown", () => gesture.clear(), true);
     }
     function note(text, error = false) {
       const p = el("p", error ? "fp-note fp-error" : "fp-note", text);
@@ -1361,7 +1375,7 @@ function tabDropIndex(centers, x) {
     function openCard(card, { focus = true, preview = false } = {}) {
       if (IS_PANE_PAGE) { splitApi()?.filesCard?.({ ...card, agent: card.agent || currentAgent() }, false); return null; }
       if (!isOpen()) setOpen(true);
-      const { tab, created, replaced } = store.open({ ...card, agent: card.agent || currentAgent() }, { focus, preview });
+      const { tab, replaced } = store.open({ ...card, agent: card.agent || currentAgent() }, { focus, preview });
       if (replaced) dropPanel(replaced);
       if (!preview) panels.get(tab.id)?.syncKeep?.();
       if (!panels.has(tab.id) && focus) buildDocPanel(tab);
