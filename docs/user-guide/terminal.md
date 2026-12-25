@@ -507,6 +507,7 @@ decision is also kept in an in-memory log of the last 50 per user.
 
 A command that must outlive the 600 s ceiling (builds, test suites, long downloads) runs with `process_start` instead of `terminal`. It returns an id at once; the agent then uses `process_list`, `process_read`, `process_wait` or `process_stop`.
 
+- **Waiting:** `process_wait` blocks at most 120 s. A message you queue while the agent works ends the wait early without stopping anything: the process keeps running and its notification still arrives.
 - **Backends:** local and ssh ones. Output (stdout and stderr together) goes to a log; the last ~200 KB are kept.
 - **Notification:** with `notify_on_complete` (the default), a finished process wakes the chat like a subagent result: a collapsed "Process result" note with the state, the exit code and the last 20 output lines (untrusted data to the model). A reply in progress is never cut: the note waits behind it. A process the agent stopped itself does not wake it.
 - **Limits:** 5 running processes per chat, 10 per user, 2 hours of life each; deleting the chat stops its processes. A process that was running when RECALL restarted is marked `lost` and does not notify.
