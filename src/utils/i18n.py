@@ -1238,6 +1238,7 @@ _SPANISH = {
     "Dangerous command": "Comando peligroso",
     "Needs your approval": "Necesita tu aprobación",
     "Git projects": "Proyectos Git",
+    "Browsing was not allowed.": "No se permitió explorar.",
     "Project actions": "Acciones del proyecto",
     "Show branches of this folder": "Ver ramas de esta carpeta",
     "Remove this folder from saved projects": "Quitar esta carpeta de los proyectos guardados",
