@@ -13,6 +13,8 @@ const SHELL = [
   "/static/style.css",
   "/static/filepanel.css",
   "/static/gitprojects.js",
+  "/static/gitchanges.js",
+  "/static/gitchangesview.js",
   "/static/filepanel.js",
   "/static/attachments.js",
   "/static/splitview.js",

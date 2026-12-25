@@ -270,3 +270,36 @@ button.fp-agenttab[aria-selected="true"]:not(.icon-btn):not(.link):not(.primary)
 .fp-menuitem:has(.fp-menudetail) { min-height: 40px; padding-top: 4px; padding-bottom: 4px; }
 .fp-menutext { white-space: normal; }
 .fp-menutext:not(:has(.fp-menudetail)) { white-space: nowrap; }
+/* ---- Git project sections (Files / Changes) and the Changes list: tokens only; right-hand tracks are fixed so nesting never moves them */
+.fp-gitnav { display: inline-flex; margin: 0 8px 8px; padding: 2px; gap: 2px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg); }
+.fp-gitseg, button.fp-gitseg:not(.icon-btn):not(.link):not(.primary) { min-height: 0; height: 26px; padding: 0 12px; font-size: var(--s-1); border: 0; border-radius: 5px; background: none; color: var(--muted); cursor: pointer; }
+.fp-gitseg[aria-pressed="true"], button.fp-gitseg[aria-pressed="true"]:not(.icon-btn):not(.link):not(.primary) { background: var(--raised); color: var(--text); font-weight: 600; }
+.fp-changes { --ch-g: 20px; --ch-gap: 6px; }
+.fp-chbar { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.fp-chbar .fp-spacer { flex: 1; }
+.fp-chbar .icon-btn { width: 28px; height: 28px; }
+.fp-chbar .icon { width: 16px; height: 16px; }
+.fp-viewtoggle { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: hidden; }
+.fp-viewbtn, button.fp-viewbtn:not(.icon-btn):not(.link):not(.primary) { width: 30px; min-height: 0; height: 28px; padding: 0; border: 0; border-radius: 0; background: none; color: var(--muted); display: inline-grid; place-items: center; cursor: pointer; }
+.fp-viewbtn[aria-pressed="true"], button.fp-viewbtn[aria-pressed="true"]:not(.icon-btn):not(.link):not(.primary) { background: var(--raised); color: var(--text); }
+.fp-chline { display: flex; flex-wrap: wrap; gap: 2px 8px; padding: 6px 14px; color: var(--muted); font-size: var(--s-2); }
+.fp-mono, .fp-chbase, .fp-chdir, .fp-chfrom, .fp-chcount, .fp-glyph { font-family: var(--mono); letter-spacing: normal; }
+.fp-chwarn { color: var(--warn); }
+.fp-chfoot { padding-top: 8px; font-size: var(--s-2); }
+.fp-chgroup { margin: 0; padding: 10px 14px 2px; font-size: var(--s-2); font-weight: 600; color: var(--muted); }
+.fp-chrows { list-style: none; margin: 0; padding: 2px 4px; }
+.fp-chrow { display: grid; grid-template-columns: minmax(0, 1fr) var(--ch-g) var(--ch-g); align-items: center; column-gap: var(--ch-gap); width: 100%; min-height: 30px; padding: 3px 8px; border-radius: var(--radius-sm); }
+button.fp-chfold, button.fp-chfold:not(.icon-btn):not(.link):not(.primary) { border: 0; background: none; color: var(--text); text-align: left; cursor: pointer; font-weight: 400; }
+button.fp-chfold:hover:not(:disabled) { background: var(--raised); }
+.fp-chfold .fp-chcount { grid-column: 2 / -1; justify-self: end; color: var(--muted); font-size: var(--s-2); }
+.fp-chname { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.fp-chfold .fp-chname { flex-direction: row; align-items: center; gap: 6px; }
+.fp-chfold .icon { width: 13px; height: 13px; flex-shrink: 0; color: var(--muted); }
+.fp-chtop { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.fp-chbase { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--s-2); min-width: 0; }
+.fp-chfrom, .fp-chdir { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--s-2); min-width: 0; }
+.fp-chconf { color: var(--danger); }
+.fp-chcell { display: flex; justify-content: flex-end; align-items: center; min-width: 0; }
+.fp-glyph { display: inline-grid; place-items: center; width: var(--ch-g); height: 16px; font-size: .72rem; }
+.fp-glyph-M { color: var(--warn); } .fp-glyph-A, .fp-glyph-U { color: var(--ok); } .fp-glyph-D, .fp-glyph-conflict { color: var(--danger); } .fp-glyph-R, .fp-glyph-C, .fp-glyph-T { color: var(--muted); }
+.fp-glyph-staged { border: 1px solid currentColor; border-radius: 4px; }
