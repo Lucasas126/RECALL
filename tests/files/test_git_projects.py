@@ -405,6 +405,96 @@ class DiscoveryTests(unittest.TestCase):
         git(repo, "worktree", "add", "-q", "-b", "tabbed", str(self.work / "a\ttab"))  # the record separator: ambiguous
         self.assertEqual(self.refused().body["code"], "unsupported_layout")
 
+    # ------------------------------------------------------------------ review round 3
+    def test_scan_terminates_when_the_working_folder_is_the_filesystem_root(self) -> None:
+        (self.work / "plain").mkdir()
+        self.session.workdir = "/"
+        self.session.backend = ShellBackend()
+        with patch("src.service.files._TIMEOUT", 8):
+            error = self.refused(str(self.work / "plain").lstrip("/"))
+        self.assertEqual(error.body["code"], "not_git_repository")
+
+    def test_single_line_files_must_be_one_terminated_regular_line(self) -> None:
+        repo = self.repo()
+        git(repo, "worktree", "add", "-q", "-b", "topic", str(self.work / "wt"))
+        gitfile = self.work / "wt" / ".git"
+        good = gitfile.read_text(encoding="utf-8")
+        for text in (good + "second", good + "second\n", good.rstrip("\n"), "gitdir: " + "a" * 5000 + "\n"):
+            gitfile.write_text(text, encoding="utf-8")
+            self.assertEqual(self.refused("wt").body["code"], "unsupported_layout", repr(text[:40]))
+        gitfile.write_text(good, encoding="utf-8")
+        self.assertEqual(self.find("wt")["head"]["branch"], "topic")
+        head = repo / ".git" / "HEAD"
+        original = head.read_text(encoding="utf-8")
+        for text in (original + "extra", original + "extra\n", original.rstrip("\n")):
+            head.write_text(text, encoding="utf-8")
+            self.assertEqual(self.refused().body["code"], "unsupported_layout", repr(text))
+        head.write_text(original, encoding="utf-8")
+        elsewhere = self.work / "head-copy"
+        elsewhere.write_text(original, encoding="utf-8")
+        head.unlink()
+        os.symlink(elsewhere, head)
+        self.assertEqual(self.refused().body["code"], "unsupported_layout")
+
+    def test_listed_worktrees_need_a_matching_reverse_link(self) -> None:
+        repo = self.repo()
+        git(repo, "worktree", "add", "-q", "-b", "a", str(self.work / "wa"))
+        git(repo, "worktree", "add", "-q", "-b", "b", str(self.work / "wb"))
+        git(repo, "worktree", "add", "-q", "-b", "c", str(self.work / "wc"))
+        (self.work / "wa" / ".git").write_text(f"gitdir: {self.work / 'wb' / '.git'}\n", encoding="utf-8")  # points elsewhere
+        (self.work / "wb" / ".git").unlink()  # no link back at all
+        (self.work / "wc" / ".git").write_text("garbage\n", encoding="utf-8")
+        body = self.find()
+        self.assertEqual([w["path"] for w in body["worktrees"]], ["proj"])
+        self.assertEqual(body["hidden_worktrees"], 3)
+        self.assertEqual({b["worktree"] for b in body["branches"]}, {"proj", None})
+
+    def test_stale_record_naming_an_unrelated_folder_is_not_disclosed(self) -> None:
+        repo = self.repo()
+        git(repo, "worktree", "add", "-q", "-b", "topic", str(self.work / "wt"))
+        (self.work / "unrelated").mkdir()
+        entry = next((repo / ".git" / "worktrees").iterdir())
+        (entry / "gitdir").write_text(f"{self.work / 'unrelated' / '.git'}\n", encoding="utf-8")
+        body = self.find()
+        self.assertNotIn("unrelated", str(body))
+        self.assertEqual(body["hidden_worktrees"], 1)
+
+    def test_symlinked_worktrees_container_is_unsupported(self) -> None:
+        repo = self.repo()
+        git(repo, "worktree", "add", "-q", "-b", "topic", str(self.work / "wt"))
+        real = self.work / "moved-worktrees"
+        shutil.move(repo / ".git" / "worktrees", real)
+        os.symlink(real, repo / ".git" / "worktrees")
+        self.assertEqual(self.refused().body["code"], "unsupported_layout")
+        self.assertEqual(self.refused("wt").body["code"], "unsupported_layout")
+
+    def test_local_config_includes_are_refused(self) -> None:
+        repo = self.repo()
+        git(repo, "worktree", "add", "-q", "-b", "topic", str(self.work / "wt"))
+        config = repo / ".git" / "config"
+        original = config.read_text(encoding="utf-8")
+        for header in ("[include]\n\tpath = ../extra\n", "[includeIf \"gitdir:/x/\"]\n\tpath = ../extra\n", "[ INCLUDE ]\npath=x\n"):
+            config.write_text(original + header, encoding="utf-8")
+            self.assertEqual(self.refused().body["code"], "unsupported_layout", header)
+            self.assertEqual(self.refused("wt").body["code"], "unsupported_layout", header)
+        config.write_text(original, encoding="utf-8")
+        (repo / ".git" / "config.worktree").write_text("[include]\npath=x\n", encoding="utf-8")
+        self.assertEqual(self.refused().body["code"], "unsupported_layout")
+        (repo / ".git" / "config.worktree").unlink()
+        self.assertEqual(self.find()["head"]["branch"], "main")
+
+    def test_ordinary_config_is_accepted_and_a_symlinked_config_is_not(self) -> None:
+        repo = self.repo()
+        git(repo, "config", "user.name", "someone")
+        git(repo, "config", "core.filemode", "false")
+        self.assertEqual(self.find()["head"]["branch"], "main")
+        config = repo / ".git" / "config"
+        copy = self.work / "config-copy"
+        shutil.copy(config, copy)
+        config.unlink()
+        os.symlink(copy, config)
+        self.assertEqual(self.refused().body["code"], "unsupported_layout")
+
 
 class AccessTests(PanelFixture):
     """The route goes through the same grants and audit as the rest of the file panel."""

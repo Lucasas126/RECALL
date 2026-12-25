@@ -23,9 +23,20 @@ bad() { case "$1" in *[[:cntrl:]]*) return 0;; esac; return 1; }
 inside() { case "$1" in "$2"|"$2"/*) return 0;; esac; [ "$2" = / ]; }
 realdir() { (cd -P -- "$1" 2>/dev/null && pwd -P); }
 one() {
-  [ "$(wc -c < "$1" 2>/dev/null | tr -d ' ')" -le 4096 ] || return 1
-  [ "$(wc -l < "$1" | tr -d ' ')" -le 1 ] || return 1
-  head -n 1 -- "$1"
+  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  size=$(wc -c < "$1" | tr -d ' ')
+  [ "$size" -gt 0 ] && [ "$size" -le 4096 ] || return 1
+  [ "$(tr -cd '\n' < "$1" | wc -c | tr -d ' ')" = 1 ] || return 1
+  [ "$(tail -c 1 "$1" | od -An -c | tr -d ' ')" = '\n' ] || return 1
+  [ "$(tr -d '\000' < "$1" | wc -c | tr -d ' ')" = "$size" ] || return 1
+  IFS= read -r one_line < "$1" || return 1
+  printf '%s\n' "$one_line"
+}
+noinclude() {
+  [ -e "$1" ] || return 0
+  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  grep -q -i -E '\[[[:space:]]*include' "$1" 2>/dev/null && return 1
+  return 0
 }
 """
 
@@ -46,9 +57,9 @@ elif [ -f .git ]; then
   gitdir=$(realdir "$target") || exit 9
 else
   d=$root
-  while [ "$d" != "$base" ]; do
+  while [ -n "$d" ] && [ "$d" != / ] && [ "$d" != "$base" ]; do
     d=${d%/*}
-    [ -e "$d/.git" ] && exit 7
+    [ -n "$d" ] && [ -e "$d/.git" ] && exit 7
   done
   exit 6
 fi
@@ -74,6 +85,8 @@ else
 fi
 bad "$common" && exit 9
 [ -e "$common/objects/info/alternates" ] && exit 9
+[ -L "$common/worktrees" ] && exit 9
+[ -f "$common/config" ] && noinclude "$common/config" && noinclude "$gitdir/config.worktree" || exit 9
 printf '@COMMON %s\n@LINKED %s\n' "$common" "$linked"
 """
 
@@ -88,7 +101,7 @@ git() {
   command git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.pager=cat -c core.untrackedCache=false \
     --no-pager --no-optional-locks "$@"
 }
-[ -f "$gitdir/HEAD" ] && [ -f "$common/HEAD" ] || exit 9
+one "$gitdir/HEAD" >/dev/null && one "$common/HEAD" >/dev/null || exit 9
 printf '@REF %s\n' "$(git symbolic-ref -q HEAD 2>/dev/null)"
 printf '@HEAD %s\n' "$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)"
 printf '@BRANCHES\n'
@@ -101,6 +114,7 @@ head=$(one "$common/HEAD") || exit 9
 bad "$head" && exit 9
 printf 'M\t%s\t%s\n' "$main" "$head"
 n=0
+[ -L "$common/worktrees" ] && exit 9
 for d in "$common"/worktrees/*/; do
   d=${d%/}
   [ -e "$d" ] || continue
@@ -113,6 +127,12 @@ for d in "$common"/worktrees/*/; do
   bad "$back" && exit 9
   case "$back" in /*/.git) ;; *) exit 9;; esac
   real=$(realdir "${back%/*}") || real=-
+  if [ "$real" != - ]; then
+    link=$(one "$real/.git") || link=
+    case "$link" in "gitdir: "?*) link=${link#gitdir: };; *) link=;; esac
+    case "$link" in /*) ;; *) link=$real/$link;; esac
+    [ -n "$link" ] && [ "$(realdir "$link")" = "$(realdir "$d")" ] || real=-
+  fi
   lock=0
   [ -e "$d/locked" ] && lock=1
   printf 'W\t%s\t%s\t%s\n' "$real" "$lock" "$head"

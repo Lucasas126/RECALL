@@ -38,8 +38,8 @@ Backends in `file_panel.open_backends` (default `local`, `dev`) are open; any ot
   inside the working folder and not protected; (3) only then Git runs, pinned to those directories, with user and system config
   ignored, hooks, fsmonitor, pager, prompts and lazy fetch off, for the HEAD and `refs/heads`. Worktrees come from the common
   directory's own records (bounded by `file_panel.max_entries` while scanning); one outside the working folder, missing or protected
-  is only counted in `hidden_worktrees`. The folder must be the project root. Anything ambiguous is refused with
-  `unsupported_layout` (symlinked `.git`, malformed gitfile, object alternates, control characters or tabs in paths, forged or partial
+  is only counted in `hidden_worktrees`; a listed worktree must also point back (its `.git` file names its record), or it is hidden. The folder must be the project root. Anything ambiguous is refused with
+  `unsupported_layout` (symlinked `.git`, `worktrees` folder, config or HEAD, malformed or unterminated one-line files, object alternates, an `[include]` section in the repository or worktree config, control characters or tabs in paths, forged or partial
   worktree records, cut output). Branches and worktrees are capped (`truncated`). Error `code`: `not_git_repository`,
   `not_project_root`, `unsupported_layout` (400), `git_unavailable`, `not_found` (404), `outside_authorized_folder`, `protected_path` (403).
   Commits, diffs, remote branches and checkout are out of scope.
