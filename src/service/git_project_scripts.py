@@ -192,6 +192,20 @@ done
 for p in "$common"/objects/pack/*.promisor; do [ -e "$p" ] && exit 13; done
 """
 
+# Shared by the scripts that capture one bounded Git output: expects `$tmp/out` (at most limit+1 bytes) and `$tmp/rc` (the
+# Git exit status). Fails closed (12 over the limit, 11 anything inconsistent) and leaves `size` and `enc` (base64, one
+# line, verified by decoding it back) for the caller's `printf`.
+_FRAME_CHECK = r"""
+size=$(wc -c < "$tmp/out" | tr -d ' ')
+case "$size" in ''|*[!0-9]*) exit 11;; esac
+[ "$size" -gt "$limit" ] && exit 12
+[ "$(cat "$tmp/rc" 2>/dev/null)" = 0 ] || exit 11
+base64 < "$tmp/out" > "$tmp/enc" || exit 11
+enc=$(tr -d '\n' < "$tmp/enc") || exit 11
+[ "${#enc}" = "$(( (size + 2) / 3 * 4 ))" ] || exit 11
+printf '%s' "$enc" | base64 -d | cmp -s - "$tmp/out" || exit 11
+"""
+
 # needs: base, root, gitdir, common, limit (digits: maximum bytes of raw `git status` output), all already validated.
 # Runs the preflight in a subshell that must end with 0, then, in the same invocation, one `git status --porcelain=v2 -z`
 # (renames, untracked files, no submodule traversal, no optional locks so the index is never rewritten). Wire contract on
@@ -215,32 +229,34 @@ trap 'rm -rf "$tmp"' EXIT
   echo $? > "$tmp/rc"
 } | head -c "$((limit + 1))" > "$tmp/out"
 [ "$?" = 0 ] || exit 11
-size=$(wc -c < "$tmp/out" | tr -d ' ')
-case "$size" in ''|*[!0-9]*) exit 11;; esac
-[ "$size" -gt "$limit" ] && exit 12
-[ "$(cat "$tmp/rc" 2>/dev/null)" = 0 ] || exit 11
-base64 < "$tmp/out" > "$tmp/enc" || exit 11
-enc=$(tr -d '\n' < "$tmp/enc") || exit 11
-[ "${#enc}" = "$(( (size + 2) / 3 * 4 ))" ] || exit 11
-printf '%s' "$enc" | base64 -d | cmp -s - "$tmp/out" || exit 11
+""" + _FRAME_CHECK + r"""
 printf '@STATUS 1\n@BYTES %s\n@DATA\n%s\n@END\n' "$size" "$enc"
 """
 
-# needs: base, root, gitdir, common, ref (all validated by the caller except `ref`, a local branch name). Resolves, with no
-# revision expression, no network and no write, the immutable commit ids of `refs/heads/<ref>`, of HEAD and of their one
-# merge base. Same preflight and partial clone refusal as STATUS. Exit 0 prints, each line ending with LF:
-#   @COMPARE 1 / @REF refs/heads/<ref> / @REFOID <oid> / @HEADOID <oid> / @BASEOID <oid> / @DETACHED <0|1> / @END
-# Failure prints nothing on stdout: 9 unsafe config or layout, 10 no git, 11 git failed, 13 partial clone, 14 invalid
-# reference name, 15 no such local branch, 16 HEAD is unborn, 17 shallow repository, 18 no common history, 19 several
-# merge bases (ambiguous).
-COMPARE_BASE = _HELPERS + r"""
+# Resolves `ref` (a local branch name), HEAD and their unique merge base without revision expressions, network or writes.
+# Same preflight, pinned Git and partial clone refusal as STATUS. needs: base, root, gitdir, common, ref (all validated by
+# the caller except `ref`). Sets refoid, headoid, baseoid, detached. Exit codes: 9 unsafe config or layout, 10 no git,
+# 11 git failed, 13 partial clone, 14 invalid reference name, 15 no such local branch, 16 HEAD is unborn, 17 shallow
+# repository, 18 no common history, 19 several merge bases (ambiguous).
+# The name may be any valid UTF-8 Git allows in a branch (for example `mejora/a\u00f1adir`): control characters and non UTF-8
+# bytes are refused here, `git check-ref-format` decides the rest, and it is only ever used as the quoted, fully qualified
+# `refs/heads/<ref>`; it is never expanded, evaluated or parsed as a revision.
+_COMPARE_RESOLVE = _HELPERS + r"""
 ( """ + STATUS_PREFLIGHT_BODY + r""" )
 [ "$?" = 0 ] || exit 9
 """ + _PINNED + r"""
 cd -P -- "$root" 2>/dev/null || exit 9
 """ + _NO_PARTIAL + r"""
 oid() { case "$1" in ''|*[!0-9a-f]*) return 1;; esac; [ "${#1}" = 40 ] || [ "${#1}" = 64 ]; }
-case "$ref" in ''|-*|/*|*/|*[!A-Za-z0-9._/-]*|*..*|*.lock|*//*) exit 14;; esac
+utf8() {
+  b1=$(printf '[\200-\277]')
+  pat=$(printf '([\001-\177]|[\302-\337]%s|\340[\240-\277]%s|[\341-\354]%s%s|\355[\200-\237]%s|[\356\357]%s%s|\360[\220-\277]%s%s|[\361-\363]%s%s%s|\364[\200-\217]%s%s)*' \
+    "$b1" "$b1" "$b1" "$b1" "$b1" "$b1" "$b1" "$b1" "$b1" "$b1" "$b1" "$b1" "$b1" "$b1")
+  [ "$(printf '%s' "$1" | LC_ALL=C grep -c -x -E "$pat")" = 1 ]
+}
+case "$ref" in ''|-*) exit 14;; esac
+bad "$ref" && exit 14
+utf8 "$ref" || exit 14
 git check-ref-format "refs/heads/$ref" >/dev/null 2>&1 || exit 14
 if git symbolic-ref -q HEAD >/dev/null 2>&1; then detached=0; else detached=1; fi
 headoid=$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)
@@ -251,12 +267,40 @@ fi
 git show-ref --verify -q "refs/heads/$ref" >/dev/null 2>&1 || exit 15
 [ -e "$common/shallow" ] && exit 17
 refoid=$(git rev-parse -q --verify "refs/heads/$ref^{commit}" 2>/dev/null) && oid "$refoid" || exit 11
-bases=$(git merge-base --all "$refoid" "$headoid" 2>/dev/null)
+baseoid=$(git merge-base --all "$refoid" "$headoid" 2>/dev/null)
 rc=$?
-if [ "$rc" = 1 ] && [ -z "$bases" ]; then exit 18; fi
+if [ "$rc" = 1 ] && [ -z "$baseoid" ]; then exit 18; fi
 [ "$rc" = 0 ] || exit 11
-[ "$(printf '%s\n' "$bases" | wc -l | tr -d ' ')" = 1 ] || exit 19
-oid "$bases" || exit 11
+[ "$(printf '%s\n' "$baseoid" | wc -l | tr -d ' ')" = 1 ] || exit 19
+oid "$baseoid" || exit 11
+"""
+
+# needs: as `_COMPARE_RESOLVE`. Exit 0 prints, each line ending with LF:
+#   @COMPARE 1 / @REF refs/heads/<ref> / @REFOID <oid> / @HEADOID <oid> / @BASEOID <oid> / @DETACHED <0|1> / @END
+# Failure prints nothing on stdout (codes of `_COMPARE_RESOLVE`).
+COMPARE_BASE = _COMPARE_RESOLVE + r"""
 printf '@COMPARE 1\n@REF refs/heads/%s\n@REFOID %s\n@HEADOID %s\n@BASEOID %s\n@DETACHED %s\n@END\n' \
-  "$ref" "$refoid" "$headoid" "$bases" "$detached"
+  "$ref" "$refoid" "$headoid" "$baseoid" "$detached"
+"""
+
+# needs: as `_COMPARE_RESOLVE` plus limit (digits: maximum raw bytes of the Git output). Computes the ids itself, never
+# takes one from the caller, then runs one `git diff-tree -r -z --raw --numstat -M` from the merge base to HEAD: no file
+# content, no external diff or text conversion, no submodule traversal, no pager, no write. Raw output is NUL delimited
+# (`:<old mode> <new mode> <old oid> <new oid> <status><NUL><path>[<NUL><new path>]<NUL>` per entry, then one numstat
+# record per entry: `<added>\t<deleted>\t<path><NUL>`, or `<added>\t<deleted>\t<NUL><old><NUL><new><NUL>` for a rename or
+# copy; `-` counts mean binary). The header is the `@COMPARE` one with `@BYTES <n raw bytes>`, `@DATA`, one base64 line
+# (empty when n is 0, identical trees) and `@END`. Exit codes of `_COMPARE_RESOLVE` plus 12 output over `limit`.
+COMPARE_DIFF = _COMPARE_RESOLVE + r"""
+case "$limit" in ''|*[!0-9]*) exit 9;; esac
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/recall-compare.XXXXXX") || exit 11
+trap 'rm -rf "$tmp"' EXIT
+{
+  git -c diff.renames=true -c diff.renameLimit=1000 -c diff.ignoreSubmodules=all -c core.quotePath=false -c diff.external= \
+    diff-tree -r -z --raw --numstat -M --no-ext-diff --no-textconv --no-color --no-abbrev "$baseoid" "$headoid" -- 2>/dev/null
+  echo $? > "$tmp/rc"
+} | head -c "$((limit + 1))" > "$tmp/out"
+[ "$?" = 0 ] || exit 11
+""" + _FRAME_CHECK + r"""
+printf '@COMPARE 1\n@REF refs/heads/%s\n@REFOID %s\n@HEADOID %s\n@BASEOID %s\n@DETACHED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
+  "$ref" "$refoid" "$headoid" "$baseoid" "$detached" "$size" "$enc"
 """
