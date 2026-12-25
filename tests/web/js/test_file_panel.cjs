@@ -365,7 +365,7 @@ test("preview tabs: an explicit open or an agent card of a preview file keeps it
   const p2 = store.open({ root: "uploads", path: "b.md", agent: "nova" }, { preview: true }).tab;
   store.receive({ root: "uploads", path: "b.md", agent: "nova" }, { panelOpen: true });
   assert.equal(p2.preview, false);
-  const p3 = store.open({ root: "uploads", path: "c.md", agent: "nova" }, { preview: true, focus: false });
+  const p3 = store.open({ root: "uploads", path: "c.md", agent: "nova" }, { preview: true, focus: false }).tab;
   store.focus(p3.id);
   const p4 = store.open({ root: "uploads", path: "d.md", agent: "nova" }, { preview: true, focus: false });
   assert.equal(p4.replaced, p3.id);
