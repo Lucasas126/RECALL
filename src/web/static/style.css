@@ -861,6 +861,10 @@ details.thinking { border-left: 2px solid var(--line); padding-left: 10px; displ
 .sidebar-footer { position: relative; display: flex; align-items: center; gap: 2px; padding-top: 10px; border-top: 1px solid var(--line); }
 #user-avatar { margin-right: 10px; }   /* shape and colours shared with #agent-avatar */
 .sidebar-footer #user-name { flex: 1; min-width: 0; margin-right: 4px; }
+/* A narrow side panel never hides a button: they shrink first (down to 30px), then the avatar gives way. */
+.sidebar-footer { container-type: inline-size; }
+.sidebar-footer > .icon-btn { width: auto; flex: 0 1 36px; min-width: 30px; }
+@container (max-width: 205px) { #user-avatar { display: none; } }
 
 /* Composer: one card with the input and the chat options as compact chips */
 #composer-row { position: relative; display: flex; align-items: stretch; min-width: 0; margin: 0 var(--gutter) calc(14px + env(safe-area-inset-bottom)); gap: 6px; }
