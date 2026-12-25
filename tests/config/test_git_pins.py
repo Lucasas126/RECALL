@@ -84,7 +84,8 @@ class GitProjectPinsTests(unittest.TestCase):
             ("user-a", AGENT, "atlas", "a\nb"), ("user-a", AGENT, "atlas", "x" * 4097),
             ("user-a", AGENT, "atlas", "../up"), ("user-a", AGENT, "atlas", "a//b"),
             ("user-a", AGENT, "atlas", "./a"), ("user-a", AGENT, "atlas", "a/"),
-            ("user-a", AGENT, "atlas", "a\tb"),
+            ("user-a", AGENT, "atlas", "a\tb"), ("user-a", AGENT, "atlas", "a\x85b"), ("user-a", AGENT, "atlas", "a\u2028b"),
+            ("user-a", AGENT, "", "p"),
         ]
         for args in bad:
             with self.subTest(args=args), self.assertRaises(ValueError):

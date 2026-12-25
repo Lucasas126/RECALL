@@ -165,6 +165,59 @@ class PinsApiTests(PanelFixture):
         self.assertEqual(self.remove(root="notes").status_code, 400)
         self.assertEqual(self.remove(root="backend:Bad Name").status_code, 400)
 
+    # ------------------------------------------------------------------ malformed input is a 400, never a 500 and never contacts a backend
+    BAD_PATHS = ("a\tb", "a\x00b", "a\nb", "a\x1bb", "a\x7fb", "a\x85b", "a\u2028b", "\tproj\t\x01", "a//b/../c", "x" * 4097,
+                 "/abs", "~/x", "\\x")
+    BAD_ROOTS = ("backend:", "backend:Bad", "backend:1x", "backend:a b", "backend:a/b", "backend:" + "a" * 33, "backend:atlas\n",
+                 "backend:\u2028", "", "atlas", "notes")
+
+    def test_malformed_input_is_refused_before_discovery_and_storage(self) -> None:
+        with patch("src.service.files.FilePanel._run", side_effect=AssertionError("backend contacted")):
+            for path in self.BAD_PATHS:
+                with self.subTest(op="add", path=path):
+                    self.assertEqual(self.add(path).status_code, 400)
+                with self.subTest(op="remove", path=path):
+                    self.assertEqual(self.remove(path).status_code, 400)
+            for root in self.BAD_ROOTS:
+                with self.subTest(op="add", root=root):
+                    self.assertEqual(self.add(root=root).status_code, 400)
+                with self.subTest(op="remove", root=root):
+                    self.assertEqual(self.remove(root=root).status_code, 400)
+        self.assertEqual(self.stored(), "")
+        self.assertEqual(self.listed().json(), {"pins": [], "hidden": 0})
+
+    def test_wrong_types_are_422(self) -> None:
+        for body in ({"root": 1, "path": "p"}, {"root": "backend:atlas", "path": None}, {"path": "p"}, [], "x"):
+            with self.subTest(body=body):
+                self.assertEqual(self.client.post(URL, params={"agent": AGENT}, json=body).status_code, 422)
+
+    def test_valid_backend_names_follow_the_config_schema(self) -> None:
+        import re
+        from src.config.models import _BACKEND_NAME
+        from src.config.git_pins import validate_pin
+
+        self.assertEqual(validate_pin("a", ""), ("a", ""))
+        for name in ("a", "a-b_c9", "a" * 32):
+            self.assertTrue(re.match(_BACKEND_NAME, name))
+            self.assertEqual(validate_pin(name, "p")[0], name)
+        for name in ("", "A", "1a", "a" * 33, "a b", "a\n"):
+            with self.assertRaises(ValueError):
+                validate_pin(name, "p")
+
+    def test_the_validated_path_is_the_normalized_one(self) -> None:
+        self.assertEqual(self.add(" ./proj/ ").json()["path"], "proj")
+        self.assertEqual(self.remove(" ./proj/ ").json(), {"root": "backend:atlas", "path": "proj", "removed": True})
+
+    def test_pins_belong_to_the_person_not_to_the_owner_of_a_shared_agent(self) -> None:
+        space = "space-0a1b2c3d"
+        self.registries[space], self.sessions[space] = self.registries["user-a"], self.sessions["user-a"]
+        self.service.agent_owner.side_effect = lambda user, agent: space
+        self.grant()  # grants are keyed by the owner the request resolves to
+        self.assertTrue(self.add().json()["created"])
+        self.assertEqual(self.service.git_pins.list("user-a", AGENT), [("atlas", "proj")])
+        self.assertFalse((self.service.git_pins.root / space).exists())
+        self.assertEqual([p["path"] for p in self.listed().json()["pins"]], ["proj"])
+
     def test_body_is_strict(self) -> None:
         response = self.client.post(URL, params={"agent": AGENT}, json={"root": "backend:atlas", "path": "proj", "x": 1})
         self.assertEqual(response.status_code, 422)

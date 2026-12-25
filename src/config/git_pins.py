@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from pathlib import Path
 from typing import Annotated
 
@@ -29,13 +30,33 @@ class GitPinsFull(UserMessageError, RuntimeError):
     code = "git_pins_full"
 
 
+def _has_control(text: str) -> bool:
+    """Control characters (C0, DEL, C1) and Unicode line or paragraph separators."""
+    return any(unicodedata.category(c) in ("Cc", "Zl", "Zp") for c in text)
+
+
 def _valid_path(path: str) -> str:
     """A normalized folder relative to the backend's working folder ('' is that folder), without control characters."""
-    if not isinstance(path, str) or len(path) > MAX_PATH or any(ord(c) < 32 or ord(c) == 127 for c in path):
+    if not isinstance(path, str) or len(path) > MAX_PATH or _has_control(path):
         raise ValueError("invalid project path")
     if path and (path.startswith(("/", "~", "\\")) or any(part in ("", ".", "..") for part in path.split("/"))):
         raise ValueError("project path must be normalized and relative")
     return path
+
+
+def validate_pin(backend: str, path: str) -> tuple[str, str]:
+    """(backend, normalized folder) of a shortcut from raw input; ValueError when either is malformed.
+
+    The backend name follows the terminal backend schema; the folder is trimmed and its `.` and empty parts dropped.
+    """
+    if not isinstance(backend, str) or not _BACKEND.fullmatch(backend):
+        raise ValueError("invalid backend name")
+    if not isinstance(path, str) or len(path) > MAX_PATH or _has_control(path):
+        raise ValueError("invalid project path")
+    if path.strip().startswith(("/", "~", "\\")):
+        raise ValueError("project path must be relative")
+    folder = "/".join(part for part in path.strip().split("/") if part not in ("", "."))
+    return backend, _valid_path(folder)
 
 
 class _Pin(BaseModel):
