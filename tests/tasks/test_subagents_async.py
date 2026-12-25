@@ -634,6 +634,55 @@ class ToolTests(AsyncFixture):
             self.call(tools, "task_wait", ids=[started["id"]], timeout_s=30)
         self.release_child.set()
 
+    def test_task_wait_returns_early_for_queued_input_and_the_task_keeps_its_wake(self) -> None:
+        self.child_behavior = "slow"
+        tools = self.tools()
+        started = json.loads(self.call(tools, "task_start", goal="find X"))  # wake on
+        self.current.input_pending = lambda: True
+        began = monotonic()
+        waited = json.loads(self.call(tools, "task_wait", ids=[started["id"]], timeout_s=60))
+        self.assertLess(monotonic() - began, 5)
+        self.assertEqual((waited["done"], waited["running"]), ([], [started["id"]]))
+        self.assertNotIn((USER, started["id"]), self.manager._waiting)
+        self.release_child.set()
+        self.assertTrue(until(lambda: self.settled(1)))  # it was not consumed: the result still arrives once
+        self.assertEqual(len(self.wakes()), 1)
+
+    def test_task_wait_without_pending_input_keeps_waiting(self) -> None:
+        self.child_behavior = "slow"
+        tools = self.tools()
+        started = json.loads(self.call(tools, "task_start", goal="find X", wake=False))
+        self.current.input_pending = lambda: False
+        with patch("src.service.tasks.MAX_WAIT_SECONDS", 1):
+            began = monotonic()
+            waited = json.loads(self.call(tools, "task_wait", ids=[started["id"]], timeout_s=60))
+        self.assertGreaterEqual(monotonic() - began, 0.9)
+        self.assertEqual(waited["running"], [started["id"]])
+        self.release_child.set()
+
+    def test_task_wait_hands_back_the_tasks_that_ended_and_lists_the_rest(self) -> None:
+        self.child_behavior = "ok"
+        tools = self.tools()
+        done = json.loads(self.call(tools, "task_start", goal="quick", wake=False))
+        self.assertTrue(until(lambda: self.record(done["id"])["status"] == "done"))
+        self.child_behavior = "slow"
+        slow = json.loads(self.call(tools, "task_start", goal="slow", wake=False))
+        self.current.input_pending = lambda: True
+        waited = json.loads(self.call(tools, "task_wait", ids=[done["id"], slow["id"]], timeout_s=60))
+        self.assertEqual([item["id"] for item in waited["done"]], [done["id"]])
+        self.assertEqual(waited["running"], [slow["id"]])
+        self.release_child.set()
+
+    def test_the_wake_of_a_task_that_ends_during_an_early_return_is_not_lost(self) -> None:
+        self.child_behavior = "slow"
+        tools = self.tools()
+        started = json.loads(self.call(tools, "task_start", goal="find X"))
+        self.current.input_pending = lambda: True
+        self.call(tools, "task_wait", ids=[started["id"]], timeout_s=60)
+        self.release_child.set()
+        self.assertTrue(until(lambda: self.settled(1)))
+        self.assertEqual(self.wakes()[0]["task_ids"], [started["id"]])
+
     def test_task_send_and_steer_through_the_tools(self) -> None:
         tools = self.tools()
         task_id = json.loads(self.call(tools, "task_start", goal="find X", wake=False))["id"]
