@@ -1863,7 +1863,8 @@ class TaskManager:
             self._service.drop_queued_task_runs(user_id, parent["agent_id"], parent["chat_id"], [_run_id(queued[0])])
 
     def wait(self, parent: RunContext, ids: list[str], timeout_s: int = 60) -> dict:
-        """Block until every task ended or the timeout (max 120 s); a steering message of the user ends the wait.
+        """Block until every task ended or the timeout (max 120 s); a steering message of the user ends the wait, and so
+        does a queued web message when the run offers `input_pending` (nothing is cancelled).
 
         Results returned here are consumed; a task that ends while the parent waits never wakes it.
         """
@@ -1890,6 +1891,8 @@ class TaskManager:
                     break
                 if parent.cancellation is not None:
                     parent.cancellation.raise_if_cancelled()
+                if parent.input_pending is not None and parent.input_pending():
+                    break  # a queued message joins the reply at its next boundary: hand back what ended, the rest stays running
                 sleep(0.2)
             for record in ended:
                 self.consume(user_id, record["id"])

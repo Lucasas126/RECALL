@@ -3222,12 +3222,12 @@ class ChatService:
         if items := conversations.queue_recover(chat_id):
             self._enqueue_batch(user_id, agent_id, slot, chat_id, items, steer=False)
 
-    def _steer_source(
+    def _queue_deliverable(
         self, user_id: str, agent_id: str, slot: _AgentSlot, run: _MessageRun,
-    ) -> Optional[Callable[[], Optional[dict]]]:
-        """What the running reply asks at its safe boundaries: the queued web messages, merged into one user turn.
+    ) -> Optional[Callable[[], bool]]:
+        """Whether a queued web message may join `run` now; None when this reply never takes queued messages.
 
-        Only a web reply steers; the agent commits the turn and clears the sidecar items together (`_queue_ids`).
+        The callable only reads, and the caller holds `slot.state` when it needs the answer to stay true.
         """
         if run.channel != "web" or run.compact is not None:
             return None
@@ -3236,11 +3236,29 @@ class ChatService:
         if conversations.is_task_chat(chat_id):
             return None
 
+        def deliverable() -> bool:
+            if run.keep_queue or chat_id in slot.queue_holds or run.cancellation.is_cancelled():
+                return False  # a queued message is being edited, or the reply is ending
+            return conversations.has_queue(chat_id)
+
+        return deliverable
+
+    def _steer_source(
+        self, user_id: str, agent_id: str, slot: _AgentSlot, run: _MessageRun,
+    ) -> Optional[Callable[[], Optional[dict]]]:
+        """What the running reply asks at its safe boundaries: the queued web messages, merged into one user turn.
+
+        Only a web reply steers; the agent commits the turn and clears the sidecar items together (`_queue_ids`).
+        """
+        deliverable = self._queue_deliverable(user_id, agent_id, slot, run)
+        if deliverable is None:
+            return None
+        conversations = self._conversations(user_id, agent_id)
+        chat_id = run.chat_id
+
         def steer() -> Optional[dict]:
             with slot.state:
-                if run.keep_queue or chat_id in slot.queue_holds or run.cancellation.is_cancelled():
-                    return None  # a queued message is being edited, or the reply is ending
-                if not conversations.has_queue(chat_id):
+                if not deliverable():
                     return None
                 items = conversations.queue_recover(chat_id)
             if not items:
@@ -4706,6 +4724,20 @@ class ChatService:
             if run.compact is None:
                 self._compact_after_reply(slot, chat_id)
 
+    def _input_pending(
+        self, user_id: str, agent_id: str, slot: _AgentSlot, run: _MessageRun,
+    ) -> Optional[Callable[[], bool]]:
+        """The read-only check a waiting tool uses to return early: the same rule as the steering of queued messages."""
+        deliverable = self._queue_deliverable(user_id, agent_id, slot, run)
+        if deliverable is None:
+            return None
+
+        def pending() -> bool:
+            with slot.state:
+                return deliverable()
+
+        return pending
+
     def _work_reply(self, user_id: str, agent_id: str, slot: _AgentSlot, run: _MessageRun) -> None:
         chat_id = run.chat_id
         run.model_profiles = self._profiles_for(self._user(user_id))
@@ -4729,6 +4761,7 @@ class ChatService:
             approval_mode_now=lambda chat=chat_id: self.approval_mode(user_id, agent_id, chat),
             review=lambda payload: self.review_approval(user_id, payload, profiles=run.model_profiles),
             permissions=self._permissions, reviewer_prompt=_ReviewerPromptPort(self), agents=self._agent_admin, automations=self._automations,
+            input_pending=self._input_pending(user_id, agent_id, slot, run),
         )
         if (mark := self._conversations(user_id, agent_id).task_mark(chat_id)) is not None:
             self._tasks.bind_worker(context, mark)  # a worker's approvals are asked in its parent's chat

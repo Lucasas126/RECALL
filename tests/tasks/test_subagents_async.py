@@ -12,7 +12,7 @@ from unittest.mock import patch
 from tests.tasks import test_subagents as base
 
 from src.agent.toolsets.delegate import TaskError
-from src.service.tasks import TaskManager, wake_block, wake_frame
+from src.service.tasks import FINAL_STATES, TaskManager, wake_block, wake_frame
 
 USER, AGENT = "user-one", "agent-one"
 
@@ -633,6 +633,69 @@ class ToolTests(AsyncFixture):
         with self.assertRaises(GenerationCancelled):
             self.call(tools, "task_wait", ids=[started["id"]], timeout_s=30)
         self.release_child.set()
+
+    def test_task_wait_returns_early_for_queued_input_and_the_task_keeps_its_wake(self) -> None:
+        self.child_behavior = "slow"
+        tools = self.tools()
+        started = json.loads(self.call(tools, "task_start", goal="find X"))  # wake on
+        self.current.input_pending = lambda: True
+        began = monotonic()
+        waited = json.loads(self.call(tools, "task_wait", ids=[started["id"]], timeout_s=60))
+        self.assertLess(monotonic() - began, 5)
+        self.assertEqual((waited["done"], waited["running"]), ([], [started["id"]]))
+        self.assertNotIn((USER, started["id"]), self.manager._waiting)
+        self.release_child.set()
+        self.assertTrue(until(lambda: self.settled(1)))  # it was not consumed: the result still arrives once
+        self.assertEqual(len(self.wakes()), 1)
+
+    def test_task_wait_without_pending_input_keeps_waiting(self) -> None:
+        self.child_behavior = "slow"
+        tools = self.tools()
+        started = json.loads(self.call(tools, "task_start", goal="find X", wake=False))
+        self.current.input_pending = lambda: False
+        with patch("src.service.tasks.MAX_WAIT_SECONDS", 1):
+            began = monotonic()
+            waited = json.loads(self.call(tools, "task_wait", ids=[started["id"]], timeout_s=60))
+        self.assertGreaterEqual(monotonic() - began, 0.9)
+        self.assertEqual(waited["running"], [started["id"]])
+        self.release_child.set()
+
+    def test_task_wait_hands_back_the_tasks_that_ended_and_lists_the_rest(self) -> None:
+        self.child_behavior = "ok"
+        tools = self.tools()
+        done = json.loads(self.call(tools, "task_start", goal="quick", wake=False))
+        self.assertTrue(until(lambda: self.record(done["id"])["status"] == "done"))
+        self.child_behavior = "slow"
+        slow = json.loads(self.call(tools, "task_start", goal="slow", wake=False))
+        self.current.input_pending = lambda: True
+        waited = json.loads(self.call(tools, "task_wait", ids=[done["id"], slow["id"]], timeout_s=60))
+        self.assertEqual([item["id"] for item in waited["done"]], [done["id"]])
+        self.assertEqual(waited["running"], [slow["id"]])
+        self.release_child.set()
+
+    def test_the_wake_of_a_task_that_ends_while_the_wait_yields_is_delivered_once(self) -> None:
+        self.child_behavior = "slow"
+        tools = self.tools()
+        started = json.loads(self.call(tools, "task_start", goal="find X"))
+        task_id = started["id"]
+        seen_waiting: list[bool] = []
+
+        def pending() -> bool:  # the task ends while `_waiting` still holds it, just before the wait returns
+            self.release_child.set()
+            self.assertTrue(until(lambda: self.record(task_id)["status"] in FINAL_STATES))
+            seen_waiting.append((USER, task_id) in self.manager._waiting)
+            return True
+
+        self.current.input_pending = pending
+        waited = json.loads(self.call(tools, "task_wait", ids=[task_id], timeout_s=60))
+        self.assertEqual(seen_waiting, [True])
+        self.assertNotIn((USER, task_id), self.manager._waiting)
+        self.assertEqual(len(waited["done"]) + len(waited["running"]), 1)  # reported once, here or as running
+        self.assertTrue(until(lambda: self.settled(1) or self.record(task_id)["wake"]["state"] == "consumed"))
+        delivered = len(self.wakes())
+        consumed = self.record(task_id)["wake"]["state"] == "consumed"
+        self.assertEqual(delivered + (1 if waited["done"] else 0), 1, "exactly one delivery: the wait or the wake")
+        self.assertEqual(consumed, bool(waited["done"]))
 
     def test_task_send_and_steer_through_the_tools(self) -> None:
         tools = self.tools()

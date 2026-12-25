@@ -13,6 +13,8 @@ from tests.tasks.test_subagents_async import AGENT, USER, AsyncFixture, until  #
 
 from src.agent.toolsets.processes import process_registry  # noqa: E402
 from src.terminal.backends import LocalBackend  # noqa: E402
+from src.terminal.context import RunContext, run_context  # noqa: E402
+from src.providers.cancellation import CancellationToken  # noqa: E402
 
 
 class ProcessWakeTests(AsyncFixture):
@@ -36,6 +38,30 @@ class ProcessWakeTests(AsyncFixture):
         self.assertIn(pid, content)
         self.assertIn("exit code 2", content)
         self.assertIn('<process_output untrusted="true">\nbuilt\n</process_output>', content)
+
+    def test_a_wait_that_yields_early_leaves_the_notification_of_the_running_process(self) -> None:
+        from src.agent.toolsets.processes import build_process_tools
+        from src.config.models import AgentTerminalBackend, AgentTerminalConfig, LocalBackendConfig, TerminalSettings
+        from src.terminal.audit import audit_path
+        from src.terminal.session import TerminalSession
+        from tests.support.terminal_helpers import mode_ruleset
+
+        backend = LocalBackend("box", LocalBackendConfig(type="local", workdir=str(self.data)))
+        session = TerminalSession(
+            backend, AgentTerminalConfig(backends={"box": AgentTerminalBackend(workdir=str(self.data))}),
+            TerminalSettings(), rules=mode_ruleset("off"), user_id=USER, agent_id=AGENT, name="box",
+            audit_file=audit_path(self.data, USER, AGENT), local=True,
+        )
+        wait = {t.__name__: t for t in build_process_tools({"box": session}, "box", self.data, agent_id=AGENT, user_id=USER)}["process_wait"]
+        pid = self.run_process("sleep 1.5; echo finished")
+        run = RunContext(USER, AGENT, self.chat, None, lambda *a: None, CancellationToken(), input_pending=lambda: True)
+        with run_context(run):
+            reply = wait(pid, 60)
+        self.assertIn("still running", reply)
+        self.assertNotIn("after 60s", reply)
+        self.assertTrue(until(lambda: self.process_wakes() and self.idle() and self.history()[-1]["role"] == "assistant", timeout=15))
+        self.assertEqual(len(self.process_wakes()), 1)  # not marked as read by the early return: it still notifies, once
+        self.assertIn("finished", self.process_wakes()[0]["content"])
 
     def test_notify_false_stays_silent(self) -> None:
         pid = self.run_process("echo quiet", notify=False)

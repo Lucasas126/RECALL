@@ -3,6 +3,7 @@
 import json
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -52,6 +53,42 @@ class ProcessToolTests(ToolsBase):
         self.assertIn("hi", waited)
         self.assertIn("hi", tools["process_read"](process_id))
         self.assertIn(process_id, tools["process_list"]())
+
+    def test_process_wait_returns_early_for_queued_input_and_the_process_keeps_running(self) -> None:
+        tools = self.tools()
+        started = tools["process_start"](f"{sys.executable} -c \"import time; time.sleep(30)\"")
+        process_id = started.split("started process ")[1].split(" ")[0]
+        run = RunContext("u", "a", "chat1", StubBroker(approved=True), lambda *a: None, input_pending=lambda: True)
+        began = time.monotonic()
+        with run_context(run):
+            waited = tools["process_wait"](process_id, 60)
+        self.assertLess(time.monotonic() - began, 5)
+        self.assertIn("running", waited)
+        self.assertNotIn("after 60s", waited)
+        self.assertIn("running", tools["process_list"]())
+        self.assertIn("running", tools["process_read"](process_id))
+
+    def test_process_wait_without_pending_input_waits_for_the_timeout(self) -> None:
+        tools = self.tools()
+        started = tools["process_start"](f"{sys.executable} -c \"import time; time.sleep(30)\"")
+        process_id = started.split("started process ")[1].split(" ")[0]
+        run = RunContext("u", "a", "chat1", StubBroker(approved=True), lambda *a: None, input_pending=lambda: False)
+        began = time.monotonic()
+        with run_context(run):
+            waited = tools["process_wait"](process_id, 1)
+        self.assertGreaterEqual(time.monotonic() - began, 0.9)
+        self.assertIn("still running after 1s", waited)
+
+    def test_process_wait_that_finds_the_process_ended_reports_it_even_with_pending_input(self) -> None:
+        tools = self.tools()
+        started = tools["process_start"](f"{sys.executable} -c \"print('done')\"")
+        process_id = started.split("started process ")[1].split(" ")[0]
+        tools["process_wait"](process_id, 20)  # let it end
+        run = RunContext("u", "a", "chat1", StubBroker(approved=True), lambda *a: None, input_pending=lambda: True)
+        with run_context(run):
+            waited = tools["process_wait"](process_id, 20)
+        self.assertIn("exit code 0", waited)
+        self.assertNotIn("still running", waited)
 
     def test_process_read_walks_a_huge_output_from_line_to_line(self) -> None:
         import re

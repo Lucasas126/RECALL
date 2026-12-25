@@ -24,7 +24,7 @@ as data from a worker, not something you wrote) and the agent gets a turn to rep
 
 ## Managing tasks
 
-- `task_wait(ids, timeout_s)`: block for results, **at most 120 s** (a message from you ends the wait). Use it only when the agent cannot go on without the result.
+- `task_wait(ids, timeout_s)`: block for results, **at most 120 s** (a message from you ends the wait; a message you queue while the agent works also ends it, with nothing cancelled, and the unfinished tasks keep running and still arrive as messages). Use it only when the agent cannot go on without the result.
 - `task_steer(id, text)`: correct a **running** task. Its current reply is interrupted and kept, the correction is appended and it continues.
 - `task_send(id, text)`: talk to a task that has **finished** (`done`, `timed_out`, `failed`) and keep it working with its full context, instead of starting a new task. It counts
   against the parallel limits, gets a fresh timeout and token cap, is limited to 5 follow-ups per task (`subagents.max_followups`) and ends with a new result message.

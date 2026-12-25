@@ -195,12 +195,20 @@ def build_process_tools(
             return error
         run = current_run()
         cancel = run.cancellation.is_cancelled if run is not None and run.cancellation is not None else None
-        registry.wait(user_id, id, timeout_s, cancelled=cancel)
+        pending = run.input_pending if run is not None else None
+        early = False
+
+        def leave() -> bool:
+            nonlocal early
+            early = early or (pending is not None and pending())
+            return early or (cancel is not None and cancel())
+
+        registry.wait(user_id, id, timeout_s, cancelled=leave)
         data = registry.read(user_id, id, 30)
         out, _ = clean(data["output"], 20_000)
         if data["state"] != RUNNING:
             registry.mark_seen(user_id, id)
-        state = "" if data["state"] != RUNNING else f"\nstill running after {timeout_s}s"
+        state = "" if data["state"] != RUNNING else ("\nstill running" if early else f"\nstill running after {timeout_s}s")
         return f"{_summary(data)}{state}\n" + (out if out.strip() else "(no output yet)")
 
     @tool

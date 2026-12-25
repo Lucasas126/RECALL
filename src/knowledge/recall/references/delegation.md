@@ -28,7 +28,7 @@ Do not poll: after `task_start` keep helping the user and let the result arrive.
 
 ## Wait, or continue? task_send, or task_steer?
 
-- Continue the conversation by default; the result will come. Use `task_wait(ids, timeout_s)` (at most 120 s; a user message ends it) only when you cannot answer without the result, and `wait=true` when you launch one task and need it right now. `task_wait` returns the results that ended and the ids still running.
+- Continue the conversation by default; the result will come. Use `task_wait(ids, timeout_s)` (at most 120 s; a user message, even a queued one, ends it) only when you cannot answer without the result, and `wait=true` when you launch one task and need it right now. `task_wait` returns the results that ended and the ids still running.
 - `task_steer(id, text)`: the task is **still running** and heading the wrong way. Its current reply is interrupted (the partial text is kept) and it continues with your correction.
 - `task_send(id, text)`: the task has **finished** (`done`, `timed_out`, `failed`; not `cancelled`, not `owner_lost`) and you want more from it: it keeps its full context, so ask the follow-up instead of launching a new task and rewriting the context. At most 5 follow-ups per task, each counts as a running task, gets a fresh timeout and token budget and ends with a new result message.
 - `task_stop(id)` ends a running task and keeps its partial result (no message). `task_list(status)` shows your tasks of this chat (`unread` marks results you have not seen); `task_result(id, full)` gives the capped result, or with `full=true` the worker's whole final answer.
