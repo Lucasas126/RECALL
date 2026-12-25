@@ -179,3 +179,18 @@ test("sources never touch innerHTML or invent counts from text", () => {
   const src = require("node:fs").readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", "gitchanges.js"), "utf8");
   assert.equal(/innerHTML|document\./.test(src), false);
 });
+
+test("a status that is too large, unreadable or from a partial clone gets a friendly translated message, not the server text", async () => {
+  const gp = require(path.join(__dirname, "..", "..", "..", "src", "web", "static", "gitprojects.js"));
+  const t = (s) => `~${s}`;
+  for (const [reason, kind] of [["status_too_large", "too_large"], ["status_unreadable", "unreadable"], ["partial_clone_unsupported", "unsupported"]]) {
+    const out = gp.describeError(fail(reason === "status_too_large" ? 413 : 400, "the server text", reason), t);
+    assert.equal(out.kind, kind, reason);
+    assert.notEqual(out.message, "the server text");
+    assert.ok(out.message.startsWith("~"), `translated: ${reason}`);
+  }
+  const { ctl } = make({ gitStatus: async () => { throw fail(413, "the status is too large", "status_too_large"); } });
+  await ctl.load("backend:orion", "app");
+  assert.equal(ctl.state.error.kind, "too_large");
+  assert.notEqual(ctl.state.error.message, "the status is too large");
+});

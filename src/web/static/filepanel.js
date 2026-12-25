@@ -670,6 +670,9 @@ function tabDropIndex(centers, x) {
       function renderExplorer() {
         const filesBody = opts.mount();
         if (!filesBody) return;
+        // a redraw replaces every control: keep the focus on the Git control that had it (data-gp), also across the redraws of a slow read
+        const held = document.activeElement;
+        if (!focusKey && held && filesBody.contains?.(held) && held.dataset?.gp) focusKey = held.dataset.gp;
         closeMenu();
         const nodes = [];
         if (explorer.agent) {

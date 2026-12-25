@@ -37,6 +37,9 @@
       protected_path: ["forbidden", "This folder is outside the folder you can browse."],
       not_found: ["missing", "This folder no longer exists."],
       git_pins_full: ["full", "Too many saved projects. Remove one first."],
+      status_too_large: ["too_large", "This project has too many changes to list here."],
+      status_unreadable: ["unreadable", "The status of this project could not be read."],
+      partial_clone_unsupported: ["unsupported", "Partial clones are not supported here."],
     };
     if (byReason[reason]) return { kind: byReason[reason][0], message: t(byReason[reason][1]) };
     if (typeof error?.status !== "number") return { kind: "offline", message: t("Could not reach the server.") };
