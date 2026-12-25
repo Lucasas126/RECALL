@@ -5520,13 +5520,26 @@ async function toggleDreamsHidden() {
   }
 }
 
+// A floating panel closes on a press outside it (capture phase, so a handler that stops the event or
+// re-renders its target cannot keep it open) and when focus moves into an iframe (split view, PDF preview),
+// whose clicks never reach this document.
+function closeOnOutsidePress(box, isOpen, close) {
+  const outside = (event) => {
+    if (!isOpen()) return;
+    const path = event.composedPath?.() ?? [];
+    if (path.includes(box) || box.contains(event.target)) return;
+    close();
+  };
+  document.addEventListener("pointerdown", outside, true);
+  window.addEventListener("blur", () => { if (isOpen() && document.activeElement?.tagName === "IFRAME") close(); });
+}
+
 $("dream-running-toggle").addEventListener("click", () => {
   const body = $("dream-running-body");
   body.hidden = !body.hidden;
   $("dream-running-toggle").setAttribute("aria-expanded", String(!body.hidden));
 });
-document.addEventListener("click", (event) => {
-  if ($("dream-running-body").hidden || $("dream-running").contains(event.target) || !event.target.isConnected) return;
+closeOnOutsidePress($("dream-running"), () => !$("dream-running-body").hidden, () => {
   $("dream-running-body").hidden = true;
   $("dream-running-toggle").setAttribute("aria-expanded", "false");
 });
@@ -14888,9 +14901,7 @@ $("claude-usage-toggle").addEventListener("click", () => {
   setClaudeUsageOpen(open);
   if (open && !profileUi.config && !profileUi.error) requestModelProfiles();
 });
-document.addEventListener("pointerdown", (event) => {
-  if (!$("claude-usage-body").hidden && !$("claude-usage").contains(event.target)) setClaudeUsageOpen(false);
-});
+closeOnOutsidePress($("claude-usage"), () => !$("claude-usage-body").hidden, () => setClaudeUsageOpen(false));
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !$("claude-usage-body").hidden) { setClaudeUsageOpen(false); $("claude-usage-toggle").focus(); }
 });
@@ -15013,9 +15024,7 @@ function setContextOpen(open) {
   }
 }
 $("context-usage-toggle").addEventListener("click", () => setContextOpen($("context-usage-body").hidden));
-document.addEventListener("pointerdown", (event) => {
-  if (!$("context-usage-body").hidden && !$("context-usage").contains(event.target)) setContextOpen(false);
-});
+closeOnOutsidePress($("context-usage"), () => !$("context-usage-body").hidden, () => setContextOpen(false));
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !$("context-usage-body").hidden) { setContextOpen(false); $("context-usage-toggle").focus(); }
 });
