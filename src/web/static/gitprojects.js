@@ -68,14 +68,14 @@
     const branches = (project?.branches || []).filter((b) => !b.worktree).map((b) => ({
       kind: "branch",
       label: b.name,
-      detail: t("No accessible worktree: its files cannot be shown yet"),
       current: Boolean(b.current),
       open: false,
     }));
     const notes = [];
     if (project?.hidden_worktrees > 0) notes.push(t("{n} worktrees are outside the folder you can browse or not available", { n: project.hidden_worktrees }));
     if (project?.truncated) notes.push(t("Only the first branches and worktrees are shown."));
-    return { worktrees, branches, notes };
+    const explanation = branches.length ? t("Their files cannot be shown yet.") : "";
+    return { worktrees, branches, explanation, notes };
   }
 
   function createGitProjects({ client, onChange = () => {}, t = defaultT }) {

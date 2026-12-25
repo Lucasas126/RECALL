@@ -183,7 +183,8 @@ test("view: branches and worktrees; a branch without worktree is informational a
   const { worktrees, branches, notes } = v.branch.choices;
   assert.deepEqual(worktrees.map((w) => [w.label, w.open, w.current, w.locked]), [["main", true, true, false], ["Detached at ddddddd", true, false, true], ["Bare repository", false, false, false]]);
   assert.deepEqual(branches.map((b) => [b.label, b.open]), [["topic", false]]);
-  assert.match(branches[0].detail, /cannot be shown yet/);
+  assert.equal(branches[0].detail, undefined, "no repeated subtitle per row");
+  assert.match(v.branch.choices.explanation, /cannot be shown yet/, "one explanation for the whole section");
   assert.equal(notes.length, 2);
   assert.deepEqual(v.actions.map((a) => a.id), ["show", "save-here"], "inside the project: still can re-show it from another folder");
   const outside = gp.view(ctl.state, { root: "backend:orion", path: "other", rootInfo: { kind: "backend", open: true, granted: true } });
@@ -246,4 +247,10 @@ test("history: a worktree switch is one folder stop; Back leaves a preview tab f
   step = fp.historyStep(step.history, -1);
   assert.deepEqual(step.stop, folder("app"), "second Back returns to the previous project folder");
   assert.equal(fp.historyStep(step.history, -1), null);
+});
+
+test("no explanation when every branch has a worktree", () => {
+  const c = gp.branchChoices(project({ branches: [{ name: "main", commit: "a".repeat(40), current: true, worktree: "app" }] }));
+  assert.equal(c.explanation, "");
+  assert.equal(c.branches.length, 0);
 });

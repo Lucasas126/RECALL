@@ -235,7 +235,14 @@ button.fp-agenttab[aria-selected="true"]:not(.icon-btn):not(.link):not(.primary)
 .fp-tab-preview .fp-tab-label { font-style: italic; }
 
 /* ---- saved Git projects: a quiet strip under the explorer toolbar (see gitprojects.js); only shown on a backend folder or when something is saved */
-.fp-git { border-bottom: 1px solid var(--line); background: var(--panel); }
+#fp-files-body, .fp-agentbody { container: fpbody / inline-size; }
+.fp-git { display: grid; grid-template-columns: minmax(0, 1fr); border-bottom: 1px solid var(--line); background: var(--panel); }
+.fp-git > :not(.fp-githead):not(.fp-gitbranch) { grid-column: 1 / -1; }
+/* wide enough: the branch selector sits next to the header, otherwise it stacks under it */
+@container fpbody (min-width: 400px) {
+  .fp-git:has(.fp-gitbranch) { grid-template-columns: auto minmax(0, 1fr); }
+  .fp-git:has(.fp-gitbranch) > .fp-gitbranch { padding: 2px 8px 2px 0; justify-content: flex-end; }
+}
 .fp-githead, .fp-gitbranch { display: flex; align-items: center; gap: 4px; padding: 2px 6px 2px 8px; min-width: 0; }
 .fp-gitbranch { padding-top: 0; padding-bottom: 6px; }
 .fp-gitbtn, button.fp-gitbtn:not(.icon-btn):not(.link):not(.primary) { display: inline-flex; align-items: center; gap: 6px; min-width: 0; min-height: 0; height: 28px; padding: 0 6px; font-size: var(--s-1); font-weight: 500; border: 0; border-radius: var(--radius-sm); background: none; color: var(--muted); cursor: pointer; }
@@ -254,6 +261,8 @@ button.fp-agenttab[aria-selected="true"]:not(.icon-btn):not(.link):not(.primary)
 .fp-gitpin .fp-name { display: flex; flex-direction: column; line-height: 1.25; }
 .fp-gitpin[aria-current="true"] { background: var(--accent-soft); }
 .fp-menudetail { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: var(--s-2); font-weight: 400; }
+.fp-menunote { padding: 0 8px 4px; color: var(--muted); font-size: var(--s-2); }
+.fp-gitbranch .fp-gitpick { min-width: 0; }
 .fp-menuhead { padding: 6px 8px 2px; color: var(--muted); font-size: var(--s-2); font-weight: 600; }
 .fp-menuinfo, button.fp-menuinfo:not(.icon-btn):not(.link):not(.primary) { cursor: default; color: var(--muted); }
 .fp-menuinfo:hover:not(:disabled) { background: none; }

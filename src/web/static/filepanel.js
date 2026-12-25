@@ -525,6 +525,7 @@ function tabDropIndex(centers, x) {
       if (label) menu.setAttribute("aria-label", label);
       for (const item of items) {
         if (item.heading) { menu.append(el("div", "fp-menuhead", item.heading)); continue; }
+        if (item.note) { const note = el("div", "fp-menunote", item.note); note.id = "fp-menunote"; menu.append(note); continue; }
         const button = el("button", "fp-menuitem");
         button.type = "button";
         button.setAttribute("role", item.checked === undefined ? "menuitem" : "menuitemradio");
@@ -536,6 +537,7 @@ function tabDropIndex(centers, x) {
         if (item.checked) button.append(icon("check"));
         if (item.info) {   // information only: readable and focusable, does nothing
           button.setAttribute("aria-disabled", "true");
+          if (item.describedBy) button.setAttribute("aria-describedby", item.describedBy);
           button.classList.add("fp-menuinfo");
           button.addEventListener("click", () => {});
         } else button.addEventListener("click", () => { closeMenu(); item.onPick(); });
@@ -546,6 +548,8 @@ function tabDropIndex(centers, x) {
       menu.style.top = `${Math.round(rect.bottom + 4)}px`;
       if (align === "right") menu.style.right = `${Math.max(8, Math.round(window.innerWidth - rect.right))}px`;
       else menu.style.left = `${Math.max(8, Math.round(rect.left))}px`;
+      const overflow = menu.getBoundingClientRect().right - (window.innerWidth - 8);   // never leave the window (an anchor at the right edge)
+      if (overflow > 0) { menu.style.right = ""; menu.style.left = `${Math.max(8, Math.round(menu.getBoundingClientRect().left - overflow))}px`; }
       anchor.setAttribute("aria-expanded", "true");
       const buttons = [...menu.querySelectorAll("button")];
       const onDown = (event) => { if (!menu.contains(event.target) && !anchor.contains(event.target)) closeMenu(); };
@@ -803,7 +807,7 @@ function tabDropIndex(centers, x) {
           pick.setAttribute("aria-haspopup", "menu");
           pick.setAttribute("aria-expanded", "false");
           pick.append(icon("branch"), el("span", "fp-gitlabel", v.branch.label), icon("chevron"));
-          const { worktrees, branches, notes } = v.branch.choices;
+          const { worktrees, branches, explanation, notes } = v.branch.choices;
           pick.addEventListener("click", () => openMenu(pick, [
             ...(worktrees.length ? [{ heading: t("Worktrees") }] : []),
             ...worktrees.map((w) => ({
@@ -811,8 +815,8 @@ function tabDropIndex(centers, x) {
               info: !w.open,
               onPick: () => { keep("branch"); openProject(v.branch.root, w.path); },
             })),
-            ...(branches.length ? [{ heading: t("Branches without a worktree") }] : []),
-            ...branches.map((b) => ({ label: b.label, detail: b.detail, icon: "branch", info: true, checked: b.current ? true : undefined, onPick: () => {} })),
+            ...(branches.length ? [{ heading: t("Branches without an accessible worktree") }, { note: explanation }] : []),
+            ...branches.map((b) => ({ label: b.label, icon: "branch", info: true, describedBy: "fp-menunote", checked: b.current ? true : undefined, onPick: () => {} })),
             ...notes.map((n) => ({ heading: n })),
           ], { label: t("Branches and worktrees") }));
           row.append(pick);
