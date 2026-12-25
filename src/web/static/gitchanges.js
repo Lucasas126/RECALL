@@ -14,6 +14,8 @@
     modified: ["M", "Modified"], typechange: ["T", "Type changed"], added: ["A", "Added"], deleted: ["D", "Deleted"],
     renamed: ["R", "Renamed"], copied: ["C", "Copied"],
   };
+  const DEFAULT_REF = "main";
+  const SHORT_SHA = 7;
   const byName = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
   // The mark of one side of an entry: `letter` is what is drawn, `label` already translated, `staged` styles it.
@@ -82,15 +84,16 @@
   }
 
   function createGitChanges({ client, onChange = () => {}, t = defaultT }) {
-    const token = { load: 0 };
-    const state = { agent: "", key: "", status: "idle", data: null, error: null, view: "list", folded: new Set() };
+    const token = { load: 0, cmp: 0 };
+    const fresh = () => ({ mode: "work", ref: DEFAULT_REF, compare: { status: "idle", data: null, error: null }, foldedCompare: new Set(), place: null });
+    const state = { agent: "", key: "", status: "idle", data: null, error: null, view: "list", folded: new Set(), ...fresh() };
     const emit = () => onChange(state);
     const keyOf = (rootId, path) => `${rootId}|${GitProjects.cleanPath(path)}`;
 
     // Forget everything (another agent or project): a late answer of the old one is dropped.
     function reset(agent) {
-      token.load++;
-      Object.assign(state, { agent: agent || "", key: "", status: "idle", data: null, error: null, folded: new Set() });
+      token.load++; token.cmp++;
+      Object.assign(state, { agent: agent || "", key: "", status: "idle", data: null, error: null, folded: new Set(), ...fresh() });
       emit();
     }
     // One explicit read of the working tree status. A failure keeps no stale data of another project on screen.
@@ -98,7 +101,8 @@
       const agent = state.agent;
       const key = keyOf(rootId, path);
       const mine = ++token.load;
-      if (state.key !== key) { state.data = null; state.folded = new Set(); }
+      if (state.key !== key) { token.cmp++; Object.assign(state, { data: null, folded: new Set(), ...fresh() }); }
+      state.place = { root: rootId, path: GitProjects.cleanPath(path) };
       Object.assign(state, { key, status: "loading", error: null });
       emit();
       try {
@@ -115,11 +119,96 @@
       }
     }
     // The person left the project: an unfinished read is dropped.
-    function forget() { token.load++; Object.assign(state, { key: "", status: "idle", data: null, error: null, folded: new Set() }); emit(); }
+    function forget() { token.load++; token.cmp++; Object.assign(state, { key: "", status: "idle", data: null, error: null, folded: new Set(), ...fresh() }); emit(); }
+    // One explicit read of the comparison of HEAD with a local branch. Only the latest request of the same agent, project and
+    // reference may fill the state.
+    async function loadCompare() {
+      const place = state.place;
+      if (!place) return null;
+      const agent = state.agent, key = state.key, ref = state.ref;
+      const mine = ++token.cmp;
+      state.compare = { status: "loading", data: null, error: null };
+      emit();
+      const live = () => token.cmp === mine && state.agent === agent && state.key === key && state.ref === ref;
+      try {
+        const data = await client.gitCompare(agent, place.root, place.path, ref);
+        if (!live()) return null;
+        state.compare = { status: "ready", data, error: null };
+        emit();
+        return data;
+      } catch (error) {
+        if (!live()) return null;
+        state.compare = { status: "error", data: null, error: GitProjects.describeError(error, t) };
+        emit();
+        return null;
+      }
+    }
+    // Locales / Rama. Choosing a mode is an explicit read; choosing the one already shown reads nothing.
+    async function setMode(mode) {
+      if ((mode !== "work" && mode !== "compare") || mode === state.mode || !state.place) return null;
+      state.mode = mode;
+      if (mode === "compare") return loadCompare();
+      return load(state.place.root, state.place.path);
+    }
+    async function setRef(name) {
+      const ref = String(name || "");
+      if (!ref || !state.place) return null;
+      state.ref = ref;
+      state.mode = "compare";
+      return loadCompare();
+    }
+    // Refresh: the local status always, the comparison only while it is the mode on screen.
+    async function refresh(rootId, path) {
+      const jobs = [load(rootId, path)];
+      if (state.mode === "compare") jobs.push(loadCompare());
+      await Promise.all(jobs);
+    }
     function setView(view) { if (view !== "list" && view !== "tree") return; state.view = view; emit(); }
-    function toggleFolder(path) { if (state.folded.has(path)) state.folded.delete(path); else state.folded.add(path); emit(); }
-    function setAllFolders(paths, folded) { state.folded = folded ? new Set(paths) : new Set(); emit(); }
-    return { state, reset, load, forget, setView, toggleFolder, setAllFolders };
+    const foldKey = () => (state.mode === "compare" ? "foldedCompare" : "folded");
+    function toggleFolder(path) { const set = state[foldKey()]; if (set.has(path)) set.delete(path); else set.add(path); emit(); }
+    function setAllFolders(paths, folded) { state[foldKey()] = folded ? new Set(paths) : new Set(); emit(); }
+    return { state, reset, load, loadCompare, forget, setMode, setRef, refresh, setView, toggleFolder, setAllFolders };
+  }
+
+  // One file of a comparison: the status mark (centred, never staged-styled), the + and − texts from the answer, a word in place of
+  // counts for binary files, submodules and mode-only changes, and the spoken label. Nothing is computed that the server did not send.
+  function diffFields(file, t = defaultT) {
+    const found = STATES[file.status];
+    const state = found ? t(found[1]) : String(file.status || "");
+    const mark = { letter: found ? found[0] : "?", tone: found ? found[0] : "X", label: state, staged: false };
+    let meta = null, add = null, del = null, counts = "";
+    if (file.binary) { meta = { word: t("binary"), mono: false }; counts = t("binary"); }
+    else if (file.submodule) { meta = { word: t("submodule"), mono: false }; counts = t("submodule"); }
+    else if (file.mode_only) { meta = { word: `${String(file.old_mode || "").slice(-3)}\u2192${String(file.new_mode || "").slice(-3)}`, mono: true }; counts = t("only the mode changes"); }
+    else {
+      add = `+${file.additions ?? 0}`; del = `\u2212${file.deletions ?? 0}`;
+      counts = t("{a} added, {d} removed", { a: file.additions ?? 0, d: file.deletions ?? 0 });
+    }
+    const label = [file.path, file.old_path ? t("renamed from {path}", { path: file.old_path }) : "", state, counts].filter(Boolean).join(", ");
+    return { mark, add, del, meta, label };
+  }
+
+  function compareView(state, t, opts, base) {
+    const c = state.compare;
+    const branches = (opts.branches || []).filter((b) => !b.current);
+    const choices = branches.map((b) => ({ name: b.name, checked: b.name === state.ref }));
+    const out = { ...base, section: "compare", status: c.status, error: c.error, files: [],
+      compare: { ref: state.ref, headLabel: opts.headerLabel || "", choices, totals: null, base: "", emptyText: "" } };
+    out.note = t("Only committed changes. Local changes and submodule contents are not included.");
+    const data = c.status === "ready" ? c.data : null;
+    if (!data) return out;
+    const files = (data.files || []).slice().sort((a, b) => byName(a.path, b.path));
+    const tot = data.totals || {};
+    Object.assign(out, { partial: Boolean(data.partial), empty: files.length === 0 });
+    out.compare.totals = { files: tot.files ?? files.length, additions: tot.additions ?? 0, deletions: tot.deletions ?? 0 };
+    out.compare.base = String(data.merge_base || "").slice(0, SHORT_SHA);
+    out.compare.emptyText = t("No committed changes since the common base with {ref}.", { ref: data.reference?.name || state.ref });
+    if (state.view === "tree") {
+      const tree = treeRows(files, state.foldedCompare, t);
+      const rows = tree.rows.map((r) => (r.type === "file" ? { ...r, ...diffFields(r.entry, t) } : r));
+      Object.assign(out, { rows, dirPaths: tree.dirPaths, allFolded: tree.dirPaths.length > 0 && tree.dirPaths.every((p) => state.foldedCompare.has(p)) });
+    } else out.files = files.map((f) => ({ entry: f, ...diffFields(f, t) }));
+    return out;
   }
 
   // What the Changes section draws. Text is translated with `t`.
@@ -134,7 +223,8 @@
   // `opts.headerLabel`: the branch the project header already shows; the head line is dropped when it would only repeat it.
   function view(state, t = defaultT, opts = {}) {
     const data = state.status === "ready" ? state.data : null;
-    const base = { status: state.status, mode: state.view, error: state.error, head: null, partial: false, empty: false, groups: [], rows: [], dirPaths: [], allFolded: false, note: "" };
+    const base = { section: "work", status: state.status, mode: state.view, error: state.error, head: null, partial: false, empty: false, groups: [], files: [], rows: [], dirPaths: [], allFolded: false, note: "", compare: null };
+    if (state.mode === "compare") return compareView(state, t, opts, base);
     if (!data) return base;
     const entries = data.entries || [];
     const out = { ...base, partial: Boolean(data.partial), empty: entries.length === 0 };
@@ -149,7 +239,7 @@
     return out;
   }
 
-  const api = { mark, groups, treeRows, createGitChanges, tabCount, view };
+  const api = { mark, groups, treeRows, diffFields, createGitChanges, tabCount, view };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.GitChanges = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

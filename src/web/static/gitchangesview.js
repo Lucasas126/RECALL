@@ -10,7 +10,19 @@
     const wrap = el("div", "fp-changes");
     // toolbar: refresh, collapse/expand all (tree only) and the list/tree toggle
     const bar = el("div", "fp-chbar");
-    bar.append(el("span", "fp-spacer"));
+    const seg = el("div", "fp-chseg");
+    seg.setAttribute("role", "group");
+    seg.setAttribute("aria-label", t("Which changes"));
+    for (const [id, label, hint] of [["work", t("Local"), t("Uncommitted changes of the working tree")], ["compare", t("Branch"), t("Commits of this branch since the common base with another")]]) {
+      const b = el("button", "fp-chsegbtn", label);
+      b.type = "button";
+      b.title = hint;
+      b.dataset.gp = `mode:${id}`;
+      b.setAttribute("aria-pressed", String(v.section === id));
+      b.addEventListener("click", () => on.setMode(id));
+      seg.append(b);
+    }
+    bar.append(seg, el("span", "fp-spacer"));
     const button = (cls, label, name, click) => {
       const b = el("button", cls);
       b.type = "button";
@@ -36,12 +48,37 @@
     bar.append(toggle);
     wrap.append(bar);
 
+    const isCompare = v.section === "compare";
+    if (isCompare) {
+      const line = el("div", "fp-chline");
+      line.append(el("span", "fp-mono", v.compare.headLabel || t("This branch")), el("span", "", t("against")));
+      const ref = el("button", "fp-chref");
+      ref.type = "button";
+      ref.dataset.gp = "ref";
+      ref.setAttribute("aria-haspopup", "menu");
+      ref.setAttribute("aria-expanded", "false");
+      ref.setAttribute("aria-label", t("Reference branch: {name}", { name: v.compare.ref }));
+      ref.append(el("span", "fp-chrefname", v.compare.ref), icon("chevron"));
+      if (!v.compare.choices.length) ref.setAttribute("disabled", "true");
+      else ref.addEventListener("click", () => on.pickRef(ref, v.compare.choices));
+      line.append(ref);
+      wrap.append(line);
+    }
     if (v.status === "loading") { const n = el("p", "fp-note", t("Reading the status…")); n.setAttribute("role", "status"); wrap.append(n); return wrap; }
     if (v.status !== "ready") {
       if (v.error) { const n = el("p", "fp-note fp-error", v.error.message); n.setAttribute("role", "alert"); wrap.append(n); }
       return wrap;
     }
-    if (v.head) {
+    if (isCompare && v.compare.totals) {
+      const tot = v.compare.totals;
+      const line = el("div", "fp-chline");
+      line.append(el("span", "", t("{n} files", { n: tot.files })));
+      const sum = el("span", "fp-mono");
+      sum.append(el("span", "fp-chadd", `+${tot.additions}`), " ", el("span", "fp-chdel", `\u2212${tot.deletions}`));
+      line.append(sum, el("span", "", t("base {id}", { id: "" }).trim()), el("span", "fp-mono", v.compare.base));
+      wrap.append(line);
+    }
+    if (!isCompare && v.head) {
       const line = el("div", "fp-chline");
       line.append(el("span", "fp-mono", v.head.label));
       if (v.head.upstream) line.append(el("span", "fp-mono", `\u2191${v.head.upstream.ahead} \u2193${v.head.upstream.behind}`));
@@ -49,9 +86,36 @@
     }
     if (v.partial) { const n = el("p", "fp-note fp-chwarn", t("Partial list: protected paths were left out.")); n.setAttribute("role", "status"); wrap.append(n); }
     if (v.empty) {
-      wrap.append(el("p", "fp-note", t("No changes outside the exclusions.")), el("p", "fp-note fp-chfoot", v.note));
+      wrap.append(el("p", "fp-note", isCompare ? v.compare.emptyText : t("No changes outside the exclusions.")), el("p", "fp-note fp-chfoot", v.note));
       return wrap;
     }
+    const mono = (cls, text) => el("span", `fp-chcell fp-chcell-${cls}`, text);
+    const diffRow = (f, name, depth, withFolder) => {
+      const e = f.entry;
+      const row = el("div", "fp-chrow fp-chrow-dif");
+      row.setAttribute("role", "group");
+      row.setAttribute("aria-label", f.label);
+      const nm = el("span", "fp-chname");
+      if (depth) nm.style.paddingLeft = `${depth * INDENT_PX}px`;
+      const top = el("span", "fp-chtop");
+      const base = el("span", "fp-chbase", name);
+      base.title = e.path;
+      top.append(base);
+      if (e.old_path) top.append(el("span", "fp-chfrom", `\u2190 ${withFolder ? e.old_path.split("/").pop() : e.old_path}`));
+      nm.append(top);
+      if (withFolder && e.path.includes("/")) nm.append(el("span", "fp-chdir", e.path.split("/").slice(0, -1).join("/")));
+      row.append(nm);
+      if (f.meta) row.append(mono(`meta${f.meta.mono ? " fp-chcell-mono" : ""}`, f.meta.word));
+      else row.append(mono("add", f.add), mono("del", f.del));
+      const st = el("span", "fp-chcell fp-chcell-st");
+      const g = el("span", `fp-glyph fp-glyph-${f.mark.tone}`, f.mark.letter);
+      g.setAttribute("role", "img");
+      g.setAttribute("aria-label", f.mark.label);
+      g.title = f.mark.label;
+      st.append(g);
+      row.append(st);
+      return row;
+    };
     const cell = (kind, mark) => {
       const c = el("span", `fp-chcell fp-chcell-${kind}`);
       if (mark) {
@@ -101,9 +165,20 @@
           b.append(nm, count);
           b.addEventListener("click", () => on.toggleFolder(r.path));
           li.append(b);
+        } else if (isCompare) {
+          li.append(diffRow(r, r.name, r.depth + 1, false));
         } else {
           li.append(fileRow(r.entry, r.name, r.depth + 1, r.staged, r.unstaged, false));
         }
+        ul.append(li);
+      }
+      wrap.append(ul);
+    } else if (isCompare) {
+      const ul = el("ul", "fp-chrows");
+      ul.setAttribute("aria-label", t("Changed files"));
+      for (const f of v.files) {
+        const li = el("li");
+        li.append(diffRow(f, f.entry.path.split("/").pop(), 0, true));
         ul.append(li);
       }
       wrap.append(ul);

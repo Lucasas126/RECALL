@@ -404,6 +404,7 @@ function tabDropIndex(centers, x) {
       addGitPin: (agent, rootId, path) => request("git/pins", { agent }, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ root: rootId, path }),
       }).then((r) => r.json()),
+      gitCompare: (agent, rootId, path, ref) => request("git/compare", { agent, root: rootId, path, ref }).then((r) => r.json()),
       gitStatus: (agent, rootId, path) => request("git/status", { agent, root: rootId, path }).then((r) => r.json()),
       removeGitPin: (agent, rootId, path) => request("git/pins", { agent, root: rootId, path }, { method: "DELETE" }).then((r) => r.json()),
     };
@@ -728,7 +729,7 @@ function tabDropIndex(centers, x) {
             nav.append(button);
           });
           bar.append(nav);
-          bar.append(iconButton("refresh", t("Refresh"), () => { if (gitView === "changes" && gitProjects?.state.active) loadChanges(); else loadList(explorer.root, explorer.path); if (gitProjects && gitProjects.state.pins.status !== "loading" && explorer.roots.some((r) => r.kind === "backend")) gitProjects.loadPins(); }));
+          bar.append(iconButton("refresh", t("Refresh"), () => { if (gitView === "changes" && gitProjects?.state.active) gitChanges.refresh(gitProjects.state.active.root, gitProjects.state.active.path); else loadList(explorer.root, explorer.path); if (gitProjects && gitProjects.state.pins.status !== "loading" && explorer.roots.some((r) => r.kind === "backend")) gitProjects.loadPins(); }));
           const sortButton = iconButton("sort", t("Sort by"));
           sortButton.setAttribute("aria-haspopup", "menu");
           sortButton.setAttribute("aria-expanded", "false");
@@ -745,7 +746,12 @@ function tabDropIndex(centers, x) {
         if (gitView === "changes" && gitChanges && gitProjects?.state.active) {
           list.setAttribute("aria-busy", String(gitChanges.state.status === "loading"));
           const header = root.GitProjects.view(gitProjects.state, { root: explorer.root, path: explorer.path, rootInfo: explorer.roots.find((r) => r.id === explorer.root) }, t).branch;
-          list.append(root.GitChangesView.draw({ el, icon, t }, root.GitChanges.view(gitChanges.state, t, { headerLabel: header?.label }), {
+          const known = gitProjects.state.active.project?.branches || [];
+          list.append(root.GitChangesView.draw({ el, icon, t }, root.GitChanges.view(gitChanges.state, t, { headerLabel: header?.label, branches: known }), {
+            setMode: (id) => { focusKey = `mode:${id}`; gitChanges.setMode(id); },
+            pickRef: (anchor, choices) => openMenu(anchor, choices.map((c) => ({
+              label: c.name, icon: "branch", checked: c.checked, onPick: () => { focusKey = "ref"; gitChanges.setRef(c.name); },
+            })), { label: t("Choose a branch to compare with") }),
             setView: (id) => { focusKey = `view:${id}`; gitChanges.setView(id); },
             toggleFolder: (path) => { focusKey = `fold:${path}`; gitChanges.toggleFolder(path); },
             foldAll: (paths, folded) => gitChanges.setAllFolders(paths, folded),

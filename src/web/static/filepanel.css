@@ -304,3 +304,22 @@ button.fp-chfold:hover:not(:disabled) { background: var(--raised); }
 .fp-glyph-M { color: var(--warn); } .fp-glyph-A, .fp-glyph-U { color: var(--ok); } .fp-glyph-D, .fp-glyph-conflict { color: var(--danger); } .fp-glyph-R, .fp-glyph-C, .fp-glyph-T { color: var(--muted); }
 .fp-glyph-staged { border-color: currentColor; }
 .fp-gitcount { margin-left: 6px; font-family: var(--mono); font-size: var(--s-2); letter-spacing: normal; color: var(--muted); font-weight: 400; }
+
+/* ---- branch comparison: name | + | - | status, same fixed tracks at every depth; words (binary, submodule, mode) span the two number tracks */
+.fp-changes { --ch-n: 7ch; }
+.fp-chrow-dif { grid-template-columns: minmax(0, 1fr) var(--ch-n) var(--ch-n) var(--ch-g); font-family: var(--mono); letter-spacing: normal; }
+.fp-chcell-add, .fp-chcell-del, .fp-chcell-meta { font-family: var(--mono); font-size: var(--s-2); letter-spacing: normal; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fp-chcell-add { color: var(--tok-add); } .fp-chcell-del { color: var(--tok-del); }
+.fp-chcell-meta { grid-column: 2 / 4; color: var(--muted); font-family: var(--sans); }
+.fp-chcell-meta.fp-chcell-mono { font-family: var(--mono); }
+.fp-chcell-st { grid-column: -2 / -1; }
+.fp-chfold .fp-chcount { grid-column: 2 / -1; }
+.fp-chseg { display: inline-flex; padding: 2px; gap: 2px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg); min-width: 0; }
+.fp-chsegbtn, button.fp-chsegbtn:not(.icon-btn):not(.link):not(.primary) { min-height: 0; height: 26px; padding: 0 10px; font-size: var(--s-1); border: 0; border-radius: 5px; background: none; color: var(--muted); white-space: nowrap; cursor: pointer; }
+.fp-chsegbtn[aria-pressed="true"], button.fp-chsegbtn[aria-pressed="true"]:not(.icon-btn):not(.link):not(.primary) { background: var(--raised); color: var(--text); font-weight: 600; }
+.fp-chref, button.fp-chref:not(.icon-btn):not(.link):not(.primary) { display: inline-flex; align-items: center; gap: 4px; min-height: 0; height: 24px; padding: 0 6px; font-family: var(--mono); letter-spacing: normal; font-size: var(--s-2); font-weight: 400; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); cursor: pointer; max-width: 100%; }
+.fp-chref .icon { width: 12px; height: 12px; }
+.fp-chref:disabled { opacity: .5; cursor: default; }
+.fp-chrefname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.fp-chadd { color: var(--tok-add); } .fp-chdel { color: var(--tok-del); }
+.fp-chline { align-items: center; }
