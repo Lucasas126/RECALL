@@ -327,17 +327,15 @@ def compare_ref(ref: str) -> str:
     return ref
 
 
-def compare(panel, root: str, path: str, ref: str = "", *, history_access: bool = False) -> dict:
+def compare(panel, root: str, path: str, ref: str = "") -> dict:
     """Committed changes of the current HEAD since its unique merge base with the local branch `ref` (default `main`).
 
-    Reads Git history (paths and metadata of commits, never file content), which the live-folder grant does not name: it is
-    refused with `history_not_authorized` unless the caller passes `history_access=True`, and nothing is contacted before
-    that. Same scope checks, protected paths (either side of a rename, before the totals), audit and bounds as `status`.
+    Reads Git history (paths, modes and line counts of commits, never file content) under the same backend access as the rest
+    of the file panel. Same scope checks, protected paths (either side of a rename, before the totals), audit and bounds as
+    `status`.
     Working tree, index and untracked files are never part of it; the ids come from the repository, never from the caller.
     """
     ref = compare_ref(ref)
-    if not history_access:
-        raise FileError(403, "reading Git history is not authorized", code="history_not_authorized")
     path, session, base, project, _, common, _, scope = _scope(panel, root, path)
     result = panel._run(session, "file_panel_git_compare", "git branch comparison",
                         scope + assign(common=common, ref=ref, limit=COMPARE_RAW_LIMIT) + COMPARE_DIFF)
@@ -362,5 +360,5 @@ def compare(panel, root: str, path: str, ref: str = "", *, history_access: bool 
                    "additions": f.additions, "deletions": f.deletions, "binary": f.binary, "submodule": f.submodule,
                    "mode_only": f.mode_only} for f in parsed.files],
         "totals": {"files": t.files, "additions": t.additions, "deletions": t.deletions, "binary": t.binary},
-        "partial": parsed.partial, "exclusions": ["submodules", "working_tree"],
+        "partial": parsed.partial, "exclusions": ["submodule_contents", "working_tree"],
     }
