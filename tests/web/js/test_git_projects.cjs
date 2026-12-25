@@ -234,3 +234,16 @@ test("the project route asks for the session approval once and retries; the pins
   assert.equal(asked, 1);
   assert.deepEqual(calls, ["GET /api/files/git/pins", "GET /api/files/git/project", "POST /api/files/grant", "GET /api/files/git/project"]);
 });
+
+test("history: a worktree switch is one folder stop; Back leaves a preview tab first, then the previous folder", () => {
+  const folder = (p) => ({ kind: "loc", root: "backend:orion", path: p });
+  let h = fp.historyNew();
+  h = fp.historyPush(h, folder("app"));
+  h = fp.historyPush(h, folder("../wt"));          // the worktree switch
+  h = fp.historyPush(h, { kind: "tab", id: "t1" });  // a file preview
+  let step = fp.historyStep(h, -1);
+  assert.deepEqual(step.stop, folder("../wt"), "first Back leaves the preview, same folder");
+  step = fp.historyStep(step.history, -1);
+  assert.deepEqual(step.stop, folder("app"), "second Back returns to the previous project folder");
+  assert.equal(fp.historyStep(step.history, -1), null);
+});
