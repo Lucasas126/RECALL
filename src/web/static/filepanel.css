@@ -230,3 +230,6 @@ button.fp-agenttab[aria-selected="true"]:not(.icon-btn):not(.link):not(.primary)
 .fp-tabwrap:not(:first-child) { min-width: 104px; }
 .fp-multi .fp-tabwrap:not(:first-child) { min-width: 136px; }
 .fp-tab-agent { width: 14px; height: 14px; font-size: .5rem; }
+
+/* a preview tab is the replaceable one: its name is in italics until it is kept */
+.fp-tab-preview .fp-tab-label { font-style: italic; }

@@ -87,6 +87,7 @@ _SPANISH = {
     "Search by model name or ID": "Buscar por nombre o ID del modelo",
     "Search models": "Buscar modelos",
     "Refresh": "Actualizar",
+    "Keep tab": "Mantener pestaña",
     "Close model selector": "Cerrar selector de modelos",
     "Information": "Información",
     "Show all models": "Mostrar todos los modelos",

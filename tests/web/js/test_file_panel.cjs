@@ -312,3 +312,125 @@ test("tab reorder: move keeps the active tab and the saved order", () => {
   assert.deepEqual(next.tabs.map((tab) => tab.name), ["c.md", "b.md", "a.md"]);
   assert.equal(b.name, "b.md");
 });
+
+test("preview tabs: one replaceable tab per agent, permanent tabs are never replaced", () => {
+  const store = fp.createTabStore(memory());
+  const keep = store.open({ root: "uploads", path: "keep.md", agent: "nova" }).tab;
+  const first = store.open({ root: "uploads", path: "a.md", agent: "nova" }, { preview: true });
+  assert.equal(first.tab.preview, true);
+  assert.equal(first.replaced, null);
+  const second = store.open({ root: "uploads", path: "b.md", agent: "nova" }, { preview: true });
+  assert.equal(second.replaced, first.tab.id);
+  assert.deepEqual(store.tabs.map((t) => t.path), ["keep.md", "b.md"]);
+  assert.equal(store.active, second.tab.id);
+  assert.equal(store.get(keep.id).preview, false);
+  const other = store.open({ root: "uploads", path: "c.md", agent: "sage" }, { preview: true });
+  assert.equal(other.replaced, null);
+  assert.equal(store.tabs.length, 3);
+});
+
+test("preview tabs: opening an existing tab activates it, never duplicates and never turns a permanent tab into a preview", () => {
+  const store = fp.createTabStore(memory());
+  const perm = store.open({ root: "uploads", path: "a.md", agent: "nova" }).tab;
+  const prev = store.open({ root: "uploads", path: "b.md", agent: "nova" }, { preview: true }).tab;
+  store.focus(perm.id);
+  const again = store.open({ root: "uploads", path: "a.md", agent: "nova" }, { preview: true });
+  assert.equal(again.created, false);
+  assert.equal(again.replaced, null);
+  assert.equal(again.tab.preview, false);
+  assert.equal(store.tabs.length, 2);
+  const same = store.open({ root: "uploads", path: "b.md", agent: "nova" }, { preview: true });
+  assert.equal(same.created, false);
+  assert.equal(same.tab.id, prev.id);
+  assert.equal(same.tab.preview, true);
+  assert.equal(store.active, prev.id);
+});
+
+test("preview tabs: keep makes a preview permanent and a later preview opens beside it", () => {
+  const store = fp.createTabStore(memory());
+  const prev = store.open({ root: "uploads", path: "a.md", agent: "nova" }, { preview: true }).tab;
+  assert.equal(store.keep(prev.id), true);
+  assert.equal(store.keep(prev.id), false);
+  assert.equal(store.keep("nope"), false);
+  const next = store.open({ root: "uploads", path: "b.md", agent: "nova" }, { preview: true });
+  assert.equal(next.replaced, null);
+  assert.deepEqual(store.tabs.map((t) => t.path), ["a.md", "b.md"]);
+});
+
+test("preview tabs: an explicit open or an agent card of a preview file keeps it; a replaced active tab hands over the focus", () => {
+  const store = fp.createTabStore(memory());
+  const prev = store.open({ root: "uploads", path: "a.md", agent: "nova" }, { preview: true }).tab;
+  store.open({ root: "uploads", path: "a.md", agent: "nova" });
+  assert.equal(prev.preview, false);
+  const p2 = store.open({ root: "uploads", path: "b.md", agent: "nova" }, { preview: true }).tab;
+  store.receive({ root: "uploads", path: "b.md", agent: "nova" }, { panelOpen: true });
+  assert.equal(p2.preview, false);
+  const p3 = store.open({ root: "uploads", path: "c.md", agent: "nova" }, { preview: true, focus: false }).tab;
+  store.focus(p3.id);
+  const p4 = store.open({ root: "uploads", path: "d.md", agent: "nova" }, { preview: true, focus: false });
+  assert.equal(p4.replaced, p3.id);
+  assert.equal(store.active, p4.tab.id);
+});
+
+test("preview tabs: the flag survives a reload; closing a preview works like any tab", () => {
+  const storage = memory();
+  const first = fp.createTabStore(storage);
+  first.open({ root: "uploads", path: "a.md", agent: "nova" });
+  const prev = first.open({ root: "uploads", path: "b.md", agent: "nova" }, { preview: true }).tab;
+  const next = fp.createTabStore(storage);
+  next.load();
+  assert.deepEqual(next.tabs.map((t) => Boolean(t.preview)), [false, true]);
+  const loadedPreview = next.tabs[1].id;
+  assert.equal(next.open({ root: "uploads", path: "c.md", agent: "nova" }, { preview: true }).replaced, loadedPreview);
+  assert.deepEqual(next.tabs.map((t) => t.path), ["a.md", "c.md"]);
+  first.close(prev.id);
+  assert.equal(first.tabs.length, 1);
+});
+
+// the opening gesture of a preview: only the native second click of the same double-click is taken
+const press = (extra = {}) => ({ detail: 1, button: 0, clientX: 100, clientY: 50, isTrusted: true, ...extra });
+const activePreview = (id) => (candidate) => candidate === id;
+
+test("open gesture: the second click at the same spot is taken, then its clicks are swallowed once", () => {
+  const g = fp.createOpenGesture();
+  g.note(press(), "fp1");
+  assert.equal(g.take(press({ detail: 2, clientX: 103, clientY: 46 }), activePreview("fp1")), "fp1");
+  assert.equal(g.swallow({ detail: 2 }, "click"), true);
+  assert.equal(g.swallow({ detail: 2 }, "dblclick"), true);
+  assert.equal(g.swallow({ detail: 1 }, "click"), false);   // the suppression ended with the dblclick
+});
+
+test("open gesture: another button, a far spot, a plain press or a tab that is no longer the active preview is not taken", () => {
+  const take = (second, active = "fp1") => { const g = fp.createOpenGesture(); g.note(press(), "fp1"); return g.take(second, activePreview(active)); };
+  assert.equal(take(press({ detail: 2, button: 2 })), null);
+  assert.equal(take(press({ detail: 2, clientX: 100 + fp.GESTURE_SLOP_PX + 1 })), null);
+  assert.equal(take(press({ detail: 1 })), null);
+  assert.equal(take(press({ detail: 3 })), null);
+  assert.equal(take(press({ detail: 2 }), "fp2"), null);
+});
+
+test("open gesture: any earlier press, key or click without a pointer disarms it", () => {
+  const g = fp.createOpenGesture();
+  g.note(press(), "fp1");
+  assert.equal(g.take(press({ detail: 1 }), activePreview("fp1")), null);                // an unrelated press in the document
+  assert.equal(g.take(press({ detail: 2 }), activePreview("fp1")), null);                // so its double-click only selects a word
+  g.note(press(), "fp1");
+  g.clear();                                                                           // a key press
+  assert.equal(g.take(press({ detail: 2 }), activePreview("fp1")), null);
+  g.note(press(), "fp1");
+  assert.equal(g.take(press({ detail: 2 }), activePreview("fp1")), "fp1");
+  assert.equal(g.swallow({ detail: 0 }, "click"), false);                              // a keyboard click is never swallowed
+  assert.equal(g.swallow({ detail: 2 }, "click"), false);                              // and the suppression is gone
+  g.note(press(), "fp1");
+  g.take(press({ detail: 2 }), activePreview("fp1"));
+  g.clear();
+  assert.equal(g.swallow({ detail: 2 }, "click"), false);
+});
+
+test("open gesture: a synthetic or non-first opening click arms nothing", () => {
+  const g = fp.createOpenGesture();
+  g.note(press({ isTrusted: false }), "fp1");
+  assert.equal(g.take(press({ detail: 2 }), activePreview("fp1")), null);
+  g.note(press({ detail: 2 }), "fp1");
+  assert.equal(g.take(press({ detail: 2 }), activePreview("fp1")), null);
+});
