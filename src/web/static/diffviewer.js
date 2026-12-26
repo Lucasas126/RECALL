@@ -32,7 +32,7 @@
     if (diff.submodule) { model.state = "submodule"; return model; }
     if (!diff.hunks.length) {
       if (renamed) { model.state = "rename"; if (modeChanged) model.notices.push({ kind: "mode", from: oldMode, to: newMode }); }
-      else model.state = modeChanged ? "mode" : "empty";
+      else model.state = modeChanged ? "mode" : (answer.change === "A" || answer.change === "D") ? "empty" : "nocontent";
       return model;
     }
     notices();
@@ -82,12 +82,13 @@
       rename: () => t("Renamed from {old} without content changes", { old: m.oldPath }),
       mode: () => t("Mode changed from {from} to {to}", { from: m.oldMode, to: m.newMode }),
       empty: () => t("The file is empty"),
+      nocontent: () => t("No content changes"),
     })[m.state]();
 
     function show(answer) {
       if (state.status === "destroyed") throw new Error("the diff viewer is destroyed");
+      const m = prepare(answer);   // before stopping: an invalid answer must not interrupt the render in progress
       stop();
-      const m = prepare(answer);
       const kids = m.notices.map((n) => el("div", "dv-notice", noticeText(n)));
       rootEl.style.setProperty("--dv-digits", String(m.digits));
       if (m.state !== "lines") {

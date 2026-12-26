@@ -1297,6 +1297,7 @@ _SPANISH = {
     "Binary file: no text diff": "Archivo binario: sin diferencias de texto",
     "Submodule: no text diff": "Submódulo: sin diferencias de texto",
     "The file is empty": "El archivo está vacío",
+    "No content changes": "Sin cambios de contenido",
     "Showing {n} of {total} lines…": "Mostrando {n} de {total} líneas…",
     "Stopped at {n} of {total} lines": "Detenido en {n} de {total} líneas",
     "No newline at end of file": "Sin salto de línea al final del archivo",
