@@ -451,6 +451,35 @@ class NetFileDiffScriptTests(unittest.TestCase):
         pins = self.pins()
         self.fails(11, "new.txt", want="A", pins=pins, path_env=self.shim("diff-index", '"$realgit" update-index --chmod=+x new.txt'))  # drift while reading
 
+    def failing_git(self, marker, code):
+        """A git that fails with `code` for any command line containing `marker`, otherwise the real one."""
+        d = self.base / "failshims"
+        d.mkdir(exist_ok=True)
+        f = d / "git"
+        f.write_text(f"""#!/bin/sh
+for a in "$@"; do
+  if [ "$a" = {marker} ]; then exit {code}; fi
+done
+exec {GIT} "$@"
+""")
+        f.chmod(0o755)
+        return f"{d}:{os.environ['PATH']}"
+
+    def test_the_intent_to_add_probe_is_a_quiet_pinned_check_that_fails_closed(self):
+        self.assertIn('diff --cached --quiet --no-ext-diff --no-textconv --no-renames "$headoid"', scripts.NET_FILE_DIFF)
+        self.assertNotIn("head -c 1", scripts.NET_FILE_DIFF)
+        pins = self.stage_new("empty.txt", "")  # a real addition, even empty, differs from HEAD
+        self.assertEqual(self.ok("empty.txt", want="A", pins=pins)["CHANGED"], "1")
+        pins = self.stage_new()
+        self.assertEqual(added(self.ok("new.txt", want="A", pins=pins)["RAW"]), ["n1", "n2"])
+        git(self.root, "reset", "-q", "new.txt")
+        git(self.root, "add", "-N", "new.txt")
+        self.fails(23, "new.txt", want="A", pins=self.pins())  # intent to add: no addition
+        pins = self.stage_new("other.txt", "o\n")
+        for code in (128, 2, 129):  # a Git failure is never read as "intent to add" or as "genuine"
+            with self.subTest(code=code):
+                self.fails(11, "other.txt", want="A", pins=pins, path_env=self.failing_git("--quiet", code))
+
     def test_an_addition_is_not_trusted_for_other_states(self):
         pins = self.stage_new()
         self.fails(23, "a.txt", want="A", pins=pins)  # tracked in HEAD

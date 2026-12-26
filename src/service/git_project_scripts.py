@@ -666,9 +666,10 @@ if [ "$gone" = 1 ] || [ "$fresh" = 1 ]; then
   [ "$xhead" = "$headoid" ] && [ "$fp" = "$xindex" ] || exit 25
 fi
 if [ "$fresh" = 1 ]; then
-  # an intent-to-add entry has an index record but no patch (as in STAGED_FILE_DIFF); a real addition always prints a header, even empty
-  git -c diff.external= -c diff.ignoreSubmodules=all diff --cached --no-ext-diff --no-textconv --no-renames --no-color --no-abbrev "$headoid" -- "$path" 2>/dev/null | head -c 1 > "$tmp/ita"
-  [ -s "$tmp/ita" ] || exit 23
+  # an intent-to-add entry has an index record but no difference from HEAD (exit 0); a real addition, even an empty file, differs
+  # (exit 1); any other status is a Git failure and refuses (never read as either)
+  git -c diff.external= -c diff.ignoreSubmodules=all diff --cached --quiet --no-ext-diff --no-textconv --no-renames "$headoid" -- "$path" >/dev/null 2>&1
+  case "$?" in 1) ;; 0) exit 23;; *) exit 11;; esac
 fi
 headmode= headblob=
 if [ "$fresh" = 0 ]; then
