@@ -473,3 +473,75 @@ test("Spanish strings of the split view (none new) and no innerHTML in the modul
   const src = fs.readFileSync(path.join(STATIC, "diffviewer.js"), "utf8");
   assert.ok(!/innerHTML|insertAdjacentHTML/.test(src));
 });
+
+// ---- default wrap follows the effective layout; an explicit setWrap wins ----
+test("wrap default: unified is unwrapped, split is wrapped, decided by the EFFECTIVE layout", () => {
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, ...s });
+  assert.equal(v.state.wrap, false);
+  assert.ok(!v.element.has("dv-wrap"));
+  v.setLayout("split");                                    // wanted, but the panel width is unknown: still unified
+  assert.ok(!v.element.has("dv-wrap"));
+  v.setPanelWidth(900);
+  assert.ok(v.element.has("dv-split") && v.element.has("dv-wrap"));
+  assert.equal(v.state.wrap, true);
+  v.setPanelWidth(500);                                    // narrow panel: unified again, unwrapped again
+  assert.ok(!v.element.has("dv-split") && !v.element.has("dv-wrap"));
+  v.setPanelWidth(700);
+  assert.ok(v.element.has("dv-wrap"));
+  v.setLayout("unified");
+  assert.ok(!v.element.has("dv-wrap"));
+});
+
+test("an explicit setWrap overrides the default in both layouts and survives resize and layout changes", () => {
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, ...s });
+  v.setLayout("split"); v.setPanelWidth(900);
+  v.setWrap(false);                                        // user turned wrap off in split
+  assert.ok(v.element.has("dv-split") && !v.element.has("dv-wrap"));
+  v.setPanelWidth(500); v.setPanelWidth(900);
+  assert.ok(!v.element.has("dv-wrap"));                    // still off after the round trip
+  v.setLayout("unified"); v.setLayout("split");
+  assert.ok(!v.element.has("dv-wrap"));
+  v.setWrap(true); v.setPanelWidth(400);
+  assert.ok(!v.element.has("dv-split") && v.element.has("dv-wrap"));   // wrapped in unified because the user asked
+  v.setPanelWidth(900); assert.ok(v.element.has("dv-wrap"));
+  assert.equal(v.state.wrap, true);
+});
+
+test("setWrap(null) goes back to the default of the effective layout; anything else is refused", () => {
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, ...s });
+  v.setLayout("split"); v.setPanelWidth(900);
+  v.setWrap(false); v.setWrap(null);
+  assert.ok(v.element.has("dv-wrap"));
+  v.setPanelWidth(300); assert.ok(!v.element.has("dv-wrap"));
+  for (const bad of ["yes", 1, undefined, {}]) assert.throws(() => v.setWrap(bad), /wrap/);
+});
+
+test("wrap alone never rebuilds: same grids and cells, nothing scheduled; a layout change that flips the wrap default redraws once", () => {
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, ...s });
+  v.show(two); s.drain();
+  const grid = v.element.all((n) => n.has("dv-grid"))[0], cell = grid.children[0];
+  v.setWrap(true); v.setWrap(false); v.setWrap(null);
+  assert.equal(s.pending, 0);
+  assert.equal(v.element.all((n) => n.has("dv-grid"))[0], grid);
+  assert.equal(grid.children[0], cell);
+  v.setLayout("split"); v.setPanelWidth(900);              // the layout changes: that one redraws (wrap class comes with it)
+  assert.ok(v.element.has("dv-wrap"));
+  s.drain();
+  assert.ok(v.element.has("dv-split") && v.element.has("dv-wrap"));
+  assert.equal(v.state.status, "done");
+});
+
+test("a cancelled render keeps its layout; the wrap default still follows the effective layout at once", () => {
+  const s = sched();
+  const lines = Array.from({ length: 25 }, (_, i) => ln("added", `l${i}`, null, i + 1));
+  const v = dv.createDiffViewer({ el, t, chunk: 10, ...s });
+  v.setLayout("split"); v.setPanelWidth(900);
+  v.show(answer([hunk(0, 0, 1, 25, lines)], { change: "A" })); s.step(); v.cancel();
+  v.setPanelWidth(400);
+  assert.ok(v.element.has("dv-split"));                    // the drawn split rows stay
+  assert.ok(v.element.has("dv-wrap"));                     // and keep wrapping: unwrapped split would overflow
+});
