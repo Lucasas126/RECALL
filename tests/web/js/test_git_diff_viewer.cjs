@@ -100,6 +100,7 @@ test("drawing: aligned cells (old no, new no, sign, text), signs, empty numbers 
   const grid = root.all((n) => n.has("dv-grid"))[0];
   assert.ok(grid);
   const cells = grid.children;
+  assert.ok(root.all((n) => n.has("dv-body"))[0].children.includes(grid));
   assert.equal(cells.length, 12);
   const row = (i) => cells.slice(i * 4, i * 4 + 4).map((c) => c.textContent);
   assert.deepEqual(row(0), ["1", "1", "", "<b>x</b> & \"q\""]);
@@ -139,13 +140,15 @@ test("progressive: rows are drawn in bounded chunks, one per scheduled task, wit
   const lines = Array.from({ length: 25 }, (_, i) => ln("added", `l${i}`, null, i + 1));
   const v = dv.createDiffViewer({ el, t, chunk: 10, ...s });
   v.show(answer([hunk(0, 0, 1, 25, lines)], { change: "A" }));
-  const grid = () => v.element.all((n) => n.has("dv-grid"))[0];
-  assert.equal(grid().children.length, 0);              // nothing synchronously
-  s.step(); assert.equal(grid().children.length, 40);
+  const grids = () => v.element.all((n) => n.has("dv-grid"));
+  const cellCount = () => grids().reduce((a, g) => a + g.children.length, 0);
+  const grid = () => ({ children: { length: cellCount() } });
+  assert.equal(cellCount(), 0);                         // nothing synchronously
+  s.step(); assert.equal(cellCount(), 40); assert.equal(grids().length, 1);
   const st = v.element.all((n) => n.has("dv-status"))[0];
   assert.equal(st.textContent, "Showing 10 of 25 lines\u2026");
   assert.equal(st.attrs.role, "status");
-  s.step(); assert.equal(grid().children.length, 80);
+  s.step(); assert.equal(grid().children.length, 80); assert.equal(grids().length, 2);
   assert.equal(v.state.status, "drawing");
   s.step(); assert.equal(grid().children.length, 100);
   assert.equal(v.state.status, "done");
@@ -285,4 +288,32 @@ test("show(invalid) after a finished or cancelled render leaves that render as i
   assert.throws(() => v.show({ changed: true, diff: { hunks: [{ old_start: "x" }] } }), /invalid diff/);
   assert.equal(v.element.textContent, before);
   assert.equal(v.state.status, "done");
+});
+
+test("each chunk gets its own grid inside one shared body; columns of every grid are the same fixed tracks, gaps stay static text", () => {
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, chunk: 4, ...s });
+  v.show(two); s.drain();                                // 7 lines: 2 chunks, the gaps ride inside their chunks
+  const body = v.element.all((n) => n.has("dv-body"));
+  assert.equal(body.length, 1);
+  const grids = body[0].children;
+  assert.deepEqual(grids.map((g) => g.className), ["dv-grid", "dv-grid"]);
+  assert.equal(grids.reduce((a, g) => a + g.all((n) => n.has("dv-code")).length, 0), 7);
+  assert.equal(v.element.all((n) => n.has("dv-gap")).length, 2);
+  assert.equal(v.element.all((n) => n.tag === "button").length, 0);
+  assert.ok(v.element.children.every((c) => c.has("dv-body") || c.has("dv-notice") || c.has("dv-status")));
+});
+
+test("the progress line sits after the body and wrap does not rebuild any grid", () => {
+  const s = sched();
+  const lines = Array.from({ length: 12 }, (_, i) => ln("added", `l${i}`, null, i + 1));
+  const v = dv.createDiffViewer({ el, t, chunk: 5, ...s });
+  v.show(answer([hunk(0, 0, 1, 12, lines)], { change: "A" }));
+  s.step();
+  const kids = v.element.children;
+  assert.ok(kids[kids.length - 1].has("dv-status") && kids[kids.length - 2].has("dv-body"));
+  const first = v.element.all((n) => n.has("dv-grid"))[0];
+  v.setWrap(true); s.drain();
+  assert.equal(v.element.all((n) => n.has("dv-grid"))[0], first);
+  assert.equal(v.element.all((n) => n.has("dv-code")).length, 12);
 });
