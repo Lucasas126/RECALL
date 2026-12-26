@@ -517,7 +517,7 @@ class FileDiffServiceTests(unittest.TestCase):
         self.assertEqual(self.diff("unstaged", "empty.txt")["diff"]["hunks"], [])
         self.assertTrue(self.diff("unstaged", "img.bin")["diff"]["binary"])
         self.assertEqual(self.diff("unstaged", "sp ace [1].txt")["diff"]["deletions"], 1)
-        self.assertEqual(self.code("net", "a.txt")[1], "file_diff_unsupported")  # net is not part of this slice
+        self.assertEqual(self.diff("net", "a.txt")["diff"]["deletions"], 20)
 
     def test_unstaged_deletion_edge_cases_stay_unsupported(self) -> None:
         os.symlink("a.txt", self.repo / "ln")
@@ -561,6 +561,123 @@ class FileDiffServiceTests(unittest.TestCase):
         self.session.backend.run = back
         self.assertEqual(self.code("unstaged", "a.txt"), (400, "file_diff_unsupported"))
         self.assertEqual(state["n"], 1)
+
+    # ------------------------------------------------------------------ net deletions (HEAD to a path absent on disk)
+    def test_net_deletion_is_the_head_content_whatever_the_index_holds(self) -> None:
+        (self.repo / "empty.txt").write_text("")
+        (self.repo / "img.bin").write_bytes(b"\0\1")
+        (self.repo / "sp ace [1].txt").write_text("s\n")
+        self.commit("more")
+        self.edit("staged text\n")
+        git(self.repo, "add", "a.txt")  # staged content differs from HEAD, then the file goes away
+        for name in ("a.txt", "empty.txt", "img.bin", "sp ace [1].txt"):
+            (self.repo / name).unlink()
+        body = self.diff("net", "a.txt")
+        self.assertEqual((body["kind"], body["changed"], body["old_mode"], body["new_mode"], body["new_oid"]), ("net", True, "100644", None, None))
+        self.assertEqual(body["diff"]["deletions"], 20)  # the HEAD lines, never the index text
+        self.assertNotIn("staged text", str(body))
+        self.assertEqual(body["head"], git(self.repo, "rev-parse", "HEAD"))
+        self.assertEqual(self.diff("net", "empty.txt")["diff"]["hunks"], [])
+        self.assertTrue(self.diff("net", "img.bin")["diff"]["binary"])
+        self.assertEqual(self.diff("net", "sp ace [1].txt")["diff"]["deletions"], 1)
+
+    def test_net_staged_deletion_is_classified_and_pinned(self) -> None:
+        git(self.repo, "rm", "-q", "a.txt")
+        calls = self.spy_runs()
+        body = self.diff("net", "a.txt")
+        self.assertEqual((body["changed"], body["old_mode"], body["new_mode"], body["diff"]["deletions"]), (True, "100644", None, 20))
+        self.assertEqual(body["head"], git(self.repo, "rev-parse", "HEAD"))
+        self.assertGreaterEqual(calls.count("FILE_DIFF"), 2)
+
+    def test_net_staged_deletion_with_the_file_back_on_disk_is_not_a_deletion(self) -> None:
+        git(self.repo, "rm", "-q", "--cached", "a.txt")  # untracked now: nothing to show for the net diff
+        self.assertEqual(self.code("net", "a.txt")[1], "file_diff_unsupported")
+        git(self.repo, "reset", "-q", "--hard")
+        git(self.repo, "rm", "-q", "a.txt")
+        (self.repo / "a.txt").write_text("again\n")
+        self.assertEqual(self.code("net", "a.txt")[1], "file_diff_unsupported")  # no untracked read
+
+    def test_net_deletion_edge_cases_stay_unsupported(self) -> None:
+        os.symlink("a.txt", self.repo / "ln")
+        (self.repo / "d").mkdir()
+        (self.repo / "d" / "f.txt").write_text("x\n")
+        self.commit("setup")
+        (self.repo / "a.txt").unlink()
+        os.symlink("/nonexistent", self.repo / "a.txt")
+        self.assertEqual(self.code("net", "a.txt"), (400, "file_diff_unsupported"))
+        (self.repo / "ln").unlink()
+        self.assertEqual(self.code("net", "ln"), (400, "file_diff_unsupported"))
+        git(self.repo, "rm", "-q", "--cached", "ln")
+        self.assertEqual(self.code("net", "ln"), (400, "file_diff_unsupported"))
+        (self.repo / "d" / "f.txt").unlink()
+        (self.repo / "d").rename(self.repo / "e")
+        os.symlink("e", self.repo / "d")
+        self.assertEqual(self.code("net", "d/f.txt"), (400, "file_diff_unsupported"))
+
+    def test_net_deletion_rename_and_untracked_are_not_deletions(self) -> None:
+        git(self.repo, "mv", "secret.txt", "moved.txt")
+        self.assertEqual(self.code("net", "secret.txt"), (400, "file_diff_unsupported"))
+        self.assertEqual(self.code("net", "moved.txt")[1], "file_diff_unsupported")
+        (self.repo / "untracked.txt").write_text("u\n")
+        self.assertEqual(self.code("net", "untracked.txt"), (404, "file_diff_not_found"))
+
+    def test_net_staged_deletion_protection_is_path_based(self) -> None:
+        git(self.repo, "mv", "secret.txt", "visible.txt")
+        self.session.rules = Mock(reason=lambda path, cwd=".": "protected" if "secret" in path else None)
+        err = self.refused("net", "visible.txt")
+        self.assertNotIn("secret", str(err.body).lower())
+        self.assertEqual(self.code("net", "secret.txt"), (403, "protected_path"))
+        git(self.repo, "reset", "-q", "--hard")
+        git(self.repo, "rm", "-q", "a.txt")
+        (self.repo / "secret-new.txt").write_text("S\n")
+        git(self.repo, "add", "secret-new.txt")  # a hidden entry makes the staged comparison partial
+        self.assertEqual(self.code("net", "a.txt"), (400, "file_diff_unsupported"))
+
+    def test_net_deletion_of_a_protected_path_runs_no_script(self) -> None:
+        git(self.repo, "rm", "-q", "secret.txt")
+        self.session.rules = Mock(reason=lambda path, cwd=".": "protected" if "secret" in path else None)
+        calls = self.spy_runs()
+        self.assertEqual(self.code("net", "secret.txt"), (403, "protected_path"))
+        self.assertNotIn("FILE_DIFF", calls)
+
+    def test_net_staged_deletion_index_drift_and_reappearance_are_refused(self) -> None:
+        git(self.repo, "rm", "-q", "a.txt")
+        real = self.session.backend.run
+        state = {"n": 0}
+
+        def moving(command, *a, **kw):
+            if "xindex=" in command and not state["n"]:
+                state["n"] = 1
+                (self.repo / "other.txt").write_text("o\n")
+                git(self.repo, "add", "other.txt")
+            return real(command, *a, **kw)
+
+        self.session.backend.run = moving
+        self.assertEqual(self.code("net", "a.txt"), (409, "file_diff_stale"))
+        self.session.backend.run = real
+        self.assertEqual(self.diff("net", "a.txt")["diff"]["deletions"], 20)
+        (self.repo / "a.txt").unlink(missing_ok=True)
+        git(self.repo, "reset", "-q", "--hard")
+        (self.repo / "a.txt").unlink()
+        state["n"] = 0
+
+        def back(command, *a, **kw):
+            if "want=" in command and not state["n"]:
+                state["n"] = 1
+                (self.repo / "a.txt").write_text(LINES)
+            return real(command, *a, **kw)
+
+        self.session.backend.run = back
+        self.assertEqual(self.code("net", "a.txt"), (400, "file_diff_unsupported"))
+
+    def test_net_deletion_writes_nothing(self) -> None:
+        git(self.repo, "rm", "-q", "a.txt")
+        (self.repo / "secret.txt").unlink()
+        before = {p: p.stat().st_mtime_ns for p in (self.repo / ".git").rglob("*") if p.is_file()}
+        self.diff("net", "a.txt")
+        self.diff("net", "secret.txt")
+        self.assertEqual(before, {p: p.stat().st_mtime_ns for p in (self.repo / ".git").rglob("*") if p.is_file()})
+        self.assertFalse((self.repo / ".git" / "index.lock").exists())
 
     def test_protected_project_folder_is_refused_before_the_scope(self) -> None:
         self.session.rules = Mock(reason=lambda path, cwd=".": "protected" if path.startswith("proj") else None)

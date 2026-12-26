@@ -199,6 +199,26 @@ class SyntheticFrameTests(unittest.TestCase):
         refused(self, "commit", frame("commit", ADDITION, PARENTS="", PARENT="", BASEOID=EMPTY_TREES[40], OLDMODE="", OLDOID=""),
                 change="A")  # a root commit has its own rule
 
+    def test_a_net_deletion_decodes_with_or_without_an_index_entry(self):
+        deletion = b"diff --git a/f b/f\ndeleted file mode 100755\nindex " + B.encode() + b"..0000000\n--- a/f\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n"
+        for over in ({}, dict(INDEXMODE="", INDEXOID="")):  # present in the index, or staged away
+            with self.subTest(over=over):
+                got = decode("net", frame("net", deletion, **over), change="D", head_oid=A)
+                self.assertEqual((got.old_mode, got.new_mode, got.new_oid, got.head_oid, got.diff.deletions, got.diff.additions),
+                                 ("100755", None, None, A, 1, 0))
+                self.assertIsNone(got.old_oid)  # the plumbing header only abbreviates it
+        refused(self, "net", frame("net", deletion, INDEXMODE="100644", INDEXOID=""), change="D")  # half an entry
+        refused(self, "net", frame("net", deletion, INDEXMODE="", INDEXOID=C), change="D")
+        refused(self, "net", frame("net", deletion, INDEXMODE="120000"), change="D")
+        refused(self, "net", frame("net", deletion), change="D", head_oid=B)  # not the pinned HEAD
+        refused(self, "net", frame("net", ADDITION), change="D")  # the opposite patch
+        refused(self, "net", frame("net", PATCH), change="D")
+        refused(self, "net", frame("net", deletion.replace(b"100755", b"120000")), change="D")
+        refused(self, "net", frame("net", b"", "0"), change="D")  # a deletion always changes
+        refused(self, "net", frame("net", ADDITION), change="A")  # no net addition
+        refused(self, "net", frame("net", deletion, INDEXMODE="", INDEXOID=""))  # an empty entry needs the classification
+        refused(self, "net", frame("net", INDEXMODE="", INDEXOID=""))
+
     def test_only_regular_file_modes_are_accepted(self):
         pairs = (("staged", "NEWMODE"), ("staged", "OLDMODE"), ("unstaged", "INDEXMODE"), ("net", "INDEXMODE"),
                  ("branch", "NEWMODE"), ("branch", "OLDMODE"), ("commit", "OLDMODE"), ("commit", "NEWMODE"))

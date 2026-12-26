@@ -104,8 +104,8 @@ def decode_file_diff(text: str, kind: str, *, ref: str | None = None, commit: st
         raise _fail("limit")
     if (ref is not None) != (kind == "branch") or (commit is not None) != (kind == "commit") or (parent is not None and kind != "commit"):
         raise _fail("request")
-    if change not in (None, "A", "D") or (change is not None and kind not in ("staged", "unstaged", "branch", "commit")) \
-            or (change == "A" and kind == "unstaged"):
+    if change not in (None, "A", "D") or (change is not None and kind not in ("staged", "unstaged", "net", "branch", "commit")) \
+            or (change == "A" and kind in ("unstaged", "net")):
         raise _fail("request")
     if head_oid is not None and (not isinstance(head_oid, str) or not _OID.fullmatch(head_oid)):
         raise _fail("request")
@@ -157,6 +157,8 @@ def decode_file_diff(text: str, kind: str, *, ref: str | None = None, commit: st
         raise _fail("patch") from None
     if diff.submodule:
         raise _fail("patch")
+    if kind == "net" and change == "D":
+        result = _head_side(raw, result)
     if change is not None:
         _one_sided(raw, diff, change, result)
     elif two_sided and result.old_oid is not None:
@@ -166,6 +168,17 @@ def decode_file_diff(text: str, kind: str, *, ref: str | None = None, commit: st
         elif not diff.hunks and not diff.binary:  # the content differs, so the patch must say how
             raise _fail("patch")
     return dataclasses.replace(result, diff=dataclasses.replace(diff, patch=None))
+
+
+def _head_side(raw: bytes, result: GitFileDiff) -> GitFileDiff:
+    """The old side of a net deletion is the HEAD blob: its mode comes from the patch header, never from the index entry.
+
+    The id is not known: the plumbing patch header abbreviates it, and the index entry may differ from HEAD."""
+    head = raw.split(b"\n", 2)
+    mode = head[1].decode("utf-8", "replace").removeprefix("deleted file mode ") if len(head) >= 2 else ""
+    if mode not in _REGULAR:
+        raise _fail("patch")
+    return dataclasses.replace(result, old_mode=mode)
 
 
 def _one_sided(raw: bytes, diff: FileDiff, change: str, result: GitFileDiff) -> None:
@@ -207,9 +220,17 @@ def _fields(kind: str, v: dict[str, str], ref: str | None, commit: str | None, p
             return GitFileDiff(kind, v["CHANGED"] == "1", None, _mode(v["INDEXMODE"]), None, v["INDEXOID"], None, v["HEADOID"])
         return GitFileDiff(kind, v["CHANGED"] == "1", None, None, _mode(v["INDEXMODE"]), None, v["INDEXOID"], v["HEADOID"])
     if kind == "net":
+        if change == "D" and v["INDEXMODE"] == "" and v["INDEXOID"] == "":  # staged away: no index entry
+            _oids(v["HEADOID"])
+            if head_oid is not None and v["HEADOID"] != head_oid:
+                raise _fail("head")
+            return GitFileDiff(kind, v["CHANGED"] == "1", None, None, None, None, None, v["HEADOID"])
         _oids(v["HEADOID"], v["INDEXOID"])
         if head_oid is not None and v["HEADOID"] != head_oid:
             raise _fail("head")
+        if change == "D":  # the old side is the HEAD blob, filled in from the patch
+            _mode(v["INDEXMODE"])
+            return GitFileDiff(kind, v["CHANGED"] == "1", None, None, None, None, None, v["HEADOID"])
         return GitFileDiff(kind, v["CHANGED"] == "1", None, None, _mode(v["INDEXMODE"]), None, v["INDEXOID"], v["HEADOID"])
     if kind == "branch":
         full = v["REF"]
