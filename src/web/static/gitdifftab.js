@@ -9,6 +9,16 @@
   const LABEL = { net: "All changes", staged: "Staged", unstaged: "Not staged" };
   const FROMTO = { net: "HEAD to working tree", staged: "HEAD to index", unstaged: "Index to working tree" };
   const NEEDS_SELECTOR = ["net", "staged", "unstaged"];
+  // What the person reads for a failure: a fixed, translated text chosen by the server's error code, never the raw message.
+  const FAILURES = {
+    file_diff_unsupported: "This file cannot be shown as a diff.",
+    file_diff_not_found: "This file is no longer a tracked file.",
+    file_diff_stale: "The files changed while it was read. Try again.",
+    file_diff_too_large: "This diff is too large to show.",
+    protected_path: "This file is protected.",
+    unborn_head: "The repository has no commits yet.",
+    unexpected_answer: "The answer was not the diff that was asked for.",
+  };
   const baseName = (file) => String(file).split("/").pop();
   const openState = (s) => s === "modified" || s === "added" || s === "deleted" || s === "renamed";
 
@@ -97,7 +107,7 @@
       state.status = "loading";
       state.error = null;
       viewer.element.hidden = true;
-      paint(null, note(t("Reading the changes\u2026")));
+      paint(null, note(t("Reading the changes…")));
       element.setAttribute("aria-busy", "true");
       let request;
       try { request = requestOf({ file: tab.diff.file, kind: want }); } catch (error) { fail(error, mine); return; }
@@ -105,7 +115,7 @@
       try { pending = Promise.resolve(client.gitDiff(tab.agent, tab.root, tab.path, request, { signal: ctl.signal })); } catch (error) { fail(error, mine); return; }
       pending.then((answer) => {
         if (token !== mine) return;
-        if (!answer || answer.kind !== want || answer.file !== tab.diff.file) throw new Error(t("Unexpected answer: it is not the diff that was asked for."));
+        if (!answer || answer.kind !== want || answer.file !== tab.diff.file) throw Object.assign(new Error("unexpected answer"), { reason: "unexpected_answer" });
         viewer.show(answer);
         state.status = "ready";
         element.removeAttribute("aria-busy");
@@ -125,7 +135,8 @@
       state.error = error;
       element.removeAttribute("aria-busy");
       viewer.element.hidden = true;
-      const text = error?.code === "declined" ? t("Browsing was not allowed.") : String(error?.message || t("The diff could not be shown."));
+      const known = FAILURES[error?.reason] || FAILURES[error?.code];
+      const text = error?.code === "declined" ? t("Browsing was not allowed.") : known ? t(known) : t("The diff could not be shown.");
       paint(null, note(text, true));
     }
     function select(kind) {

@@ -407,6 +407,8 @@ function tabDropIndex(centers, x) {
       gitHistory: (agent, rootId, path, { skip, tip } = {}) => request("git/history", { agent, root: rootId, path, skip, tip }).then((r) => r.json()),
       gitCommit: (agent, rootId, path, commit, parent) => request("git/commit", { agent, root: rootId, path, commit, parent }).then((r) => r.json()),
       gitCompare: (agent, rootId, path, ref) => request("git/compare", { agent, root: rootId, path, ref }).then((r) => r.json()),
+      // the diff of ONE tracked file (GET only); `signal` aborts it
+      gitDiff: (agent, rootId, path, { file, kind }, { signal } = {}) => request("git/diff", { agent, root: rootId, path, file, kind }, { signal }).then((r) => r.json()),
       gitStatus: (agent, rootId, path) => request("git/status", { agent, root: rootId, path }).then((r) => r.json()),
       removeGitPin: (agent, rootId, path) => request("git/pins", { agent, root: rootId, path }, { method: "DELETE" }).then((r) => r.json()),
     };

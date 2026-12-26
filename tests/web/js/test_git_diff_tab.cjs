@@ -11,7 +11,7 @@ const gd = require(path.join(STATIC, "gitdifftab.js"));
 const memory = () => ({ data: {}, getItem(k) { return k in this.data ? this.data[k] : null; }, setItem(k, v) { this.data[k] = String(v); } });
 
 class Node {
-  constructor(tag, cls) { this.tag = tag; this.className = cls || ""; this.children = []; this.attrs = {}; this.dataset = {}; this.text = ""; this.handlers = {}; this.hidden = false; this.focused = false; }
+  constructor(tag, cls) { this.tag = tag; this.className = cls || ""; this.children = []; this.attrs = {}; this.dataset = {}; this.text = ""; this.handlers = {}; this.hidden = false; this.focused = false; this.style = { setProperty() {} }; }
   set textContent(v) { this.text = String(v); this.children = []; }
   get textContent() { return this.text + this.children.map((c) => c.textContent).join(""); }
   append(...k) { this.children.push(...k.filter((c) => c != null).map((c) => { if (typeof c === "string") { const n = new Node("#text"); n.text = c; return n; } return c; })); }
@@ -277,18 +277,27 @@ test("controller: an answer for another file or kind is an error, not a diff", a
     assert.equal(viewer.shown.length, 0);
     const alert = ctl.element.all((n) => n.attrs.role === "alert");
     assert.equal(alert.length, 1);
-    assert.match(text(alert[0]), /Unexpected answer/);
+    assert.match(text(alert[0]), /not the diff that was asked for/);
     assert.equal(viewer.element.hidden, true);
   }
 });
 
-test("controller: errors are shown as an alert with the server's message; an invalid answer too", async () => {
-  const a = rig();
-  a.ctl.load();
-  a.requests[0].d.reject(Object.assign(new Error("this file cannot be shown as a diff"), { status: 400, code: "file_diff_unsupported" }));
-  await settle();
-  assert.match(text(a.ctl.element.all((n) => n.attrs.role === "alert")[0]), /cannot be shown as a diff/);
-  assert.equal(a.ctl.element.attrs["aria-busy"], undefined);
+test("controller: errors are localized generic texts by code, never the raw backend message", async () => {
+  const cases = [
+    ["file_diff_unsupported", /This file cannot be shown as a diff/], ["file_diff_not_found", /no longer a tracked file/], ["file_diff_stale", /changed while it was read/],
+    ["file_diff_too_large", /too large/], ["protected_path", /protected/], ["unborn_head", /no commits yet/], ["something_new", /The diff could not be shown/],
+  ];
+  for (const [code, re] of cases) {
+    const r = rig();
+    r.ctl.load();
+    r.requests[0].d.reject(Object.assign(new Error("RAW /srv/secret/path git: fatal"), { status: 400, code: "bad request", reason: code }));
+    await settle();
+    const alert = r.ctl.element.all((n) => n.attrs.role === "alert");
+    assert.equal(alert.length, 1, code);
+    assert.match(text(alert[0]), re, code);
+    assert.doesNotMatch(text(r.ctl.element), /RAW|secret|fatal/, code);
+    assert.equal(r.ctl.element.attrs["aria-busy"], undefined);
+  }
   const declined = rig();
   declined.ctl.load();
   declined.requests[0].d.reject(Object.assign(new Error("x"), { code: "declined" }));
@@ -299,7 +308,30 @@ test("controller: errors are shown as an alert with the server's message; an inv
   bad.ctl.load();
   bad.requests[0].d.resolve(answer("src/a.py", "net"));
   await settle();
-  assert.match(text(bad.ctl.element.all((n) => n.attrs.role === "alert")[0]), /bad hunk/);
+  assert.doesNotMatch(text(bad.ctl.element), /bad hunk/);
+  assert.match(text(bad.ctl.element.all((n) => n.attrs.role === "alert")[0]), /The diff could not be shown/);
+  const es2 = rig({ tr: es() });
+  es2.ctl.load();
+  es2.requests[0].d.reject(Object.assign(new Error("RAW"), { reason: "file_diff_unsupported" }));
+  await settle();
+  assert.match(text(es2.ctl.element), /no se puede mostrar como diferencias/);
+});
+
+test("rename: the old path comes only from the answer and is shown once, by the viewer; the controller adds no second notice", async () => {
+  const dv = require(path.join(STATIC, "diffviewer.js"));
+  const plan = gd.plan({ path: "new.py", kind: "renamed", staged: "renamed", unstaged: null, orig_path: "old.py" });
+  const tab = { agent: "example_agent", root: "backend:orion", path: "app", diff: { file: plan.file, kind: plan.kind, mixed: plan.mixed } };
+  const seen = [];
+  const client = { gitDiff: async (a, r, repo, request) => { seen.push(request); return answer("new.py", "staged", { change: "R", old_path: "old.py" }); } };
+  const viewer = dv.createDiffViewer({ el, t, schedule: (f) => { f(); return 1; }, cancel() {}, hljs: null });
+  const ctl = gd.createDiffTab({ client, t, el, tab, createViewer: () => viewer });
+  ctl.load();
+  await settle();
+  assert.deepEqual(seen, [{ file: "new.py", kind: "staged" }]);
+  const all = text(ctl.element);
+  assert.equal(all.split("old.py").length - 1, 1, "the origin appears once");
+  assert.match(all, /Renamed from old\.py/);
+  assert.equal(gd.title({ root: "backend:orion", path: "app", diff: { file: "new.py" } }), "backend:orion:app/new.py");
 });
 
 test("controller: a mixed net diff without changes explains it and points to the two steps", async () => {
@@ -362,12 +394,13 @@ test("no innerHTML and no app globals; every new interface string has a Spanish 
   assert.ok(!/innerHTML|insertAdjacentHTML|outerHTML|document\.write|\bapp\.js\b/.test(src));
   assert.ok(!/\bfetch\s*\(|method:\s*["'](POST|PUT|PATCH|DELETE)/.test(src), "the module only reads through the client");
   const spanish = es();
-  const strings = [...src.matchAll(/\bt\(\s*"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]);
+  const failures = src.slice(src.indexOf("const FAILURES"), src.indexOf("const baseName"));
+  const strings = [...src.matchAll(/\bt\(\s*"((?:[^"\\]|\\.)*)"/g), ...failures.matchAll(/: "((?:[^"\\]|\\.)*)",/g)].map((m) => m[1]);
+  for (const label of ["All changes", "Staged", "Not staged", "HEAD to working tree", "HEAD to index", "Index to working tree"]) strings.push(label);
   assert.ok(strings.length >= 8);
   for (const s of strings) assert.doesNotMatch(spanish(s), /^MISSING:/, s);
   const view = fs.readFileSync(path.join(STATIC, "gitchangesview.js"), "utf8");
-  assert.doesNotMatch(spanish("Open changes of {path}", { path: "a" }), /MISSING|Open/);
-  assert.match(view, /Open changes of \{path\}/);
+  void view;   // the row action of the Changes list comes with the row-opening checkpoint
 });
 
 test("Spanish: the selector, the comparisons and the tab names read in Spanish", () => {

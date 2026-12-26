@@ -409,3 +409,11 @@ button.fp-chfold:hover:not(:disabled) { background: var(--raised); }
   .dv-n { padding: 0 4px; font-size: .625rem; }
   .dv-code { padding-right: 8px; }
 }
+
+/* a local diff tab: selector and comparison line above the viewer; everything scoped under .fp-diff */
+.fp-diff { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.fp-diff .fp-diffinfo { display: flex; flex-direction: column; gap: 4px; padding: 6px 10px; flex-shrink: 0; }
+.fp-diff .fp-diffsel { display: flex; padding: 2px; gap: 2px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg); }
+.fp-diff .fp-diffsel button { flex: 1; min-width: 0; }
+.fp-diff .fp-diffsel button[aria-checked="true"] { background: var(--raised); color: var(--text); font-weight: 600; }
+.fp-diff .dv { flex: 1; min-height: 0; }
