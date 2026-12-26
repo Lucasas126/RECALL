@@ -1,0 +1,253 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { test } = require("node:test");
+
+// The reusable diff viewer: view model from the GET git/diff answer (real hunks, gaps only where the answer skips lines),
+// unified drawing on a tiny fake DOM, progressive bounded rendering with cancellation, safe literal text, empty states.
+const STATIC = path.join(__dirname, "..", "..", "..", "src", "web", "static");
+const dv = require(path.join(STATIC, "diffviewer.js"));
+
+class Node {
+  constructor(tag, cls) { this.tag = tag; this.className = cls || ""; this.children = []; this.attrs = {}; this.dataset = {}; this.vars = {}; this.text = ""; this.handlers = {}; this.style = { setProperty: (k, v) => { this.vars[k] = v; } }; }
+  set textContent(v) { this.text = String(v); this.children = []; }
+  get textContent() { return this.text + this.children.map((c) => c.textContent).join(""); }
+  append(...k) { this.children.push(...k.filter((c) => c != null).map((c) => { if (typeof c === "string") { const n = new Node("#text"); n.text = c; return n; } return c; })); }
+  replaceChildren(...k) { this.children = []; this.text = ""; this.append(...k); }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  removeAttribute(k) { delete this.attrs[k]; }
+  remove() { this.removed = true; }
+  walk(fn) { fn(this); this.children.forEach((c) => c.walk(fn)); }
+  all(test) { const out = []; this.walk((n) => test(n) && out.push(n)); return out; }
+  has(cls) { return this.className.split(" ").includes(cls); }
+  set innerHTML(_) { throw new Error("innerHTML must not be used"); }
+}
+const el = (tag, cls, text) => { const n = new Node(tag, cls); if (text != null) n.textContent = text; return n; };
+const t = (s, v) => String(s).replace(/\{(\w+)\}/g, (_, k) => v?.[k] ?? "");
+const es = () => {
+  const i18n = fs.readFileSync(path.join(__dirname, "..", "..", "..", "src", "utils", "i18n.py"), "utf8");
+  const map = new Map([...i18n.matchAll(/^\s+"((?:[^"\\]|\\.)*)": "((?:[^"\\]|\\.)*)",?$/gm)].map((m) => [m[1], m[2]]));
+  return (text, v) => String(map.get(text) ?? text).replace(/\{(\w+)\}/g, (_, k) => v?.[k] ?? "");
+};
+// manual scheduler: one queued task per step() call
+function sched() {
+  const q = []; let id = 0;
+  return { schedule: (fn) => { q.push([++id, fn]); return id; }, cancel: (i) => { const k = q.findIndex((x) => x[0] === i); if (k >= 0) q.splice(k, 1); }, step() { const x = q.shift(); if (x) x[1](); return Boolean(x); }, drain() { while (this.step()); }, get pending() { return q.length; } };
+}
+
+const ln = (kind, text, o, n, ending = "lf") => ({ kind, text, old_no: o, new_no: n, ending });
+const hunk = (os, oc, ns, nc, lines, section = "") => ({ old_start: os, old_count: oc, new_start: ns, new_count: nc, section, lines });
+const answer = (hunks, extra = {}, diff = {}) => ({ root: "backend:orion", path: "app", file: "src/a.txt", kind: "unstaged", changed: true, change: "M", old_path: null, old_mode: "100644", new_mode: "100644",
+  diff: { hunks, additions: 1, deletions: 1, binary: false, submodule: false, ...diff }, ...extra });
+const two = answer([
+  hunk(3, 3, 3, 3, [ln("context", "a", 3, 3), ln("deleted", "old", 4, null), ln("added", "new", null, 4), ln("context", "z", 5, 5)], "function f()"),
+  hunk(20, 2, 20, 3, [ln("context", "c", 20, 20), ln("added", "x", null, 21), ln("context", "d", 21, 22)]),
+]);
+
+test("model: lines keep kind, text and both numbers; gaps count only the lines the hunks skip", () => {
+  const m = dv.prepare(two);
+  assert.equal(m.state, "lines");
+  const kinds = m.rows.map((r) => r.type + (r.kind ? ":" + r.kind : ""));
+  assert.deepEqual(kinds, ["gap", "line:context", "line:deleted", "line:added", "line:context", "gap", "line:context", "line:added", "line:context"]);
+  assert.equal(m.rows[0].hidden, 2);       // lines 1-2 before the first hunk
+  assert.equal(m.rows[0].section, "function f()");
+  assert.equal(m.rows[5].hidden, 14);      // lines 6..19 between the hunks
+  assert.equal(m.rows[5].section, "");
+  assert.equal(m.additions, 1);
+  assert.equal(m.digits, 2);
+});
+
+test("model: no gap when the first hunk starts at line 1, and a pure addition to an empty file counts from 0", () => {
+  const first = dv.prepare(answer([hunk(1, 1, 1, 1, [ln("context", "a", 1, 1)])]));
+  assert.equal(first.rows.filter((r) => r.type === "gap").length, 0);
+  const added = dv.prepare(answer([hunk(0, 0, 1, 2, [ln("added", "a", null, 1), ln("added", "b", null, 2)])], { change: "A" }));
+  assert.equal(added.rows.filter((r) => r.type === "gap").length, 0);
+  const mid = dv.prepare(answer([hunk(10, 0, 11, 1, [ln("added", "n", null, 11)])]));
+  assert.equal(mid.rows[0].hidden, 10);    // old count 0: the hunk sits AFTER old line 10
+});
+
+test("model: states for empty, binary, submodule, pure rename, mode only and empty file", () => {
+  assert.equal(dv.prepare(answer([], { changed: false }, {})).state, "unchanged");
+  assert.equal(dv.prepare({ ...answer([]), changed: false, diff: null }).state, "unchanged");
+  assert.equal(dv.prepare(answer([], {}, { binary: true, additions: null, deletions: null })).state, "binary");
+  assert.equal(dv.prepare(answer([], {}, { submodule: true, additions: null, deletions: null })).state, "submodule");
+  const ren = dv.prepare(answer([], { change: "R", old_path: "src/old.txt", file: "src/new.txt" }, { additions: 0, deletions: 0 }));
+  assert.equal(ren.state, "rename");
+  assert.equal(ren.oldPath, "src/old.txt");
+  const mode = dv.prepare(answer([], { old_mode: "100644", new_mode: "100755" }, { additions: 0, deletions: 0 }));
+  assert.equal(mode.state, "mode");
+  assert.equal(dv.prepare(answer([], { change: "A", old_mode: null }, { additions: 0, deletions: 0 })).state, "empty");
+  assert.throws(() => dv.prepare({ changed: true, diff: { hunks: "x" } }), /diff/);
+  assert.throws(() => dv.prepare(null), /answer/);
+});
+
+test("model: a rename that also changes lines, or a mode change with lines, keeps the lines and adds a notice", () => {
+  const m = dv.prepare(answer([hunk(1, 1, 1, 1, [ln("deleted", "a", 1, null), ln("added", "b", null, 1)])], { change: "R", old_path: "o.txt", old_mode: "100644", new_mode: "100755" }));
+  assert.equal(m.state, "lines");
+  assert.deepEqual(m.notices.map((n) => n.kind), ["rename", "mode"]);
+});
+
+test("drawing: aligned cells (old no, new no, sign, text), signs, empty numbers on one side, literal text", async () => {
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, ...s });
+  v.show(answer([hunk(1, 2, 1, 2, [ln("context", "<b>x</b> & \"q\"", 1, 1), ln("deleted", "  tab\tend", 2, null), ln("added", "", null, 2)])]));
+  s.drain();
+  const root = v.element;
+  const grid = root.all((n) => n.has("dv-grid"))[0];
+  assert.ok(grid);
+  const cells = grid.children;
+  assert.equal(cells.length, 12);
+  const row = (i) => cells.slice(i * 4, i * 4 + 4).map((c) => c.textContent);
+  assert.deepEqual(row(0), ["1", "1", "", "<b>x</b> & \"q\""]);
+  assert.deepEqual(row(1), ["2", "", "\u2212", "  tab\tend"]);
+  assert.deepEqual(row(2), ["", "2", "+", ""]);
+  assert.ok(cells[4].has("dv-del") && cells[7].has("dv-del") && cells[8].has("dv-add"));
+  assert.equal(root.all((n) => n.tag === "script" || n.tag === "img").length, 0);
+});
+
+test("drawing: gaps are plain text rows, never buttons, and there is no expansion beyond the supplied hunks", async () => {
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, ...s });
+  v.show(two); s.drain();
+  const gaps = v.element.all((n) => n.has("dv-gap"));
+  assert.equal(gaps.length, 2);
+  assert.equal(gaps[0].textContent, "2 unchanged lines \u00b7 function f()");
+  assert.equal(gaps[1].textContent, "14 unchanged lines");
+  assert.equal(v.element.all((n) => n.tag === "button").length, 0);
+});
+
+test("drawing: singular gap text and missing-newline marker after the line, CR made visible", async () => {
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, ...s });
+  v.show(answer([hunk(2, 1, 2, 1, [ln("deleted", "last\r", 2, null, "none"), ln("added", "last", null, 2, "none")])]));
+  s.drain();
+  const gap = v.element.all((n) => n.has("dv-gap"))[0];
+  assert.equal(gap.textContent, "1 unchanged line");
+  const marks = v.element.all((n) => n.has("dv-eol"));
+  assert.equal(marks.length, 2);
+  assert.equal(marks[0].textContent, "No newline at end of file");
+  const texts = v.element.all((n) => n.has("dv-code")).map((n) => n.textContent);
+  assert.deepEqual(texts, ["last\u240d", "last"]);
+});
+
+test("progressive: rows are drawn in bounded chunks, one per scheduled task, with a status that goes away", () => {
+  const s = sched();
+  const lines = Array.from({ length: 25 }, (_, i) => ln("added", `l${i}`, null, i + 1));
+  const v = dv.createDiffViewer({ el, t, chunk: 10, ...s });
+  v.show(answer([hunk(0, 0, 1, 25, lines)], { change: "A" }));
+  const grid = () => v.element.all((n) => n.has("dv-grid"))[0];
+  assert.equal(grid().children.length, 0);              // nothing synchronously
+  s.step(); assert.equal(grid().children.length, 40);
+  const st = v.element.all((n) => n.has("dv-status"))[0];
+  assert.equal(st.textContent, "Showing 10 of 25 lines\u2026");
+  assert.equal(st.attrs.role, "status");
+  s.step(); assert.equal(grid().children.length, 80);
+  assert.equal(v.state.status, "drawing");
+  s.step(); assert.equal(grid().children.length, 100);
+  assert.equal(v.state.status, "done");
+  assert.ok(v.element.all((n) => n.has("dv-status")).every((n) => n.removed || !n.children.length && n.attrs.hidden === "true" || false) || v.element.all((n) => n.has("dv-status")).length === 0);
+  assert.equal(s.pending, 0);
+});
+
+test("cancellation: a new show or destroy stops the pending work and nothing from the old diff is drawn", () => {
+  const s = sched();
+  const lines = Array.from({ length: 30 }, (_, i) => ln("added", `old${i}`, null, i + 1));
+  const v = dv.createDiffViewer({ el, t, chunk: 10, ...s });
+  v.show(answer([hunk(0, 0, 1, 30, lines)], { change: "A" }));
+  s.step();
+  v.show(answer([hunk(1, 1, 1, 1, [ln("context", "fresh", 1, 1)])]));
+  s.drain();
+  const text = v.element.textContent;
+  assert.ok(!text.includes("old0") && text.includes("fresh"));
+  v.show(answer([hunk(0, 0, 1, 30, lines)], { change: "A" }));
+  v.destroy();
+  assert.equal(s.pending, 0);
+  assert.equal(v.state.status, "destroyed");
+  assert.throws(() => v.show(two), /destroyed/);
+  v.destroy(); // idempotent
+});
+
+test("cancel(): stops drawing but keeps what is drawn and says it is partial", () => {
+  const s = sched();
+  const lines = Array.from({ length: 30 }, (_, i) => ln("added", `l${i}`, null, i + 1));
+  const v = dv.createDiffViewer({ el, t, chunk: 10, ...s });
+  v.show(answer([hunk(0, 0, 1, 30, lines)], { change: "A" }));
+  s.step();
+  v.cancel();
+  assert.equal(s.pending, 0);
+  assert.equal(v.state.status, "cancelled");
+  assert.equal(v.state.drawn, 10);
+});
+
+test("a stale callback of a cancelled run cannot draw (token check, not only the cancel call)", () => {
+  const q = [];
+  const v = dv.createDiffViewer({ el, t, chunk: 5, schedule: (fn) => { q.push(fn); return q.length; }, cancel: () => {} });
+  const lines = Array.from({ length: 12 }, (_, i) => ln("added", `l${i}`, null, i + 1));
+  v.show(answer([hunk(0, 0, 1, 12, lines)], { change: "A" }));
+  const stale = q.shift();
+  v.show(answer([hunk(1, 1, 1, 1, [ln("context", "fresh", 1, 1)])]));
+  stale();
+  q.forEach((f) => f());
+  assert.ok(!v.element.textContent.includes("l0"));
+});
+
+test("states are drawn as one explanatory block, text only", () => {
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, ...s });
+  const cases = [
+    [answer([], { changed: false }, {}), "No changes"],
+    [answer([], {}, { binary: true }), "Binary file: no text diff"],
+    [answer([], {}, { submodule: true }), "Submodule: no text diff"],
+    [answer([], { change: "R", old_path: "a/<old>.txt", file: "b.txt" }, {}), "Renamed from a/<old>.txt without content changes"],
+    [answer([], { old_mode: "100644", new_mode: "100755" }, {}), "Mode changed from 100644 to 100755"],
+    [answer([], { change: "A", old_mode: null }, {}), "The file is empty"],
+  ];
+  for (const [a, want] of cases) {
+    v.show(a); s.drain();
+    const blocks = v.element.all((n) => n.has("dv-state"));
+    assert.equal(blocks.length, 1, want);
+    assert.equal(blocks[0].textContent, want);
+    assert.equal(v.element.all((n) => n.has("dv-grid")).length, 0);
+  }
+});
+
+test("notices show above the lines of a renamed or mode-changed file", () => {
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, ...s });
+  v.show(answer([hunk(1, 1, 1, 1, [ln("context", "a", 1, 1)])], { change: "R", old_path: "o.txt", file: "n.txt", old_mode: "100644", new_mode: "100755" }));
+  s.drain();
+  const notes = v.element.all((n) => n.has("dv-notice")).map((n) => n.textContent);
+  assert.deepEqual(notes, ["Renamed from o.txt", "Mode changed from 100644 to 100755"]);
+});
+
+test("wrap is a class on the root; the number column width follows the largest number", () => {
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, ...s });
+  v.show(answer([hunk(998, 1, 998, 1, [ln("context", "a", 998, 998)])])); s.drain();
+  assert.ok(!v.element.has("dv-wrap"));
+  v.setWrap(true);
+  assert.ok(v.element.has("dv-wrap"));
+  v.setWrap(false);
+  assert.ok(!v.element.has("dv-wrap"));
+  assert.equal(v.element.vars["--dv-digits"], "3");
+});
+
+test("the root is a labelled, focusable region; Spanish text comes through t", () => {
+  const s = sched();
+  const t2 = es();
+  const v = dv.createDiffViewer({ el, t: t2, ...s });
+  assert.equal(v.element.attrs.tabindex, "0");
+  assert.equal(v.element.attrs.role, "region");
+  assert.equal(v.element.attrs["aria-label"], "Diferencias del archivo");
+  v.show(two); s.drain();
+  assert.equal(v.element.all((n) => n.has("dv-gap"))[1].textContent, "14 l\u00edneas sin cambios");
+});
+
+test("no innerHTML or app globals in the module; every interface string has a Spanish translation", () => {
+  const src = fs.readFileSync(path.join(STATIC, "diffviewer.js"), "utf8");
+  assert.ok(!/innerHTML|insertAdjacentHTML|outerHTML|document\.write/.test(src));
+  const i18n = fs.readFileSync(path.join(__dirname, "..", "..", "..", "src", "utils", "i18n.py"), "utf8");
+  const keys = new Set([...src.matchAll(/\bt\("((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]));
+  assert.ok(keys.size >= 12, `only ${keys.size} keys`);
+  for (const key of keys) assert.ok(i18n.includes(`"${key}": "`), `missing Spanish for: ${key}`);
+});
