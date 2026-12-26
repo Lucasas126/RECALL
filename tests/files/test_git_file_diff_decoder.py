@@ -1,0 +1,386 @@
+"""Strict decoder of the five single-file diff wire frames: synthetic frames and real script outputs, no service."""
+import base64
+import dataclasses
+import os
+import subprocess
+import unittest
+
+from src.service import git_project_scripts as scripts
+from src.service.git_commit import EMPTY_TREES, CommitRequestError
+from src.service.git_diff import MAX_PATCH_BYTES, FileDiff
+from src.service.git_file_diff import FileDiffTooLarge, GitFileDiffError, decode_file_diff
+from tests.files import test_git_unstaged_file_diff_script as base
+from tests.files.test_git_unstaged_file_diff_script import GIT, LINES, git
+
+A, B, C, D, E = ("a" * 40, "b" * 40, "c" * 40, "d" * 40, "e" * 40)
+PATCH = (b"diff --git a/f b/f\nindex " + B[:7].encode() + b".." + C[:7].encode() + b" 100644\n--- a/f\n+++ b/f\n"
+         b"@@ -1,2 +1,2 @@\n keep\n-old\n+new\n")
+ADDITION = b"diff --git a/f b/f\nnew file mode 100644\nindex 0000000..ccccccc\n--- /dev/null\n+++ b/f\n@@ -0,0 +1 @@\n+new\n"
+BINARY = b"diff --git a/f b/f\nindex 1111111..2222222 100644\nBinary files a/f and b/f differ\n"
+MODE = b"diff --git a/f b/f\nold mode 100644\nnew mode 100755\n"
+
+FIELDS = {
+    "staged": ("STAGEDDIFF", ["OLDMODE", "NEWMODE", "OLDOID", "NEWOID"]),
+    "unstaged": ("UNSTAGEDDIFF", ["INDEXMODE", "INDEXOID"]),
+    "net": ("NETDIFF", ["HEADOID", "INDEXMODE", "INDEXOID"]),
+    "branch": ("BRANCHDIFF", ["REF", "REFOID", "HEADOID", "BASEOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID"]),
+    "commit": ("COMMITFILEDIFF", ["HEADOID", "COMMITOID", "PARENTS", "PARENT", "BASEOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID"]),
+}
+DEFAULTS = {
+    "staged": dict(OLDMODE="100644", NEWMODE="100644", OLDOID=B, NEWOID=C),
+    "unstaged": dict(INDEXMODE="100644", INDEXOID=C),
+    "net": dict(HEADOID=A, INDEXMODE="100644", INDEXOID=C),
+    "branch": dict(REF="refs/heads/topic", REFOID=D, HEADOID=A, BASEOID=E, OLDMODE="100644", NEWMODE="100644", OLDOID=B, NEWOID=C),
+    "commit": dict(HEADOID=A, COMMITOID=D, PARENTS=f"{E} {B}", PARENT="1", BASEOID=E, OLDMODE="100644", NEWMODE="100644",
+                   OLDOID=B, NEWOID=C),
+}
+ASKED = {"staged": {}, "unstaged": {}, "net": {}, "branch": dict(ref="topic"), "commit": dict(commit=D)}
+
+
+def frame(kind, raw=PATCH, changed="1", size=None, data=None, **over):
+    tag, keys = FIELDS[kind]
+    values = {**DEFAULTS[kind], **over}
+    lines = [f"@{tag} 1"]
+    for key in keys:
+        lines.append(f"@{key} {values[key]}")  # an empty value keeps the space, as the scripts print it
+    lines += [f"@CHANGED {changed}", f"@BYTES {len(raw) if size is None else size}", "@DATA",
+              base64.b64encode(raw).decode() if data is None else data, "@END", ""]
+    return "\n".join(lines)
+
+
+def decode(kind, text=None, **kw):
+    return decode_file_diff(text if text is not None else frame(kind), kind, **{**ASKED[kind], **kw})
+
+
+def refused(test, kind, text, **kw):
+    with test.assertRaises(GitFileDiffError):
+        decode(kind, text, **kw)
+
+
+class SyntheticFrameTests(unittest.TestCase):
+    def test_every_kind_decodes_to_a_dto_without_the_raw_patch(self):
+        for kind in FIELDS:
+            with self.subTest(kind=kind):
+                got = decode(kind)
+                self.assertEqual((got.kind, got.changed, got.diff.additions, got.diff.deletions), (kind, True, 1, 1))
+                self.assertIsNone(got.diff.patch)
+                self.assertNotIn("diff --git", repr(got))
+                self.assertNotIn("patch", {f.name for f in dataclasses.fields(got)})
+
+    def test_fields_are_exposed_per_kind(self):
+        got = decode("commit")
+        self.assertEqual((got.head_oid, got.commit_oid, got.parent, got.base_oid, got.old_mode, got.new_mode, got.old_oid, got.new_oid),
+                         (A, D, 1, E, "100644", "100644", B, C))
+        got = decode("branch")
+        self.assertEqual((got.ref, got.ref_oid, got.head_oid, got.base_oid, got.old_oid, got.new_oid), ("topic", D, A, E, B, C))
+        got = decode("net")
+        self.assertEqual((got.head_oid, got.new_mode, got.new_oid, got.old_oid), (A, "100644", C, None))
+
+    def test_the_dto_is_frozen(self):
+        with self.assertRaises(dataclasses.FrozenInstanceError):
+            decode("net").changed = False
+        self.assertIsInstance(decode("net").diff, FileDiff)
+
+    def test_unchanged_has_an_empty_payload_and_equal_sides(self):
+        for kind, same in (("staged", dict(OLDOID=C)), ("branch", dict(OLDOID=C)), ("commit", dict(OLDOID=C)), ("unstaged", {}),
+                           ("net", {})):
+            with self.subTest(kind=kind):
+                got = decode(kind, frame(kind, b"", "0", **same))
+                self.assertEqual((got.changed, got.diff), (False, None))
+
+    def test_unchanged_and_changed_that_contradict_themselves_are_malformed(self):
+        cases = [("staged", frame("staged", PATCH, "0", OLDOID=C)), ("staged", frame("staged", b"", "0")),  # payload; sides differ
+                 ("branch", frame("branch", b"", "0", NEWMODE="100755", OLDOID=C)), ("commit", frame("commit", b"", "0")),
+                 ("unstaged", frame("unstaged", PATCH, "0")), ("unstaged", frame("unstaged", b"", "1")),
+                 ("staged", frame("staged", b"", "1", OLDOID=C)), ("staged", frame("staged", PATCH, "1", OLDOID=C)),  # equal sides
+                 ("net", frame("net", b"", "1"))]
+        for kind, text in cases:
+            with self.subTest(kind=kind, text=text[:40]):
+                refused(self, kind, text)
+
+    def test_changed_must_be_zero_or_one(self):
+        for value in ("2", "", "true", "01", " 1"):
+            with self.subTest(value=value):
+                refused(self, "net", frame("net", changed=value))
+
+    def test_binary_and_mode_only_results(self):
+        got = decode("staged", frame("staged", BINARY))
+        self.assertEqual((got.diff.binary, got.diff.hunks, got.diff.additions), (True, (), None))
+        got = decode("staged", frame("staged", MODE, NEWMODE="100755", OLDOID=C))
+        self.assertEqual((got.diff.hunks, got.diff.binary, got.old_mode, got.new_mode), ((), False, "100644", "100755"))
+
+    def test_the_patch_must_agree_with_the_ids(self):
+        refused(self, "staged", frame("staged", MODE))  # different content, but the patch has no content change
+        refused(self, "staged", frame("staged", PATCH, NEWMODE="100755", OLDOID=C))  # same id, a content patch
+        refused(self, "staged", frame("staged", BINARY, NEWMODE="100755", OLDOID=C))
+
+    def test_commit_selectors_bind_the_answer_to_the_request(self):
+        self.assertEqual(decode("commit").parent, 1)
+        self.assertEqual(decode("commit", frame("commit", PARENT="2", BASEOID=B), parent=2).base_oid, B)
+        for kw in (dict(parent=0), dict(parent=1000), dict(parent="1"), dict(parent=True), dict(commit="x"), dict(commit=D.upper())):
+            with self.subTest(kw=kw), self.assertRaises(CommitRequestError):
+                decode("commit", **kw)
+        for kw in (dict(parent=2), dict(commit=E)):
+            with self.subTest(kw=kw):
+                refused(self, "commit", None, **kw)
+        for over in (dict(PARENT="3", BASEOID=B), dict(PARENT="0"), dict(PARENT="01"), dict(PARENT=""), dict(PARENT="2"),
+                     dict(BASEOID=B), dict(PARENTS=f"{E} {E}"), dict(PARENTS=f"{E} {B[:39]}"), dict(PARENTS=f"{E}  {B}"),
+                     dict(COMMITOID=E), dict(HEADOID="A" * 40), dict(HEADOID="a" * 64)):
+            with self.subTest(over=over):
+                refused(self, "commit", frame("commit", **over))
+
+    def test_third_parent_and_wide_ids(self):
+        got = decode("commit", frame("commit", PARENTS=f"{E} {B} {A}", PARENT="3", BASEOID=A), parent=3)
+        self.assertEqual((got.parent, got.base_oid), (3, A))
+        n = "9" * 64
+        got = decode("commit", frame("commit", COMMITOID="8" * 64, PARENTS="7" * 64, BASEOID="7" * 64, HEADOID=n, OLDOID="6" * 64,
+                                      NEWOID="5" * 64), commit="8" * 64)
+        self.assertEqual((got.base_oid, got.new_oid), ("7" * 64, "5" * 64))
+        refused(self, "commit", frame("commit", COMMITOID="8" * 64, PARENTS="7" * 64, BASEOID="7" * 64, HEADOID=n), commit="8" * 64)
+
+    def test_root_commit_takes_no_parent_and_is_an_addition(self):
+        tree = EMPTY_TREES[40]
+        root = dict(PARENTS="", PARENT="", BASEOID=tree, OLDMODE="", OLDOID="")
+        got = decode("commit", frame("commit", ADDITION, **root))
+        self.assertEqual((got.parent, got.old_mode, got.old_oid, got.base_oid, got.new_oid, got.diff.additions),
+                         (None, None, None, tree, C, 1))
+        refused(self, "commit", frame("commit", ADDITION, **root), parent=1)  # a selector on a root
+        for over in (dict(OLDMODE="100644", OLDOID=B), dict(BASEOID=E), dict(PARENT="1")):
+            with self.subTest(over=over):
+                refused(self, "commit", frame("commit", ADDITION, **{**root, **over}))
+        refused(self, "commit", frame("commit", b"", "0", **root))  # an addition is never unchanged
+        refused(self, "commit", frame("commit", ADDITION, **{**root, "NEWMODE": "120000"}))  # a root symlink
+
+    def test_an_addition_is_only_valid_for_a_root_commit(self):
+        refused(self, "branch", frame("branch", ADDITION, OLDMODE="", OLDOID=""))
+        refused(self, "staged", frame("staged", ADDITION, OLDMODE="", OLDOID=""))
+        refused(self, "commit", frame("commit", ADDITION, OLDMODE="", OLDOID=""))
+
+    def test_only_regular_file_modes_are_accepted(self):
+        pairs = (("staged", "NEWMODE"), ("staged", "OLDMODE"), ("unstaged", "INDEXMODE"), ("net", "INDEXMODE"),
+                 ("branch", "NEWMODE"), ("branch", "OLDMODE"), ("commit", "OLDMODE"), ("commit", "NEWMODE"))
+        for mode in ("120000", "160000", "040000", "100666", "10064", "1006444", "abcdef", ""):
+            for kind, key in pairs:
+                with self.subTest(mode=mode, kind=kind, key=key):
+                    refused(self, kind, frame(kind, **{key: mode}))
+
+    def test_object_ids_are_validated(self):
+        pairs = (("staged", "NEWOID"), ("staged", "OLDOID"), ("unstaged", "INDEXOID"), ("net", "HEADOID"), ("branch", "REFOID"),
+                 ("branch", "BASEOID"), ("branch", "NEWOID"), ("commit", "HEADOID"), ("commit", "NEWOID"), ("commit", "OLDOID"))
+        for oid in ("", "A" * 40, "g" * 40, "a" * 39, "a" * 41, "a" * 40 + " ", "0" * 40, "0" * 64):
+            for kind, key in pairs:
+                with self.subTest(oid=oid, kind=kind, key=key):
+                    refused(self, kind, frame(kind, **{key: oid}))
+        refused(self, "branch", frame("branch", HEADOID="a" * 64))  # mixed widths
+        refused(self, "staged", frame("staged", NEWOID="c" * 64))
+
+    def test_branch_reference_is_bound_to_the_request(self):
+        for ref in ("other", "feat/x", "refs/heads/topic"):
+            with self.subTest(ref=ref):
+                refused(self, "branch", None, ref=ref)
+        for full in ("topic", "refs/tags/topic", "refs/heads/", "refs/heads/top\nic", "refs/heads/topic ", "refs/heads//topic"):
+            with self.subTest(full=full):
+                refused(self, "branch", frame("branch", REF=full))
+        name = "feat/caf\u00e9 x"
+        self.assertEqual(decode("branch", frame("branch", REF=f"refs/heads/{name}"), ref=name).ref, name)
+        for bad in ("", "-x", "a\nb", "a\x00b"):
+            with self.subTest(bad=bad):
+                refused(self, "branch", None, ref=bad)
+
+    def test_the_pinned_head_is_checked_when_given(self):
+        for kind in ("net", "branch", "commit"):
+            with self.subTest(kind=kind):
+                self.assertEqual(decode(kind, head_oid=A).head_oid, A)
+                refused(self, kind, None, head_oid=B)
+        for kind in ("staged", "unstaged"):  # these frames carry no HEAD
+            refused(self, kind, None, head_oid=A)
+
+    def test_arguments_of_another_kind_are_rejected(self):
+        for text, kind, kw in ((frame("net"), "unknown", {}), (frame("net"), "net", dict(ref="x")),
+                               (frame("staged"), "staged", dict(commit=D)), (frame("net"), "net", dict(parent=1)),
+                               (frame("branch"), "branch", {}), (frame("commit"), "commit", {})):
+            with self.subTest(kind=kind, kw=kw), self.assertRaises((GitFileDiffError, CommitRequestError)):
+                decode_file_diff(text, kind, **kw)
+
+    def test_envelope_deviations(self):
+        text = frame("net")
+        good = text.split("\n")
+        variants = [
+            "", text + "\n", text.rstrip("\n"), text.replace("@NETDIFF 1", "@NETDIFF 2"), text.replace("@NETDIFF", "@STAGEDDIFF"),
+            text.replace("@DATA", "@DATAX"), text.replace("@END", "@END "), text.replace("\n", "\r\n"), " " + text,
+            "\n".join(good[:2] + good[3:]), "\n".join(good[:2] + [good[1]] + good[2:]), "\n".join([good[0], good[2], good[1]] + good[3:]),
+            text.replace("@HEADOID", "@HEADOID  ", 1), text.replace("@BYTES", "@BYTES  ", 1), "@NETDIFF 1\n" + "x\n" * 300,
+        ]
+        for variant in variants:
+            with self.subTest(variant=variant[:50]):
+                refused(self, "net", variant)
+        for value in (None, b"x", 1, ["a"]):
+            with self.assertRaises(GitFileDiffError):
+                decode_file_diff(value, "net")
+
+    def test_payload_deviations(self):
+        enc = base64.b64encode(PATCH).decode()
+        cases = {
+            "length lies": frame("net", size=len(PATCH) + 1), "length too small": frame("net", size=len(PATCH) - 1),
+            "non digits": frame("net", size="x"), "leading zero": frame("net", size="0" + str(len(PATCH))),
+            "negative": frame("net", size="-1"), "unpadded": frame("net", data=enc.rstrip("=") + "A"),
+            "foreign characters": frame("net", data=enc[:-4] + "$$$$"), "whitespace": frame("net", data=enc + " "),
+            "non canonical": frame("net", data=base64.b64encode(b"ab").decode()[:-2] + "B=", size=2),
+            "empty data for a change": frame("net", data="", size=0),
+        }
+        for name, text in cases.items():
+            with self.subTest(name=name):
+                refused(self, "net", text)
+
+    def test_the_patch_is_parsed_strictly_and_errors_never_leak_input(self):
+        secret = b"SECRET-TOKEN-123"
+        bad = [PATCH + b"+extra\n", PATCH[:-1], b"@@ -1 +1 @@\n" + secret + b"\n", PATCH + b"\0" + secret + b"\n",
+               b"\xff\xfe" + secret + b"\n", b"garbage " + secret + b"\n"]
+        for raw in bad:
+            with self.subTest(raw=raw[:20]), self.assertRaises(GitFileDiffError) as ctx:
+                decode("net", frame("net", raw))
+            self.assertNotIn("SECRET", str(ctx.exception))
+            self.assertIsNone(ctx.exception.__cause__)
+        for kind, kw in (("branch", {"ref": "topic\nSECRET"}), ("commit", {"commit": "SECRET"}), ("net", {"head_oid": "SECRET"})):
+            with self.assertRaises(ValueError) as ctx:
+                decode_file_diff(frame(kind), kind, **kw)
+            self.assertNotIn("SECRET", str(ctx.exception))
+
+    def test_a_submodule_patch_is_refused(self):
+        gitlink = b"diff --git a/f b/f\nindex 1111111..2222222 160000\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-Subproject commit " + B.encode() + \
+                  b"\n+Subproject commit " + C.encode() + b"\n"
+        refused(self, "net", frame("net", gitlink))
+
+    def test_size_caps_apply_to_the_text_and_the_raw_bytes(self):
+        self.assertTrue(issubclass(FileDiffTooLarge, GitFileDiffError))
+        with self.assertRaises(FileDiffTooLarge):
+            decode("net", frame("net", b"x" * 100), max_bytes=99)
+        with self.assertRaises(FileDiffTooLarge):  # the text is rejected before any decoding
+            decode("net", "@NETDIFF 1\n" + "A" * (4 * MAX_PATCH_BYTES))
+        big = b"diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-" + b"x" * (MAX_PATCH_BYTES + 1) + b"\n+y\n"
+        with self.assertRaises(FileDiffTooLarge):
+            decode("net", frame("net", big), max_bytes=MAX_PATCH_BYTES)
+        for bad in (-1, MAX_PATCH_BYTES + 1, "5", True):
+            with self.subTest(bad=bad):
+                refused(self, "net", None, max_bytes=bad)
+
+
+@unittest.skipUnless(GIT, "git not installed")
+class RealScriptOutputTests(unittest.TestCase):
+    setUp = base.UnstagedFileDiffScriptTests.setUp
+    write = base.UnstagedFileDiffScriptTests.write
+    track = base.UnstagedFileDiffScriptTests.track
+
+    def run_script(self, script, **values):
+        text = scripts.assign(base=str(self.base), root=str(self.root), gitdir=str(self.gitdir), common=str(self.common),
+                              limit=MAX_PATCH_BYTES, **values) + script
+        return subprocess.run(["bash", "-c", text], cwd=self.base, env={"PATH": os.environ["PATH"], "HOME": str(self.base)},
+                              capture_output=True, text=True, timeout=60)
+
+    def out(self, script, **values):
+        r = self.run_script(script, **values)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def head(self):
+        return git(self.root, "rev-parse", "HEAD")
+
+    def commit(self, message="c"):
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", message)
+        return self.head()
+
+    def edit(self, n=1):
+        self.write("a.txt", LINES.replace("line 10\n", f"version {n}\n"))
+
+    def test_staged_unstaged_and_net_frames(self):
+        self.edit()
+        got = decode_file_diff(self.out(scripts.UNSTAGED_FILE_DIFF, path="a.txt"), "unstaged")
+        self.assertEqual((got.changed, got.diff.additions, got.new_oid), (True, 1, git(self.root, "rev-parse", ":a.txt")))
+        git(self.root, "add", "a.txt")
+        got = decode_file_diff(self.out(scripts.STAGED_FILE_DIFF, path="a.txt"), "staged")
+        self.assertEqual((got.changed, got.old_oid, got.new_oid), (True, git(self.root, "rev-parse", "HEAD:a.txt"), git(self.root, "rev-parse", ":a.txt")))
+        got = decode_file_diff(self.out(scripts.NET_FILE_DIFF, path="a.txt"), "net", head_oid=self.head())
+        self.assertEqual((got.head_oid, got.diff.deletions), (self.head(), 1))
+        self.write("a.txt", LINES)  # undone in the worktree: nets out against HEAD
+        got = decode_file_diff(self.out(scripts.NET_FILE_DIFF, path="a.txt"), "net")
+        self.assertEqual((got.changed, got.diff), (False, None))
+
+    def test_binary_and_mode_only_frames(self):
+        self.track("img.bin", b"\0\1old")
+        self.write("img.bin", b"\0\1new")
+        got = decode_file_diff(self.out(scripts.NET_FILE_DIFF, path="img.bin"), "net")
+        self.assertEqual((got.diff.binary, got.diff.additions), (True, None))
+        git(self.root, "update-index", "--chmod=+x", "a.txt")
+        got = decode_file_diff(self.out(scripts.STAGED_FILE_DIFF, path="a.txt"), "staged")
+        self.assertEqual((got.diff.hunks, got.old_mode, got.new_mode), ((), "100644", "100755"))
+
+    def test_branch_frames_changed_and_unchanged(self):
+        git(self.root, "branch", "topic")
+        self.edit()
+        head = self.commit()
+        got = decode_file_diff(self.out(scripts.BRANCH_FILE_DIFF, ref="topic", path="a.txt"), "branch", ref="topic", head_oid=head)
+        self.assertEqual((got.ref, got.head_oid, got.changed, got.diff.additions), ("topic", head, True, 1))
+        self.write("o.txt", "x\n")
+        self.commit()
+        text = self.out(scripts.BRANCH_FILE_DIFF, ref="topic", path="a.txt")
+        self.assertTrue(decode_file_diff(text, "branch", ref="topic").changed)
+        refused(self, "branch", text, ref="other")
+
+    def test_commit_frames_for_each_parent_and_unchanged(self):
+        git(self.root, "switch", "-q", "-c", "side")
+        self.write("a.txt", LINES.replace("line 2\n", "side two\n"))
+        side = self.commit("side")
+        git(self.root, "switch", "-q", "main")
+        self.edit()
+        main = self.commit("main")
+        git(self.root, "merge", "-q", "--no-ff", "--no-edit", "side")
+        merge = self.head()
+        got = decode_file_diff(self.out(scripts.COMMIT_FILE_DIFF, commit=merge, parent="", path="a.txt"), "commit", commit=merge, head_oid=merge)
+        self.assertEqual((got.parent, got.base_oid, got.diff.additions), (1, main, 1))
+        got = decode_file_diff(self.out(scripts.COMMIT_FILE_DIFF, commit=merge, parent="2", path="a.txt"), "commit", commit=merge, parent=2)
+        self.assertEqual((got.parent, got.base_oid), (2, side))
+        self.write("o.txt", "x\n")
+        later = self.commit()
+        text = self.out(scripts.COMMIT_FILE_DIFF, commit=later, parent="", path="a.txt")
+        got = decode_file_diff(text, "commit", commit=later)
+        self.assertEqual((got.changed, got.diff), (False, None))
+        refused(self, "commit", text, commit=merge)  # the answer to another request
+        refused(self, "commit", text, commit=later, parent=2)
+
+    def test_third_parent_of_an_octopus_merge(self):
+        self.write("m.txt", "m\n")
+        self.commit("main moves")
+        for name in ("one", "two", "three"):
+            git(self.root, "switch", "-q", "-c", name, "main")
+            self.write(f"{name}.txt", name + "\n")
+            self.commit(name)
+        git(self.root, "switch", "-q", "main")
+        git(self.root, "merge", "-q", "--no-ff", "--no-edit", "one", "two", "three")
+        merge = self.head()
+        parents = git(self.root, "rev-list", "--parents", "-n", "1", merge).split()[1:]
+        self.assertEqual(len(parents), 4)
+        got = decode_file_diff(self.out(scripts.COMMIT_FILE_DIFF, commit=merge, parent="3", path="two.txt"), "commit", commit=merge, parent=3)
+        self.assertEqual((got.parent, got.base_oid, got.changed), (3, parents[2], False))  # two.txt came from that parent
+
+    def test_root_commit_addition_and_root_symlink(self):
+        git(self.root, "switch", "-q", "--orphan", "fresh")
+        self.write("n.txt", "one\n")
+        os.symlink("n.txt", self.root / "link")
+        root = self.commit("root")
+        got = decode_file_diff(self.out(scripts.COMMIT_FILE_DIFF, commit=root, parent="", path="n.txt"), "commit", commit=root)
+        self.assertEqual((got.parent, got.old_oid, got.old_mode, got.new_mode, got.base_oid, got.diff.additions),
+                         (None, None, None, "100644", EMPTY_TREES[40], 1))
+        self.assertEqual(self.run_script(scripts.COMMIT_FILE_DIFF, commit=root, parent="", path="link").returncode, 23)
+
+    def test_exit_22_is_the_same_for_a_bad_path_and_a_bad_selector(self):
+        self.edit()
+        commit = self.commit()
+        bad_path = self.run_script(scripts.COMMIT_FILE_DIFF, commit=commit, parent="1", path="../a.txt")
+        bad_selector = self.run_script(scripts.COMMIT_FILE_DIFF, commit=commit, parent="9", path="a.txt")
+        # the script cannot tell them apart: the future service must validate the path and the selector itself before running it
+        self.assertEqual((bad_path.returncode, bad_path.stdout, bad_selector.returncode, bad_selector.stdout), (22, "", 22, ""))
+
+
+if __name__ == "__main__":
+    unittest.main()
