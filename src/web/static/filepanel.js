@@ -229,14 +229,19 @@ function tabDropIndex(centers, x) {
   const TABS_KEY = "filePanelTabs";
   // A stored diff descriptor is checked field by field and rebuilt from scratch: only these local kinds, a relative file path,
   // a terminal backend root and plain strings; anything else is null (skipped, never read as a file). Extra fields are dropped.
-  const DIFF_KINDS = ["staged", "unstaged", "net"];
+  const DIFF_KINDS = ["staged", "unstaged", "net", "branch"];
+  // A branch name as the server accepts it (strict text, no control characters, no leading dash or slash, at most 255 bytes).
+  const validRef = (ref) => typeof ref === "string" && ref !== "" && !/^[-/]/.test(ref) && !/[\u0000-\u001f\u007f]/.test(ref)
+    && !/[\ud800-\udfff]/.test(ref.replace(/[\ud800-\udbff][\udc00-\udfff]/g, "")) && new TextEncoder().encode(ref).length <= 255;
   function cleanDiffItem(item) {
     const d = item?.diff;
     if (!d || typeof d !== "object" || item.kind !== "diff") return null;
     if (typeof item.root !== "string" || !item.root.startsWith("backend:") || typeof item.path !== "string" || typeof item.agent !== "string" || !item.agent) return null;
     if (typeof d.file !== "string" || !d.file || d.file.startsWith("/") || d.file.split("/").some((part) => part === "" || part === "..")) return null;
     if (!DIFF_KINDS.includes(d.kind)) return null;
-    return { root: item.root, path: item.path, agent: item.agent, preview: item.preview === true, diff: { file: d.file, kind: d.kind, mixed: d.mixed === true } };
+    const base = { root: item.root, path: item.path, agent: item.agent, preview: item.preview === true };
+    if (d.kind === "branch") return validRef(d.ref) ? { ...base, diff: { file: d.file, kind: "branch", mixed: false, ref: d.ref } } : null;
+    return { ...base, diff: { file: d.file, kind: d.kind, mixed: d.mixed === true } };
   }
   function createTabStore(storage, { diffName = null } = {}) {
     let counter = 0;
@@ -338,7 +343,7 @@ function tabDropIndex(centers, x) {
           storage?.setItem(TABS_KEY, JSON.stringify({
             // a diff tab stores its descriptor only (never the answer, patch, old path or a translated name)
             tabs: store.tabs.map(({ root, path, name, kind, agent, preview, diff }) => (diff
-              ? { root, path, name: baseName(diff.file), kind: "diff", agent, preview: Boolean(preview), diff: { file: diff.file, kind: diff.kind, mixed: Boolean(diff.mixed) } }
+              ? { root, path, name: baseName(diff.file), kind: "diff", agent, preview: Boolean(preview), diff: diff.kind === "branch" ? { file: diff.file, kind: "branch", mixed: false, ref: diff.ref } : { file: diff.file, kind: diff.kind, mixed: Boolean(diff.mixed) } }
               : { root, path, name, kind, agent, preview: Boolean(preview) })),
             active: store.active === "files" ? -1 : store.tabs.findIndex((tab) => tab.id === store.active),
           }));
@@ -552,7 +557,7 @@ function tabDropIndex(centers, x) {
     let storageSession = null;
     try { storageLocal = window.localStorage; storageSession = window.sessionStorage; } catch { /* blocked */ }
 
-    const store = createTabStore(storageSession, { diffName: (d) => (root.GitDiffTab ? root.GitDiffTab.tabName(d.file, d.kind, t) : baseName(d.file)) });
+    const store = createTabStore(storageSession, { diffName: (d) => (root.GitDiffTab ? root.GitDiffTab.tabName(d.file, d.kind, t, d.ref) : baseName(d.file)) });
     const client = createFilesClient({
       fetchFn: (...args) => fetch(...args),
       confirm: (options) => (typeof confirmDialog === "function" ? confirmDialog(options) : Promise.resolve(window.confirm(options.message))),

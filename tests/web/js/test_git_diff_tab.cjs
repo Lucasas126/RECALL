@@ -65,7 +65,7 @@ test("plan: untracked, conflicts, copies, type changes, folders and empty entrie
 test("request: only local kinds, only what the server reads; nothing from the caller beyond file and kind", () => {
   assert.deepEqual(gd.requestOf({ file: "a/b.py", kind: "net", mixed: true }), { file: "a/b.py", kind: "net" });
   assert.deepEqual(gd.requestOf({ file: "a.py", kind: "staged", ref: "", commit: "", parent: "" }), { file: "a.py", kind: "staged" });
-  assert.throws(() => gd.requestOf({ file: "a.py", kind: "branch" }), /kind/);
+  assert.throws(() => gd.requestOf({ file: "a.py", kind: "branch" }), /ref/);
   assert.throws(() => gd.requestOf({ file: "a.py", kind: "commit" }), /kind/);
   assert.throws(() => gd.requestOf({ file: "", kind: "net" }), /file/);
   assert.throws(() => gd.requestOf({ file: "/etc/passwd", kind: "net" }), /file/);

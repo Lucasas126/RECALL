@@ -6,8 +6,9 @@
 (function (root) {
   const defaultT = (text, values) => String(text).replace(/\{(\w+)\}/g, (_, key) => values?.[key] ?? "");
   const KINDS = ["staged", "unstaged", "net"];
-  const LABEL = { net: "All changes", staged: "Staged", unstaged: "Not staged" };
-  const FROMTO = { net: "HEAD to working tree", staged: "HEAD to index", unstaged: "Index to working tree" };
+  const BRANCH = "branch";
+  const LABEL = { net: "All changes", staged: "Staged", unstaged: "Not staged", branch: "Branch {ref}" };
+  const FROMTO = { net: "HEAD to working tree", staged: "HEAD to index", unstaged: "Index to working tree", branch: "Merge base with {ref} to HEAD" };
   const NEEDS_SELECTOR = ["net", "staged", "unstaged"];
   // What the person reads for a failure: a fixed, translated text chosen by the server's error code, never the raw message.
   const FAILURES = {
@@ -17,10 +18,29 @@
     file_diff_too_large: "This diff is too large to show.",
     protected_path: "This file is protected.",
     unborn_head: "The repository has no commits yet.",
+    invalid_reference: "This branch name is not valid.",
+    reference_not_found: "The branch to compare with no longer exists.",
+    no_common_history: "This branch shares no history with the one to compare with.",
+    ambiguous_merge_base: "The common base with this branch is not unique.",
+    shallow_unsupported: "A shallow repository cannot be compared.",
     unexpected_answer: "The answer was not the diff that was asked for.",
   };
   const baseName = (file) => String(file).split("/").pop();
   const openState = (s) => s === "modified" || s === "added" || s === "deleted" || s === "renamed";
+
+  // A local branch name as the server accepts it: strict text, no control characters, no leading dash or slash, at most 255 bytes.
+  function validRef(ref) {
+    if (typeof ref !== "string" || !ref || ref.startsWith("-") || ref.startsWith("/")) return false;
+    if (/[\u0000-\u001f\u007f]/.test(ref) || /[\ud800-\udfff]/.test(ref.replace(/[\ud800-\udbff][\udc00-\udfff]/g, ""))) return false;
+    return new TextEncoder().encode(ref).length <= 255;
+  }
+
+  // A file of a branch comparison (merge base with the chosen branch to HEAD): null when it cannot open as a diff. A rename opens
+  // at its destination. The ref is the exact branch that was compared; an invalid one never becomes `main`.
+  function branchPlan(file, ref) {
+    if (!file || typeof file.path !== "string" || !file.path || file.submodule || !openState(file.status) || !validRef(ref)) return null;
+    return { kind: BRANCH, mixed: false, modes: [BRANCH], file: file.path, ref };
+  }
 
   // What opening a status entry means: null when it cannot open. A rename opens at its destination; the origin is never sent.
   function plan(entry) {
@@ -35,16 +55,20 @@
 
   // The only fields the server reads for a local diff.
   function requestOf(diff) {
-    if (!diff || !KINDS.includes(diff.kind)) throw new Error("invalid diff kind");
+    if (!diff || (!KINDS.includes(diff.kind) && diff.kind !== BRANCH)) throw new Error("invalid diff kind");
     const file = diff.file;
     if (typeof file !== "string" || !file || file.startsWith("/") || file.split("/").some((p) => p === ".." || p === "")) throw new Error("invalid diff file");
+    if (diff.kind === BRANCH) {
+      if (!validRef(diff.ref)) throw new Error("invalid diff ref");
+      return { file, kind: BRANCH, ref: diff.ref };
+    }
     return { file, kind: diff.kind };
   }
 
-  const tabName = (file, kind, t = defaultT) => `${baseName(file)} \u00b7 ${t(LABEL[kind])}`;
+  const tabName = (file, kind, t = defaultT, ref = "") => `${baseName(file)} \u00b7 ${t(LABEL[kind], { ref })}`;
   const title = (tab) => `${tab.root}:${[tab.path, tab.diff.file].filter(Boolean).join("/")}`;
   function card({ agent, root: rootId, repo, plan: p, t = defaultT }) {
-    return { agent, root: rootId, path: repo, name: tabName(p.file, p.kind, t), kind: "diff", diff: { file: p.file, kind: p.kind, mixed: p.mixed } };
+    return { agent, root: rootId, path: repo, name: tabName(p.file, p.kind, t, p.ref), kind: "diff", diff: p.kind === BRANCH ? { file: p.file, kind: p.kind, mixed: false, ref: p.ref } : { file: p.file, kind: p.kind, mixed: p.mixed } };
   }
 
   // One descendant: a DOM selector in the browser, a predicate on the tiny fake DOM of the tests.
@@ -83,7 +107,7 @@
       const box = el("div", "fp-diffinfo");
       if (tab.diff.mixed) box.append(selector());
       const line = el("div", "fp-chline");
-      line.append(el("span", "fp-mono", t(FROMTO[kindNow()])));
+      line.append(el("span", "fp-mono", t(FROMTO[kindNow()], { ref: tab.diff.ref || "" })));
       if (answer?.diff) line.append(el("span", "fp-chadd", `+${answer.diff.additions}`), el("span", "fp-chdel", `\u2212${answer.diff.deletions}`));
       box.append(line);
       return box;
@@ -99,6 +123,8 @@
       pick(element, (n) => n.attrs?.role === "radio" && n.attrs["aria-checked"] === "true", '[role="radio"][aria-checked="true"]')?.focus();
     }
 
+    // A branch answer must name the branch that was asked for and the merge base it was computed from.
+    const answeredRef = (answer, ref) => answer.reference?.name === ref && typeof answer.reference.commit === "string" && typeof answer.merge_base === "string" && answer.merge_base !== "";
     function load() {
       if (state.status === "disposed") return;
       stop();
@@ -112,12 +138,12 @@
       paint(null, note(t("Reading the changes…")));
       element.setAttribute("aria-busy", "true");
       let request;
-      try { request = requestOf({ file: tab.diff.file, kind: want }); } catch (error) { fail(error, mine); return; }
+      try { request = requestOf({ file: tab.diff.file, kind: want, ref: tab.diff.ref }); } catch (error) { fail(Object.assign(error, want === BRANCH && !validRef(tab.diff.ref) ? { reason: "invalid_reference" } : {}), mine); return; }
       let pending;
       try { pending = Promise.resolve(client.gitDiff(tab.agent, tab.root, tab.path, request, { signal: ctl.signal })); } catch (error) { fail(error, mine); return; }
       pending.then((answer) => {
         if (token !== mine) return;
-        if (!answer || answer.kind !== want || answer.file !== tab.diff.file) throw Object.assign(new Error("unexpected answer"), { reason: "unexpected_answer" });
+        if (!answer || answer.kind !== want || answer.file !== tab.diff.file || (want === BRANCH && !answeredRef(answer, request.ref))) throw Object.assign(new Error("unexpected answer"), { reason: "unexpected_answer" });
         viewer.show(answer);
         state.status = "ready";
         element.removeAttribute("aria-busy");
@@ -163,7 +189,7 @@
     const ctl = createDiffTab({
       client, t, el, tab, createViewer,
       onSelect(kind) {
-        const result = store.retarget(tab.id, { kind }, tabName(tab.diff.file, kind, t));
+        const result = store.retarget(tab.id, { kind }, tabName(tab.diff.file, kind, t, tab.diff.ref));
         if (!result) return;
         if (result.merged) { hooks.show(result.merged); hooks.close(tab.id); return; }
         hooks.retitle(tab);
@@ -177,7 +203,7 @@
     return ctl;
   }
 
-  const api = { mountPanel, plan, requestOf, card, tabName, title, createDiffTab, KINDS };
+  const api = { mountPanel, plan, branchPlan, validRef, requestOf, card, tabName, title, createDiffTab, KINDS };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.GitDiffTab = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);
