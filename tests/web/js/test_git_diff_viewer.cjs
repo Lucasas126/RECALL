@@ -20,6 +20,7 @@ class Node {
   walk(fn) { fn(this); this.children.forEach((c) => c.walk(fn)); }
   all(test) { const out = []; this.walk((n) => test(n) && out.push(n)); return out; }
   has(cls) { return this.className.split(" ").includes(cls); }
+  insertBefore(node, ref) { const i = this.children.indexOf(ref); node.parent = this; this.children.splice(i < 0 ? this.children.length : i, 0, node); return node; }
   addEventListener(type, fn) { (this.handlers[type] ||= []).push(fn); }
   removeEventListener(type, fn) { this.handlers[type] = (this.handlers[type] || []).filter((f) => f !== fn); }
   getBoundingClientRect() { return { top: this.rowTop }; }
@@ -993,4 +994,128 @@ test("navigation: split layout marks both sides of the block and numbers", () =>
   v.show(navAnswer()); s.drain(); v.next();
   assert.deepEqual(curText(v), ["a", "b"]);
   assert.equal(v.element.all((n) => n.has("dv-cur") && n.has("dv-n")).length, 2);
+});
+
+// ---- emphasis budget: at most 30000 changed-word spans per file, whole pairs in document order ----
+const LIMIT_TEXT = "Resaltado parcial para mejorar el rendimiento. Se muestran todos los cambios.";
+const pairsAnswer = (n, file = "pairs.txt") => ({ ...answer([hunk(1, n, 1, n, [
+  ...Array.from({ length: n }, (_, i) => ln("deleted", `let n${i % 7} = count + 1;`, i + 1, null)),
+  ...Array.from({ length: n }, (_, i) => ln("added", `let n${i % 7} = total + 1;`, null, i + 1))])]), file });
+const spans = (v) => v.element.all((n) => n.has("dv-ch")).length;
+const limitNotices = (v) => v.element.all((n) => n.has("dv-notice") && n.textContent === LIMIT_TEXT).length;
+const budgetView = (opts = {}) => { const s = sched(); return { s, v: dv.createDiffViewer({ el, t: es(), chunk: 5000, ...s, ...opts }) }; };
+
+test("emphasis budget: the cap is 30000 spans for the file, both sides counted", () => {
+  assert.equal(dv.EMPHASIS_MAX_SPANS, 30000);
+});
+
+test("emphasis budget: exactly 30000 spans (15000 pairs of one span per side) is allowed and shows no notice", () => {
+  const { s, v } = budgetView();
+  v.show(pairsAnswer(15000)); s.drain();
+  assert.equal(spans(v), 30000);
+  assert.equal(limitNotices(v), 0);
+  assert.equal(v.state.emphasisLimited, false);
+});
+
+test("emphasis budget: one pair more is omitted whole (neither side emphasised), all text is kept, one notice", () => {
+  const { s, v } = budgetView();
+  v.show(pairsAnswer(15001)); s.drain();
+  assert.equal(spans(v), 30000);
+  assert.equal(limitNotices(v), 1);
+  assert.equal(v.state.emphasisLimited, true);
+  const codes = v.element.all((n) => n.has("dv-code"));
+  assert.equal(codes.length, 30002);
+  assert.equal(codes[15000].textContent, "let n0 = count + 1;");      // the last deleted line (index 15000): no span
+  assert.equal(codes[15000].all((n) => n.has("dv-ch")).length, 0);
+  assert.equal(codes[30001].all((n) => n.has("dv-ch")).length, 0);   // its mate
+  assert.equal(codes[30001].textContent, "let n" + (15000 % 7) + " = total + 1;");
+  assert.ok(codes[30001].has("dv-add") && codes[15000].has("dv-del"));   // line backgrounds stay
+  assert.ok(v.element.children.filter((c) => c.has("dv-notice")).length === 1);
+});
+
+test("emphasis budget: once exceeded, later pairs stay omitted even if they would fit", () => {
+  const { s, v } = budgetView();
+  // a heavy pair (many changed words) first, then cheap pairs: the heavy one does not fit, so nothing after it is emphasised either
+  const words = (p, n) => Array.from({ length: n }, (_, i) => `${p}${i}`).join(" ");
+  const heavy = dv.intraline(words("a", 150), words("b", 150));
+  assert.ok(heavy && heavy.old.filter((x) => x.changed).length >= 1);
+  const { s: s2, v: v2 } = budgetView();
+  v2.show(pairsAnswer(15000)); s2.drain();
+  assert.equal(limitNotices(v2), 0);
+  v.show(answer([hunk(1, 2, 1, 2, [ln("deleted", "x = 1;", 1, null), ln("added", "x = 2;", null, 1)]),
+    hunk(9, 15001, 9, 15001, [...Array.from({ length: 15001 }, (_, i) => ln("deleted", `let n = count + ${i};`, 9 + i, null)),
+      ...Array.from({ length: 15001 }, (_, i) => ln("added", `let n = total + ${i};`, null, 9 + i))])])); s.drain();
+  assert.equal(limitNotices(v), 1);
+  const marks = v.element.all((n) => n.has("dv-ch")).length;
+  assert.ok(marks <= 30000 && marks >= 29998);
+  const last = v.element.all((n) => n.has("dv-code")).slice(-1)[0];
+  assert.equal(last.all((n) => n.has("dv-ch")).length, 0);
+});
+
+test("emphasis budget: the same result however it is drawn: chunk size, split layout, cancel and redraw", () => {
+  const shape = (v) => v.element.all((n) => n.has("dv-code")).map((c) => c.all((n) => n.has("dv-ch")).length).join(",");
+  const a = budgetView(); a.v.show(pairsAnswer(15001)); a.s.drain();
+  const b = budgetView({ chunk: 37 }); b.v.show(pairsAnswer(15001)); b.s.drain();
+  assert.equal(spans(b.v), 30000); assert.equal(limitNotices(b.v), 1);
+  assert.equal(shape(b.v), shape(a.v));
+  // split draws the lines in pairs: the same pairs are emphasised
+  const c = budgetView({ chunk: 500 }); c.v.setLayout("split"); c.v.setPanelWidth(900); c.v.show(pairsAnswer(15001)); c.s.drain();
+  assert.equal(spans(c.v), 30000); assert.equal(limitNotices(c.v), 1);
+  assert.equal(c.v.element.all((n) => n.has("dv-code") && n.all((x) => x.has("dv-ch")).length).length, 30000);
+  // layout switch in the middle of the draw: redraw from the model gives the same budget and still one notice
+  const d = budgetView({ chunk: 500 }); d.v.setLayout("split"); d.v.setPanelWidth(900); d.v.show(pairsAnswer(15001));
+  for (let i = 0; i < 20; i++) d.s.step();
+  d.v.setPanelWidth(500); d.s.drain();
+  assert.equal(spans(d.v), 30000); assert.equal(limitNotices(d.v), 1);
+  // cancelled in the middle, then shown again: fresh budget, same result
+  const e = budgetView({ chunk: 500 }); e.v.show(pairsAnswer(15001));
+  for (let i = 0; i < 40; i++) e.s.step();
+  e.v.cancel();
+  e.v.show(pairsAnswer(15001)); e.s.drain();
+  assert.equal(spans(e.v), 30000); assert.equal(limitNotices(e.v), 1);
+});
+
+test("emphasis budget: the notice appears when the limit is reached, not before, and stays through a relayout", () => {
+  const { s, v } = budgetView({ chunk: 1000 });
+  v.setLayout("split"); v.setPanelWidth(900);
+  v.show(pairsAnswer(15001));
+  s.step();
+  assert.equal(limitNotices(v), 0);
+  s.drain();
+  assert.equal(limitNotices(v), 1);
+  v.setPanelWidth(500); s.drain();
+  assert.equal(limitNotices(v), 1);
+  v.setPanelWidth(900); s.drain();
+  assert.equal(limitNotices(v), 1);
+  assert.equal(spans(v), 30000);
+});
+
+test("emphasis budget: a new diff clears the limit and the notice; the rest of the page is unaffected", () => {
+  const { s, v } = budgetView();
+  v.show(pairsAnswer(15001)); s.drain();
+  assert.equal(limitNotices(v), 1);
+  v.show(answer([hunk(1, 1, 1, 1, [ln("deleted", "let n = count;", 1, null), ln("added", "let n = total;", null, 1)])])); s.drain();
+  assert.equal(limitNotices(v), 0); assert.equal(v.state.emphasisLimited, false);
+  assert.equal(spans(v), 2);
+});
+
+test("emphasis budget: syntax colour, navigation and literal text still work in a limited file", () => {
+  const { s, v } = budgetView({ hljs: realHljs() });
+  v.show(pairsAnswer(15001, "pairs.js")); s.drain();
+  assert.equal(limitNotices(v), 1);
+  const codes = v.element.all((n) => n.has("dv-code"));
+  assert.equal(codes[15000].textContent, "let n0 = count + 1;");
+  assert.ok(codes[15000].all((n) => n.has("hljs-keyword")).length > 0);   // no emphasis, still coloured
+  assert.equal(v.state.blocks, 1);
+  assert.equal(v.next(), true); assert.equal(v.element.all((n) => n.has("dv-cur") && n.has("dv-code")).length, 30002);
+  assert.equal(v.element.all((n) => n.tag === "script" || n.tag === "img").length, 0);
+});
+
+test("emphasis budget: a pair skipped by the usual size rules costs nothing; the notice text is Spanish when translated", () => {
+  const { s, v } = budgetView();
+  v.show(answer([hunk(1, 1, 1, 1, [ln("deleted", "a".repeat(500), 1, null), ln("added", "b".repeat(500), null, 1)])])); s.drain();
+  assert.equal(spans(v), 0); assert.equal(limitNotices(v), 0);
+  const { s: s3, v: v3 } = budgetView();
+  v3.show(pairsAnswer(15001)); s3.drain();
+  assert.equal(v3.element.all((n) => n.has("dv-notice"))[0].textContent, LIMIT_TEXT);
 });
