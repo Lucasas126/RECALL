@@ -1300,6 +1300,7 @@ _SPANISH = {
     "No content changes": "Sin cambios de contenido",
     "Showing {n} of {total} lines…": "Mostrando {n} de {total} líneas…",
     "Stopped at {n} of {total} lines": "Detenido en {n} de {total} líneas",
+    "Change {n} of {total}": "Cambio {n} de {total}",
     "No newline at end of file": "Sin salto de línea al final del archivo",
     "Compare with parent": "Comparar con el padre",
     "No more pages can be loaded.": "No se pueden cargar más páginas.",

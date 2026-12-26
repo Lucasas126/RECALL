@@ -93,7 +93,7 @@
     const modeChanged = Boolean(oldMode && newMode && oldMode !== newMode);
     const renamed = answer.change === "R" && Boolean(answer.old_path);
     const model = { state: "lines", rows: [], notices: [], digits: 1, lines: 0, additions: diff?.additions ?? null, deletions: diff?.deletions ?? null,
-      oldPath: renamed ? answer.old_path : null, oldMode, newMode };
+      oldPath: renamed ? answer.old_path : null, oldMode, newMode, blocks: 0 };
     const notices = () => {
       if (renamed) model.notices.push({ kind: "rename", oldPath: answer.old_path });
       if (modeChanged) model.notices.push({ kind: "mode", from: oldMode, to: newMode });
@@ -133,6 +133,7 @@
     model.digits = digits;
     model.language = languageOf(answer.file);
     pairRuns(model.rows);
+    model.blocks = numberBlocks(model.rows);
     return model;
   }
 
@@ -216,6 +217,17 @@
     return { old: segments(a, ca), new: segments(b, cb) };
   }
 
+  // A block is a run of added and deleted lines with no context line or gap inside; rows get its number in `block`.
+  function numberBlocks(rows) {
+    let n = 0, open = false;
+    for (const r of rows) {
+      if (r.type === "gap" || r.kind === "context") { open = false; continue; }
+      if (!open) { n++; open = true; }
+      r.block = n - 1;
+    }
+    return n;
+  }
+
   // Pairs, inside one run of deleted lines followed by added lines, the i-th deleted with the i-th added (as the split view does).
   function pairRuns(rows) {
     let dels = [], adds = [];
@@ -234,7 +246,7 @@
 
   const visible = (text) => text.replace(/\r/g, "\u240d");   // a CR that is part of the line shows as a symbol
 
-  function createDiffViewer({ el, t, schedule, cancel, chunk = DEFAULT_CHUNK, ResizeObserver: RO = globalThis.ResizeObserver, hljs = globalThis.hljs }) {
+  function createDiffViewer({ el, t, schedule, cancel, chunk = DEFAULT_CHUNK, ResizeObserver: RO = globalThis.ResizeObserver, hljs = globalThis.hljs, onNavigate }) {
     if (typeof el !== "function" || typeof t !== "function") throw new Error("createDiffViewer needs el and t");
     const later = schedule || ((fn) => setTimeout(fn, 0));
     const unlater = cancel || ((id) => clearTimeout(id));
@@ -242,7 +254,11 @@
     rootEl.setAttribute("role", "region");
     rootEl.setAttribute("tabindex", "0");
     rootEl.setAttribute("aria-label", t("File diff"));
-    const state = { status: "idle", drawn: 0, total: 0 };
+    const state = { status: "idle", drawn: 0, total: 0, block: -1, blocks: 0, blocksDrawn: 0 };
+    const posEl = el("div", "dv-pos");   // read out by screen readers; the caller can show the same text from onNavigate
+    posEl.setAttribute("role", "status");
+    posEl.setAttribute("aria-live", "polite");
+    let nav = { cells: new Map() }, keep = null;   // the cells of each block drawn so far; the scroll to put back after a redraw
     let token = 0, pending = null, run = null, current = null, panelWidth = null, wanted = "unified", observer = null;
     state.layout = "unified";
     state.wanted = "unified";
@@ -278,9 +294,16 @@
       return start(m);
     }
 
-    function start(m) {
+    function start(m, again = null) {
       stop();
       current = m;
+      nav = { cells: new Map() };
+      keep = again;
+      state.block = again && again.block < m.blocks ? again.block : -1;
+      state.blocks = m.blocks;
+      state.blocksDrawn = 0;
+      posEl.textContent = state.block >= 0 ? position() : "";
+      if (!again) { rootEl.scrollTop = 0; rootEl.scrollLeft = 0; }
       state.layout = effective();
       mark("dv-split", state.layout === "split");
       applyWrap();
@@ -296,7 +319,7 @@
       const body = el("div", "dv-body");   // one grid per chunk inside it: the body gives every grid the same width
       const status = el("div", "dv-status");
       status.setAttribute("role", "status");
-      rootEl.replaceChildren(...kids, body, status);
+      rootEl.replaceChildren(...kids, posEl, body, status);
       const mine = ++token;
       run = { mine, m, body, status, at: 0, rows: state.layout === "split" ? splitRows(m.rows) : m.rows };
       Object.assign(state, { status: "drawing", drawn: 0, total: m.lines });
@@ -354,10 +377,23 @@
       return cell;
     }
 
+    const addClass = (node, cls) => { node.className = `${node.className} ${cls}`; };
+    const removeClass = (node, cls) => { node.className = node.className.split(" ").filter((c) => c !== cls).join(" "); };
+    // Remembers the cells of a changed line under its block, and marks them when the block is the current one.
+    function register(r, cells) {
+      if (r.block === undefined) return;
+      state.blocksDrawn = Math.max(state.blocksDrawn, r.block + 1);
+      if (!nav.cells.has(r.block)) nav.cells.set(r.block, []);
+      nav.cells.get(r.block).push(...cells);
+      if (r.block === state.block) for (const c of cells) addClass(c, "dv-cur");
+    }
+
     function drawLine(grid, r) {
       const c = KINDS[r.kind];
-      grid.append(el("span", `dv-n dv-n1 dv-${c}`, r.oldNo == null ? "" : String(r.oldNo)), el("span", `dv-n dv-n2 dv-${c}`, r.newNo == null ? "" : String(r.newNo)),
-        el("span", `dv-sg dv-${c}`, SIGN[r.kind]), codeCell(`dv-code dv-${c}`, r));
+      const cells = [el("span", `dv-n dv-n1 dv-${c}`, r.oldNo == null ? "" : String(r.oldNo)), el("span", `dv-n dv-n2 dv-${c}`, r.newNo == null ? "" : String(r.newNo)),
+        el("span", `dv-sg dv-${c}`, SIGN[r.kind]), codeCell(`dv-code dv-${c}`, r)];
+      grid.append(...cells);
+      register(r, cells);
       if (r.noEol) grid.append(el("div", "dv-eol", t("No newline at end of file")));
       return 1;
     }
@@ -369,7 +405,10 @@
         return [el("span", `dv-n ${right ? "dv-nr" : "dv-nl"} dv-${c}`, s && s.no != null ? String(s.no) : ""), el("span", `dv-sg dv-${c}`, s ? SIGN[s.kind] : ""),
           s ? codeCell(`dv-code dv-${c}`, s.src) : el("span", `dv-code dv-${c}`)];
       };
-      grid.append(...cells(r.left, false), ...cells(r.right, true));
+      const left = cells(r.left, false), right = cells(r.right, true);
+      grid.append(...left, ...right);
+      if (r.left) register(r.left.src, left);
+      if (r.right) register(r.right.src, right);
       if (r.left && r.left.noEol) grid.append(el("div", "dv-eol dv-eol-l", t("No newline at end of file")));
       if (r.right && r.right.noEol) grid.append(el("div", "dv-eol dv-eol-r", t("No newline at end of file")));
       return (r.left ? 1 : 0) + (r.right && r.right.kind !== "context" ? 1 : 0) || 1;
@@ -390,6 +429,7 @@
         lines += n;
         state.drawn += n;
       }
+      restoreScroll(run.at >= rows.length);
       if (run.at < rows.length) {
         status.textContent = t("Showing {n} of {total} lines…", { n: state.drawn, total: state.total });
         pending = later(() => step(mine));
@@ -399,6 +439,56 @@
       status.remove();
       run = null;
     }
+
+    // After a redraw the reader's scroll is put back as the content grows, until the reader scrolls on their own or the drawing ends.
+    function restoreScroll(last) {
+      if (!keep) return;
+      if (keep.set && (rootEl.scrollTop !== keep.set[0] || rootEl.scrollLeft !== keep.set[1])) { keep = null; return; }
+      rootEl.scrollTop = keep.top; rootEl.scrollLeft = keep.left;
+      keep.set = [rootEl.scrollTop, rootEl.scrollLeft];
+      if (last) keep = null;
+    }
+
+    function positionText(n) { return t("Change {n} of {total}", { n, total: state.blocks }); }
+    function position() { return state.block < 0 ? "" : positionText(state.block + 1); }
+
+    function goTo(block) {
+      if (block === state.block) return false;
+      keep = null;
+      for (const c of nav.cells.get(state.block) || []) removeClass(c, "dv-cur");
+      state.block = block;
+      const cells = nav.cells.get(block) || [];
+      for (const c of cells) addClass(c, "dv-cur");
+      const first = cells[0];
+      if (first) {
+        const top = first.getBoundingClientRect().top - rootEl.getBoundingClientRect().top + rootEl.scrollTop;
+        rootEl.scrollTop = Math.max(0, top - rootEl.clientHeight / 3);
+        rootEl.scrollLeft = 0;
+      }
+      posEl.textContent = position();
+      if (onNavigate) onNavigate({ block, blocks: state.blocks });
+      return true;
+    }
+    // Only blocks already drawn can be reached; false at the ends and when there is nothing to move to.
+    function next() {
+      if (state.status === "destroyed" || !state.blocksDrawn) return false;
+      return goTo(Math.min(state.block + 1, state.blocksDrawn - 1));
+    }
+    function previous() {
+      if (state.status === "destroyed" || !state.blocksDrawn) return false;
+      return goTo(state.block < 0 ? 0 : Math.max(state.block - 1, 0));
+    }
+    // n and p on the focused viewer only: nothing global, nothing with a modifier, nothing typed into a field.
+    function onKey(e) {
+      if (state.status === "destroyed" || (e.key !== "n" && e.key !== "p")) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.isComposing) return;
+      const target = e.target;
+      if (target && (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable)) return;
+      if (!state.blocks) return;
+      e.preventDefault();
+      if (e.key === "n") next(); else previous();
+    }
+    rootEl.addEventListener("keydown", onKey);
 
     // Stops drawing and keeps what is drawn, saying how far it got.
     function cancelDrawing() {
@@ -423,7 +513,7 @@
       const next = effective();
       if (next === state.layout) return;
       if (!current || current.state !== "lines") { state.layout = next; mark("dv-split", next === "split"); applyWrap(); return; }   // nothing drawn depends on it
-      if (state.status !== "cancelled") start(current);   // a cancelled render keeps the layout it was drawn in
+      if (state.status !== "cancelled") start(current, { block: state.block, top: rootEl.scrollTop, left: rootEl.scrollLeft, set: null });   // a cancelled render keeps the layout it was drawn in
     }
     function setLayout(value) {
       if (value !== "split" && value !== "unified") throw new Error(`invalid layout: ${value}`);
@@ -452,12 +542,15 @@
       if (state.status === "destroyed") return;
       unwatch();
       stop();
+      rootEl.removeEventListener("keydown", onKey);
+      nav = { cells: new Map() };
+      keep = null;
       current = null;
       rootEl.replaceChildren();
       state.status = "destroyed";
     }
 
-    return { element: rootEl, state, show, cancel: cancelDrawing, setWrap, setLayout, setPanelWidth, watch, unwatch, destroy };
+    return { element: rootEl, state, show, next, previous, position, cancel: cancelDrawing, setWrap, setLayout, setPanelWidth, watch, unwatch, destroy };
   }
 
   const api = { prepare, splitRows, intraline, languageOf, HIGHLIGHT_MAX_CHARS, INTRALINE_MAX_CHARS, INTRALINE_MAX_TOKENS, createDiffViewer, DEFAULT_CHUNK, SPLIT_MIN_WIDTH };
