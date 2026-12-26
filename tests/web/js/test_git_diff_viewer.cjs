@@ -545,3 +545,101 @@ test("a cancelled render keeps its layout; the wrap default still follows the ef
   assert.ok(v.element.has("dv-split"));                    // the drawn split rows stay
   assert.ok(v.element.has("dv-wrap"));                     // and keep wrapping: unwrapped split would overflow
 });
+
+// ---- intraline emphasis of paired deleted / added lines ----
+const joined = (segs) => segs.map((x) => x.text).join("");
+const changed = (segs) => segs.filter((x) => x.changed).map((x) => x.text);
+
+test("intraline: word-level segments keep every character and mark only what changed, on both sides", () => {
+  const r = dv.intraline("const total = price * count;", "const total = price * qty + tax;");
+  assert.equal(joined(r.old), "const total = price * count;");
+  assert.equal(joined(r.new), "const total = price * qty + tax;");
+  assert.deepEqual(changed(r.old), ["count"]);
+  assert.deepEqual(changed(r.new), ["qty + tax"]);
+});
+
+test("intraline: whitespace, tabs, CR and Unicode are preserved exactly; an indentation-only change is emphasised", () => {
+  const a = "\tname = \"caf\u00e9 \ud83d\ude00\"\r", b = "\tname = \"caf\u00e9 \ud83d\ude80\"\r";
+  const r = dv.intraline(a, b);
+  assert.equal(joined(r.old), a); assert.equal(joined(r.new), b);
+  assert.deepEqual([changed(r.old), changed(r.new)], [["\ud83d\ude00"], ["\ud83d\ude80"]]);
+  const ind = dv.intraline("  return value;", "    return value;");
+  assert.equal(joined(ind.new), "    return value;");
+  assert.deepEqual(changed(ind.new), ["  "]);
+  const comb = dv.intraline("e\u0301a one two three", "e\u0301b one two three");
+  assert.equal(joined(comb.old), "e\u0301a one two three");
+});
+
+test("intraline: nothing to emphasise gives null: identical text, completely different lines, or one side empty", () => {
+  assert.equal(dv.intraline("same", "same"), null);
+  assert.equal(dv.intraline("alpha beta gamma", "one two three"), null);
+  assert.equal(dv.intraline("", "x = 1;"), null);
+  assert.equal(dv.intraline("x = 1;", ""), null);
+});
+
+test("intraline: long lines and long token runs are skipped, never computed", () => {
+  const long = "word ".repeat(200) + "tail";
+  assert.equal(dv.intraline(long, long + "!"), null);
+  assert.ok(dv.INTRALINE_MAX_CHARS <= 1000);
+  const many = Array.from({ length: dv.INTRALINE_MAX_TOKENS + 5 }, (_, i) => `a${i}`).join(" ");
+  assert.equal(dv.intraline(many, many + " b"), null);
+  const t0 = Date.now();
+  for (let i = 0; i < 200; i++) dv.intraline("x ".repeat(100) + "a" + i, "x ".repeat(100) + "b" + i);
+  assert.ok(Date.now() - t0 < 2000);
+});
+
+test("unified drawing: paired lines get spans inside the code cell; text, line numbers and counts do not change", () => {
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, ...s });
+  v.show(answer([hunk(1, 2, 1, 2, [ln("deleted", "let n = count + 1;", 1, null), ln("deleted", "solo line", 2, null), ln("added", "let n = total + 1;", null, 1)])]));
+  s.drain();
+  const codes = v.element.all((n) => n.has("dv-code"));
+  assert.deepEqual(codes.map((c) => c.textContent), ["let n = count + 1;", "solo line", "let n = total + 1;"]);
+  assert.deepEqual(codes[0].all((n) => n.has("dv-ch")).map((n) => n.textContent), ["count"]);
+  assert.deepEqual(codes[2].all((n) => n.has("dv-ch")).map((n) => n.textContent), ["total"]);
+  assert.equal(codes[1].all((n) => n.has("dv-ch")).length, 0);        // unpaired: untouched
+  assert.deepEqual(v.element.all((n) => n.has("dv-n1")).map((n) => n.textContent), ["1", "2", ""]);
+  assert.equal(v.state.total, 3);
+  assert.equal(v.element.all((n) => n.tag === "script" || n.tag === "img").length, 0);
+});
+
+test("unified drawing pairs across a chunk boundary: the mate is found even if the added run is drawn in the next chunk", () => {
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, chunk: 1, ...s });
+  v.show(answer([hunk(1, 1, 1, 1, [ln("deleted", "let n = count;", 1, null), ln("added", "let n = total;", null, 1)])]));
+  s.drain();
+  assert.deepEqual(v.element.all((n) => n.has("dv-ch")).map((n) => n.textContent), ["count", "total"]);
+});
+
+test("split drawing: both sides of a pair are emphasised; context and blanks never are; markup in the text stays literal", () => {
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, ...s });
+  v.setLayout("split"); v.setPanelWidth(900);
+  v.show(answer([hunk(1, 2, 1, 2, [ln("context", "keep it", 1, 1), ln("deleted", "<b>old</b> value", 2, null), ln("added", "<b>new</b> value", null, 2)])]));
+  s.drain();
+  const marks = v.element.all((n) => n.has("dv-ch"));
+  assert.deepEqual(marks.map((n) => n.textContent), ["old", "new"]);
+  assert.ok(marks[0].tag === "span" && v.element.all((n) => n.has("dv-code") && n.has("dv-ctx"))[0].all((n) => n.has("dv-ch")).length === 0);
+  assert.deepEqual(v.element.all((n) => n.has("dv-code")).map((n) => n.textContent), ["keep it", "<b>old</b> value", "<b>new</b> value"]);
+});
+
+test("unified and split pair the same lines: the i-th deleted with the i-th added of a run", () => {
+  const rows = [ln("deleted", "a = 1", 1, null), ln("deleted", "b = 2", 2, null), ln("added", "a = 10", null, 1), ln("added", "b = 20", null, 2), ln("added", "c = 3", null, 3)];
+  const run = (layout) => {
+    const s = sched(); const v = dv.createDiffViewer({ el, t, ...s });
+    v.setLayout(layout); v.setPanelWidth(900); v.show(answer([hunk(1, 2, 1, 3, rows)])); s.drain();
+    return v.element.all((n) => n.has("dv-ch")).map((n) => n.textContent).sort();
+  };
+  assert.deepEqual(run("unified"), run("split"));
+  assert.deepEqual(run("unified"), ["1", "10", "2", "20"]);
+});
+
+test("a pair that is skipped (too long) is drawn exactly like an unpaired line, one plain text node", () => {
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, ...s });
+  const long = "x".repeat(dv.INTRALINE_MAX_CHARS + 1);
+  v.show(answer([hunk(1, 1, 1, 1, [ln("deleted", long + "a", 1, null), ln("added", long + "b", null, 1)])]));
+  s.drain();
+  assert.equal(v.element.all((n) => n.has("dv-ch")).length, 0);
+  assert.equal(v.element.all((n) => n.has("dv-code"))[0].children.length <= 1, true);
+});
