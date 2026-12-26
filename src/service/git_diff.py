@@ -3,7 +3,7 @@
 `parse_file_diff(patch)` takes the raw bytes of the patch of a single file (optional header lines, then hunks) and returns
 a `FileDiff` with hunks, ranges and, per line, kind, text and old/new numbers. Anything unexpected raises `GitDiffError`,
 whose message is fixed text and never contains input. Header lines are skipped, never interpreted or trusted.
-The input stays in `FileDiff.patch` for internal use.
+The input stays in `FileDiff.patch` for internal use; metadata-only results (binary, gitlink) keep no patch and no counts.
 """
 from __future__ import annotations
 
@@ -43,11 +43,11 @@ class DiffHunk:
 @dataclass(frozen=True)
 class FileDiff:
     hunks: tuple[DiffHunk, ...]
-    additions: int
-    deletions: int
+    additions: int | None  # None for metadata-only results, like G03
+    deletions: int | None
     binary: bool  # metadata only: no hunks, no counts
     submodule: bool  # a gitlink (mode 160000) on either side: metadata only
-    patch: bytes = field(repr=False, compare=False)
+    patch: bytes | None = field(repr=False, compare=False)  # None for metadata-only results: no payload is kept
 
 
 _HUNK = re.compile(r"@@ -([0-9]{1,10})(?:,([0-9]{1,10}))? \+([0-9]{1,10})(?:,([0-9]{1,10}))? @@(?: (.*))?\Z", re.S)
@@ -95,7 +95,7 @@ def parse_file_diff(patch: bytes) -> FileDiff:
                 pos = len(rows)
             elif pos + 1 != len(rows):
                 raise _fail("content after binary summary")
-            return FileDiff((), 0, 0, True, submodule, patch)
+            return FileDiff((), None, None, True, submodule, None)
         elif row.startswith("diff --git ") and pos:
             raise _fail("several files")
         elif not row.startswith(_HEADER_PREFIXES):
@@ -149,5 +149,5 @@ def parse_file_diff(patch: bytes) -> FileDiff:
     added = sum(line.kind == "added" for h in hunks for line in h.lines)
     deleted = sum(line.kind == "deleted" for h in hunks for line in h.lines)
     if submodule:  # hunks only held the commit ids: metadata only
-        return FileDiff((), 0, 0, False, True, patch)
+        return FileDiff((), None, None, False, True, None)
     return FileDiff(tuple(hunks), added, deleted, False, False, patch)

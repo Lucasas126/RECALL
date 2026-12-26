@@ -117,13 +117,12 @@ def sub(extra: bytes) -> bytes:
 class MetadataOnlyTests(unittest.TestCase):
     def assertMeta(self, diff, *, binary=False, submodule=False):
         self.assertEqual((diff.binary, diff.submodule), (binary, submodule))
-        self.assertEqual((diff.hunks, diff.additions, diff.deletions), ((), 0, 0))
+        self.assertEqual((diff.hunks, diff.additions, diff.deletions, diff.patch), ((), None, None, None))
 
     def test_binary_summary_line(self):
         raw = b"diff --git a/x.bin b/x.bin\nindex 111..222 100644\nBinary files a/x.bin and b/x.bin differ\n"
         diff = parse_file_diff(raw)
         self.assertMeta(diff, binary=True)
-        self.assertEqual(diff.patch, raw)
 
     def test_binary_added_and_deleted_with_dev_null(self):
         self.assertMeta(parse_file_diff(
@@ -155,7 +154,6 @@ class MetadataOnlyTests(unittest.TestCase):
             with self.subTest(raw=raw[:30]):
                 diff = parse_file_diff(raw)
                 self.assertMeta(diff, submodule=True)
-                self.assertEqual(diff.patch, raw)
 
     def test_submodule_on_either_side_of_a_type_change(self):
         self.assertMeta(parse_file_diff(sub(b"old mode 160000\nnew mode 100644\n")), submodule=True)
