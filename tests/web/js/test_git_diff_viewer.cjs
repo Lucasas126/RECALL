@@ -77,6 +77,10 @@ test("model: states for empty, binary, submodule, pure rename, mode only and emp
   const mode = dv.prepare(answer([], { old_mode: "100644", new_mode: "100755" }, { additions: 0, deletions: 0 }));
   assert.equal(mode.state, "mode");
   assert.equal(dv.prepare(answer([], { change: "A", old_mode: null }, { additions: 0, deletions: 0 })).state, "empty");
+  assert.equal(dv.prepare(answer([], { change: "D", new_mode: null }, { additions: 0, deletions: 0 })).state, "empty");
+  // changed, no hunks, no known mode change and no proven add/delete: nothing to claim about the content
+  assert.equal(dv.prepare(answer([], { change: null, old_mode: "100644", new_mode: null }, { additions: 0, deletions: 0 })).state, "nocontent");
+  assert.equal(dv.prepare(answer([], { change: "M" }, { additions: 0, deletions: 0 })).state, "nocontent");
   assert.throws(() => dv.prepare({ changed: true, diff: { hunks: "x" } }), /diff/);
   assert.throws(() => dv.prepare(null), /answer/);
 });
@@ -201,6 +205,7 @@ test("states are drawn as one explanatory block, text only", () => {
     [answer([], { change: "R", old_path: "a/<old>.txt", file: "b.txt" }, {}), "Renamed from a/<old>.txt without content changes"],
     [answer([], { old_mode: "100644", new_mode: "100755" }, {}), "Mode changed from 100644 to 100755"],
     [answer([], { change: "A", old_mode: null }, {}), "The file is empty"],
+    [answer([], { change: null, old_mode: "100644", new_mode: null }, {}), "No content changes"],
   ];
   for (const [a, want] of cases) {
     v.show(a); s.drain();
@@ -250,4 +255,34 @@ test("no innerHTML or app globals in the module; every interface string has a Sp
   const keys = new Set([...src.matchAll(/\bt\("((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]));
   assert.ok(keys.size >= 10, `only ${keys.size} keys`);
   for (const key of keys) assert.ok(i18n.includes(`"${key}": "`), `missing Spanish for: ${key}`);
+});
+
+test("show(invalid) during an active render throws before touching it: the valid render keeps going and finishes", () => {
+  const s = sched();
+  const lines = Array.from({ length: 25 }, (_, i) => ln("added", `l${i}`, null, i + 1));
+  const v = dv.createDiffViewer({ el, t, chunk: 10, ...s });
+  v.show(answer([hunk(0, 0, 1, 25, lines)], { change: "A" }));
+  s.step();                                              // mid-chunk: 10 of 25 drawn, a task is pending
+  assert.equal(v.state.status, "drawing");
+  for (const bad of [null, { changed: true, diff: { hunks: "x" } }, answer([hunk(1, 1, 1, 1, [{ kind: "context", text: 5, old_no: 1, new_no: 1 }])]), answer([hunk(1, 1, 1, 1, [ln("weird", "a", 1, 1)])])]) {
+    assert.throws(() => v.show(bad), /invalid diff|answer/);
+    assert.equal(v.state.status, "drawing");
+    assert.equal(s.pending, 1);
+    assert.equal(v.state.drawn, 10);
+  }
+  s.drain();
+  assert.equal(v.state.status, "done");
+  assert.equal(v.state.drawn, 25);
+  assert.equal(v.element.all((n) => n.has("dv-code")).length, 25);
+  assert.equal(v.element.all((n) => n.has("dv-status")).length, 0);
+});
+
+test("show(invalid) after a finished or cancelled render leaves that render as it was", () => {
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, ...s });
+  v.show(two); s.drain();
+  const before = v.element.textContent;
+  assert.throws(() => v.show({ changed: true, diff: { hunks: [{ old_start: "x" }] } }), /invalid diff/);
+  assert.equal(v.element.textContent, before);
+  assert.equal(v.state.status, "done");
 });
