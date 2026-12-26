@@ -620,7 +620,7 @@ test("split drawing: both sides of a pair are emphasised; context and blanks nev
   const marks = v.element.all((n) => n.has("dv-ch"));
   assert.deepEqual(marks.map((n) => n.textContent), ["old", "new"]);
   assert.ok(marks[0].tag === "span" && v.element.all((n) => n.has("dv-code") && n.has("dv-ctx"))[0].all((n) => n.has("dv-ch")).length === 0);
-  assert.deepEqual(v.element.all((n) => n.has("dv-code")).map((n) => n.textContent), ["keep it", "<b>old</b> value", "<b>new</b> value"]);
+  assert.deepEqual(v.element.all((n) => n.has("dv-code")).map((n) => n.textContent), ["keep it", "keep it", "<b>old</b> value", "<b>new</b> value"]);
 });
 
 test("unified and split pair the same lines: the i-th deleted with the i-th added of a run", () => {

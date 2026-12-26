@@ -9,6 +9,9 @@
   const KINDS = { context: "ctx", added: "add", deleted: "del" };
   const SIGN = { context: "", added: "+", deleted: "\u2212" };
   const DEFAULT_CHUNK = 400;
+  const INTRALINE_MAX_CHARS = 400;   // a longer line (either side) is not compared
+  const INTRALINE_MAX_TOKENS = 200;  // words, symbols and single spaces of one side
+  const INTRALINE_MAX_CELLS = 6000;  // size of the table of what is left once the common start and end are cut off
   const SPLIT_MIN_WIDTH = 640;   // of the PANEL that holds the viewer, not of the window
 
   const bad = (what) => { throw new Error(`invalid diff: ${what}`); };
@@ -54,6 +57,7 @@
       }
     }
     model.digits = digits;
+    pairRuns(model.rows);
     return model;
   }
 
@@ -62,7 +66,7 @@
   function splitRows(rows) {
     const out = [];
     let dels = [], adds = [];
-    const side = (r) => (r ? { kind: r.kind, text: r.text, no: r.kind === "added" ? r.newNo : r.oldNo, noEol: r.noEol } : null);
+    const side = (r) => (r ? { kind: r.kind, text: r.text, no: r.kind === "added" ? r.newNo : r.oldNo, noEol: r.noEol, src: r } : null);
     const flush = () => {
       for (let i = 0; i < Math.max(dels.length, adds.length); i++) out.push({ type: "pair", left: side(dels[i]), right: side(adds[i]) });
       dels = []; adds = [];
@@ -76,6 +80,81 @@
     }
     flush();
     return out;
+  }
+
+  // ---- intraline emphasis ----
+  // Tokens: a run of letters, marks, digits and underscore is one word; every other character (each space too) is one token, so an
+  // indentation change shows as exactly the characters that differ. Iterating by code point keeps surrogate pairs whole.
+  const WORD = /^[\p{L}\p{M}\p{N}_]$/u;
+  function tokens(text) {
+    const out = [];
+    let word = "";
+    for (const ch of text) {
+      if (WORD.test(ch)) { word += ch; continue; }
+      if (word) { out.push(word); word = ""; }
+      out.push(ch);
+    }
+    if (word) out.push(word);
+    return out;
+  }
+  const isSpace = (tok) => /^\s$/u.test(tok);
+  const segments = (toks, changedAt) => {
+    const out = [];
+    toks.forEach((tok, i) => {
+      const flag = changedAt[i];
+      if (out.length && out[out.length - 1].changed === flag) out[out.length - 1].text += tok;
+      else out.push({ text: tok, changed: flag });
+    });
+    return out;
+  };
+
+  // The old and the new text as segments {text, changed}, or null when there is nothing worth showing: equal, too long,
+  // too different, or one side empty. Every character stays in exactly one segment.
+  function intraline(oldText, newText) {
+    if (oldText === newText || !oldText || !newText) return null;
+    if (oldText.length > INTRALINE_MAX_CHARS || newText.length > INTRALINE_MAX_CHARS) return null;
+    const a = tokens(oldText), b = tokens(newText);
+    if (a.length > INTRALINE_MAX_TOKENS || b.length > INTRALINE_MAX_TOKENS) return null;
+    let head = 0;
+    while (head < a.length && head < b.length && a[head] === b[head]) head++;
+    let tail = 0;
+    while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+    const am = a.slice(head, a.length - tail), bm = b.slice(head, b.length - tail);
+    if ((am.length + 1) * (bm.length + 1) > INTRALINE_MAX_CELLS) return null;
+    const w = bm.length + 1, lcs = new Uint16Array((am.length + 1) * w);
+    for (let i = am.length - 1; i >= 0; i--) for (let j = bm.length - 1; j >= 0; j--) {
+      lcs[i * w + j] = am[i] === bm[j] ? lcs[(i + 1) * w + j + 1] + 1 : Math.max(lcs[(i + 1) * w + j], lcs[i * w + j + 1]);
+    }
+    const ca = a.map(() => false), cb = b.map(() => false);
+    let i = 0, j = 0, kept = 0;
+    while (i < am.length && j < bm.length) {
+      if (am[i] === bm[j]) { if (!isSpace(am[i])) kept += am[i].length; i++; j++; }
+      else if (lcs[(i + 1) * w + j] >= lcs[i * w + j + 1]) { ca[head + i] = true; i++; }
+      else { cb[head + j] = true; j++; }
+    }
+    for (; i < am.length; i++) ca[head + i] = true;
+    for (; j < bm.length; j++) cb[head + j] = true;
+    for (let k = 0; k < head; k++) if (!isSpace(a[k])) kept += a[k].length;
+    for (let k = 0; k < tail; k++) if (!isSpace(a[a.length - 1 - k])) kept += a[a.length - 1 - k].length;
+    const size = (t) => t.reduce((n, x) => n + (isSpace(x) ? 0 : x.length), 0);
+    if (kept < 0.3 * Math.max(size(a), size(b), 1)) return null;   // mostly different: the whole line is the change
+    return { old: segments(a, ca), new: segments(b, cb) };
+  }
+
+  // Pairs, inside one run of deleted lines followed by added lines, the i-th deleted with the i-th added (as the split view does).
+  function pairRuns(rows) {
+    let dels = [], adds = [];
+    const flush = () => {
+      for (let i = 0; i < Math.min(dels.length, adds.length); i++) { dels[i].mate = adds[i]; adds[i].mate = dels[i]; }
+      dels = []; adds = [];
+    };
+    for (const r of rows) {
+      if (r.type === "gap") flush();
+      else if (r.kind === "deleted") { if (adds.length) flush(); dels.push(r); }
+      else if (r.kind === "added") adds.push(r);
+      else flush();
+    }
+    flush();
   }
 
   const visible = (text) => text.replace(/\r/g, "\u240d");   // a CR that is part of the line shows as a symbol
@@ -151,10 +230,25 @@
       return m;
     }
 
+    // The code cell of one line: plain text, or text nodes and small spans when it has a mate whose text differs inside the line.
+    function codeCell(cls, r) {
+      const cell = el("span", cls);
+      if (!r.mate) { cell.textContent = visible(r.text); return cell; }
+      if (r.pair === undefined) {   // computed once for the pair, read by both sides
+        const deleted = r.kind === "deleted";
+        const got = intraline(deleted ? r.text : r.mate.text, deleted ? r.mate.text : r.text);
+        r.pair = got ? (deleted ? got.old : got.new) : null;
+        r.mate.pair = got ? (deleted ? got.new : got.old) : null;
+      }
+      if (!r.pair) { cell.textContent = visible(r.text); return cell; }
+      for (const seg of r.pair) cell.append(seg.changed ? el("span", "dv-ch", visible(seg.text)) : visible(seg.text));
+      return cell;
+    }
+
     function drawLine(grid, r) {
       const c = KINDS[r.kind];
       grid.append(el("span", `dv-n dv-n1 dv-${c}`, r.oldNo == null ? "" : String(r.oldNo)), el("span", `dv-n dv-n2 dv-${c}`, r.newNo == null ? "" : String(r.newNo)),
-        el("span", `dv-sg dv-${c}`, SIGN[r.kind]), el("span", `dv-code dv-${c}`, visible(r.text)));
+        el("span", `dv-sg dv-${c}`, SIGN[r.kind]), codeCell(`dv-code dv-${c}`, r));
       if (r.noEol) grid.append(el("div", "dv-eol", t("No newline at end of file")));
       return 1;
     }
@@ -164,7 +258,7 @@
       const cells = (s, right) => {
         const c = s ? KINDS[s.kind] : "none";
         return [el("span", `dv-n ${right ? "dv-nr" : "dv-nl"} dv-${c}`, s && s.no != null ? String(s.no) : ""), el("span", `dv-sg dv-${c}`, s ? SIGN[s.kind] : ""),
-          el("span", `dv-code dv-${c}`, s ? visible(s.text) : "")];
+          s ? codeCell(`dv-code dv-${c}`, s.src) : el("span", `dv-code dv-${c}`)];
       };
       grid.append(...cells(r.left, false), ...cells(r.right, true));
       if (r.left && r.left.noEol) grid.append(el("div", "dv-eol dv-eol-l", t("No newline at end of file")));
@@ -252,7 +346,7 @@
     return { element: rootEl, state, show, cancel: cancelDrawing, setWrap, setLayout, setPanelWidth, watch, unwatch, destroy };
   }
 
-  const api = { prepare, splitRows, createDiffViewer, DEFAULT_CHUNK, SPLIT_MIN_WIDTH };
+  const api = { prepare, splitRows, intraline, INTRALINE_MAX_CHARS, INTRALINE_MAX_TOKENS, createDiffViewer, DEFAULT_CHUNK, SPLIT_MIN_WIDTH };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.DiffViewer = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);
