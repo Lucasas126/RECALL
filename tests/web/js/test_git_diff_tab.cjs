@@ -1,0 +1,385 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { test } = require("node:test");
+
+// Local tracked changes opened as a real diff tab: which entries can open and in which kind, the separate tab identity,
+// the store (retarget, persistence), the GET-only client call and the tab controller (stale answers, abort, disposal).
+const STATIC = path.join(__dirname, "..", "..", "..", "src", "web", "static");
+const fp = require(path.join(STATIC, "filepanel.js"));
+const gd = require(path.join(STATIC, "gitdifftab.js"));
+const memory = () => ({ data: {}, getItem(k) { return k in this.data ? this.data[k] : null; }, setItem(k, v) { this.data[k] = String(v); } });
+
+class Node {
+  constructor(tag, cls) { this.tag = tag; this.className = cls || ""; this.children = []; this.attrs = {}; this.dataset = {}; this.text = ""; this.handlers = {}; this.hidden = false; this.focused = false; }
+  set textContent(v) { this.text = String(v); this.children = []; }
+  get textContent() { return this.text + this.children.map((c) => c.textContent).join(""); }
+  append(...k) { this.children.push(...k.filter((c) => c != null).map((c) => { if (typeof c === "string") { const n = new Node("#text"); n.text = c; return n; } return c; })); }
+  replaceChildren(...k) { this.children = []; this.text = ""; this.append(...k); }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  removeAttribute(k) { delete this.attrs[k]; }
+  addEventListener(type, fn) { (this.handlers[type] ||= []).push(fn); }
+  focus() { this.focused = true; }
+  click() { for (const f of this.handlers.click || []) f({ target: this }); }
+  walk(fn) { fn(this); this.children.forEach((c) => c.walk(fn)); }
+  all(test) { const out = []; this.walk((n) => test(n) && out.push(n)); return out; }
+  set innerHTML(_) { throw new Error("innerHTML must not be used"); }
+}
+const el = (tag, cls, text) => { const n = new Node(tag, cls); if (text != null) n.textContent = text; return n; };
+const t = (s, v) => String(s).replace(/\{(\w+)\}/g, (_, k) => v?.[k] ?? "");
+const es = () => {
+  const i18n = fs.readFileSync(path.join(STATIC, "..", "..", "utils", "i18n.py"), "utf8");
+  const map = new Map([...i18n.matchAll(/^\s+"((?:[^"\\]|\\.)*)": "((?:[^"\\]|\\.)*)",?$/gm)].map((m) => [m[1], m[2]]));
+  return (text, v) => String(map.get(text) ?? `MISSING:${text}`).replace(/\{(\w+)\}/g, (_, k) => v?.[k] ?? "");
+};
+
+const status = (p, staged, unstaged, extra = {}) => ({ path: p, kind: "changed", staged, unstaged, orig_path: null, is_dir: false, conflict: null, ...extra });
+const answer = (file, kind, extra = {}) => ({ root: "backend:orion", path: "app", file, kind, changed: true, diff: { hunks: [{ old_start: 1, old_count: 1, new_start: 1, new_count: 1, section: "", lines: [] }], additions: 1, deletions: 1, binary: false, submodule: false }, ...extra });
+
+// ---- which entries open, and as what
+test("plan: staged only, unstaged only and mixed (net by default, selector only for mixed)", () => {
+  assert.deepEqual(gd.plan(status("a.py", "modified", null)), { kind: "staged", mixed: false, modes: ["staged"], file: "a.py" });
+  assert.deepEqual(gd.plan(status("a.py", null, "modified")), { kind: "unstaged", mixed: false, modes: ["unstaged"], file: "a.py" });
+  assert.deepEqual(gd.plan(status("a.py", "modified", "modified")), { kind: "net", mixed: true, modes: ["net", "staged", "unstaged"], file: "a.py" });
+  assert.equal(gd.plan(status("a.py", "added", "deleted")).kind, "net");
+});
+
+test("plan: untracked, conflicts, renames, copies, type changes, folders and empty entries do not open", () => {
+  assert.equal(gd.plan({ path: "u.txt", kind: "untracked", staged: null, unstaged: null }), null);
+  assert.equal(gd.plan(status("c.py", "modified", "modified", { kind: "conflict", conflict: "UU" })), null);
+  assert.equal(gd.plan(status("r.py", "renamed", null, { kind: "renamed", orig_path: "o.py" })), null);
+  assert.equal(gd.plan(status("r.py", "copied", null, { kind: "copied", orig_path: "o.py" })), null);
+  assert.equal(gd.plan(status("t.py", "typechange", null)), null);
+  assert.equal(gd.plan(status("t.py", "modified", "typechange")), null);
+  assert.equal(gd.plan(status("d/", null, "modified", { is_dir: true })), null);
+  assert.equal(gd.plan(status("n.py", null, null)), null);
+  assert.equal(gd.plan(null), null);
+});
+
+test("request: only local kinds, only what the server reads; nothing from the caller beyond file and kind", () => {
+  assert.deepEqual(gd.requestOf({ file: "a/b.py", kind: "net", mixed: true }), { file: "a/b.py", kind: "net" });
+  assert.deepEqual(gd.requestOf({ file: "a.py", kind: "staged", ref: "", commit: "", parent: "" }), { file: "a.py", kind: "staged" });
+  assert.throws(() => gd.requestOf({ file: "a.py", kind: "branch" }), /kind/);
+  assert.throws(() => gd.requestOf({ file: "a.py", kind: "commit" }), /kind/);
+  assert.throws(() => gd.requestOf({ file: "", kind: "net" }), /file/);
+  assert.throws(() => gd.requestOf({ file: "/etc/passwd", kind: "net" }), /file/);
+  assert.throws(() => gd.requestOf({ file: "../x", kind: "net" }), /file/);
+});
+
+test("card and tab name: the repository is the path, the file is in diff, the name tells the kind", () => {
+  const plan = gd.plan(status("src/a.py", "modified", null));
+  const card = gd.card({ agent: "example_agent", root: "backend:orion", repo: "app", plan, t });
+  assert.deepEqual(card, { agent: "example_agent", root: "backend:orion", path: "app", name: "a.py \u00b7 Staged", kind: "diff", diff: { file: "src/a.py", kind: "staged", mixed: false } });
+  assert.equal(gd.tabName("src/a.py", "unstaged", t), "a.py \u00b7 Not staged");
+  assert.equal(gd.tabName("src/a.py", "net", t), "a.py \u00b7 All changes");
+  assert.equal(gd.title({ root: "backend:orion", path: "app", diff: { file: "src/a.py" } }), "backend:orion:app/src/a.py");
+  assert.equal(gd.title({ root: "backend:orion", path: "", diff: { file: "a.py" } }), "backend:orion:a.py");
+});
+
+// ---- identity
+const dcard = (over = {}, diff = {}) => ({ agent: "example_agent", root: "backend:orion", path: "app", name: "a.py", kind: "diff", diff: { file: "a.py", kind: "net", mixed: true, ...diff }, ...over });
+
+test("identity: a diff tab never equals the file tab, and differs by repo, agent, kind, ref, commit and parent", () => {
+  const file = fp.tabKey({ agent: "example_agent", root: "backend:orion", path: "app/a.py" });
+  const base = fp.tabKey(dcard());
+  assert.notEqual(base, file);
+  const variants = [
+    dcard({ path: "other" }), dcard({ agent: "nova" }), dcard({ root: "backend:atlas" }), dcard({}, { file: "b.py" }), dcard({}, { kind: "staged" }),
+    dcard({}, { kind: "branch", ref: "main" }), dcard({}, { kind: "branch", ref: "dev" }),
+    dcard({}, { kind: "commit", commit: "a".repeat(40), parent: "1" }), dcard({}, { kind: "commit", commit: "a".repeat(40), parent: "2" }), dcard({}, { kind: "commit", commit: "b".repeat(40), parent: "1" }),
+  ];
+  const keys = new Set([base, ...variants.map(fp.tabKey)]);
+  assert.equal(keys.size, variants.length + 1);
+  assert.equal(fp.tabKey(dcard({}, { mixed: false })), base, "the selector flag is not part of the identity");
+  // a plain file whose path looks like the identity cannot collide with it
+  assert.notEqual(fp.tabKey({ agent: "example_agent", root: "backend:orion", path: base }), base);
+});
+
+test("store: a diff tab and the file tab of the same path coexist; one preview per agent replaces either", () => {
+  const store = fp.createTabStore(memory());
+  const file = store.open({ agent: "example_agent", root: "backend:orion", path: "app/a.py" }).tab;
+  const diff = store.open(dcard(), { preview: true });
+  assert.equal(diff.created, true);
+  assert.equal(store.tabs.length, 2);
+  assert.equal(file.preview, false);
+  assert.equal(diff.tab.diff.file, "a.py");
+  const again = store.open(dcard(), { preview: true });
+  assert.equal(again.created, false);
+  const other = store.open(dcard({}, {}), { preview: true });
+  assert.equal(other.tab.id, diff.tab.id);
+  const next = store.open(dcard({}, { file: "b.py" }), { preview: true });
+  assert.equal(next.replaced, diff.tab.id);
+  assert.equal(store.tabs.length, 2);
+  assert.equal(store.tabs[0].id, file.id, "the existing file tab is untouched");
+  assert.equal(store.keep(next.tab.id), true);
+  assert.equal(next.tab.preview, false);
+});
+
+test("store: a plain open of a diff preview keeps it, like a file", () => {
+  const store = fp.createTabStore(memory());
+  const p = store.open(dcard(), { preview: true }).tab;
+  store.open(dcard());
+  assert.equal(p.preview, false);
+});
+
+test("store: diff tabs are not saved, the other tabs and the active index are", () => {
+  const storage = memory();
+  const store = fp.createTabStore(storage);
+  const a = store.open({ agent: "nova", root: "uploads", path: "a.md" }).tab;
+  store.open(dcard());
+  store.open({ agent: "nova", root: "uploads", path: "b.md" });
+  store.focus(a.id);
+  const saved = JSON.parse(storage.data.filePanelTabs);
+  assert.deepEqual(saved.tabs.map((x) => x.path), ["a.md", "b.md"]);
+  assert.equal(saved.active, 0);
+  store.focus(store.tabs[1].id);   // the diff tab is active
+  assert.equal(JSON.parse(storage.data.filePanelTabs).active, -1);
+  const next = fp.createTabStore(storage);
+  next.load();
+  assert.deepEqual(next.tabs.map((x) => x.path), ["a.md", "b.md"]);
+  assert.ok(next.tabs.every((x) => !x.diff));
+});
+
+test("store retarget: the selector changes kind, key and name; a kind already open merges into that tab", () => {
+  const store = fp.createTabStore(memory());
+  const net = store.open(dcard({ name: "a.py \u00b7 All changes" })).tab;
+  const before = net.key;
+  const r = store.retarget(net.id, { kind: "staged" }, "a.py \u00b7 Staged");
+  assert.equal(r.tab, net);
+  assert.equal(net.diff.kind, "staged");
+  assert.equal(net.name, "a.py \u00b7 Staged");
+  assert.notEqual(net.key, before);
+  assert.equal(net.diff.mixed, true);
+  assert.equal(store.find(dcard({}, { kind: "staged" })), net);
+  assert.equal(store.find(dcard()), null, "the old identity is free again");
+  const other = store.open(dcard(), { preview: true }).tab;   // net again, as a preview
+  assert.equal(other.preview, true);
+  const merged = store.retarget(net.id, { kind: "net" }, "x");
+  assert.deepEqual(merged, { merged: other.id });
+  assert.equal(net.diff.kind, "staged", "nothing changed on the tab that merges");
+  assert.equal(other.preview, false, "a kept tab merging into a preview keeps it");
+  assert.equal(store.retarget("nope", { kind: "net" }), null);
+  const file = store.open({ agent: "example_agent", root: "backend:orion", path: "app/a.py" }).tab;
+  assert.equal(store.retarget(file.id, { kind: "net" }), null, "a file tab has no diff to retarget");
+});
+
+// ---- client
+test("client gitDiff: one GET to git/diff with the scope and the request, an abort signal, no body", async () => {
+  const calls = [];
+  const fetchFn = async (url, init = {}) => { calls.push({ url, init }); return { ok: true, status: 200, json: async () => ({ ok: 1 }) }; };
+  const client = fp.createFilesClient({ fetchFn, confirm: async () => true });
+  const ctl = new AbortController();
+  await client.gitDiff("example_agent", "backend:orion", "app", { file: "src/a b.py", kind: "net" }, { signal: ctl.signal });
+  assert.equal(calls.length, 1);
+  const u = new URL(calls[0].url, "http://x");
+  assert.equal(u.pathname, "/api/files/git/diff");
+  assert.deepEqual(Object.fromEntries(u.searchParams), { agent: "example_agent", root: "backend:orion", path: "app", file: "src/a b.py", kind: "net" });
+  assert.equal(calls[0].init.signal, ctl.signal);
+  assert.equal(calls[0].init.method, undefined);
+  assert.equal(calls[0].init.body, undefined);
+});
+
+// ---- the tab controller
+function fakeViewer() {
+  const v = { element: el("div", "dv"), shown: [], cancelled: 0, destroyed: 0, fail: null,
+    show(a) { if (v.fail) throw v.fail; v.shown.push(a); }, cancel() { v.cancelled++; }, destroy() { v.destroyed++; }, state: { status: "idle" } };
+  return v;
+}
+function deferred() { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; }
+function rig({ mixed = true, kind = "net", tr = t } = {}) {
+  const tab = { agent: "example_agent", root: "backend:orion", path: "app", diff: { file: "src/a.py", kind, mixed } };
+  const requests = [];
+  const client = { gitDiff(agent, root, repo, request, init) { const d = deferred(); const rec = { agent, root, repo, request, signal: init.signal, d }; requests.push(rec); init.signal.addEventListener?.("abort", () => d.reject(Object.assign(new Error("aborted"), { name: "AbortError" }))); return d.promise; } };
+  const viewer = fakeViewer();
+  const selected = [];
+  const ctl = gd.createDiffTab({ client, t: tr, el, tab, createViewer: () => viewer, onSelect: (k) => selected.push(k) });
+  return { tab, requests, viewer, selected, ctl };
+}
+const text = (n) => n.textContent;
+const settle = () => new Promise((r) => setImmediate(r));
+class Ctl { constructor() { this.aborted = false; this.listeners = []; this.signal = { get aborted() { return false; }, addEventListener: (_, f) => this.listeners.push(f) }; } abort() { this.aborted = true; this.listeners.forEach((f) => f()); } }
+
+test("controller: loads once, asks only for the file and kind, shows the answer in the viewer", async () => {
+  const { requests, viewer, ctl } = rig();
+  ctl.load();
+  assert.equal(requests.length, 1);
+  assert.deepEqual([requests[0].agent, requests[0].root, requests[0].repo, requests[0].request], ["example_agent", "backend:orion", "app", { file: "src/a.py", kind: "net" }]);
+  assert.equal(ctl.element.attrs["aria-busy"], "true");
+  assert.match(text(ctl.element), /Reading the changes/);
+  assert.equal(viewer.element.hidden, true);
+  const a = answer("src/a.py", "net");
+  requests[0].d.resolve(a);
+  await settle();
+  assert.deepEqual(viewer.shown, [a]);
+  assert.equal(viewer.element.hidden, false);
+  assert.equal(ctl.element.attrs["aria-busy"], undefined);
+  assert.match(text(ctl.element), /HEAD to working tree/);
+  assert.match(text(ctl.element), /\+1/);
+});
+
+test("controller: the selector exists only for mixed files and asks the panel to retarget", () => {
+  const mixed = rig();
+  mixed.ctl.load();
+  const radios = mixed.ctl.element.all((n) => n.attrs.role === "radio");
+  assert.deepEqual(radios.map((r) => [r.dataset.mode, r.attrs["aria-checked"]]), [["net", "true"], ["staged", "false"], ["unstaged", "false"]]);
+  assert.equal(mixed.ctl.element.all((n) => n.attrs.role === "radiogroup" && n.attrs["aria-label"] === "What to compare").length, 1);
+  radios[1].click();
+  assert.deepEqual(mixed.selected, ["staged"]);
+  radios[0].click();
+  assert.deepEqual(mixed.selected, ["staged"], "the selected kind is not asked again");
+  const plain = rig({ mixed: false, kind: "staged" });
+  plain.ctl.load();
+  assert.equal(plain.ctl.element.all((n) => n.attrs.role === "radio" || n.attrs.role === "radiogroup").length, 0);
+  assert.match(text(plain.ctl.element), /HEAD to index/);
+  const un = rig({ mixed: false, kind: "unstaged" });
+  un.ctl.load();
+  assert.match(text(un.ctl.element), /Index to working tree/);
+  assert.throws(() => mixed.ctl.select("branch"), /kind/);
+  assert.throws(() => plain.ctl.select("net"), /kind/);
+});
+
+test("controller: a new load aborts the old request and drops its late answer", async () => {
+  const { requests, viewer, ctl } = rig();
+  ctl.load();
+  ctl.load();
+  assert.equal(requests.length, 2);
+  requests[0].d.resolve(answer("src/a.py", "net"));   // late answer of the first one
+  requests[1].d.resolve(answer("src/a.py", "net", { changed: false }));
+  await settle();
+  assert.equal(viewer.shown.length, 1);
+  assert.equal(viewer.shown[0].changed, false);
+});
+
+test("controller: a changed kind with a late answer of the old kind never reaches the viewer", async () => {
+  const { requests, viewer, tab, ctl } = rig();
+  ctl.load();
+  tab.diff.kind = "staged";   // the panel retargeted the tab, then reloads
+  ctl.load();
+  requests[0].d.resolve(answer("src/a.py", "net"));
+  requests[1].d.resolve(answer("src/a.py", "staged"));
+  await settle();
+  assert.deepEqual(viewer.shown.map((a) => a.kind), ["staged"]);
+  assert.equal(requests[1].request.kind, "staged");
+});
+
+test("controller: an answer for another file or kind is an error, not a diff", async () => {
+  for (const bad of [answer("src/other.py", "net"), answer("src/a.py", "staged")]) {
+    const { requests, viewer, ctl } = rig();
+    ctl.load();
+    requests[0].d.resolve(bad);
+    await settle();
+    assert.equal(viewer.shown.length, 0);
+    const alert = ctl.element.all((n) => n.attrs.role === "alert");
+    assert.equal(alert.length, 1);
+    assert.match(text(alert[0]), /Unexpected answer/);
+    assert.equal(viewer.element.hidden, true);
+  }
+});
+
+test("controller: errors are shown as an alert with the server's message; an invalid answer too", async () => {
+  const a = rig();
+  a.ctl.load();
+  a.requests[0].d.reject(Object.assign(new Error("this file cannot be shown as a diff"), { status: 400, code: "file_diff_unsupported" }));
+  await settle();
+  assert.match(text(a.ctl.element.all((n) => n.attrs.role === "alert")[0]), /cannot be shown as a diff/);
+  assert.equal(a.ctl.element.attrs["aria-busy"], undefined);
+  const declined = rig();
+  declined.ctl.load();
+  declined.requests[0].d.reject(Object.assign(new Error("x"), { code: "declined" }));
+  await settle();
+  assert.match(text(declined.ctl.element), /Browsing was not allowed/);
+  const bad = rig();
+  bad.viewer.fail = new Error("bad hunk");
+  bad.ctl.load();
+  bad.requests[0].d.resolve(answer("src/a.py", "net"));
+  await settle();
+  assert.match(text(bad.ctl.element.all((n) => n.attrs.role === "alert")[0]), /bad hunk/);
+});
+
+test("controller: a mixed net diff without changes explains it and points to the two steps", async () => {
+  const { requests, ctl } = rig();
+  ctl.load();
+  requests[0].d.resolve(answer("src/a.py", "net", { changed: false, diff: { hunks: [], additions: 0, deletions: 0, binary: false, submodule: false } }));
+  await settle();
+  assert.match(text(ctl.element), /No net changes/);
+  assert.match(text(ctl.element), /Choose Staged or Not staged/);
+  const staged = rig({ kind: "staged" });
+  staged.ctl.load();
+  staged.requests[0].d.resolve(answer("src/a.py", "staged", { changed: false, diff: { hunks: [], additions: 0, deletions: 0, binary: false, submodule: false } }));
+  await settle();
+  assert.doesNotMatch(text(staged.ctl.element), /No net changes/);
+});
+
+test("controller: dispose aborts the request, destroys the viewer, ignores a late answer and is idempotent", async () => {
+  const { requests, viewer, ctl } = rig();
+  ctl.load();
+  ctl.dispose();
+  assert.equal(requests[0].signal.aborted, true);
+  assert.equal(viewer.destroyed, 1);
+  requests[0].d.resolve(answer("src/a.py", "net"));
+  await settle();
+  assert.equal(viewer.shown.length, 0);
+  assert.equal(ctl.element.children.length, 0);
+  ctl.dispose();
+  assert.equal(viewer.destroyed, 1);
+  ctl.load();
+  assert.equal(requests.length, 1, "a disposed controller reads nothing");
+  assert.equal(ctl.state.status, "disposed");
+});
+
+test("controller: dispose after the answer destroys the drawn viewer; reload cancels the drawing in progress", async () => {
+  const { requests, viewer, ctl } = rig();
+  ctl.load();
+  requests[0].d.resolve(answer("src/a.py", "net"));
+  await settle();
+  ctl.load();
+  assert.ok(viewer.cancelled >= 1);
+  assert.equal(viewer.element.hidden, true);
+  ctl.dispose();
+  assert.equal(viewer.destroyed, 1);
+});
+
+test("controller: focus follows the selector after it is redrawn", () => {
+  const { ctl } = rig();
+  ctl.load();
+  const radios = () => ctl.element.all((n) => n.attrs.role === "radio");
+  radios()[1].click();
+  ctl.load();
+  assert.equal(radios()[0].focused, false);
+  ctl.focusSelector();
+  assert.equal(radios().find((r) => r.attrs["aria-checked"] === "true").focused, true);
+});
+
+// ---- shape of the sources
+test("no innerHTML and no app globals; every new interface string has a Spanish translation", () => {
+  const src = fs.readFileSync(path.join(STATIC, "gitdifftab.js"), "utf8");
+  assert.ok(!/innerHTML|insertAdjacentHTML|outerHTML|document\.write|\bapp\.js\b/.test(src));
+  assert.ok(!/\bfetch\s*\(|method:\s*["'](POST|PUT|PATCH|DELETE)/.test(src), "the module only reads through the client");
+  const spanish = es();
+  const strings = [...src.matchAll(/\bt\(\s*"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]);
+  assert.ok(strings.length >= 8);
+  for (const s of strings) assert.doesNotMatch(spanish(s), /^MISSING:/, s);
+  const view = fs.readFileSync(path.join(STATIC, "gitchangesview.js"), "utf8");
+  assert.doesNotMatch(spanish("Open changes of {path}", { path: "a" }), /MISSING|Open/);
+  assert.match(view, /Open changes of \{path\}/);
+});
+
+test("Spanish: the selector, the comparisons and the tab names read in Spanish", () => {
+  const spanish = es();
+  assert.equal(spanish("What to compare"), "Qu\u00e9 comparar");
+  assert.equal(spanish("All changes"), "Todos los cambios");
+  assert.equal(spanish("HEAD to working tree"), "HEAD \u2192 copia de trabajo");
+  assert.equal(spanish("HEAD to index"), "HEAD \u2192 \u00edndice");
+  assert.equal(spanish("Index to working tree"), "\u00edndice \u2192 copia de trabajo");
+  assert.equal(gd.tabName("a.py", "staged", spanish), "a.py \u00b7 Preparados");
+  const r = rig({ tr: spanish });
+  r.ctl.load();
+  assert.deepEqual(r.ctl.element.all((n) => n.attrs.role === "radio").map(text), ["Todos los cambios", "Preparados", "Sin preparar"]);
+});
+
+test("the script is loaded before the file panel and cached by the service worker", () => {
+  const html = fs.readFileSync(path.join(STATIC, "index.html"), "utf8");
+  assert.ok(html.indexOf("/static/gitdifftab.js") > html.indexOf("/static/diffviewer.js"));
+  assert.ok(html.indexOf("/static/gitdifftab.js") < html.indexOf("/static/filepanel.js"));
+  assert.match(fs.readFileSync(path.join(STATIC, "..", "sw.js"), "utf8"), /\/static\/gitdifftab\.js/);
+});
