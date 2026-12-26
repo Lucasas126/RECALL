@@ -5934,32 +5934,9 @@ async function newChat({ disposable = false } = {}) {
 async function newChatNow({ disposable }) {
   const session = state.session;
   try {
-    const create = (agentId) => api(`/api/agents/${encodeURIComponent(agentId)}/chats`, {
-      method: "POST", ...(disposable ? { body: JSON.stringify({ disposable: true }) } : {}),
-    });
-    // the preferences say which agent a new chat is for; the chat is created for the agent already open at the same time
-    // (the usual case), and only when they disagree is it made again for the right one. The chat's models arrive with the
-    // chat itself, so the preferences do not ask for them here.
-    const wanted = state.agentId;
-    const creating = wanted ? create(wanted) : null;
-    creating?.catch(() => {});  // its error is handled below, where it is awaited
-    const preferences = await refreshPreferences({ models: false });
-    if (session !== state.session || state.modelBusy || state.settingsBusy) return false;
-    if (!preferences.agent_id) {
-      renderNoAgents();
-      return false;
-    }
-    let chat = null;
-    if (creating && preferences.agent_id === wanted) {
-      chat = await creating;
-    } else {
-      await selectAgent(preferences.agent_id);
-      chat = await create(state.agentId);
-    }
-    const agentId = state.agentId;
-    if (session !== state.session || agentId !== preferences.agent_id) return false;
-    // the new row shows now, without waiting for the chat to open and the list to be requested again
-    addChatRow(chat, agentId);
+    const made = await createNewChat({ disposable });
+    if (!made) return false;
+    const { chat } = made;
     // creating a chat discards the previous empty one; stop requesting its state while opening the new one
     state.chatId = null;
     state.reasoningEffort = null;
@@ -5969,6 +5946,60 @@ async function newChatNow({ disposable }) {
   } catch (err) {
     if (session === state.session) addMessage("assistant").error(err);
     return false;
+  }
+}
+
+// Creates a chat for the agent of the preferences and shows its row in the sidebar, without opening it. Returns
+// { chat, agentId }, or null when nothing was created (busy, no agent, another session); API errors are thrown.
+async function createNewChat({ disposable }) {
+  const session = state.session;
+  const create = (agentId) => api(`/api/agents/${encodeURIComponent(agentId)}/chats`, {
+    method: "POST", ...(disposable ? { body: JSON.stringify({ disposable: true }) } : {}),
+  });
+  // the preferences say which agent a new chat is for; the chat is created for the agent already open at the same time
+  // (the usual case), and only when they disagree is it made again for the right one. The chat's models arrive with the
+  // chat itself, so the preferences do not ask for them here.
+  const wanted = state.agentId;
+  const creating = wanted ? create(wanted) : null;
+  creating?.catch(() => {});  // its error is handled by the caller, where it is awaited
+  const preferences = await refreshPreferences({ models: false });
+  if (session !== state.session || state.modelBusy || state.settingsBusy) return null;
+  if (!preferences.agent_id) {
+    renderNoAgents();
+    return null;
+  }
+  let chat = null;
+  if (creating && preferences.agent_id === wanted) {
+    chat = await creating;
+  } else {
+    await selectAgent(preferences.agent_id);
+    chat = await create(state.agentId);
+  }
+  const agentId = state.agentId;
+  if (session !== state.session || agentId !== preferences.agent_id) return null;
+  // the new row shows now, without waiting for the chat to open and the list to be requested again
+  addChatRow(chat, agentId);
+  return { chat, agentId };
+}
+
+// A "New chat" button dropped on the split view: the chat is created but not opened here (a pane opens it). Its pane has not
+// loaded yet and an empty chat is pruned by any list that does not name it, so this page holds it open (a lease under an
+// id of its own) until the pane's polls take over. Returns { agentId, chatId } or null; errors show in the chat view.
+async function createChatForPane({ disposable = false } = {}) {
+  if (state.modelBusy || state.settingsBusy || !state.user) return null;
+  const session = state.session;
+  const endLoading = beginLoading();
+  try {
+    const made = await createNewChat({ disposable });
+    if (!made) return null;
+    const { chat, agentId } = made;
+    await api(`/api/agents/${encodeURIComponent(agentId)}/chats${chatListQuery(chat.id, false, null, `${PAGE_ID}-new`)}`);
+    return { agentId, chatId: chat.id };
+  } catch (err) {
+    if (session === state.session) addMessage("assistant").error(err);
+    return null;
+  } finally {
+    endLoading();
   }
 }
 

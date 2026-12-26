@@ -288,3 +288,36 @@ test("sidebar marks: the hidden single chat loses 'active' while columns show an
   // a normal single-chat redraw is left to the list
   assert.equal(sv.rowMarks(sv.emptyState(), "a/1", { ...closed, wasShowing: false }).active, null);
 });
+
+test("drag payloads: an existing chat or a chat to create, nothing else", () => {
+  assert.deepEqual(sv.parsePayload(JSON.stringify(sv.chatPayload("a", "1"))), { kind: "chat", agentId: "a", chatId: "1" });
+  assert.deepEqual(sv.parsePayload(JSON.stringify(sv.newChatPayload(true))), { kind: "new", disposable: true });
+  assert.deepEqual(sv.parsePayload(JSON.stringify(sv.newChatPayload(false))), { kind: "new", disposable: false });
+  assert.deepEqual(sv.parsePayload('{"kind":"new","disposable":"yes"}'), { kind: "new", disposable: false });
+  for (const bad of ["", "nope", "null", "[]", '{"agentId":"a"}', '{"kind":"other","agentId":"a","chatId":"1"}', '{"agentId":1,"chatId":"1"}']) {
+    assert.equal(sv.parsePayload(bad), null, bad);
+  }
+});
+
+test("a chat to create is never open in a pane, so it has no focus zone", () => {
+  const s = two();
+  assert.equal(sv.openIndexOf(s, sv.parsePayload(JSON.stringify(sv.chatPayload("a", "2")))), 1);
+  assert.equal(sv.openIndexOf(s, sv.parsePayload(JSON.stringify(sv.chatPayload("a", "9")))), -1);
+  assert.equal(sv.openIndexOf(s, sv.newChatPayload(false)), -1);
+  assert.equal(sv.openIndexOf(s, null), -1);
+  const rects = [{ left: 0, right: 300 }, { left: 300, right: 600 }];
+  const zone = sv.dropZone(450, rects, { openIndex: sv.openIndexOf(s, sv.newChatPayload(true)) });
+  assert.equal(zone.mode, "replace");
+  assert.equal(zone.index, 1);
+});
+
+test("a created chat lands where the drop was: replace, insert, or beside the chat on screen", () => {
+  const s = two();
+  const replaced = sv.replacePane(s, 0, "a", "new1");
+  assert.equal(replaced.replaced, true);
+  assert.deepEqual(replaced.split.panes.map((p) => p.chatId), ["new1", "2"]);
+  const inserted = sv.insertPane(s, { agentId: "a", chatId: "new2" }, 1);
+  assert.deepEqual(inserted.split.panes.map((p) => p.chatId), ["1", "new2", "2"]);
+  const first = sv.addPane({ panes: [{ agentId: "a", chatId: "1", size: 1 }], focus: "a/1" }, { agentId: "a", chatId: "new3" }, "left");
+  assert.deepEqual(first.split.panes.map((p) => p.chatId), ["new3", "1"]);
+});
