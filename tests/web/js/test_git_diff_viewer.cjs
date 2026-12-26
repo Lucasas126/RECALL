@@ -317,3 +317,158 @@ test("the progress line sits after the body and wrap does not rebuild any grid",
   assert.equal(v.element.all((n) => n.has("dv-grid"))[0], first);
   assert.equal(v.element.all((n) => n.has("dv-code")).length, 12);
 });
+
+// ---- split (old / new) view ----
+const mixed = answer([
+  hunk(1, 5, 1, 6, [ln("context", "keep", 1, 1), ln("deleted", "a1", 2, null), ln("deleted", "a2", 3, null), ln("deleted", "a3", 4, null), ln("added", "b1", null, 2), ln("added", "b2", null, 3),
+    ln("context", "mid", 5, 4), ln("added", "only-new", null, 5), ln("context", "end", 6, 6)]),
+  hunk(30, 1, 31, 0, [ln("deleted", "gone\r", 30, null, "none")]),
+]);
+
+test("split rows pair a deletion run with the addition run that follows it, blanks on the shorter side, numbers kept", () => {
+  const rows = dv.splitRows(dv.prepare(mixed).rows);
+  const shape = rows.map((r) => (r.type === "gap" ? "gap" : `${r.left ? r.left.text : "-"}|${r.right ? r.right.text : "-"}`));
+  assert.deepEqual(shape, ["keep|keep", "a1|b1", "a2|b2", "a3|-", "mid|mid", "-|only-new", "end|end", "gap", "gone\r|-"]);
+  assert.deepEqual([rows[1].left.no, rows[1].right.no], [2, 2]);
+  assert.deepEqual([rows[3].left.no, rows[3].right], [4, null]);
+  assert.deepEqual([rows[5].left, rows[5].right.no], [null, 5]);
+  assert.deepEqual([rows[0].left.no, rows[0].right.no], [1, 1]);          // context carries its own number on each side
+  assert.equal(rows[8].left.noEol, true);
+
+});
+
+test("split rows never pair across a context line, a gap or a hunk", () => {
+  const rows = dv.splitRows(dv.prepare(answer([hunk(1, 2, 1, 2, [ln("deleted", "d", 1, null), ln("context", "c", 2, 1), ln("added", "a", null, 2)])])).rows);
+  assert.deepEqual(rows.map((r) => `${r.left ? r.left.text : "-"}|${r.right ? r.right.text : "-"}`), ["d|-", "c|c", "-|a"]);
+});
+
+test("layout: unified until the panel is at least 640px wide AND split was asked for; the panel width, not the viewport", () => {
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, ...s });
+  assert.equal(dv.SPLIT_MIN_WIDTH, 640);
+  assert.equal(v.state.layout, "unified");
+  v.setLayout("split");
+  assert.equal(v.state.layout, "unified");                 // wanted split, panel width unknown
+  v.setPanelWidth(639); assert.equal(v.state.layout, "unified");
+  v.setPanelWidth(640); assert.equal(v.state.layout, "split");
+  v.setPanelWidth(500); assert.equal(v.state.layout, "unified");
+  v.setPanelWidth(900); v.setLayout("unified"); assert.equal(v.state.layout, "unified");
+  assert.equal(v.state.wanted, "unified");
+  assert.throws(() => v.setLayout("diagonal"), /layout/);
+  assert.throws(() => v.setPanelWidth(-1), /width/);
+  assert.throws(() => v.setPanelWidth(NaN), /width/);
+});
+
+test("split drawing: two sides per row with the unified colors, signs and literal text; blank side is marked none", () => {
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, ...s });
+  v.setLayout("split"); v.setPanelWidth(800);
+  v.show(mixed); s.drain();
+  assert.ok(v.element.has("dv-split"));
+  const grid = v.element.all((n) => n.has("dv-grid"))[0];
+  const row = (i) => grid.children.slice(i * 6, i * 6 + 6);
+  assert.deepEqual(row(0).map((c) => c.textContent), ["1", "", "keep", "1", "", "keep"]);
+  assert.deepEqual(row(1).map((c) => c.textContent), ["2", "\u2212", "a1", "2", "+", "b1"]);
+  assert.ok(row(1)[0].has("dv-del") && row(1)[2].has("dv-del") && row(1)[3].has("dv-add") && row(1)[5].has("dv-add"));
+  assert.deepEqual(row(3).map((c) => c.textContent), ["4", "\u2212", "a3", "", "", ""]);
+  assert.ok(row(3)[3].has("dv-none") && row(3)[4].has("dv-none") && row(3)[5].has("dv-none"));
+  assert.ok(row(5)[0].has("dv-none") && row(5)[2].has("dv-none"));
+  assert.ok(row(0)[3].has("dv-nr"));
+  assert.equal(v.element.all((n) => n.has("dv-n2")).length, 0);
+});
+
+test("split drawing: gaps span both sides, the no-newline mark goes under its own side, CR is visible", () => {
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, ...s });
+  v.setLayout("split"); v.setPanelWidth(800);
+  v.show(mixed); s.drain();
+  assert.deepEqual(v.element.all((n) => n.has("dv-gap")).map((n) => n.textContent), ["23 unchanged lines"]);
+  const eol = v.element.all((n) => n.has("dv-eol"));
+  assert.equal(eol.length, 1);
+  assert.equal(eol[0].textContent, "No newline at end of file");
+  assert.ok(eol[0].has("dv-eol-l"));
+  assert.ok(v.element.all((n) => n.has("dv-code")).some((n) => n.textContent === "gone\u240d"));
+});
+
+test("split drawing counts lines, not rows: the total and the progress match the unified view", () => {
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, chunk: 4, ...s });
+  v.setLayout("split"); v.setPanelWidth(800);
+  v.show(mixed);
+  assert.equal(v.state.total, 10);
+  s.step();
+  assert.ok(v.state.drawn >= 4 && v.state.drawn < 10);
+  assert.equal(v.element.all((n) => n.has("dv-status"))[0].textContent, `Showing ${v.state.drawn} of 10 lines\u2026`);
+  s.drain();
+  assert.equal(v.state.drawn, 10);
+  assert.equal(v.state.status, "done");
+  assert.equal(v.element.all((n) => n.has("dv-status")).length, 0);
+});
+
+test("changing layout or panel width redraws from the model (no new request); a render in progress restarts, cancelled stays cancelled", () => {
+  const s = sched();
+  const lines = Array.from({ length: 25 }, (_, i) => ln("added", `l${i}`, null, i + 1));
+  const v = dv.createDiffViewer({ el, t, chunk: 10, ...s });
+  v.setLayout("split");
+  v.show(answer([hunk(0, 0, 1, 25, lines)], { change: "A" }));
+  s.step();
+  assert.equal(v.state.drawn, 10);
+  v.setPanelWidth(700);                                    // wanted split becomes effective mid-render
+  assert.equal(v.state.layout, "split");
+  assert.equal(v.state.drawn, 0);
+  assert.equal(s.pending, 1);
+  s.drain();
+  assert.equal(v.state.drawn, 25);
+  assert.equal(v.element.all((n) => n.has("dv-code")).length, 25);
+  assert.ok(v.element.has("dv-split"));
+  v.setPanelWidth(710);                                    // same effective layout: nothing to redraw
+  assert.equal(s.pending, 0);
+  v.setLayout("unified");
+  s.drain();
+  assert.ok(!v.element.has("dv-split"));
+  assert.equal(v.element.all((n) => n.has("dv-n2")).length, 25);
+  // cancelled stays cancelled across a layout change
+  v.show(answer([hunk(0, 0, 1, 25, lines)], { change: "A" })); s.step(); v.cancel();
+  v.setLayout("split"); v.setPanelWidth(900);
+  assert.equal(s.pending, 0);
+  assert.equal(v.state.status, "cancelled");
+});
+
+test("layout set before any show applies to the first show; states without lines ignore it", () => {
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, ...s });
+  v.setLayout("split"); v.setPanelWidth(900);
+  v.show(answer([], { changed: false }, {}));
+  assert.equal(v.element.all((n) => n.has("dv-state")).length, 1);
+  v.setPanelWidth(500); v.setPanelWidth(900);
+  assert.equal(v.element.all((n) => n.has("dv-state")).length, 1);
+});
+
+test("watch(): follows the panel element's width with a ResizeObserver, stops on unwatch and destroy", () => {
+  const s = sched();
+  const made = [];
+  class RO { constructor(cb) { this.cb = cb; this.targets = []; this.off = false; made.push(this); } observe(x) { this.targets.push(x); } disconnect() { this.off = true; } }
+  const v = dv.createDiffViewer({ el, t, ResizeObserver: RO, ...s });
+  v.setLayout("split");
+  const panel = { clientWidth: 700 };
+  v.watch(panel);
+  assert.equal(v.state.layout, "split");                   // reads the current width at once
+  panel.clientWidth = 600; made[0].cb([{ target: panel }]);
+  assert.equal(v.state.layout, "unified");
+  v.unwatch(); assert.equal(made[0].off, true);
+  v.watch(panel); v.destroy(); assert.equal(made[1].off, true);
+  assert.throws(() => dv.createDiffViewer({ el, t }).watch(panel), /ResizeObserver/);
+});
+
+test("split wrap and selection hooks: the classes the CSS keys on are on the root only", () => {
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, ...s });
+  v.setLayout("split"); v.setPanelWidth(800); v.setWrap(true);
+  assert.ok(v.element.has("dv-wrap") && v.element.has("dv-split"));
+  v.setWrap(false); assert.ok(v.element.has("dv-split") && !v.element.has("dv-wrap"));
+});
+
+test("Spanish strings of the split view (none new) and no innerHTML in the module", () => {
+  const src = fs.readFileSync(path.join(STATIC, "diffviewer.js"), "utf8");
+  assert.ok(!/innerHTML|insertAdjacentHTML/.test(src));
+});
