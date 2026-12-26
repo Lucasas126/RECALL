@@ -35,8 +35,10 @@ class BranchFileDiffScriptTests(unittest.TestCase):
     track = base.UnstagedFileDiffScriptTests.track
     shim = base.UnstagedFileDiffScriptTests.shim
 
-    def run_script(self, path="a.txt", ref="topic", limit=LIMIT, hostile_env=None, path_env=None, want=None, pins=None):
+    def run_script(self, path="a.txt", ref="topic", limit=LIMIT, hostile_env=None, path_env=None, want=None, pins=None, oldpath=None):
         extra = {} if want is None else dict(want=want, **(pins or self.pins(ref)))
+        if oldpath is not None:
+            extra["oldpath"] = oldpath
         text = scripts.assign(base=str(self.base), root=str(self.root), gitdir=str(self.gitdir), common=str(self.common),
                               ref=ref, path=path, limit=limit, **extra) + scripts.BRANCH_FILE_DIFF
         env = {"PATH": path_env or os.environ["PATH"], "HOME": str(self.base), **(hostile_env or {})}
@@ -258,6 +260,112 @@ class BranchFileDiffScriptTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.fails(23, name, want=want)
 
+    def rename(self, old="a.txt", new="b.txt", text=None):
+        git(self.root, "branch", "topic")
+        git(self.root, "mv", old, new)
+        if text is not None:
+            self.write(new, text)
+        return self.commit("rename")
+
+    def test_an_explicit_rename_shows_the_actual_hunks_of_the_pinned_pair(self):
+        self.rename(text=self.version(1))
+        got = self.ok("b.txt", want="R", oldpath="a.txt")
+        self.assertEqual((got["CHANGED"], got["OLDMODE"], got["NEWMODE"]), ("1", "100644", "100644"))
+        self.assertEqual((got["OLDOID"], got["NEWOID"]), (git(self.root, "rev-parse", "topic:a.txt"), git(self.root, "rev-parse", "HEAD:b.txt")))
+        self.assertEqual((added(got["RAW"]), deleted(got["RAW"])), (["version 1"], ["line 10"]))
+        self.assertIn(b"rename from a.txt\nrename to b.txt\n", got["RAW"])
+
+    def test_a_pure_rename_has_no_hunks_and_a_mode_change_is_kept(self):
+        self.rename()
+        got = self.ok("b.txt", want="R", oldpath="a.txt")
+        self.assertEqual((got["OLDOID"], got["CHANGED"]), (got["NEWOID"], "1"))
+        self.assertEqual(parse_file_diff(got["RAW"]).hunks, ())
+        self.assertIn(b"similarity index 100%", got["RAW"])
+        os.chmod(self.root / "b.txt", 0o755)
+        self.commit("exec")
+        got = self.ok("b.txt", want="R", oldpath="a.txt")
+        self.assertEqual((got["OLDMODE"], got["NEWMODE"]), ("100644", "100755"))
+        self.assertIn(b"old mode 100644\nnew mode 100755", got["RAW"])
+
+    def test_a_binary_rename_keeps_the_summary(self):
+        self.track("img.bin", bytes(range(256)) * 8)
+        git(self.root, "branch", "topic")
+        git(self.root, "mv", "img.bin", "pic.bin")
+        self.write("pic.bin", bytes(range(256)) * 8 + b"\0\1")
+        self.commit("rename binary")
+        got = self.ok("pic.bin", want="R", oldpath="img.bin")
+        self.assertTrue(parse_file_diff(got["RAW"]).binary)
+
+    def test_rename_between_literal_special_names(self):
+        self.track("sp ace [1].txt", LINES)
+        git(self.root, "branch", "topic")
+        self.write("d i r/*?.txt", LINES)
+        git(self.root, "rm", "-q", "sp ace [1].txt")
+        self.commit("rename")
+        got = self.ok("d i r/*?.txt", want="R", oldpath="sp ace [1].txt")
+        self.assertIn(b"similarity index 100%", got["RAW"])
+
+    def test_a_rename_request_must_match_exactly_one_pair_of_the_trees(self):
+        self.rename(text=self.version(1))
+        self.fails(23, "b.txt", want="R")  # no old path
+        self.fails(23, "b.txt", want="R", oldpath="")
+        self.fails(23, "b.txt", want="R", oldpath="b.txt")  # the same path
+        self.fails(24, "missing.txt", want="R", oldpath="a.txt")
+        self.fails(23, "a.txt", want="R", oldpath="b.txt")  # the old name is not a destination
+        self.fails(23, "b.txt", want="R", oldpath="missing.txt")
+        self.fails(23, "b.txt", want="A", oldpath="a.txt")  # an old path only goes with R
+        self.fails(23, "b.txt", oldpath="a.txt")
+        self.fails(23, "b.txt", want="D", oldpath="a.txt")
+        self.fails(23, "a.txt", want="R", oldpath="a.txt")
+
+    def test_a_rename_request_needs_the_pins(self):
+        self.rename()
+        text = scripts.assign(base=str(self.base), root=str(self.root), gitdir=str(self.gitdir), common=str(self.common), ref="topic",
+                              path="b.txt", limit=LIMIT, want="R", oldpath="a.txt") + scripts.BRANCH_FILE_DIFF
+        r = subprocess.run(["bash", "-c", text], cwd=self.base, env={"PATH": os.environ["PATH"], "HOME": str(self.base)}, capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout), (25, ""))
+        self.fails(25, "b.txt", want="R", oldpath="a.txt", pins=dict(self.pins(), xhead="0" * 40))
+
+    def test_invalid_old_paths_are_refused(self):
+        self.rename()
+        for old in ("../a.txt", "/a.txt", "a.txt/", ".git/x", "x/.GIT", "a\ntxt", "./a.txt", "a//b"):
+            with self.subTest(old=old):
+                self.fails(22, "b.txt", want="R", oldpath=old)
+
+    def test_a_copy_a_dissimilar_pair_and_a_still_present_origin_are_not_renames(self):
+        git(self.root, "branch", "topic")
+        self.write("b.txt", LINES)  # a copy: a.txt stays
+        self.commit("copy")
+        self.fails(23, "b.txt", want="R", oldpath="a.txt")
+        self.fails(23, "b.txt", want="A", oldpath="a.txt")
+
+    def test_a_dissimilar_pair_is_not_a_rename(self):
+        git(self.root, "branch", "topic")
+        git(self.root, "rm", "-q", "a.txt")
+        self.write("b.txt", "".join(f"other {i}\n" for i in range(30)))
+        self.commit("replace")
+        self.fails(23, "b.txt", want="R", oldpath="a.txt")
+
+    def test_a_rename_of_a_symlink_or_into_a_directory_origin_is_refused(self):
+        os.symlink("a.txt", self.root / "link")
+        self.write("d/x.txt", LINES)
+        self.commit("link and dir")
+        git(self.root, "branch", "topic")
+        git(self.root, "mv", "link", "link2")
+        self.commit("move link")
+        self.fails(23, "link2", want="R", oldpath="link")
+        self.fails(23, "link2", want="R", oldpath="d")
+
+    def test_a_rename_in_a_larger_change_set_only_pairs_the_requested_files(self):
+        self.track("c.txt", "".join(f"c {i}\n" for i in range(20)))
+        git(self.root, "branch", "topic")
+        git(self.root, "mv", "a.txt", "b.txt")
+        git(self.root, "mv", "c.txt", "d.txt")
+        self.commit("two renames")
+        self.assertIn(b"rename from c.txt\nrename to d.txt\n", self.ok("d.txt", want="R", oldpath="c.txt")["RAW"])
+        self.fails(23, "d.txt", want="R", oldpath="a.txt")  # crossed pair
+        self.fails(23, "b.txt", want="R", oldpath="c.txt")
+
     def test_a_rename_is_refused_on_both_paths_even_with_edits(self):
         git(self.root, "branch", "topic")
         git(self.root, "mv", "a.txt", "b.txt")
@@ -376,7 +484,7 @@ class BranchFileDiffScriptTests(unittest.TestCase):
 
     def test_script_text_pins_the_safe_options(self):
         text = scripts.BRANCH_FILE_DIFF
-        for needle in ("diff-tree -p", "--no-ext-diff", "--no-textconv", "--no-renames", "-U3", "GIT_LITERAL_PATHSPECS=1", "$baseoid", "$headoid"):
+        for needle in ("diff-tree -p", "--no-ext-diff", "--no-textconv", "--no-renames", "diff-tree -r -z --raw -M", "diff.renameLimit=1000", "-U3", "GIT_LITERAL_PATHSPECS=1", "$baseoid", "$headoid"):
             self.assertIn(needle, text)
         for forbidden in ("--cached", "diff-files", "diff-index", "git diff "):
             self.assertNotIn(forbidden, text)

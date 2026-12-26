@@ -34,8 +34,10 @@ class CommitFileDiffScriptTests(unittest.TestCase):
     track = base.UnstagedFileDiffScriptTests.track
     shim = base.UnstagedFileDiffScriptTests.shim
 
-    def run_script(self, commit=None, path="a.txt", parent="", limit=LIMIT, hostile_env=None, path_env=None, want=None, pins=None):
+    def run_script(self, commit=None, path="a.txt", parent="", limit=LIMIT, hostile_env=None, path_env=None, want=None, pins=None, oldpath=None):
         extra = {} if want is None else dict(want=want, **(pins or self.pins(commit, parent)))
+        if oldpath is not None:
+            extra["oldpath"] = oldpath
         text = scripts.assign(base=str(self.base), root=str(self.root), gitdir=str(self.gitdir), common=str(self.common),
                               commit=commit or self.head(), parent=parent, path=path, limit=limit, **extra) + scripts.COMMIT_FILE_DIFF
         env = {"PATH": path_env or os.environ["PATH"], "HOME": str(self.base), **(hostile_env or {})}
@@ -206,6 +208,51 @@ class CommitFileDiffScriptTests(unittest.TestCase):
         self.fails(23, path="link")
         self.fails(23, path="sub")
         self.fails(23, path="d")
+
+    def test_an_explicit_rename_shows_the_actual_hunks_and_the_old_path(self):
+        git(self.root, "mv", "a.txt", "b.txt")
+        self.write("b.txt", self.version(1))
+        self.commit()
+        got = self.ok(path="b.txt", want="R", oldpath="a.txt")
+        self.assertEqual((got["OLDPATH"], got["OLDMODE"], got["NEWMODE"], got["CHANGED"]), ("a.txt", "100644", "100644", "1"))
+        self.assertEqual((added(got["RAW"]), deleted(got["RAW"])), (["version 1"], ["line 10"]))
+        self.assertEqual(got["OLDOID"], git(self.root, "rev-parse", "HEAD~1:a.txt"))
+
+    def test_a_pure_rename_with_a_mode_change_and_a_non_rename_frame(self):
+        git(self.root, "mv", "a.txt", "b.txt")
+        os.chmod(self.root / "b.txt", 0o755)
+        self.commit()
+        got = self.ok(path="b.txt", want="R", oldpath="a.txt")
+        self.assertEqual((got["OLDMODE"], got["NEWMODE"], got["OLDOID"] == got["NEWOID"]), ("100644", "100755", True))
+        self.assertEqual(parse_file_diff(got["RAW"]).hunks, ())
+        self.write("b.txt", self.version(2))
+        self.commit()
+        self.assertEqual(self.ok(path="b.txt")["OLDPATH"], "")
+
+    def test_a_rename_request_must_match_one_pair_and_never_a_root_commit(self):
+        git(self.root, "mv", "a.txt", "b.txt")
+        self.commit()
+        self.fails(23, path="b.txt", want="R")
+        self.fails(23, path="b.txt", want="R", oldpath="b.txt")
+        self.fails(23, path="b.txt", want="R", oldpath="nope.txt")
+        self.fails(23, path="a.txt", want="R", oldpath="b.txt")
+        self.fails(23, path="b.txt", want="A", oldpath="a.txt")
+        self.fails(22, path="b.txt", want="R", oldpath="../a.txt")
+        self.fails(25, path="b.txt", want="R", oldpath="a.txt", pins=dict(self.pins(), xbase="0" * 40))
+        root = git(self.root, "rev-list", "--max-parents=0", "HEAD")
+        self.fails(23, root, path="a.txt", want="R", oldpath="b.txt", pins=dict(xhead=self.head(), xbase=git(self.root, "hash-object", "-t", "tree", "/dev/null")))
+
+    def test_a_copy_and_a_crossed_pair_are_not_renames(self):
+        self.write("c.txt", "".join(f"c {i}\n" for i in range(20)))
+        self.commit()
+        self.write("d.txt", LINES)  # a copy of a.txt
+        self.commit()
+        self.fails(23, path="d.txt", want="R", oldpath="a.txt")
+        git(self.root, "mv", "a.txt", "b.txt")
+        git(self.root, "mv", "c.txt", "e.txt")
+        self.commit()
+        self.assertEqual(self.ok(path="e.txt", want="R", oldpath="c.txt")["OLDPATH"], "c.txt")
+        self.fails(23, path="e.txt", want="R", oldpath="a.txt")
 
     def test_a_rename_is_refused_on_both_paths(self):
         git(self.root, "mv", "a.txt", "b.txt")

@@ -762,8 +762,23 @@ oc=$(tr -cd '\000' < "$tmp/old" | wc -c | tr -d ' ')
 nc=$(tr -cd '\000' < "$tmp/new" | wc -c | tr -d ' ')
 [ "$oc" = 0 ] && [ "$nc" = 0 ] && exit 24
 oldmode= oldoid= newmode= newoid=
-case "${want:-}" in ''|A|D) ;; *) exit 23;; esac
-if [ "$oc" = 0 ] && [ "$nc" = 1 ] && { [ "$allow_add" = 1 ] || [ "${want:-}" = A ]; }; then
+opath=$path rn=0
+case "${want:-}" in ''|A|D) [ -z "${oldpath:-}" ] || exit 23;; R) rn=1;; *) exit 23;; esac
+if [ "$rn" = 1 ]; then
+  # a rename: `path` is only in the target, the literal `oldpath` (from the caller's classification, never a client value) only
+  # in the old side; never a root commit
+  [ "$allow_add" = 0 ] && [ "$oc" = 0 ] && [ "$nc" = 1 ] || exit 23
+  [ -n "${oldpath:-}" ] || exit 23
+  bad "$oldpath" && exit 22
+  case "$oldpath" in ''|/*|*/|*//*|.|..|./*|*/.|*/./*|../*|*/..|*/../*) exit 22;; esac
+  case "$(printf '%s' "$oldpath" | tr 'A-Z' 'a-z')" in .git|.git/*|*/.git|*/.git/*) exit 22;; esac
+  [ "$oldpath" != "$path" ] || exit 23
+  git ls-tree -z "$baseoid" -- "$oldpath" 2>/dev/null > "$tmp/old" || exit 11
+  git ls-tree -z "$target" -- "$oldpath" 2>/dev/null > "$tmp/oldnew" || exit 11
+  [ "$(tr -cd '\000' < "$tmp/old" | wc -c | tr -d ' ')" = 1 ] || exit 23
+  [ "$(tr -cd '\000' < "$tmp/oldnew" | wc -c | tr -d ' ')" = 0 ] || exit 23
+  oc=1 opath=$oldpath
+elif [ "$oc" = 0 ] && [ "$nc" = 1 ] && { [ "$allow_add" = 1 ] || [ "${want:-}" = A ]; }; then
   :
 elif [ "$oc" = 1 ] && [ "$nc" = 0 ] && [ "${want:-}" = D ]; then
   :
@@ -772,7 +787,7 @@ else
 fi
 if [ "$oc" = 1 ]; then
   orec=$(tr '\000' '\n' < "$tmp/old")
-  [ "${orec#*"$tab"}" = "$path" ] || exit 23
+  [ "${orec#*"$tab"}" = "$opath" ] || exit 23
   set -- ${orec%%"$tab"*}
   oldmode=$1 oldtype=$2 oldoid=$3
   [ "$oldtype" = blob ] || exit 23
@@ -788,17 +803,37 @@ if [ "$nc" = 1 ]; then
   case "$newmode" in 100644|100755) ;; *) exit 23;; esac
   oid "$newoid" || exit 11
 fi
-if [ "$nc" = 1 ] && [ "$newmode" = "$oldmode" ] && [ "$newoid" = "$oldoid" ]; then
+if [ "$rn" = 0 ] && [ "$nc" = 1 ] && [ "$newmode" = "$oldmode" ] && [ "$newoid" = "$oldoid" ]; then
   size=0
   enc=
   changed=0
 else
   changed=1
+  if [ "$rn" = 1 ]; then
+    # Git itself must pair exactly these two literal paths (one record, status R, the very ids and modes read above); the
+    # patch below is then drawn from the same pair with the same bounded, config-free options and rename detection on
+    git -c diff.renames=true -c diff.renameLimit=1000 -c diff.ignoreSubmodules=all -c core.quotePath=false -c diff.external= \
+      diff-tree -r -z --raw -M --no-ext-diff --no-textconv --no-color --no-abbrev "$baseoid" "$target" -- "$oldpath" "$path" \
+      2>/dev/null | head -c 8192 | tr '\000' '\n' > "$tmp/raw"
+    [ "$(wc -l < "$tmp/raw" | tr -d ' ')" = 3 ] || exit 23
+    [ "$(sed -n 2p "$tmp/raw")" = "$oldpath" ] && [ "$(sed -n 3p "$tmp/raw")" = "$path" ] || exit 23
+    case "$(sed -n 1p "$tmp/raw")" in ":$oldmode $newmode $oldoid $newoid R"[0-9][0-9][0-9]) ;; *) exit 23;; esac
+    rpaths=1
+  else
+    rpaths=0
+  fi
   {
+    if [ "$rpaths" = 1 ]; then
+      git -c diff.external= -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.context=3 -c diff.renames=true \
+        -c diff.renameLimit=1000 -c diff.ignoreSubmodules=all -c diff.algorithm=default -c color.ui=false -c core.quotePath=false \
+        diff-tree -p --no-ext-diff --no-textconv -M --no-color --no-color-moved --no-abbrev --diff-algorithm=default \
+        --src-prefix=a/ --dst-prefix=b/ -U3 "$baseoid" "$target" -- "$oldpath" "$path" 2>/dev/null
+    else
     git -c diff.external= -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.context=3 -c diff.renames=false \
       -c diff.ignoreSubmodules=all -c diff.algorithm=default -c color.ui=false -c core.quotePath=false \
       diff-tree -p --no-ext-diff --no-textconv --no-renames --no-color --no-color-moved --no-abbrev --diff-algorithm=default \
       --src-prefix=a/ --dst-prefix=b/ -U3 "$baseoid" "$target" -- "$path" 2>/dev/null
+    fi
     echo $? > "$tmp/rc"
   } | head -c "$((limit + 1))" > "$tmp/out"
   [ "$?" = 0 ] || exit 11
@@ -813,8 +848,8 @@ trap 'rm -rf "$tmp"' EXIT
 target=$headoid allow_add=0
 if [ -n "${want:-}" ]; then [ "${xhead:-}" = "$headoid" ] && [ "${xref:-}" = "$refoid" ] && [ "${xbase:-}" = "$baseoid" ] || exit 25; fi
 """ + _COMMITTED_FILE_DIFF + r"""
-printf '@BRANCHDIFF 1\n@REF refs/heads/%s\n@REFOID %s\n@HEADOID %s\n@BASEOID %s\n@OLDMODE %s\n@NEWMODE %s\n@OLDOID %s\n@NEWOID %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
-  "$ref" "$refoid" "$headoid" "$baseoid" "$oldmode" "$newmode" "$oldoid" "$newoid" "$changed" "$size" "$enc"
+printf '@BRANCHDIFF 1\n@REF refs/heads/%s\n@REFOID %s\n@HEADOID %s\n@BASEOID %s\n@OLDMODE %s\n@NEWMODE %s\n@OLDOID %s\n@NEWOID %s\n@OLDPATH %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
+  "$ref" "$refoid" "$headoid" "$baseoid" "$oldmode" "$newmode" "$oldoid" "$newoid" "$([ "$rn" = 1 ] && printf '%s' "$oldpath")" "$changed" "$size" "$enc"
 """
 
 # needs: as `COMMIT_DIFF` (commit, parent, limit) plus path (as `STAGED_FILE_DIFF`). Internal contract of the diff of ONE regular
@@ -831,6 +866,6 @@ target=$commit
 if [ "$count" = 0 ]; then allow_add=1; else allow_add=0; fi
 if [ -n "${want:-}" ]; then [ "${xhead:-}" = "$headoid" ] && [ "${xbase:-}" = "$baseoid" ] || exit 25; fi
 """ + _COMMITTED_FILE_DIFF + r"""
-printf '@COMMITFILEDIFF 1\n@HEADOID %s\n@COMMITOID %s\n@PARENTS %s\n@PARENT %s\n@BASEOID %s\n@OLDMODE %s\n@NEWMODE %s\n@OLDOID %s\n@NEWOID %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
-  "$headoid" "$commit" "$parents" "$index" "$baseoid" "$oldmode" "$newmode" "$oldoid" "$newoid" "$changed" "$size" "$enc"
+printf '@COMMITFILEDIFF 1\n@HEADOID %s\n@COMMITOID %s\n@PARENTS %s\n@PARENT %s\n@BASEOID %s\n@OLDMODE %s\n@NEWMODE %s\n@OLDOID %s\n@NEWOID %s\n@OLDPATH %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
+  "$headoid" "$commit" "$parents" "$index" "$baseoid" "$oldmode" "$newmode" "$oldoid" "$newoid" "$([ "$rn" = 1 ] && printf '%s' "$oldpath")" "$changed" "$size" "$enc"
 """
