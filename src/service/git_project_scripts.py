@@ -440,7 +440,7 @@ printf '@COMMIT 1\n@HEADOID %s\n@COMMITOID %s\n@PARENTS %s\n@PARENT %s\n@BASEOID
 # directory or a conflict is refused with 23 and never shown as a plain change: renames are not detected (`--no-renames`)
 # and are therefore refused on both paths. Identical entries are the distinct success `@CHANGED 0` with no patch. Otherwise
 # one `git diff --cached -U3` of that path runs with no external diff, text conversion, color, prefix or context from config,
-# its output is bounded at the source and the entries are read again to detect a concurrent change. The patch is raw bytes for
+# it is taken against the pinned HEAD id, its output is bounded at the source, and afterwards (also when unchanged) the entries and HEAD are read again: any drift is 11. The patch is raw bytes for
 # `parse_file_diff`, which never trusts its paths; binary files give Git's one-line summary. Exit codes of `STATUS` (9, 10, 11,
 # 12, 13) plus 16 HEAD is unborn, 17 shallow repository, 22 invalid path, 23 unsupported entry, 24 no such tracked path.
 # Exit 0 prints, each line ending with LF:
@@ -491,16 +491,17 @@ else
     git -c diff.external= -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.context=3 -c diff.renames=false \
       -c diff.ignoreSubmodules=all -c diff.algorithm=default -c color.ui=false -c core.quotePath=false \
       diff --cached --no-ext-diff --no-textconv --no-renames --no-color --no-color-moved --no-abbrev --diff-algorithm=default \
-      --src-prefix=a/ --dst-prefix=b/ -U3 -- "$path" 2>/dev/null
+      --src-prefix=a/ --dst-prefix=b/ -U3 "$headoid" -- "$path" 2>/dev/null
     echo $? > "$tmp/rc"
   } | head -c "$((limit + 1))" > "$tmp/out"
   [ "$?" = 0 ] || exit 11
 """ + _FRAME_CHECK + r"""
   [ "$size" -gt 0 ] || exit 11
-  cp "$tmp/idx" "$tmp/idx0" && cp "$tmp/head" "$tmp/head0" || exit 11
-  entries
-  cmp -s "$tmp/idx" "$tmp/idx0" && cmp -s "$tmp/head" "$tmp/head0" || exit 11
 fi
+cp "$tmp/idx" "$tmp/idx0" && cp "$tmp/head" "$tmp/head0" || exit 11
+entries
+cmp -s "$tmp/idx" "$tmp/idx0" && cmp -s "$tmp/head" "$tmp/head0" || exit 11
+[ "$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" = "$headoid" ] || exit 11
 printf '@STAGEDDIFF 1\n@OLDMODE %s\n@NEWMODE %s\n@OLDOID %s\n@NEWOID %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
   "$oldmode" "$newmode" "$oldoid" "$newoid" "$changed" "$size" "$enc"
 """

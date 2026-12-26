@@ -62,10 +62,37 @@ class StagedFileDiffScriptTests(unittest.TestCase):
         (p.write_bytes if isinstance(data, bytes) else p.write_text)(data)
         git(self.root, "add", "--", name)
 
-    def run_script(self, path="a.txt", limit=LIMIT, hostile_env=None):
+    def shim(self, after, action):
+        """A `git` earlier on PATH that, once, runs `action` (shell, real git on PATH name `realgit`) after the subcommand `after`."""
+        d = self.base / "shims"
+        d.mkdir(exist_ok=True)
+        f = d / "git"
+        f.write_text(f"""#!/bin/sh
+realgit={GIT}
+"$realgit" "$@"
+rc=$?
+for a in "$@"; do
+  if [ "$a" = {after} ] && [ ! -e "{self.base}/shim-done" ]; then
+    : > "{self.base}/shim-done"
+    {action}
+  fi
+done
+exit $rc
+""")
+        f.chmod(0o755)
+        return f"{d}:{os.environ['PATH']}"
+
+    def other_commit_same_tree(self):
+        """An empty commit on top of HEAD: the index matches it too; HEAD is put back, so a later move to it changes only HEAD."""
+        git(self.root, "commit", "-q", "--allow-empty", "-m", "same tree")
+        new = git(self.root, "rev-parse", "HEAD")
+        git(self.root, "reset", "-q", "--soft", "HEAD~1")
+        return new
+
+    def run_script(self, path="a.txt", limit=LIMIT, hostile_env=None, path_env=None):
         text = scripts.assign(base=str(self.base), root=str(self.root), gitdir=str(self.gitdir), common=str(self.common),
                               path=path, limit=limit) + scripts.STAGED_FILE_DIFF
-        env = {"PATH": os.environ["PATH"], "HOME": str(self.base), **(hostile_env or {})}
+        env = {"PATH": path_env or os.environ["PATH"], "HOME": str(self.base), **(hostile_env or {})}
         return subprocess.run(["bash", "-c", text], cwd=self.base, env=env, capture_output=True, text=True, timeout=60)
 
     def ok(self, path="a.txt", **kw):
@@ -280,6 +307,29 @@ class StagedFileDiffScriptTests(unittest.TestCase):
         self.assertEqual(snapshot, {p: p.stat().st_mtime_ns for p in self.gitdir.rglob("*") if p.is_file()})
         self.assertEqual(objects, sorted(str(p) for p in (self.gitdir / "objects").rglob("*")))
         self.assertFalse((self.gitdir / "index.lock").exists())
+
+    def test_head_moving_with_an_unchanged_index_is_a_failure_for_changed_and_unchanged_results(self):
+        orig = git(self.root, "rev-parse", "HEAD")
+        new = self.other_commit_same_tree()
+        move = f'"$realgit" update-ref refs/heads/main {new}'
+        for staged, after in ((True, "ls-tree"), (True, "diff"), (False, "ls-tree")):  # nothing runs `diff` when unchanged
+            with self.subTest(changed=staged, after=after):
+                git(self.root, "reset", "-q", "--hard", orig)
+                (self.base / "shim-done").unlink(missing_ok=True)
+                if staged:
+                    self.stage("a.txt", LINES.replace("line 10\n", "line ten\n"))
+                self.fails(11, path_env=self.shim(after, move))
+                self.assertTrue((self.base / "shim-done").exists())
+
+    def test_index_change_during_an_unchanged_result_is_a_failure(self):
+        r = self.run_script(path_env=self.shim("ls-tree", '"$realgit" update-index --chmod=+x a.txt'))
+        self.assertEqual((r.returncode, r.stdout), (11, ""), r.stderr)
+
+    def test_diff_is_taken_against_the_pinned_head_and_a_stable_head_succeeds(self):
+        self.stage("a.txt", LINES.replace("line 10\n", "line ten\n"))
+        text = scripts.STAGED_FILE_DIFF
+        self.assertRegex(text, r'diff --cached [^\n]*"\$headoid"[^\n]* -- "\$path"|"\$headoid" -- "\$path"')
+        self.assertEqual(self.ok(path_env=self.shim("ls-tree", ":"))["CHANGED"], "1")
 
     def test_script_text_pins_the_safe_options(self):
         text = scripts.STAGED_FILE_DIFF
