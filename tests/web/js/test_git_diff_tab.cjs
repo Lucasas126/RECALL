@@ -1012,3 +1012,46 @@ test("the panel hands the controller's viewer options (onChange) to the viewer i
   assert.match(src, /createViewer:\s*\(options\)\s*=>\s*\{\s*const viewer = root\.DiffViewer\.createDiffViewer\(\{ el, t, \.\.\.options \}\)/);
   assert.match(src, /store, tab, entry, client, t, el, icon,/);
 });
+
+// ---- the toolbar is updated in place: the viewer node, its focus, scroll and selection are never touched
+test("toolbar sync: a viewer change updates only the toolbar; nothing else is replaced and no focus is moved", async () => {
+  const r = await loaded({ blocks: 5 });
+  const kids = [...r.ctl.element.children];
+  const barNode = bar(r.ctl);
+  let replaced = 0;
+  const orig = r.ctl.element.replaceChildren.bind(r.ctl.element);
+  r.ctl.element.replaceChildren = (...k) => { replaced++; return orig(...k); };
+  r.viewer.element.focused = false;
+  for (const step of ["next", "next", "next", "previous", "previous", "next", "previous"]) { r.viewer[step](); }
+  assert.equal(replaced, 0, "the controller's own children are not replaced");
+  assert.deepEqual([...r.ctl.element.children], kids, "same nodes, same order (viewer included)");
+  assert.equal(bar(r.ctl), barNode, "the same toolbar node is updated");
+  assert.match(text(barNode), /1 \/ 5/);
+  assert.equal(r.viewer.element.focused, false, "a change that came from the viewer or the keys never moves focus");
+  assert.ok(r.ctl.element.children.every((c) => !c.focused));
+});
+
+test("toolbar sync: a click keeps focus on the clicked button, or on the viewer when that button becomes disabled", async () => {
+  const r = await loaded({ blocks: 2 });
+  btn(r.ctl, "next").click();
+  assert.equal(btn(r.ctl, "next").focused, true);
+  btn(r.ctl, "next").click();   // last change: next is disabled now
+  assert.equal(btn(r.ctl, "next").attrs.disabled, "true");
+  assert.equal(r.viewer.element.focused, true, "falls back to the viewer");
+  const w = await loaded({ blocks: 2 });
+  w.viewer.element.focused = false;
+  btn(w.ctl, "wrap").click();
+  assert.equal(btn(w.ctl, "wrap").focused, true);
+  assert.equal(w.viewer.element.focused, false);
+});
+
+test("toolbar sync: a progress or resize notice from the viewer steals no focus, before or after a click", async () => {
+  const r = await loaded({ blocks: 3 });
+  btn(r.ctl, "wrap").click();
+  for (const n of r.ctl.element.all((x) => x.focused)) n.focused = false;
+  r.viewer.state.splitAvailable = false;
+  r.viewer.opts.onChange(r.viewer.state);
+  r.viewer.state.splitAvailable = true;
+  r.viewer.opts.onChange(r.viewer.state);
+  assert.equal(r.ctl.element.all((x) => x.focused).length, 0, "no element took focus");
+});

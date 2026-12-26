@@ -185,13 +185,17 @@
       box.append(prev, el("span", "fp-diffpos", v.block < 0 ? `\u2013 / ${v.blocks}` : `${v.block + 1} / ${v.blocks}`), next);
       return box;
     }
+    // The key of the toolbar button that has focus right now, if any (so a redraw can give it back).
+    const heldKey = () => (typeof bar.querySelector === "function" ? bar.querySelector(":focus") : bar.all((n) => n.focused)[0])?.dataset?.k ?? null;
+    // Only the toolbar changes: the viewer and everything else keep their node, scroll, selection and focus. Focus moves only to the
+    // button that was just clicked (or to the viewer when that button is now disabled) or stays on a toolbar button that had it.
     function syncToolbar() {
       if (state.status !== "ready" || !bar) return;
+      const key = barFocus || heldKey();
       const next = toolbar();
-      element.replaceChildren(...Array.from(element.children).map((c) => (c === bar ? next : c)));
-      bar = next;
-      if (barFocus) {
-        const target = pick(bar, (n) => n.dataset?.k === barFocus && n.attrs?.disabled !== "true", `[data-k="${barFocus}"]:not([disabled])`);
+      bar.replaceChildren(...Array.from(next.children));
+      if (key) {
+        const target = pick(bar, (n) => n.dataset?.k === key && n.attrs?.disabled !== "true", `[data-k="${key}"]:not([disabled])`);
         (target || viewer.element).focus?.();
       }
     }
