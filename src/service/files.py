@@ -167,6 +167,11 @@ class FilePanel:
 
         return commit_detail(self, root, path, commit, parent)
 
+    def git_file_diff(self, root: str, path: str, file: str, kind: str, ref: str = "", commit: str = "", parent: str = "") -> dict:
+        from src.service.git_projects import file_diff
+
+        return file_diff(self, root, path, file, kind, ref, commit, parent)
+
     def list(self, root: str, path: str) -> dict:
         path = clean_path(path)
         kind, target = self._target(root)

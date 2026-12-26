@@ -16,11 +16,14 @@ import re
 
 from src.config.settings import FILE_PANEL
 from src.service.files import FileError, clean_path
-from src.service.git_compare import CompareTooLarge, GitCompareError, decode_compare, parse_compare
+from src.service.git_compare import CompareHeader, CompareTooLarge, GitCompareError, decode_compare, parse_compare
 from src.service.git_commit import CommitRequestError, GitCommitError, commit_request, decode_commit
 from src.service.git_history import (GitHistoryError, HistoryRequestError, HistoryTooDeep, decode_history,
                                      history_request, parse_history)
-from src.service.git_project_scripts import COMMIT_DIFF, COMMON, COMPARE_DIFF, HISTORY, READ, ROOT, STATUS, VERIFY, assign
+from src.service.git_diff import MAX_PATCH_BYTES
+from src.service.git_file_diff import FileDiffTooLarge, GitFileDiffError, decode_file_diff, decode_staged_compare
+from src.service.git_project_scripts import (BRANCH_FILE_DIFF, COMMIT_DIFF, COMMIT_FILE_DIFF, COMMON, COMPARE_DIFF, HISTORY, NET_FILE_DIFF,
+                                             READ, ROOT, STAGED_COMPARE, STAGED_FILE_DIFF, STATUS, UNSTAGED_FILE_DIFF, VERIFY, assign)
 from src.service.git_status import GitStatusError, StatusTooLarge, decode_envelope, parse_status
 
 STATUS_MAX_ENTRIES = 5000  # records of one status answer
@@ -468,4 +471,251 @@ def commit_detail(panel, root: str, path: str, commit: str, parent: str = "") ->
                    "mode_only": f.mode_only} for f in cmp_.files],
         "totals": {"files": t.files, "additions": t.additions, "deletions": t.deletions, "binary": t.binary},
         "partial": cmp_.partial, "exclusions": ["submodule_contents", "patches"],
+    }
+
+
+FILE_DIFF_RAW_LIMIT = MAX_PATCH_BYTES  # raw bytes of one patch; the wire form is base64, 4/3 of it plus a short envelope
+FILE_DIFF_KINDS = {"staged": STAGED_FILE_DIFF, "unstaged": UNSTAGED_FILE_DIFF, "net": NET_FILE_DIFF, "branch": BRANCH_FILE_DIFF,
+                   "commit": COMMIT_FILE_DIFF}
+_FILE_DIFF_ERRORS = {
+    12: (413, "the file diff is too large", "file_diff_too_large"),
+    13: (400, "partial clones are not supported", "partial_clone_unsupported"),
+    16: (409, "the repository has no commits yet", "unborn_head"),
+    17: (400, "shallow repositories are not supported", "shallow_unsupported"),
+    23: (400, "this file cannot be shown as a diff", "file_diff_unsupported"),
+    24: (404, "no such tracked file", "file_diff_not_found"),
+    25: (409, "the comparison changed while it was read", "file_diff_stale"),
+}
+# Exit 22 is both "bad path" and "bad parent selector" in the scripts. Both are validated here first, so a 22 can only be the
+# selector of a commit (beyond the commit's own parent list) or, for the other kinds, an inconsistency.
+_FILE_DIFF_KIND_ERRORS = {
+    "branch": {k: v for k, v in _COMPARE_ERRORS.items() if k not in (12, 16, 17)},
+    "commit": {k: v for k, v in _COMMIT_ERRORS.items() if k not in (12, 16, 17)},
+}
+
+
+def _invalid_diff(code: str = "invalid_file_diff_request", message: str = "invalid file diff request") -> FileError:
+    return FileError(400, message, code=code)
+
+
+def file_diff_path(file) -> str:
+    """The literal project-relative path of one file (no normalization): checked before any backend is contacted.
+
+    Strict UTF-8, no control characters, not empty, absolute, `.`/`..` or empty component, trailing slash or `.git` component,
+    at most 4096 bytes. It is never a glob, pathspec or revision: the scripts take it only as a literal path after `--`.
+    """
+    try:
+        size = len(file.encode("utf-8")) if isinstance(file, str) else 0
+    except UnicodeEncodeError:
+        size = 0
+    parts = file.split("/") if size else []
+    if not 0 < size <= 4096 or any(ord(c) < 32 or ord(c) == 127 for c in file) or any(p in ("", ".", "..") for p in parts) \
+            or any(p.lower() == ".git" for p in parts):
+        raise _invalid_diff("invalid_path", "invalid path")
+    return file
+
+
+def file_diff_request(file, kind, ref, commit, parent) -> tuple[str, str, str, str, int | None]:
+    """(file, kind, ref, commit, parent index) validated independently of each other and of the backend, or FileError 400."""
+    file = file_diff_path(file)
+    if not isinstance(kind, str) or kind not in FILE_DIFF_KINDS:
+        raise _invalid_diff()
+    ref, commit, parent = (None if v in ("", None) else v for v in (ref, commit, parent))
+    if kind != "branch" and ref is not None or kind != "commit" and (commit is not None or parent is not None):
+        raise _invalid_diff()
+    index = None
+    if kind == "branch":
+        ref = compare_ref(ref or "")
+    elif kind == "commit":
+        try:
+            commit, index = commit_request(commit or "", _number(parent, "parent") if parent is not None else None)
+        except CommitRequestError as exc:
+            name = "commit" if "commit" in str(exc) else "parent"
+            raise FileError(400, f"invalid {name}", code=f"invalid_{name}") from None
+    return file, kind, ref or "", commit or "", index
+
+
+def _diff_dto(diff) -> dict | None:
+    if diff is None:
+        return None
+    return {"hunks": [{"old_start": h.old_start, "old_count": h.old_count, "new_start": h.new_start, "new_count": h.new_count,
+                       "section": h.section,
+                       "lines": [{"kind": ln.kind, "text": ln.text, "old_no": ln.old_no, "new_no": ln.new_no, "ending": ln.ending}
+                                 for ln in h.lines]} for h in diff.hunks],
+            "additions": diff.additions, "deletions": diff.deletions, "binary": diff.binary, "submodule": diff.submodule}
+
+
+_REGULAR_MODES = ("100644", "100755")
+_RENAME_LIMIT = 1000  # `diff.renameLimit` of COMPARE_DIFF and COMMIT_DIFF
+
+
+def _classify(panel, session, scope: str, common: str, project: str, base: str, kind: str, ref: str, commit: str,
+              index: int | None, file: str, only: str | None = None, rename: bool = False) -> tuple[str, dict]:
+    """("A", "D" or "R", the pinned ids) when `file` is a genuine regular-file addition, deletion or (`rename`) rename of a
+    committed comparison. For "R" the pins also hold `oldpath`, the origin Git paired with `file` in this very comparison
+    (never a client value).
+
+    Reads the metadata of the same comparison (`COMPARE_DIFF` or `COMMIT_DIFF`, rename detection on, protected paths dropped
+    before use): the file must be exactly one entry, status added or deleted, no rename or copy origin, regular modes, no
+    submodule; a rename is exactly one record whose destination is `file`, regular on both sides, with an origin that no other
+    record uses and that is not protected. Anything else, or a comparison that is partial, too large, unreadable or beyond Git's rename limit, is
+    `file_diff_unsupported`. The ids the
+    metadata was read at are returned so the patch script refuses to run on a different pair.
+    """
+    hide = _hider(session, project, base)
+    if kind == "staged":
+        result = panel._run(session, "file_panel_git_staged_compare", "git staged comparison",
+                            scope + assign(common=common, limit=COMPARE_RAW_LIMIT) + STAGED_COMPARE)
+    elif kind == "branch":
+        result = panel._run(session, "file_panel_git_compare", "git branch comparison",
+                            scope + assign(common=common, ref=ref, limit=COMPARE_RAW_LIMIT) + COMPARE_DIFF)
+    else:
+        result = panel._run(session, "file_panel_git_commit", "git commit detail",
+                            scope + assign(common=common, commit=commit, parent="" if index is None else index,
+                                           limit=COMPARE_RAW_LIMIT) + COMMIT_DIFF)
+    if result.exit_code != 0 or getattr(result, "truncated", False):
+        raise _unsupported_diff()
+    try:
+        if kind == "staged":
+            head, fp, raw = decode_staged_compare(result.stdout, COMPARE_RAW_LIMIT)
+            parsed = parse_compare(raw, CompareHeader("staged", head, head, head, False), hide, COMPARE_MAX_FILES)
+            files, partial = parsed.files, parsed.partial
+            pins = dict(xhead=head, xindex=fp)
+        elif kind == "branch":
+            header, raw = decode_compare(result.stdout, COMPARE_RAW_LIMIT, ref)
+            parsed = parse_compare(raw, header, hide, COMPARE_MAX_FILES)
+            files, partial = parsed.files, parsed.partial
+            pins = dict(xhead=header.head_oid, xref=header.ref_oid, xbase=header.base_oid)
+        else:
+            detail = decode_commit(result.stdout, COMPARE_RAW_LIMIT, commit, index, hide, COMPARE_MAX_FILES)
+            files, partial = detail.comparison.files, detail.comparison.partial
+            pins = dict(xhead=detail.head_oid, xbase=detail.base_oid)
+    except (GitCompareError, GitCommitError):
+        raise _unsupported_diff() from None
+    # a hidden entry could be the other side of a rename Git did not pair, and past the rename limit Git stops pairing at all
+    created = sum(f.status == "added" for f in files)
+    removed = sum(f.status == "deleted" for f in files)
+    if partial or created * removed > _RENAME_LIMIT**2:
+        raise _unsupported_diff()
+    found = [f for f in files if f.path == file]
+    if len(found) != 1:
+        raise _unsupported_diff()
+    f = found[0]
+    if f.status == "renamed" and rename and only in (None, "R", "A,R", "A,R,D"):
+        used = [g for g in files if g is not f and file_diff_names(g) & {f.old_path, f.path}]
+        if (f.old_path is None or f.submodule or used or f.old_mode not in _REGULAR_MODES or f.new_mode not in _REGULAR_MODES
+                or hide(f.old_path) or hide(f.path) or f.old_path == f.path):
+            raise _unsupported_diff()
+        return "R", dict(pins, oldpath=f.old_path)
+    if f.old_path is not None or f.submodule:
+        raise _unsupported_diff()
+    if f.status == "added" and f.old_mode is None and f.new_mode in _REGULAR_MODES and only not in ("D", "R"):
+        return "A", pins
+    if f.status == "deleted" and f.new_mode is None and f.old_mode in _REGULAR_MODES and only not in ("A", "R", "A,R"):
+        return "D", pins
+    raise _unsupported_diff()
+
+
+def file_diff_names(entry) -> set:
+    """Every path a comparison record uses (destination and rename or copy origin)."""
+    return {entry.path, entry.old_path} - {None}
+
+
+def _recheck_rename(session, project: str, base: str, file: str, change: str, pins: dict) -> None:
+    """Both sides of a classified rename are checked against the protected paths again immediately before the patch exists in
+    any command; a failure says nothing about which side."""
+    if change == "R":
+        hide = _hider(session, project, base)
+        if hide(pins["oldpath"]) or hide(file):
+            raise _unsupported_diff()
+
+
+def _unsupported_diff() -> FileError:
+    return FileError(400, "this file cannot be shown as a diff", code="file_diff_unsupported")
+
+
+def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", commit: str = "", parent: str = "") -> dict:
+    """The diff of ONE regular tracked file of the project folder `path`, of one `kind` (behind `GET /api/files/git/diff`).
+
+    `staged` (HEAD to index), `unstaged` (index to working tree), `net` (HEAD to working tree), `branch` (unique merge base with
+    the local branch `ref`, default `main`, to HEAD) and `commit` (against a 1-based parent of a commit HEAD reaches, default the
+    first; a root commit is an addition). Same grant, scope, protected paths and audit as `compare`. The file, kind, reference,
+    commit and parent are validated separately before any backend is contacted, then the protected check runs on the file path
+    before the diff script exists in any command: a protected file is `protected_path`, whatever its state. Added, deleted,
+    renamed, copied, symlinked, submodule and type-changed files are `file_diff_unsupported` and never name a rename origin, so
+    a visible file cannot disclose a protected path. A regular-file addition or deletion is shown for `staged`, `branch` and non-root
+    `commit`: after the script refuses the plain diff, the metadata of the same comparison (`_classify`; for `staged` HEAD to
+    index, never the working tree or untracked files) must call it exactly one added or deleted regular file, and the patch
+    script is run again on the same pinned ids (for `staged` also the index fingerprint), never on a classification from the
+    caller. For `unstaged` a deletion in the working tree (tracked regular file, path genuinely absent, no symlink or type change) is shown by the script itself against the index; a file new in the index (staged addition) is classified by the staged comparison and shown against the index, and `net` shows a deletion the same way (against HEAD, whatever the index holds); one staged away is classified by the staged comparison and run on its pins. All ids come from the repository. Every frame names the HEAD id
+    the script pinned and rechecked (`head`).
+    """
+    file, kind, ref, commit, index = file_diff_request(file, kind, ref, commit, parent)
+    path, session, base, project, _, common, _, scope = _scope(panel, root, path)
+    if _hider(session, project, base)(file):
+        raise FileError(403, "protected path", code="protected_path")
+    values = dict(common=common, path=file, limit=FILE_DIFF_RAW_LIMIT)
+    if kind == "branch":
+        values["ref"] = ref
+    if kind == "commit":
+        values.update(commit=commit, parent="" if index is None else index)
+    result = panel._run(session, "file_panel_git_file_diff", "git file diff", scope + assign(**values) + FILE_DIFF_KINDS[kind])
+    change = None
+    pins: dict = {}
+    if result.exit_code == 23 and kind == "unstaged":
+        # the script itself decides a deletion: tracked regular in HEAD and index, the path truly absent below real directories,
+        # checked before and after the patch (no client classification, no metadata needed). Otherwise the staged comparison
+        # must call it a genuine addition (new in the index) and the script runs on its pins against the index
+        change = "D"
+        result = panel._run(session, "file_panel_git_file_diff", "git file diff",
+                            scope + assign(**values, want=change) + FILE_DIFF_KINDS[kind])
+        if result.exit_code == 23:
+            change, pins = _classify(panel, session, scope, common, project, base, "staged", ref, commit, index, file, only="A,R", rename=True)
+            _recheck_rename(session, project, base, file, change, pins)
+            result = panel._run(session, "file_panel_git_file_diff", "git file diff",
+                                scope + assign(**values, want=change, **pins) + FILE_DIFF_KINDS[kind])
+    elif result.exit_code == 23 and kind == "net":
+        # a path absent on disk, first the script alone (the index entry is still there); otherwise the staged comparison must
+        # call it a genuine regular-file deletion (staged `git rm`) or addition (new in the index, shown against the working
+        # tree) and the script runs on its pins. An addition is only ever the answer of that classification, never of the script
+        change = "D"
+        result = panel._run(session, "file_panel_git_file_diff", "git file diff",
+                            scope + assign(**values, want=change) + FILE_DIFF_KINDS[kind])
+        if result.exit_code == 23:
+            change, pins = _classify(panel, session, scope, common, project, base, "staged", ref, commit, index, file,
+                                     only="A,R,D", rename=True)
+            _recheck_rename(session, project, base, file, change, pins)
+            result = panel._run(session, "file_panel_git_file_diff", "git file diff",
+                                scope + assign(**values, want=change, **pins) + FILE_DIFF_KINDS[kind])
+    elif result.exit_code == 23 and kind in ("staged", "branch", "commit"):
+        change, pins = _classify(panel, session, scope, common, project, base, kind, ref, commit, index, file,
+                                 rename=True)
+        _recheck_rename(session, project, base, file, change, pins)
+        result = panel._run(session, "file_panel_git_file_diff", "git file diff",
+                            scope + assign(**values, want=change, **pins) + FILE_DIFF_KINDS[kind])
+    if result.exit_code != 0:
+        if result.exit_code == 22:
+            raise _invalid_diff("invalid_parent", "invalid parent") if kind == "commit" else _invalid_diff("invalid_path", "invalid path")
+        status_code, message, code = _FILE_DIFF_ERRORS.get(result.exit_code) or _FILE_DIFF_KIND_ERRORS.get(kind, {}).get(
+            result.exit_code) or _ERRORS.get(result.exit_code, (400, "cannot read the project", "git_failed"))
+        if kind == "commit" and result.exit_code == 12:
+            status_code, message, code = _FILE_DIFF_ERRORS[12]
+        raise FileError(status_code, message, code=code)
+    if getattr(result, "truncated", False):
+        raise _unsupported()
+    try:
+        got = decode_file_diff(result.stdout, kind, ref=ref or None, commit=commit or None, parent=index, max_bytes=FILE_DIFF_RAW_LIMIT,
+                               head_oid=pins.get("xhead"), change=change,
+                               old_path=pins.get("oldpath"), path=file if change == "R" else None)
+    except FileDiffTooLarge:
+        raise FileError(*_FILE_DIFF_ERRORS[12][:2], code=_FILE_DIFF_ERRORS[12][2]) from None
+    except GitFileDiffError:
+        raise FileError(502, "cannot read the file diff", code="file_diff_unreadable") from None
+    return {
+        "root": root, "path": path, "file": file, "kind": kind, "changed": got.changed, "diff": _diff_dto(got.diff),
+        "old_mode": got.old_mode, "new_mode": got.new_mode, "old_oid": got.old_oid, "new_oid": got.new_oid,
+        "head": got.head_oid, "reference": {"name": got.ref, "commit": got.ref_oid} if kind == "branch" else None,
+        "merge_base": got.base_oid if kind == "branch" else None, "commit": got.commit_oid,
+        "parent": got.parent, "base": got.base_oid if kind == "commit" else None, "change": got.change,
+        "old_path": got.old_path,
     }

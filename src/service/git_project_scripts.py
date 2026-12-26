@@ -365,7 +365,10 @@ printf '@HISTORY 1\n@HEADOID %s\n@TIPOID %s\n@SKIP %s\n@DETACHED %s\n@BYTES %s\n
 #   @COMMIT 1 / @HEADOID <oid> / @COMMITOID <oid> / @PARENTS <oids separated by space, empty for a root> /
 #   @PARENT <index, empty for a root> / @BASEOID <oid of the parent, or of the empty tree> / @DETACHED <0|1> /
 #   @META <one base64 line: the five NUL terminated fields of one `HISTORY` record> / @BYTES <n> / @DATA / <base64> / @END
-COMMIT_DIFF = _HELPERS + _GIT_READY + r"""
+# Shared by `COMMIT_DIFF` and `COMMIT_FILE_DIFF`: validates `limit` and `parent`, resolves HEAD, checks that `commit` is a full
+# commit id that HEAD reaches, reads its record (`$tmp/meta`, bounded, verified) and selects the parent. Sets headoid, detached,
+# meta, parents, count, index and baseoid (the selected parent, or the empty tree for a root commit); needs `tmp` unset.
+_COMMIT_RESOLVE = r"""
 case "$limit" in ''|*[!0-9]*) exit 9;; esac
 case "$parent" in *[!0-9]*) exit 22;; esac
 [ "${#parent}" -le 3 ] || exit 22
@@ -415,7 +418,9 @@ else
   shift "$((parent - 1))"
   baseoid=$1
 fi
-{
+"""
+
+COMMIT_DIFF = _HELPERS + _GIT_READY + _COMMIT_RESOLVE + r"""{
   if [ "$count" = 0 ]; then
     git -c diff.renames=true -c diff.renameLimit=1000 -c diff.ignoreSubmodules=all -c core.quotePath=false -c diff.external= \
       diff-tree --root --no-commit-id -r -z --raw --numstat -M --no-ext-diff --no-textconv --no-color --no-abbrev "$commit" -- 2>/dev/null
@@ -429,4 +434,537 @@ fi
 """ + _FRAME_CHECK + r"""
 printf '@COMMIT 1\n@HEADOID %s\n@COMMITOID %s\n@PARENTS %s\n@PARENT %s\n@BASEOID %s\n@DETACHED %s\n@META %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
   "$headoid" "$commit" "$parents" "$index" "$baseoid" "$detached" "$meta" "$size" "$enc"
+"""
+
+# Path and limit validation of the single-file diff scripts, independent of any HEAD lookup: `limit` is digits, `path` is one
+# literal relative path (no control characters, no empty, `.` or `..` component, no `.git` component). Exit 9 or 22.
+_FILE_DIFF_PATH = r"""
+case "$limit" in ''|*[!0-9]*) exit 9;; esac
+bad "$path" && exit 22
+lc=$(printf '%s' "$path" | tr 'A-Z' 'a-z')
+case "$path" in ''|/*|*/|*//*|.|..|./*|*/.|*/./*|../*|*/..|*/../*) exit 22;; esac
+case "$lc" in .git|.git/*|*/.git|*/.git/*) exit 22;; esac
+unset GIT_DIFF_OPTS GIT_ICASE_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS
+export GIT_LITERAL_PATHSPECS=1
+"""
+
+# Shared start of the worktree and index diff scripts: the path rules, then pins HEAD (`headoid`) and refuses shallow.
+_FILE_DIFF_START = _FILE_DIFF_PATH + r"""
+headoid=$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)
+oid "$headoid" || exit 16
+[ -e "$common/shallow" ] && exit 17
+"""
+
+# needs: base, root, gitdir, common, path (one tracked file, relative to the root, no control characters, no empty, `.` or `..`
+# component, no `.git` component) and limit (digits: maximum raw bytes of the patch). Same preflight, pinned Git and partial
+# clone refusal as STATUS. Internal contract of the staged (HEAD to index) diff of ONE regular file; no service uses it yet.
+# The path is only ever a literal pathspec after `--` (GIT_LITERAL_PATHSPECS=1): no glob, magic or revision. The index entry
+# and the HEAD entry are read first and must each be exactly that path as a regular file (mode 100644 or 100755, stage 0);
+# a missing HEAD entry (added), a missing index entry (deleted, or the other side of a rename), a symlink, a gitlink, a
+# directory or a conflict is refused with 23 and never shown as a plain change: renames are not detected (`--no-renames`)
+# and are therefore refused on both paths. Identical entries are the distinct success `@CHANGED 0` with no patch. Otherwise
+# one `git diff --cached -U3` of that path runs with no external diff, text conversion, color, prefix or context from config,
+# it is taken against the pinned HEAD id, its output is bounded at the source, and afterwards (also when unchanged) the entries and HEAD are read again: any drift is 11. The patch is raw bytes for
+# `parse_file_diff`, which never trusts its paths; binary files give Git's one-line summary. Exit codes of `STATUS` (9, 10, 11,
+# 12, 13) plus 16 HEAD is unborn, 17 shallow repository, 22 invalid path, 23 unsupported entry, 24 no such tracked path.
+# Exit 0 prints, each line ending with LF:
+#   @STAGEDDIFF 1 / @HEADOID <oid> / @OLDMODE <mode> / @NEWMODE <mode> / @OLDOID <oid> / @NEWOID <oid> / @CHANGED <0|1> / @BYTES <n> / @DATA /
+#   <one base64 line, empty when not changed> / @END
+# Fingerprint of the whole index: the SHA-1 (or, for a repository with 64 digit ids, SHA-256) of exactly the bytes of
+# `git ls-files -s -z` (stage, mode, id and path of every entry), streamed through a pipe so memory and disk stay bounded
+# whatever the index size; nothing is written but two status words. Needs `tmp` and `headoid`. `indexfp` sets `fp` (never use it
+# in a command substitution, where `exit` would not stop the script) and exits 11 unless the listing AND the digest tool both
+# finished with status 0 and printed one digest of the expected width.
+_INDEX_FP = r"""
+indexfp() {
+  fp=
+  rm -f "$tmp/fp.l" "$tmp/fp.d" "$tmp/fp.out"
+  if [ "${#headoid}" = 64 ]; then tool=sha256sum; width=64; else tool=sha1sum; width=40; fi
+  command -v "$tool" >/dev/null 2>&1 || exit 11
+  { git ls-files -s -z 2>/dev/null; echo $? > "$tmp/fp.l"; } | { "$tool" 2>/dev/null > "$tmp/fp.out"; echo $? > "$tmp/fp.d"; }
+  [ "$(cat "$tmp/fp.l" 2>/dev/null)" = 0 ] && [ "$(cat "$tmp/fp.d" 2>/dev/null)" = 0 ] || exit 11
+  [ "$(wc -l < "$tmp/fp.out" | tr -d ' ')" = 1 ] || exit 11
+  read -r fp rest < "$tmp/fp.out" || exit 11
+  [ "${#fp}" = "$width" ] && oid "$fp" && [ "$rest" = "-" ] || exit 11
+}
+"""
+
+STAGED_FILE_DIFF = _HELPERS + _GIT_READY + _FILE_DIFF_START + r"""
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/recall-staged.XXXXXX") || exit 11
+trap 'rm -rf "$tmp"' EXIT
+""" + _INDEX_FP + r"""
+tab=$(printf '\t')
+rn=0
+entries() {
+  git ls-files -s -z -- "$path" 2>/dev/null > "$tmp/idx" || exit 11
+  git ls-tree -z "$headoid" -- "$path" 2>/dev/null > "$tmp/head" || exit 11
+  ic=$(tr -cd '\000' < "$tmp/idx" | wc -c | tr -d ' ')
+  hc=$(tr -cd '\000' < "$tmp/head" | wc -c | tr -d ' ')
+  if [ "$rn" = 1 ]; then
+    git ls-files -s -z -- "$oldpath" 2>/dev/null > "$tmp/oidx" || exit 11
+    git ls-tree -z "$headoid" -- "$oldpath" 2>/dev/null > "$tmp/ohead" || exit 11
+  fi
+}
+case "${want:-}" in ''|A|D) [ -z "${oldpath:-}" ] || exit 23;; R) rn=1;; *) exit 23;; esac
+if [ "$rn" = 1 ]; then
+  # a rename: the destination only in the index, the literal `oldpath` (never a client value) only in HEAD
+  [ -n "${oldpath:-}" ] || exit 23
+  bad "$oldpath" && exit 22
+  case "$oldpath" in /*|*/|*//*|.|..|./*|*/.|*/./*|../*|*/..|*/../*) exit 22;; esac
+  case "$(printf '%s' "$oldpath" | tr 'A-Z' 'a-z')" in .git|.git/*|*/.git|*/.git/*) exit 22;; esac
+  [ "$oldpath" != "$path" ] || exit 23
+fi
+entries
+if [ -n "${want:-}" ]; then
+  indexfp
+  [ "${xhead:-}" = "$headoid" ] && [ -n "${xindex:-}" ] && [ "$fp" = "$xindex" ] || exit 25
+fi
+[ "$ic" = 0 ] && [ "$hc" = 0 ] && exit 24
+if [ "$rn" = 1 ]; then
+  [ "$ic" = 1 ] && [ "$hc" = 0 ] || exit 23
+  [ "$(tr -cd '\000' < "$tmp/oidx" | wc -c | tr -d ' ')" = 0 ] && [ "$(tr -cd '\000' < "$tmp/ohead" | wc -c | tr -d ' ')" = 1 ] || exit 23
+elif [ "${want:-}" = A ] && [ "$ic" = 1 ] && [ "$hc" = 0 ]; then
+  :
+elif [ "${want:-}" = D ] && [ "$ic" = 0 ] && [ "$hc" = 1 ]; then
+  :
+else
+  [ "$ic" = 1 ] && [ "$hc" = 1 ] && [ -z "${want:-}" ] || exit 23
+fi
+# `<mode> <oid> <stage><TAB><path>` and `<mode> <type> <oid><TAB><path>`; control characters are refused above, so one line each
+oldmode= oldoid= newmode= newoid=
+if [ "$ic" = 1 ]; then
+  irec=$(tr '\000' '\n' < "$tmp/idx")
+  [ "${irec#*"$tab"}" = "$path" ] || exit 23
+  set -- ${irec%%"$tab"*}
+  newmode=$1 newoid=$2 stage=$3
+  [ "$stage" = 0 ] || exit 23
+  case "$newmode" in 100644|100755) ;; *) exit 23;; esac
+  oid "$newoid" || exit 11
+fi
+if [ "$hc" = 1 ] || [ "$rn" = 1 ]; then
+  if [ "$rn" = 1 ]; then hrec=$(tr '\000' '\n' < "$tmp/ohead"); hpath=$oldpath; else hrec=$(tr '\000' '\n' < "$tmp/head"); hpath=$path; fi
+  [ "${hrec#*"$tab"}" = "$hpath" ] || exit 23
+  set -- ${hrec%%"$tab"*}
+  oldmode=$1 oldtype=$2 oldoid=$3
+  [ "$oldtype" = blob ] || exit 23
+  case "$oldmode" in 100644|100755) ;; *) exit 23;; esac
+  oid "$oldoid" || exit 11
+fi
+if [ "$rn" = 0 ] && [ "$ic" = 1 ] && [ "$hc" = 1 ] && [ "$newmode" = "$oldmode" ] && [ "$newoid" = "$oldoid" ]; then
+  size=0
+  enc=
+  changed=0
+else
+  changed=1
+  if [ "$rn" = 1 ]; then
+    # Git itself must pair exactly these two literal paths (one record, status R, the ids and modes read above)
+    git -c diff.renames=true -c diff.renameLimit=1000 -c diff.ignoreSubmodules=all -c core.quotePath=false -c diff.external= \
+      diff-index --cached -r -z --raw -M --no-ext-diff --no-textconv --no-color --no-abbrev "$headoid" -- "$oldpath" "$path" \
+      2>/dev/null | head -c 8192 | tr '\000' '\n' > "$tmp/raw"
+    [ "$(wc -l < "$tmp/raw" | tr -d ' ')" = 3 ] || exit 23
+    [ "$(sed -n 2p "$tmp/raw")" = "$oldpath" ] && [ "$(sed -n 3p "$tmp/raw")" = "$path" ] || exit 23
+    case "$(sed -n 1p "$tmp/raw")" in ":$oldmode $newmode $oldoid $newoid R"[0-9][0-9][0-9]) ;; *) exit 23;; esac
+  fi
+  {
+    if [ "$rn" = 1 ]; then
+      git -c diff.external= -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.context=3 -c diff.renames=true \
+        -c diff.renameLimit=1000 -c diff.ignoreSubmodules=all -c diff.algorithm=default -c color.ui=false -c core.quotePath=false \
+        diff --cached --no-ext-diff --no-textconv -M --no-color --no-color-moved --no-abbrev --diff-algorithm=default \
+        --src-prefix=a/ --dst-prefix=b/ -U3 "$headoid" -- "$oldpath" "$path" 2>/dev/null
+    else
+      git -c diff.external= -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.context=3 -c diff.renames=false \
+        -c diff.ignoreSubmodules=all -c diff.algorithm=default -c color.ui=false -c core.quotePath=false \
+        diff --cached --no-ext-diff --no-textconv --no-renames --no-color --no-color-moved --no-abbrev --diff-algorithm=default \
+        --src-prefix=a/ --dst-prefix=b/ -U3 "$headoid" -- "$path" 2>/dev/null
+    fi
+    echo $? > "$tmp/rc"
+  } | head -c "$((limit + 1))" > "$tmp/out"
+  [ "$?" = 0 ] || exit 11
+""" + _FRAME_CHECK + r"""
+  # an intent-to-add entry has an index record but no patch
+  if [ "$size" -le 0 ]; then [ -n "${want:-}" ] && exit 23; exit 11; fi
+fi
+cp "$tmp/idx" "$tmp/idx0" && cp "$tmp/head" "$tmp/head0" || exit 11
+if [ "$rn" = 1 ]; then cp "$tmp/oidx" "$tmp/oidx0" && cp "$tmp/ohead" "$tmp/ohead0" || exit 11; fi
+entries
+cmp -s "$tmp/idx" "$tmp/idx0" && cmp -s "$tmp/head" "$tmp/head0" || exit 11
+if [ "$rn" = 1 ]; then cmp -s "$tmp/oidx" "$tmp/oidx0" && cmp -s "$tmp/ohead" "$tmp/ohead0" || exit 11; fi
+[ "$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" = "$headoid" ] || exit 11
+if [ -n "${want:-}" ]; then indexfp; [ "$fp" = "$xindex" ] || exit 25; fi
+printf '@STAGEDDIFF 1\n@HEADOID %s\n@OLDMODE %s\n@NEWMODE %s\n@OLDOID %s\n@NEWOID %s\n@OLDPATH %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
+  "$headoid" "$oldmode" "$newmode" "$oldoid" "$newoid" "$([ "$rn" = 1 ] && printf '%s' "$oldpath")" "$changed" "$size" "$enc"
+"""
+
+# needs: base, root, gitdir, common, limit (digits). Metadata of the staged (HEAD to index) comparison of the whole project, used
+# only to classify one file as a genuine addition or deletion: one bounded `git diff-index --cached -z --raw --numstat -M` against
+# the pinned HEAD (the same record format as `COMPARE_DIFF`; intent-to-add entries do not appear, nothing in the working tree or
+# of the untracked files is read, no content is returned, nothing is written). The fingerprint of the whole index is taken before
+# and after and must agree (11 otherwise). Exit codes of `STATUS` (9 to 13), 16 unborn HEAD, 17 shallow. Exit 0 prints:
+#   @STAGEDCOMPARE 1 / @HEADOID <oid> / @INDEXFP <oid> / @BYTES <n> / @DATA / <one base64 line> / @END
+STAGED_COMPARE = _HELPERS + _GIT_READY + r"""
+case "$limit" in ''|*[!0-9]*) exit 9;; esac
+headoid=$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)
+oid "$headoid" || exit 16
+[ -e "$common/shallow" ] && exit 17
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/recall-stagedcmp.XXXXXX") || exit 11
+trap 'rm -rf "$tmp"' EXIT
+""" + _INDEX_FP + r"""
+indexfp
+fp1=$fp
+{
+  git -c diff.renames=true -c diff.renameLimit=1000 -c diff.ignoreSubmodules=all -c core.quotePath=false -c diff.external= \
+    diff-index --cached -z --raw --numstat -M --no-ext-diff --no-textconv --no-color --no-abbrev "$headoid" -- 2>/dev/null
+  echo $? > "$tmp/rc"
+} | head -c "$((limit + 1))" > "$tmp/out"
+[ "$?" = 0 ] || exit 11
+""" + _FRAME_CHECK + r"""
+indexfp
+[ "$fp" = "$fp1" ] || exit 11
+[ "$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" = "$headoid" ] || exit 11
+printf '@STAGEDCOMPARE 1\n@HEADOID %s\n@INDEXFP %s\n@BYTES %s\n@DATA\n%s\n@END\n' "$headoid" "$fp1" "$size" "$enc"
+"""
+
+# needs: as `STAGED_FILE_DIFF`. Internal contract of the unstaged (index to working tree) diff of ONE already tracked regular
+# file; no service uses it yet. Same path rules, literal pathspec, pinned Git, bounds and exit codes as `STAGED_FILE_DIFF`
+# (9, 10, 11, 12, 13, 16, 17, 22, 23, 24). The file must be a regular file in HEAD and a stage 0 regular file in the index
+# (mode 100644 or 100755); anything else (added, intent-to-add, deleted, symlink, gitlink, conflict, rename) is 23. In the
+# working tree no component of the path may be a symlink and the last one must be a regular file: a missing file, a type change
+# (symlink, directory, fifo, device) or a symlinked parent is 23, never followed. Git runs `diff-files -p` (plumbing: unlike
+# porcelain `diff` it never refreshes and rewrites the index, even with stale stat data) with no external diff or text
+# conversion; a clean filter could only run when one is configured, which the preflight refuses (9).
+# Identical content is the distinct success `@CHANGED 0`. Before and after Git runs, the index entry, the HEAD id and the file's identity (device, inode, size, mtime, type) are read and any
+# difference is 11 (the identity needs GNU `stat`). Exit 0 prints, each line ending with LF:
+#   @UNSTAGEDDIFF 1 / @HEADOID <oid> / @INDEXMODE <mode> / @INDEXOID <oid> / @CHANGED <0|1> / @BYTES <n> / @DATA / <one base64 line> / @END
+_TRACKED_FILE_DIFF = _HELPERS + _GIT_READY + _FILE_DIFF_START + r"""
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/recall-unstaged.XXXXXX") || exit 11
+trap 'rm -rf "$tmp"' EXIT
+""" + _INDEX_FP + r"""
+tab=$(printf '\t')
+rn=0
+entries() {
+  git ls-files -s -z -- "$path" 2>/dev/null > "$tmp/idx" || exit 11
+  git ls-tree -z "$headoid" -- "$path" 2>/dev/null > "$tmp/head" || exit 11
+  ic=$(tr -cd '\000' < "$tmp/idx" | wc -c | tr -d ' ')
+  hc=$(tr -cd '\000' < "$tmp/head" | wc -c | tr -d ' ')
+  if [ "$rn" = 1 ]; then
+    git ls-files -s -z -- "$oldpath" 2>/dev/null > "$tmp/oidx" || exit 11
+    git ls-tree -z "$headoid" -- "$oldpath" 2>/dev/null > "$tmp/ohead" || exit 11
+  fi
+}
+# a regular file, no symlink in any component below the root (the root is already its own real path)
+worktree() {
+  rest=$path
+  cur=.
+  while [ -n "$rest" ]; do
+    part=${rest%%/*}
+    if [ "$part" = "$rest" ]; then rest=; else rest=${rest#*/}; fi
+    cur=$cur/$part
+    [ -L "$cur" ] && return 1
+    [ -e "$cur" ] || return 1
+    if [ -n "$rest" ]; then [ -d "$cur" ] || return 1; fi
+  done
+  [ -f "$cur" ] || return 1
+  stat -c '%d:%i:%s:%Y.%y:%f' -- "$cur" 2>/dev/null > "$tmp/wt" || exit 11
+}
+# the path is genuinely absent: every existing component is a real, readable and searchable directory (no symlink anywhere,
+# not even a dangling one) and the first missing one is neither a file, a link nor hidden behind a denied permission
+absent() {
+  rest=$path
+  cur=.
+  while [ -n "$rest" ]; do
+    part=${rest%%/*}
+    if [ "$part" = "$rest" ]; then rest=; else rest=${rest#*/}; fi
+    next=$cur/$part
+    [ -L "$next" ] && return 1
+    if [ ! -e "$next" ]; then
+      [ -d "$cur" ] && [ -r "$cur" ] && [ -x "$cur" ] || return 1
+      echo absent > "$tmp/wt"
+      return 0
+    fi
+    [ -n "$rest" ] && { [ -d "$next" ] || return 1; }
+    cur=$next
+  done
+  return 1
+}
+case "${want:-}" in ''|D|A) [ -z "${oldpath:-}" ] || exit 23;; R) rn=1;; *) exit 23;; esac
+if [ "$rn" = 1 ]; then
+  # edits at the destination of a rename staged in the index: the literal `oldpath` (the server's own classification, never a
+  # client value) is only in HEAD, the destination only in the index
+  [ -n "${oldpath:-}" ] || exit 23
+  bad "$oldpath" && exit 22
+  case "$oldpath" in /*|*/|*//*|.|..|./*|*/.|*/./*|../*|*/..|*/../*) exit 22;; esac
+  case "$(printf '%s' "$oldpath" | tr 'A-Z' 'a-z')" in .git|.git/*|*/.git|*/.git/*) exit 22;; esac
+  [ "$oldpath" != "$path" ] || exit 23
+fi
+entries
+[ "$ic" = 0 ] && [ "$hc" = 0 ] && exit 24
+# a staged deletion (HEAD entry, no index entry; the net diff only) or a staged addition (index entry, no HEAD entry), asked
+# for with the pins of the staged comparison that called it genuine; the index must still be the one that was classified
+gone=0 fresh=0
+if [ "$ic" = 0 ] && [ "$hc" = 1 ] && [ "${want:-}" = D ] && [ "@STAGEDD@" = 1 ]; then
+  gone=1
+elif [ "$ic" = 1 ] && [ "$hc" = 0 ] && { [ "${want:-}" = A ] || [ "$rn" = 1 ]; }; then
+  fresh=1
+else
+  [ "$ic" = 1 ] && [ "$hc" = 1 ] && [ "${want:-}" != A ] && [ "$rn" = 0 ] || exit 23
+fi
+if [ "$gone" = 1 ] || [ "$fresh" = 1 ]; then
+  [ -n "${xindex:-}" ] && [ -n "${xhead:-}" ] || exit 23
+  indexfp
+  [ "$xhead" = "$headoid" ] && [ "$fp" = "$xindex" ] || exit 25
+fi
+if [ "$fresh" = 1 ]; then
+  # an intent-to-add entry has an index record but no difference from HEAD (exit 0); a real addition, even an empty file, differs
+  # (exit 1); any other status is a Git failure and refuses (never read as either)
+  git -c diff.external= -c diff.ignoreSubmodules=all diff --cached --quiet --no-ext-diff --no-textconv --no-renames "$headoid" -- "$path" >/dev/null 2>&1
+  case "$?" in 1) ;; 0) exit 23;; *) exit 11;; esac
+fi
+headmode= headblob=
+if [ "$fresh" = 0 ]; then
+  hrec=$(tr '\000' '\n' < "$tmp/head")
+  [ "${hrec#*"$tab"}" = "$path" ] || exit 23
+  set -- ${hrec%%"$tab"*}
+  headmode=$1 headtype=$2 headblob=$3
+  [ "$headtype" = blob ] || exit 23
+  case "$headmode" in 100644|100755) ;; *) exit 23;; esac
+  oid "$headblob" || exit 11
+fi
+ohmode= ohoid=
+if [ "$rn" = 1 ]; then
+  [ "$(tr -cd '\000' < "$tmp/oidx" | wc -c | tr -d ' ')" = 0 ] && [ "$(tr -cd '\000' < "$tmp/ohead" | wc -c | tr -d ' ')" = 1 ] || exit 23
+  orec=$(tr '\000' '\n' < "$tmp/ohead")
+  [ "${orec#*"$tab"}" = "$oldpath" ] || exit 23
+  set -- ${orec%%"$tab"*}
+  ohmode=$1 ohtype=$2 ohoid=$3
+  [ "$ohtype" = blob ] || exit 23
+  case "$ohmode" in 100644|100755) ;; *) exit 23;; esac
+  oid "$ohoid" || exit 11
+  headmode=$ohmode headblob=$ohoid
+fi
+indexmode= indexoid=
+if [ "$gone" = 0 ]; then
+  irec=$(tr '\000' '\n' < "$tmp/idx")
+  [ "${irec#*"$tab"}" = "$path" ] || exit 23
+  set -- ${irec%%"$tab"*}
+  indexmode=$1 indexoid=$2 stage=$3
+  [ "$stage" = 0 ] || exit 23
+  case "$indexmode" in 100644|100755) ;; *) exit 23;; esac
+  oid "$indexoid" || exit 11
+fi
+@RENAMEPAIR@cd -P -- "$root" 2>/dev/null || exit 9
+# the working tree: a regular file, or (a deletion, or an addition removed again) provably absent
+if [ "${want:-}" = D ]; then absent || exit 23
+elif [ "$fresh" = 1 ] && { [ "$rn" = 0 ] || [ "@NET@" = 0 ]; }; then worktree || absent || exit 23
+else worktree || exit 23; fi
+@NETPAIR@
+{
+  @PATCH@
+  echo $? > "$tmp/rc"
+} | head -c "$((limit + 1))" > "$tmp/out"
+[ "$?" = 0 ] || exit 11
+""" + _FRAME_CHECK + r"""
+if [ "$size" = 0 ]; then changed=0; else changed=1; fi
+cp "$tmp/idx" "$tmp/idx0" && cp "$tmp/head" "$tmp/head0" && cp "$tmp/wt" "$tmp/wt0" || exit 11
+if [ "$rn" = 1 ]; then cp "$tmp/oidx" "$tmp/oidx0" && cp "$tmp/ohead" "$tmp/ohead0" || exit 11; fi
+entries
+if [ "${want:-}" = D ]; then absent || exit 11
+elif [ "$fresh" = 1 ] && { [ "$rn" = 0 ] || [ "@NET@" = 0 ]; }; then worktree || absent || exit 11
+else worktree || exit 11; fi
+cmp -s "$tmp/idx" "$tmp/idx0" && cmp -s "$tmp/head" "$tmp/head0" && cmp -s "$tmp/wt" "$tmp/wt0" || exit 11
+if [ "$rn" = 1 ]; then cmp -s "$tmp/oidx" "$tmp/oidx0" && cmp -s "$tmp/ohead" "$tmp/ohead0" || exit 11; fi
+if [ "$gone" = 1 ] || [ "$fresh" = 1 ]; then indexfp; [ "$fp" = "$xindex" ] || exit 25; fi
+[ "$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" = "$headoid" ] || exit 11
+if [ "@NET@" = 1 ]; then
+  printf '@@@TAG@@ 1\n@HEADOID %s\n@OLDMODE %s\n@OLDOID %s\n@INDEXMODE %s\n@INDEXOID %s\n@OLDPATH %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
+    "$headoid" "$headmode" "$headblob" "$indexmode" "$indexoid" "$([ "$rn" = 1 ] && printf '%s' "$oldpath")" "$changed" "$size" "$enc"
+else
+  printf '@@@TAG@@ 1\n@HEADOID %s\n@INDEXMODE %s\n@INDEXOID %s\n@OLDPATH %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
+    "$headoid" "$indexmode" "$indexoid" "$([ "$rn" = 1 ] && printf '%s' "$oldpath")" "$changed" "$size" "$enc"
+fi
+"""
+
+_PLAIN_PATCH = r"""git -c diff.external= -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.context=3 -c diff.renames=false \
+    -c diff.ignoreSubmodules=all -c diff.algorithm=default -c color.ui=false -c core.quotePath=false \
+    @GITDIFF@ --no-ext-diff --no-textconv --no-renames --no-color --no-color-moved --no-abbrev --diff-algorithm=default \
+    --src-prefix=a/ --dst-prefix=b/ -U3 @PIN@-- "$path" 2>/dev/null"""
+
+# net only: after the staged pairing (HEAD original to index destination), Git must pair the same two literal paths again from
+# HEAD to the working tree (nothing is hashed or written; an untracked file is never a candidate), and then draws that one patch
+_NET_PAIR = r"""
+if [ "$rn" = 1 ]; then
+  git -c diff.renames=true -c diff.renameLimit=1000 -c diff.ignoreSubmodules=all -c core.quotePath=false -c diff.external= \
+    diff-index -r -z --raw -M --no-ext-diff --no-textconv --no-color --no-abbrev "$headoid" -- "$oldpath" "$path" \
+    2>/dev/null | head -c 8192 | tr '\000' '\n' > "$tmp/wraw"
+  [ "$(wc -l < "$tmp/wraw" | tr -d ' ')" = 3 ] || exit 23
+  [ "$(sed -n 2p "$tmp/wraw")" = "$oldpath" ] && [ "$(sed -n 3p "$tmp/wraw")" = "$path" ] || exit 23
+  case "$(sed -n 1p "$tmp/wraw")" in ":$ohmode "[0-7][0-7][0-7][0-7][0-7][0-7]" $ohoid "*" R"[0-9][0-9][0-9]) ;; *) exit 23;; esac
+fi
+"""
+_NET_PATCH = r"""if [ "$rn" = 1 ]; then
+    git -c diff.external= -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.context=3 -c diff.renames=true \
+      -c diff.renameLimit=1000 -c diff.ignoreSubmodules=all -c diff.algorithm=default -c color.ui=false -c core.quotePath=false \
+      diff-index -p --no-ext-diff --no-textconv -M --no-color --no-color-moved --no-abbrev --diff-algorithm=default \
+      --src-prefix=a/ --dst-prefix=b/ -U3 "$headoid" -- "$oldpath" "$path" 2>/dev/null
+  else
+    """ + "@PLAIN@" + r"""
+  fi"""
+
+_RENAME_PAIR = r"""
+if [ "$rn" = 1 ]; then
+  # Git itself must pair exactly these two literal paths in the staged comparison (one record, status R, the ids and modes read)
+  git -c diff.renames=true -c diff.renameLimit=1000 -c diff.ignoreSubmodules=all -c core.quotePath=false -c diff.external= \
+    diff-index --cached -r -z --raw -M --no-ext-diff --no-textconv --no-color --no-abbrev "$headoid" -- "$oldpath" "$path" \
+    2>/dev/null | head -c 8192 | tr '\000' '\n' > "$tmp/raw"
+  [ "$(wc -l < "$tmp/raw" | tr -d ' ')" = 3 ] || exit 23
+  [ "$(sed -n 2p "$tmp/raw")" = "$oldpath" ] && [ "$(sed -n 3p "$tmp/raw")" = "$path" ] || exit 23
+  case "$(sed -n 1p "$tmp/raw")" in ":$ohmode $indexmode $ohoid $indexoid R"[0-9][0-9][0-9]) ;; *) exit 23;; esac
+fi
+"""
+
+_PLAIN = _PLAIN_PATCH
+UNSTAGED_FILE_DIFF = (_TRACKED_FILE_DIFF.replace("@NETPAIR@", "").replace("@PATCH@", _PLAIN_PATCH).replace("@RENAMEPAIR@", _RENAME_PAIR).replace("@STAGEDD@", "0").replace("@NET@", "0").replace("@GITDIFF@", "diff-files -p").replace("@PIN@", "").replace("@@@TAG@@", "@UNSTAGEDDIFF"))
+
+# needs: as `STAGED_FILE_DIFF`. Internal contract of the net (HEAD to working tree) diff of ONE already tracked regular file,
+# staged and unstaged changes together; no service uses it yet. It shares everything with `UNSTAGED_FILE_DIFF` (path rules,
+# entry and working tree validation, bounds, drift guards, exit codes) except the Git call: `git diff-index -p` against the
+# pinned HEAD id, plumbing that compares a commit with the working tree and never rewrites the index. A change staged and then
+# undone in the working tree, or the other way round, nets out to the distinct success `@CHANGED 0`. Exit 0 prints, each line
+# ending with LF:
+#   @NETDIFF 1 / @HEADOID <oid> / @OLDMODE <HEAD blob mode> / @OLDOID <HEAD blob id> / @INDEXMODE <mode> / @INDEXOID <oid> / @CHANGED <0|1> / @BYTES <n> / @DATA / <base64> / @END
+NET_FILE_DIFF = (_TRACKED_FILE_DIFF.replace("@NETPAIR@", _NET_PAIR).replace("@PATCH@", _NET_PATCH.replace("@PLAIN@", _PLAIN_PATCH)).replace("@RENAMEPAIR@", _RENAME_PAIR).replace("@STAGEDD@", "1").replace("@NET@", "1").replace("@GITDIFF@", "diff-index -p").replace("@PIN@", '"$headoid" ').replace("@@@TAG@@", "@NETDIFF"))
+
+# needs: as `COMPARE_BASE` (base, root, gitdir, common, ref) plus path (as `STAGED_FILE_DIFF`) and limit (digits: maximum raw bytes
+# of the patch). Internal contract of the committed diff of ONE regular file between the unique merge base of the local branch
+# `ref` and the pinned HEAD, the same comparison as `COMPARE_DIFF`; no service uses it yet. The ids are resolved here and never
+# taken from the caller; the working tree and the index are not read. The path is only a literal pathspec after `--`. The entry
+# must be exactly that path as a blob of mode 100644 or 100755 in BOTH trees: added, deleted (also the other side of a rename),
+# symlink, gitlink, directory or type change is refused with 23 and never shown as a plain change (renames are not detected,
+# `--no-renames`); absent in both trees is 24. Identical mode and id is the distinct success `@CHANGED 0` with no patch. Otherwise
+# one `git diff-tree -p -U3` between the two ids runs with no external diff, text conversion, color, prefix or config context,
+# bounded at the source (12 over `limit`). Only immutable commits are compared, so a HEAD or branch that moves during the run
+# does not change the result. Exit codes of `_COMPARE_RESOLVE` (9, 10, 11, 13 to 19) plus 12, 22, 23 and 24. Exit 0 prints, each
+# line ending with LF:
+#   @BRANCHDIFF 1 / @REF refs/heads/<ref> / @REFOID <oid> / @HEADOID <oid> / @BASEOID <oid> / @OLDMODE <mode> / @NEWMODE <mode> /
+#   @OLDOID <oid> / @NEWOID <oid> / @CHANGED <0|1> / @BYTES <n> / @DATA / <one base64 line, empty when not changed> / @END
+# Shared by `BRANCH_FILE_DIFF` and `COMMIT_FILE_DIFF`. needs: tmp, path and limit (validated), baseoid (the old side: a commit, or
+# the empty tree) and target (the new side, a commit id), both computed by the script and never taken from the caller, and
+# `allow_add` (1 only for a root commit: a regular file missing on the old side is then a plain addition). Reads the entry of
+# `path` on both sides (`ls-tree`, literal pathspec), which must be exactly that path as a blob of mode 100644 or 100755 (23
+# otherwise, 24 when absent on both sides), and renders the patch with one bounded `git diff-tree -p -U3`: no external diff, text
+# conversion, color, prefix or context from config, no rename detection. Sets oldmode, newmode, oldoid, newoid (the old ones are
+# empty for an addition), changed, size and enc.
+_COMMITTED_FILE_DIFF = r"""
+tab=$(printf '\t')
+git ls-tree -z "$baseoid" -- "$path" 2>/dev/null > "$tmp/old" || exit 11
+git ls-tree -z "$target" -- "$path" 2>/dev/null > "$tmp/new" || exit 11
+oc=$(tr -cd '\000' < "$tmp/old" | wc -c | tr -d ' ')
+nc=$(tr -cd '\000' < "$tmp/new" | wc -c | tr -d ' ')
+[ "$oc" = 0 ] && [ "$nc" = 0 ] && exit 24
+oldmode= oldoid= newmode= newoid=
+opath=$path rn=0
+case "${want:-}" in ''|A|D) [ -z "${oldpath:-}" ] || exit 23;; R) rn=1;; *) exit 23;; esac
+if [ "$rn" = 1 ]; then
+  # a rename: `path` is only in the target, the literal `oldpath` (from the caller's classification, never a client value) only
+  # in the old side; never a root commit
+  [ "$allow_add" = 0 ] && [ "$oc" = 0 ] && [ "$nc" = 1 ] || exit 23
+  [ -n "${oldpath:-}" ] || exit 23
+  bad "$oldpath" && exit 22
+  case "$oldpath" in ''|/*|*/|*//*|.|..|./*|*/.|*/./*|../*|*/..|*/../*) exit 22;; esac
+  case "$(printf '%s' "$oldpath" | tr 'A-Z' 'a-z')" in .git|.git/*|*/.git|*/.git/*) exit 22;; esac
+  [ "$oldpath" != "$path" ] || exit 23
+  git ls-tree -z "$baseoid" -- "$oldpath" 2>/dev/null > "$tmp/old" || exit 11
+  git ls-tree -z "$target" -- "$oldpath" 2>/dev/null > "$tmp/oldnew" || exit 11
+  [ "$(tr -cd '\000' < "$tmp/old" | wc -c | tr -d ' ')" = 1 ] || exit 23
+  [ "$(tr -cd '\000' < "$tmp/oldnew" | wc -c | tr -d ' ')" = 0 ] || exit 23
+  oc=1 opath=$oldpath
+elif [ "$oc" = 0 ] && [ "$nc" = 1 ] && { [ "$allow_add" = 1 ] || [ "${want:-}" = A ]; }; then
+  :
+elif [ "$oc" = 1 ] && [ "$nc" = 0 ] && [ "${want:-}" = D ]; then
+  :
+else
+  [ "$oc" = 1 ] && [ "$nc" = 1 ] && [ -z "${want:-}" ] || exit 23
+fi
+if [ "$oc" = 1 ]; then
+  orec=$(tr '\000' '\n' < "$tmp/old")
+  [ "${orec#*"$tab"}" = "$opath" ] || exit 23
+  set -- ${orec%%"$tab"*}
+  oldmode=$1 oldtype=$2 oldoid=$3
+  [ "$oldtype" = blob ] || exit 23
+  case "$oldmode" in 100644|100755) ;; *) exit 23;; esac
+  oid "$oldoid" || exit 11
+fi
+if [ "$nc" = 1 ]; then
+  nrec=$(tr '\000' '\n' < "$tmp/new")
+  [ "${nrec#*"$tab"}" = "$path" ] || exit 23
+  set -- ${nrec%%"$tab"*}
+  newmode=$1 newtype=$2 newoid=$3
+  [ "$newtype" = blob ] || exit 23
+  case "$newmode" in 100644|100755) ;; *) exit 23;; esac
+  oid "$newoid" || exit 11
+fi
+if [ "$rn" = 0 ] && [ "$nc" = 1 ] && [ "$newmode" = "$oldmode" ] && [ "$newoid" = "$oldoid" ]; then
+  size=0
+  enc=
+  changed=0
+else
+  changed=1
+  if [ "$rn" = 1 ]; then
+    # Git itself must pair exactly these two literal paths (one record, status R, the very ids and modes read above); the
+    # patch below is then drawn from the same pair with the same bounded, config-free options and rename detection on
+    git -c diff.renames=true -c diff.renameLimit=1000 -c diff.ignoreSubmodules=all -c core.quotePath=false -c diff.external= \
+      diff-tree -r -z --raw -M --no-ext-diff --no-textconv --no-color --no-abbrev "$baseoid" "$target" -- "$oldpath" "$path" \
+      2>/dev/null | head -c 8192 | tr '\000' '\n' > "$tmp/raw"
+    [ "$(wc -l < "$tmp/raw" | tr -d ' ')" = 3 ] || exit 23
+    [ "$(sed -n 2p "$tmp/raw")" = "$oldpath" ] && [ "$(sed -n 3p "$tmp/raw")" = "$path" ] || exit 23
+    case "$(sed -n 1p "$tmp/raw")" in ":$oldmode $newmode $oldoid $newoid R"[0-9][0-9][0-9]) ;; *) exit 23;; esac
+    rpaths=1
+  else
+    rpaths=0
+  fi
+  {
+    if [ "$rpaths" = 1 ]; then
+      git -c diff.external= -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.context=3 -c diff.renames=true \
+        -c diff.renameLimit=1000 -c diff.ignoreSubmodules=all -c diff.algorithm=default -c color.ui=false -c core.quotePath=false \
+        diff-tree -p --no-ext-diff --no-textconv -M --no-color --no-color-moved --no-abbrev --diff-algorithm=default \
+        --src-prefix=a/ --dst-prefix=b/ -U3 "$baseoid" "$target" -- "$oldpath" "$path" 2>/dev/null
+    else
+    git -c diff.external= -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.context=3 -c diff.renames=false \
+      -c diff.ignoreSubmodules=all -c diff.algorithm=default -c color.ui=false -c core.quotePath=false \
+      diff-tree -p --no-ext-diff --no-textconv --no-renames --no-color --no-color-moved --no-abbrev --diff-algorithm=default \
+      --src-prefix=a/ --dst-prefix=b/ -U3 "$baseoid" "$target" -- "$path" 2>/dev/null
+    fi
+    echo $? > "$tmp/rc"
+  } | head -c "$((limit + 1))" > "$tmp/out"
+  [ "$?" = 0 ] || exit 11
+""" + _FRAME_CHECK + r"""
+  [ "$size" -gt 0 ] || exit 11
+fi
+"""
+
+BRANCH_FILE_DIFF = _COMPARE_RESOLVE + _FILE_DIFF_PATH + r"""
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/recall-branchdiff.XXXXXX") || exit 11
+trap 'rm -rf "$tmp"' EXIT
+target=$headoid allow_add=0
+if [ -n "${want:-}" ]; then [ "${xhead:-}" = "$headoid" ] && [ "${xref:-}" = "$refoid" ] && [ "${xbase:-}" = "$baseoid" ] || exit 25; fi
+""" + _COMMITTED_FILE_DIFF + r"""
+printf '@BRANCHDIFF 1\n@REF refs/heads/%s\n@REFOID %s\n@HEADOID %s\n@BASEOID %s\n@OLDMODE %s\n@NEWMODE %s\n@OLDOID %s\n@NEWOID %s\n@OLDPATH %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
+  "$ref" "$refoid" "$headoid" "$baseoid" "$oldmode" "$newmode" "$oldoid" "$newoid" "$([ "$rn" = 1 ] && printf '%s' "$oldpath")" "$changed" "$size" "$enc"
+"""
+
+# needs: as `COMMIT_DIFF` (commit, parent, limit) plus path (as `STAGED_FILE_DIFF`). Internal contract of the diff of ONE regular
+# file in a commit against the selected parent (the first by default, 1-based selector; a root commit takes none and is compared
+# with the empty tree); no service uses it yet. The commit is validated and its parents are read exactly as in `COMMIT_DIFF`
+# (a full commit id that HEAD reaches; the parent id never comes from the caller), then the committed file diff is that of
+# `BRANCH_FILE_DIFF` (same entry rules, 3 lines of context, bounds and exit codes 12, 22, 23, 24) with one difference: in a root
+# commit a regular file is a plain addition (`@OLDMODE` and `@OLDOID` empty). An addition in any other commit, a deletion and
+# a rename are 23. Exit 0 prints, each line ending with LF:
+#   @COMMITFILEDIFF 1 / @HEADOID <oid> / @COMMITOID <oid> / @PARENTS <oids> / @PARENT <index, empty for a root> / @BASEOID <oid> /
+#   @OLDMODE / @NEWMODE / @OLDOID / @NEWOID / @CHANGED <0|1> / @BYTES <n> / @DATA / <one base64 line, empty when not changed> / @END
+COMMIT_FILE_DIFF = _HELPERS + _GIT_READY + _FILE_DIFF_PATH + _COMMIT_RESOLVE + r"""
+target=$commit
+if [ "$count" = 0 ]; then allow_add=1; else allow_add=0; fi
+if [ -n "${want:-}" ]; then [ "${xhead:-}" = "$headoid" ] && [ "${xbase:-}" = "$baseoid" ] || exit 25; fi
+""" + _COMMITTED_FILE_DIFF + r"""
+printf '@COMMITFILEDIFF 1\n@HEADOID %s\n@COMMITOID %s\n@PARENTS %s\n@PARENT %s\n@BASEOID %s\n@OLDMODE %s\n@NEWMODE %s\n@OLDOID %s\n@NEWOID %s\n@OLDPATH %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
+  "$headoid" "$commit" "$parents" "$index" "$baseoid" "$oldmode" "$newmode" "$oldoid" "$newoid" "$([ "$rn" = 1 ] && printf '%s' "$oldpath")" "$changed" "$size" "$enc"
 """
