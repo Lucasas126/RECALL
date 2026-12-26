@@ -396,6 +396,8 @@ button.fp-chfold:hover:not(:disabled) { background: var(--raised); }
 .dv-gap, .dv-eol { grid-column: 1 / -1; position: sticky; left: 0; padding: 0 10px; font-family: var(--sans); font-size: var(--s-2); color: var(--muted); white-space: nowrap; }
 .dv-gap { border-block: 1px solid var(--line); background: var(--panel); }
 .dv-eol { font-style: italic; }
+.dv-code.dv-add .dv-ch { background: color-mix(in srgb, var(--tok-add) 32%, var(--code-bg)); border-radius: 2px; }
+.dv-code.dv-del .dv-ch { background: color-mix(in srgb, var(--tok-del) 32%, var(--code-bg)); border-radius: 2px; }
 .dv-notice, .dv-status, .dv-state { padding: 6px 14px; font-family: var(--sans); font-size: var(--s-2); color: var(--muted); }
 .dv-notice { border-bottom: 1px solid var(--line); background: var(--panel); }
 .dv-state { display: flex; justify-content: center; padding: 28px 20px; font-size: var(--s-1); text-align: center; }
