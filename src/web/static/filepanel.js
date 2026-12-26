@@ -840,6 +840,7 @@ function tabDropIndex(centers, x) {
             setView: (id) => { focusKey = `view:${id}`; gitCommit.setView(id); },
             toggleFolder: (path) => { focusKey = `fold:${path}`; gitCommit.toggleFolder(path); },
             foldAll: (paths, folded) => gitCommit.setAllFolders(paths, folded),
+            ...changeOpeners("commit"),
           }));
         } else if (gitView === "history" && gitHistory && gitProjects?.state.active) {
           list.setAttribute("aria-busy", String(gitHistory.state.status === "loading"));
@@ -1088,8 +1089,24 @@ function tabDropIndex(centers, x) {
         if (!place || !plan || ref !== gitChanges.state.ref) return null;
         return root.GitDiffTab.card({ agent: explorer.agent, root: place.root, repo: place.path, plan, t });
       }
-      function changeOpeners() {
+      // A file of the commit detail on screen: the exact commit and the parent whose answer is drawn (null for a root commit).
+      function commitCard(file) {
+        const place = gitProjects?.state.active;
+        const shown = gitCommit?.state;
+        const got = shown?.status === "ready" ? shown.data : null;
+        if (!place || !got || got.commit?.commit !== shown.commit || (got.parent ?? null) !== (shown.parent ?? null)) return null;
+        const plan = root.GitDiffTab?.commitPlan(file, { commit: shown.commit, parent: got.parent ?? null });
+        return plan ? root.GitDiffTab.card({ agent: explorer.agent, root: place.root, repo: place.path, plan, t }) : null;
+      }
+      function changeOpeners(kind = "changes") {
         if (!root.GitDiffTab || !root.DiffViewer) return {};
+        if (kind === "commit") {
+          return {
+            canOpenCompare: (file) => Boolean(commitCard(file)),
+            openCompare: (file, event) => { gesture.clear(); const card = commitCard(file); const tab = card && openCard(card, { preview: true }); if (tab?.preview) gesture.note(event, tab.id); },
+            keepCompare: (file) => { const card = commitCard(file); if (card) keepKey(tabKey(card)); },
+          };
+        }
         const preview = (card, event) => {
           gesture.clear();
           const tab = card && openCard(card, { preview: true });
