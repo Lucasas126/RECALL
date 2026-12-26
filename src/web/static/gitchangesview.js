@@ -8,11 +8,17 @@
   const INDENT_PX = 14;   // nesting moves only the name cell; the right-hand tracks stay where they are (see filepanel.css)
 
   // One file of a comparison (also the files of one commit): name cell and the fixed +, -, status tracks. `h` is { el, icon, t }.
-  function diffRow({ el }, f, name, depth, withFolder) {
+  function diffRow({ el }, f, name, depth, withFolder, on = {}) {
     const mono = (cls, text) => el("span", `fp-chcell fp-chcell-${cls}`, text);
     const e = f.entry;
-    const row = el("div", "fp-chrow fp-chrow-dif");
-    row.setAttribute("role", "group");
+    // a supported file of a comparison opens as a diff tab: a real button (Enter and Space work natively)
+    const opens = Boolean(on.canOpenCompare && on.canOpenCompare(e));
+    const row = el(opens ? "button" : "div", opens ? "fp-chrow fp-chrow-dif fp-chopen" : "fp-chrow fp-chrow-dif");
+    if (opens) {
+      row.type = "button";
+      row.addEventListener("click", (event) => on.openCompare(e, event));
+      row.addEventListener("dblclick", () => on.keepCompare(e));
+    } else row.setAttribute("role", "group");
     row.setAttribute("aria-label", f.label);
     const nm = el("span", "fp-chname");
     if (depth) nm.style.paddingLeft = `${depth * INDENT_PX}px`;
@@ -63,14 +69,14 @@
         const li = el("li");
         li.setAttribute("role", "treeitem");
         if (r.type === "dir") { li.setAttribute("aria-expanded", String(r.open)); li.append(foldRow(h, r, on)); }
-        else li.append(diffRow(h, r, r.name, r.depth + 1, false));
+        else li.append(diffRow(h, r, r.name, r.depth + 1, false, on));
         ul.append(li);
       }
     } else {
       ul.setAttribute("aria-label", t("Changed files"));
       for (const f of v.files) {
         const li = el("li");
-        li.append(diffRow(h, f, f.entry.path.split("/").pop(), 0, true));
+        li.append(diffRow(h, f, f.entry.path.split("/").pop(), 0, true, on));
         ul.append(li);
       }
     }

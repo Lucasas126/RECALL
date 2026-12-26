@@ -294,6 +294,7 @@ button.fp-chfold:hover:not(:disabled) { background: var(--raised); }
 .fp-chfold .fp-chcount { grid-column: 2 / -1; justify-self: end; color: var(--muted); font-size: var(--s-2); }
 button.fp-chopen, button.fp-chopen:not(.icon-btn):not(.link):not(.primary) { border: 0; background: none; color: var(--text); text-align: left; cursor: pointer; font: inherit; font-weight: 400; }
 button.fp-chopen:hover:not(:disabled) { background: var(--raised); }
+button.fp-chopen.fp-chrow-dif { font-family: var(--mono); letter-spacing: normal; }
 .fp-chname { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
 .fp-chfold .fp-chname { flex-direction: row; align-items: center; gap: 6px; }
 .fp-chfold .icon { width: 13px; height: 13px; flex-shrink: 0; color: var(--muted); }

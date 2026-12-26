@@ -470,7 +470,7 @@ function tabDropIndex(centers, x) {
       gitCommit: (agent, rootId, path, commit, parent) => request("git/commit", { agent, root: rootId, path, commit, parent }).then((r) => r.json()),
       gitCompare: (agent, rootId, path, ref) => request("git/compare", { agent, root: rootId, path, ref }).then((r) => r.json()),
       // the diff of ONE tracked file (GET only); `signal` aborts it
-      gitDiff: (agent, rootId, path, { file, kind }, { signal } = {}) => request("git/diff", { agent, root: rootId, path, file, kind }, { signal }).then((r) => r.json()),
+      gitDiff: (agent, rootId, path, { file, kind, ref }, { signal } = {}) => request("git/diff", { agent, root: rootId, path, file, kind, ...(kind === "branch" ? { ref } : {}) }, { signal }).then((r) => r.json()),
       gitStatus: (agent, rootId, path) => request("git/status", { agent, root: rootId, path }).then((r) => r.json()),
       removeGitPin: (agent, rootId, path) => request("git/pins", { agent, root: rootId, path }, { method: "DELETE" }).then((r) => r.json()),
     };
@@ -1076,17 +1076,30 @@ function tabDropIndex(centers, x) {
         if (!place || !plan) return null;
         return root.GitDiffTab.card({ agent: explorer.agent, root: place.root, repo: place.path, plan, t });
       }
+      // A file of the Branch comparison on screen: the branch is the one whose answer is drawn (never a default).
+      function compareCard(file) {
+        const place = gitProjects?.state.active;
+        const shown = gitChanges?.state.compare;
+        const ref = shown?.status === "ready" ? shown.data?.reference?.name : null;
+        const plan = root.GitDiffTab?.branchPlan(file, ref);
+        if (!place || !plan || ref !== gitChanges.state.ref) return null;
+        return root.GitDiffTab.card({ agent: explorer.agent, root: place.root, repo: place.path, plan, t });
+      }
       function changeOpeners() {
         if (!root.GitDiffTab || !root.DiffViewer) return {};
+        const preview = (card, event) => {
+          gesture.clear();
+          const tab = card && openCard(card, { preview: true });
+          if (tab?.preview) gesture.note(event, tab.id);
+        };
+        const keep = (card) => { if (card) keepKey(tabKey(card)); };
         return {
           canOpen: (entry) => Boolean(changeCard(entry)),
-          openChange: (entry, event) => {
-            gesture.clear();
-            const card = changeCard(entry);
-            const tab = card && openCard(card, { preview: true });
-            if (tab?.preview) gesture.note(event, tab.id);
-          },
-          keepChange: (entry) => { const card = changeCard(entry); if (card) keepKey(tabKey(card)); },
+          openChange: (entry, event) => preview(changeCard(entry), event),
+          keepChange: (entry) => keep(changeCard(entry)),
+          canOpenCompare: (file) => Boolean(compareCard(file)),
+          openCompare: (file, event) => preview(compareCard(file), event),
+          keepCompare: (file) => keep(compareCard(file)),
         };
       }
       function entryRow(entry) {

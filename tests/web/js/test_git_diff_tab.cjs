@@ -719,3 +719,13 @@ test("branch controller: reference errors are fixed translated texts, never the 
     assert.doesNotMatch(text(sp.element), /MISSING|[A-Z][a-z]+ (the|is|was) /, reason);
   }
 });
+
+test("client gitDiff: a branch request carries its exact ref, a local one never does", async () => {
+  const calls = [];
+  const fetchFn = async (url) => { calls.push(new URL(url, "http://x").searchParams); return { ok: true, status: 200, json: async () => ({}) }; };
+  const client = fp.createFilesClient({ fetchFn, confirm: async () => true });
+  await client.gitDiff("example_agent", "backend:orion", "app", { file: "a.py", kind: "branch", ref: "feat/x y" });
+  await client.gitDiff("example_agent", "backend:orion", "app", { file: "a.py", kind: "net" });
+  assert.deepEqual(Object.fromEntries(calls[0]), { agent: "example_agent", root: "backend:orion", path: "app", file: "a.py", kind: "branch", ref: "feat/x y" });
+  assert.equal(calls[1].has("ref"), false);
+});
