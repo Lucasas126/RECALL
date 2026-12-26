@@ -647,27 +647,39 @@ absent() {
   done
   return 1
 }
-case "${want:-}" in ''|D) ;; *) exit 23;; esac
+case "${want:-}" in ''|D) ;; A) [ "@STAGEDD@" = 1 ] || exit 23;; *) exit 23;; esac
 entries
 [ "$ic" = 0 ] && [ "$hc" = 0 ] && exit 24
-# a staged deletion (HEAD entry, no index entry) is only for the net diff, asked for with the pins of the staged comparison
-# that called it a genuine deletion; the index must still be the one that was classified
-gone=0
+# a staged deletion (HEAD entry, no index entry) or a staged addition (index entry, no HEAD entry) is only for the net diff, asked
+# for with the pins of the staged comparison that called it genuine; the index must still be the one that was classified
+gone=0 fresh=0
 if [ "$ic" = 0 ] && [ "$hc" = 1 ] && [ "${want:-}" = D ] && [ "@STAGEDD@" = 1 ]; then
+  gone=1
+elif [ "$ic" = 1 ] && [ "$hc" = 0 ] && [ "${want:-}" = A ]; then
+  fresh=1
+else
+  [ "$ic" = 1 ] && [ "$hc" = 1 ] && [ "${want:-}" != A ] || exit 23
+fi
+if [ "$gone" = 1 ] || [ "$fresh" = 1 ]; then
   [ -n "${xindex:-}" ] && [ -n "${xhead:-}" ] || exit 23
   indexfp
   [ "$xhead" = "$headoid" ] && [ "$fp" = "$xindex" ] || exit 25
-  gone=1
-else
-  [ "$ic" = 1 ] && [ "$hc" = 1 ] || exit 23
 fi
-hrec=$(tr '\000' '\n' < "$tmp/head")
-[ "${hrec#*"$tab"}" = "$path" ] || exit 23
-set -- ${hrec%%"$tab"*}
-headmode=$1 headtype=$2 headblob=$3
-[ "$headtype" = blob ] || exit 23
-case "$headmode" in 100644|100755) ;; *) exit 23;; esac
-oid "$headblob" || exit 11
+if [ "$fresh" = 1 ]; then
+  # an intent-to-add entry has an index record but no patch (as in STAGED_FILE_DIFF); a real addition always prints a header, even empty
+  git -c diff.external= -c diff.ignoreSubmodules=all diff --cached --no-ext-diff --no-textconv --no-renames --no-color --no-abbrev "$headoid" -- "$path" 2>/dev/null | head -c 1 > "$tmp/ita"
+  [ -s "$tmp/ita" ] || exit 23
+fi
+headmode= headblob=
+if [ "$fresh" = 0 ]; then
+  hrec=$(tr '\000' '\n' < "$tmp/head")
+  [ "${hrec#*"$tab"}" = "$path" ] || exit 23
+  set -- ${hrec%%"$tab"*}
+  headmode=$1 headtype=$2 headblob=$3
+  [ "$headtype" = blob ] || exit 23
+  case "$headmode" in 100644|100755) ;; *) exit 23;; esac
+  oid "$headblob" || exit 11
+fi
 indexmode= indexoid=
 if [ "$gone" = 0 ]; then
   irec=$(tr '\000' '\n' < "$tmp/idx")
@@ -679,7 +691,10 @@ if [ "$gone" = 0 ]; then
   oid "$indexoid" || exit 11
 fi
 cd -P -- "$root" 2>/dev/null || exit 9
-if [ "${want:-}" = D ]; then absent || exit 23; else worktree || exit 23; fi
+# the working tree: a regular file, or (a deletion, or an addition removed again) provably absent
+if [ "${want:-}" = D ]; then absent || exit 23
+elif [ "$fresh" = 1 ]; then worktree || absent || exit 23
+else worktree || exit 23; fi
 {
   git -c diff.external= -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.context=3 -c diff.renames=false \
     -c diff.ignoreSubmodules=all -c diff.algorithm=default -c color.ui=false -c core.quotePath=false \
@@ -692,9 +707,11 @@ if [ "${want:-}" = D ]; then absent || exit 23; else worktree || exit 23; fi
 if [ "$size" = 0 ]; then changed=0; else changed=1; fi
 cp "$tmp/idx" "$tmp/idx0" && cp "$tmp/head" "$tmp/head0" && cp "$tmp/wt" "$tmp/wt0" || exit 11
 entries
-if [ "${want:-}" = D ]; then absent || exit 11; else worktree || exit 11; fi
+if [ "${want:-}" = D ]; then absent || exit 11
+elif [ "$fresh" = 1 ]; then worktree || absent || exit 11
+else worktree || exit 11; fi
 cmp -s "$tmp/idx" "$tmp/idx0" && cmp -s "$tmp/head" "$tmp/head0" && cmp -s "$tmp/wt" "$tmp/wt0" || exit 11
-if [ "$gone" = 1 ]; then indexfp; [ "$fp" = "$xindex" ] || exit 25; fi
+if [ "$gone" = 1 ] || [ "$fresh" = 1 ]; then indexfp; [ "$fp" = "$xindex" ] || exit 25; fi
 [ "$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" = "$headoid" ] || exit 11
 if [ "@NET@" = 1 ]; then
   printf '@@@TAG@@ 1\n@HEADOID %s\n@OLDMODE %s\n@OLDOID %s\n@INDEXMODE %s\n@INDEXOID %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \

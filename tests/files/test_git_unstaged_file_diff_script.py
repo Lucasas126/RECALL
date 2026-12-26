@@ -459,7 +459,7 @@ exit $rc
         text = scripts.UNSTAGED_FILE_DIFF
         for needle in ("diff-files -p", "--no-ext-diff", "--no-textconv", "--no-renames", "-U3", "GIT_LITERAL_PATHSPECS=1"):
             self.assertIn(needle, text)
-        self.assertNotIn("--cached", text)
+        self.assertLessEqual(text.count("--cached"), 1)  # only the net addition probe, unreachable here
         self.assertLess(text.index("( " + scripts.STATUS_PREFLIGHT_BODY), text.index("git -c"))
 
 

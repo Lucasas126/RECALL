@@ -550,7 +550,7 @@ _RENAME_LIMIT = 1000  # `diff.renameLimit` of COMPARE_DIFF and COMMIT_DIFF
 
 
 def _classify(panel, session, scope: str, common: str, project: str, base: str, kind: str, ref: str, commit: str,
-              index: int | None, file: str, only: str | None = None) -> tuple[str, dict]:
+              index: int | None, file: str) -> tuple[str, dict]:
     """("A" or "D", the pinned ids) when `file` is a genuine regular-file addition or deletion of a committed comparison.
 
     Reads the metadata of the same comparison (`COMPARE_DIFF` or `COMMIT_DIFF`, rename detection on, protected paths dropped
@@ -600,7 +600,7 @@ def _classify(panel, session, scope: str, common: str, project: str, base: str, 
     f = found[0]
     if f.old_path is not None or f.submodule:
         raise _unsupported_diff()
-    if f.status == "added" and f.old_mode is None and f.new_mode in _REGULAR_MODES and only != "D":
+    if f.status == "added" and f.old_mode is None and f.new_mode in _REGULAR_MODES:
         return "A", pins
     if f.status == "deleted" and f.new_mode is None and f.old_mode in _REGULAR_MODES:
         return "D", pins
@@ -646,13 +646,14 @@ def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", 
         result = panel._run(session, "file_panel_git_file_diff", "git file diff",
                             scope + assign(**values, want=change) + FILE_DIFF_KINDS[kind])
     elif result.exit_code == 23 and kind == "net":
-        # a path absent on disk: first the script alone (the index entry, if any, is still there), then, for a staged
-        # deletion, the staged comparison must call it a genuine deletion and the script runs on its pins
+        # a path absent on disk, first the script alone (the index entry is still there); otherwise the staged comparison must
+        # call it a genuine regular-file deletion (staged `git rm`) or addition (new in the index, shown against the working
+        # tree) and the script runs on its pins. An addition is only ever the answer of that classification, never of the script
         change = "D"
         result = panel._run(session, "file_panel_git_file_diff", "git file diff",
                             scope + assign(**values, want=change) + FILE_DIFF_KINDS[kind])
         if result.exit_code == 23:
-            _, pins = _classify(panel, session, scope, common, project, base, "staged", ref, commit, index, file, only="D")
+            change, pins = _classify(panel, session, scope, common, project, base, "staged", ref, commit, index, file)
             result = panel._run(session, "file_panel_git_file_diff", "git file diff",
                                 scope + assign(**values, want=change, **pins) + FILE_DIFF_KINDS[kind])
     elif result.exit_code == 23 and kind in ("staged", "branch", "commit"):
@@ -681,5 +682,5 @@ def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", 
         "old_mode": got.old_mode, "new_mode": got.new_mode, "old_oid": got.old_oid, "new_oid": got.new_oid,
         "head": got.head_oid, "reference": {"name": got.ref, "commit": got.ref_oid} if kind == "branch" else None,
         "merge_base": got.base_oid if kind == "branch" else None, "commit": got.commit_oid,
-        "parent": got.parent, "base": got.base_oid if kind == "commit" else None,
+        "parent": got.parent, "base": got.base_oid if kind == "commit" else None, "change": got.change,
     }

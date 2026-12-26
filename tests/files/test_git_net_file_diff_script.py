@@ -212,7 +212,7 @@ class NetFileDiffScriptTests(unittest.TestCase):
     def test_the_diff_runs_against_the_pinned_head_and_a_moved_head_is_a_failure(self):
         self.assertIn("diff-index -p", scripts.NET_FILE_DIFF)
         self.assertIn('-U3 "$headoid" -- "$path"', scripts.NET_FILE_DIFF)
-        self.assertNotIn("--cached", scripts.NET_FILE_DIFF)
+        self.assertEqual(scripts.NET_FILE_DIFF.count("--cached"), 1)  # only the intent-to-add probe of an addition, never the diff itself
         git(self.root, "commit", "-q", "--allow-empty", "-m", "same tree")
         new = git(self.root, "rev-parse", "HEAD")
         orig = git(self.root, "rev-parse", "HEAD~1")
@@ -396,6 +396,164 @@ class NetFileDiffScriptTests(unittest.TestCase):
         got = self.ok("g.txt", want="D", pins=pins)
         self.assertEqual((got["OLDOID"], got["INDEXOID"], got["HEADOID"]), (git(other, "rev-parse", "HEAD:g.txt"), "", head))
         self.fails(25, "g.txt", want="D", pins={**pins, "xindex": "0" * 64})
+
+    # ------------------------------------------------------------------ net additions (staged new file against the working tree)
+    def stage_new(self, name="new.txt", data="n1\nn2\n"):
+        self.write(name, data)
+        git(self.root, "add", "--", name)
+        return self.pins()
+
+    def test_a_staged_new_file_shows_the_current_worktree_content_not_the_index(self):
+        pins = self.stage_new()
+        self.fails(23, "new.txt")  # refused unless the addition is asked for
+        self.fails(23, "new.txt", want="A")  # ... with the pins
+        self.write("new.txt", "edited\nafter add\n")  # edited since it was staged
+        got = self.ok("new.txt", want="A", pins=pins)
+        self.assertEqual((got["CHANGED"], got["OLDMODE"], got["OLDOID"], got["HEADOID"]), ("1", "", "", pins["xhead"]))
+        self.assertEqual((got["INDEXMODE"], got["INDEXOID"]), ("100644", git(self.root, "rev-parse", ":new.txt")))
+        self.assertEqual((added(got["RAW"]), deleted(got["RAW"])), (["edited", "after add"], []))
+        self.assertIn(b"new file mode 100644\n", got["RAW"])
+
+    def test_an_unchanged_staged_new_file_is_still_an_addition(self):
+        pins = self.stage_new()
+        got = self.ok("new.txt", want="A", pins=pins)
+        self.assertEqual((got["CHANGED"], added(got["RAW"])), ("1", ["n1", "n2"]))
+
+    def test_empty_binary_special_and_executable_additions(self):
+        pins = self.stage_new("empty.txt", "")
+        got = self.ok("empty.txt", want="A", pins=pins)
+        self.assertEqual((got["CHANGED"], parse_file_diff(got["RAW"]).hunks), ("1", ()))
+        self.assertIn(b"new file mode 100644\n", got["RAW"])
+        pins = self.stage_new("img.bin", b"\0\1\2")
+        self.assertTrue(parse_file_diff(self.ok("img.bin", want="A", pins=pins)["RAW"]).binary)
+        pins = self.stage_new("sp ace [1].txt", "s\n")
+        self.assertEqual(added(self.ok("sp ace [1].txt", want="A", pins=pins)["RAW"]), ["s"])
+        pins = self.stage_new("d i r/in.txt", "i\n")
+        self.assertEqual(added(self.ok("d i r/in.txt", want="A", pins=pins)["RAW"]), ["i"])
+
+    def test_a_staged_new_file_removed_from_disk_nets_out_to_nothing(self):
+        pins = self.stage_new()
+        (self.root / "new.txt").unlink()
+        got = self.ok("new.txt", want="A", pins=pins)
+        self.assertEqual((got["CHANGED"], got["RAW"], got["OLDOID"], got["INDEXOID"]), ("0", b"", "", git(self.root, "rev-parse", ":new.txt")))
+        pins = self.stage_new("d/f.txt", "x\n")
+        shutil.rmtree(self.root / "d")
+        self.assertEqual(self.ok("d/f.txt", want="A", pins=pins)["CHANGED"], "0")
+
+    def test_an_addition_needs_matching_pins_and_a_stable_index(self):
+        pins = self.stage_new()
+        self.fails(23, "new.txt", want="A", pins={"xhead": pins["xhead"], "xindex": ""})
+        self.fails(25, "new.txt", want="A", pins={**pins, "xhead": "0" * 40})
+        self.fails(25, "new.txt", want="A", pins={**pins, "xindex": "0" * 40})
+        self.write("other.txt", "o\n")
+        git(self.root, "add", "other.txt")  # another entry changed since the classification
+        self.fails(25, "new.txt", want="A", pins=pins)
+        pins = self.pins()
+        self.fails(11, "new.txt", want="A", pins=pins, path_env=self.shim("diff-index", '"$realgit" update-index --chmod=+x new.txt'))  # drift while reading
+
+    def test_an_addition_is_not_trusted_for_other_states(self):
+        pins = self.stage_new()
+        self.fails(23, "a.txt", want="A", pins=pins)  # tracked in HEAD
+        self.write("untracked.txt", "u\n")
+        self.fails(24, "untracked.txt", want="A", pins=pins)
+        git(self.root, "rm", "-q", "--cached", "new.txt")  # not in the index any more: untracked
+        self.fails(24, "new.txt", want="A", pins=self.pins())
+        git(self.root, "add", "-N", "new.txt")  # intent to add
+        self.fails(23, "new.txt", want="A", pins=self.pins())
+        self.fails(25, "new.txt", want="A", pins=pins)  # the classification is older than the index
+        for want in ("a", "AA", "X"):
+            self.fails(23, "new.txt", want=want, pins=pins)
+
+    def test_an_added_symlink_gitlink_and_conflict_are_refused(self):
+        os.symlink("t1", self.root / "ln")
+        git(self.root, "add", "ln")
+        self.fails(23, "ln", want="A", pins=self.pins())
+        git(self.root, "update-index", "--add", "--cacheinfo", f"160000,{git(self.root, 'rev-parse', 'HEAD')},mod")
+        self.fails(23, "mod", want="A", pins=self.pins())
+        git(self.root, "reset", "-q", "--hard")
+        git(self.root, "switch", "-q", "-c", "side")
+        self.write("c.txt", "side\n")
+        git(self.root, "add", "c.txt")
+        git(self.root, "commit", "-qm", "side")
+        git(self.root, "switch", "-q", "main")
+        self.write("c.txt", "main\n")
+        git(self.root, "add", "c.txt")
+        git(self.root, "commit", "-qm", "main")
+        subprocess.run([GIT, "merge", "side"], cwd=self.root, env={**os.environ, **ENV}, capture_output=True)
+        self.fails(23, "c.txt", want="A", pins=self.pins())
+
+    def test_a_replaced_or_symlinked_worktree_path_is_not_an_addition(self):
+        pins = self.stage_new()
+        (self.root / "new.txt").unlink()
+        os.symlink("/nonexistent", self.root / "new.txt")  # dangling: neither a file nor absent
+        self.fails(23, "new.txt", want="A", pins=pins)
+        (self.root / "new.txt").unlink()
+        outside = self.base / "outside.txt"
+        outside.write_text("secret-marker\n")
+        os.symlink(outside, self.root / "new.txt")
+        r = self.run_script("new.txt", want="A", pins=pins)
+        self.assertEqual((r.returncode, r.stdout), (23, ""))
+        (self.root / "new.txt").unlink()
+        (self.root / "new.txt").mkdir()
+        self.fails(23, "new.txt", want="A", pins=pins)
+        (self.root / "new.txt").rmdir()
+        os.mkfifo(self.root / "new.txt")
+        self.fails(23, "new.txt", want="A", pins=pins)
+        (self.root / "new.txt").unlink()
+        pins = self.stage_new("d/f.txt", "x\n")
+        (self.root / "d" / "f.txt").unlink()
+        (self.root / "d").rename(self.root / "e")
+        os.symlink("e", self.root / "d")
+        self.fails(23, "d/f.txt", want="A", pins=pins)
+
+    def test_an_addition_with_a_staged_rename_is_not_an_addition_target_of_a_rename_of_a_protected_origin(self):
+        git(self.root, "mv", "a.txt", "b.txt")
+        pins = self.pins()
+        got = self.ok("b.txt", want="A", pins=pins)  # the script is path-only; the service refuses renames from the classification
+        self.assertEqual(added(got["RAW"]), [f"line {n}" for n in range(1, 21)])
+
+    def test_the_worktree_changing_between_the_reads_is_a_failure_for_an_addition(self):
+        pins = self.stage_new()
+        self.fails(11, "new.txt", want="A", pins=pins, path_env=self.shim("-U3", f'printf "other\\n" > "{self.root}/new.txt"'))
+        (self.base / "shim-done").unlink(missing_ok=True)
+        self.fails(11, "new.txt", want="A", pins=pins, path_env=self.shim("-U3", f'rm -f "{self.root}/new.txt"'))
+        (self.base / "shim-done").unlink(missing_ok=True)
+        (self.root / "new.txt").unlink(missing_ok=True)
+        self.write("new.txt", "n1\nn2\n")
+        (self.root / "new.txt").unlink()  # absent, then reappearing
+        self.fails(11, "new.txt", want="A", pins=pins, path_env=self.shim("-U3", f'printf "back\\n" > "{self.root}/new.txt"'))
+
+    def test_an_addition_writes_nothing_and_does_not_refresh_the_index(self):
+        pins = self.stage_new()
+        self.write("new.txt", "changed later\n")
+        digest = hashlib.sha256((self.gitdir / "index").read_bytes()).hexdigest()
+        snapshot = {p: p.stat().st_mtime_ns for p in self.gitdir.rglob("*") if p.is_file()}
+        self.ok("new.txt", want="A", pins=pins)
+        self.assertEqual(hashlib.sha256((self.gitdir / "index").read_bytes()).hexdigest(), digest)
+        self.assertEqual(snapshot, {p: p.stat().st_mtime_ns for p in self.gitdir.rglob("*") if p.is_file()})
+        self.assertFalse((self.gitdir / "index.lock").exists())
+
+    def test_an_addition_over_the_limit_is_12(self):
+        pins = self.stage_new()
+        self.fails(12, "new.txt", want="A", pins=pins, limit=40)
+
+    def test_sha256_repository_net_addition(self):
+        other = self.base / "p256"
+        other.mkdir()
+        git(other, "init", "-q", "--object-format=sha256", "-b", "main")
+        (other / "f.txt").write_text("f\n")
+        git(other, "add", ".")
+        git(other, "commit", "-q", "-m", "init")
+        self.root, self.gitdir = other, other / ".git"
+        self.common = self.gitdir
+        (other / "n.txt").write_text("n\n")
+        git(other, "add", "n.txt")
+        (other / "n.txt").write_text("changed\n")
+        pins = self.pins()
+        self.assertEqual((len(pins["xhead"]), len(pins["xindex"])), (64, 64))
+        got = self.ok("n.txt", want="A", pins=pins)
+        self.assertEqual((added(got["RAW"]), len(got["INDEXOID"]), got["OLDOID"]), (["changed"], 64, ""))
+        self.fails(25, "n.txt", want="A", pins={**pins, "xindex": "0" * 64})
 
     def test_a_deletion_runs_against_the_pinned_head(self):
         (self.root / "a.txt").unlink()

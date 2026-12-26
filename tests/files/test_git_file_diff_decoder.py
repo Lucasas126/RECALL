@@ -230,6 +230,37 @@ class SyntheticFrameTests(unittest.TestCase):
         refused(self, "net", frame("net", deletion, INDEXMODE="", INDEXOID="", **base))  # an empty entry needs the classification
         refused(self, "net", frame("net", INDEXMODE="", INDEXOID=""))
 
+    def test_a_net_addition_has_no_old_side_and_says_so(self):
+        addition = ADDITION.replace(b"ccccccc", C[:7].encode())
+        plain = decode("net", frame("net", addition, OLDMODE="", OLDOID=""), change="A", head_oid=A)
+        self.assertEqual((plain.change, plain.old_mode, plain.old_oid, plain.new_mode, plain.new_oid, plain.head_oid, plain.diff.additions),
+                         ("A", None, None, None, None, A, 1))  # the index entry is validated, never exposed; the working tree is unknown
+        gone = b"diff --git a/f b/f\ndeleted file mode 100644\nindex " + B[:7].encode() + b"..0000000\n--- a/f\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n"
+        self.assertEqual(decode("net", frame("net", gone), change="D").change, "D")
+        self.assertIsNone(decode("net").change)
+        self.assertIsNone(decode("staged").change)
+        empty = decode("net", frame("net", b"", "0", OLDMODE="", OLDOID=""), change="A")  # added, then removed from disk
+        self.assertEqual((empty.changed, empty.diff, empty.change, empty.old_oid, empty.new_oid), (False, None, "A", None, None))
+        exec_ = decode("net", frame("net", addition.replace(b"100644", b"100755"), OLDMODE="", OLDOID=""), change="A")
+        self.assertEqual((exec_.new_mode, exec_.changed), (None, True))  # the worktree mode is never reported
+        none = dict(OLDMODE="", OLDOID="")
+        refused(self, "net", frame("net", addition, **none))  # an empty HEAD side needs the classification
+        refused(self, "net", frame("net", addition), change="A")  # a HEAD blob and an addition contradict each other
+        refused(self, "net", frame("net", addition, OLDMODE="100644", OLDOID=""), change="A")
+        refused(self, "net", frame("net", addition, OLDMODE="", OLDOID=B), change="A")
+        refused(self, "net", frame("net", addition, INDEXMODE="", INDEXOID="", **none), change="A")  # an addition has an index entry
+        refused(self, "net", frame("net", addition, INDEXMODE="120000", **none), change="A")
+        refused(self, "net", frame("net", addition, **none), change="A", head_oid=B)
+        refused(self, "net", frame("net", gone, **none), change="A")  # the opposite patch
+        refused(self, "net", frame("net", PATCH, **none), change="A")
+        refused(self, "net", frame("net", addition + b"-x\n", **none), change="A")
+        refused(self, "net", frame("net", addition.replace(b"100644", b"120000"), **none), change="A")
+        refused(self, "net", frame("net", b"", "1", **none), change="A")
+        refused(self, "net", frame("net", b"", "0"), change="D")  # a deletion is never unchanged
+        for kind in ("staged", "unstaged"):
+            with self.subTest(kind=kind), self.assertRaises(GitFileDiffError):
+                decode(kind, change="A")
+
     def test_the_net_head_blob_is_validated(self):
         for key, value in (("OLDOID", ""), ("OLDOID", "x" * 40), ("OLDOID", "0" * 40), ("OLDOID", B[:39]), ("OLDOID", "b" * 64),
                            ("OLDMODE", ""), ("OLDMODE", "120000"), ("OLDMODE", "160000"), ("OLDMODE", "100666")):

@@ -61,6 +61,7 @@ class GitFileDiff:
     base_oid: str | None = None  # `branch`: the merge base; `commit`: the selected parent, or the empty tree
     commit_oid: str | None = None
     parent: int | None = None  # 1-based index of the parent compared against, None for a root commit
+    change: str | None = None  # "A" or "D" when the caller classified the file as an addition or a deletion, else None
 
 
 def _fail(what: str) -> GitFileDiffError:
@@ -105,7 +106,7 @@ def decode_file_diff(text: str, kind: str, *, ref: str | None = None, commit: st
     if (ref is not None) != (kind == "branch") or (commit is not None) != (kind == "commit") or (parent is not None and kind != "commit"):
         raise _fail("request")
     if change not in (None, "A", "D") or (change is not None and kind not in ("staged", "unstaged", "net", "branch", "commit")) \
-            or (change == "A" and kind in ("unstaged", "net")):
+            or (change == "A" and kind == "unstaged"):
         raise _fail("request")
     if head_oid is not None and (not isinstance(head_oid, str) or not _OID.fullmatch(head_oid)):
         raise _fail("request")
@@ -136,10 +137,10 @@ def decode_file_diff(text: str, kind: str, *, ref: str | None = None, commit: st
     count = int(values["BYTES"])
     if count > max_bytes:
         raise FileDiffTooLarge("git file diff is too large")
-    result = _fields(kind, values, ref, commit, parent, head_oid, change)
+    result = dataclasses.replace(_fields(kind, values, ref, commit, parent, head_oid, change), change=change)
     raw = _payload(lines[-3], count)
     two_sided = kind in ("staged", "branch", "commit")
-    if change is not None and not changed:
+    if change is not None and not changed and not (kind == "net" and change == "A"):  # an addition removed from disk is empty
         raise _fail("unchanged")
     if not changed:
         if count or lines[-3] or (two_sided and (result.old_mode, result.old_oid) != (result.new_mode, result.new_oid)):
@@ -173,7 +174,12 @@ def _one_sided(raw: bytes, diff: FileDiff, change: str, result: GitFileDiff) -> 
     mode = result.new_mode if change == "A" else result.old_mode
     header = ("new file mode " if change == "A" else "deleted file mode ") + (mode or "")
     head = raw.split(b"\n", 3)
-    if len(head) < 3 or not head[0].startswith(b"diff --git ") or head[1].decode("utf-8", "replace") != header:
+    line = head[1].decode("utf-8", "replace") if len(head) > 1 else ""
+    if result.kind == "net" and change == "A":  # the mode is the working tree's, which the frame does not carry: regular only
+        ok = line in ("new file mode 100644", "new file mode 100755")
+    else:
+        ok = line == header
+    if len(head) < 3 or not head[0].startswith(b"diff --git ") or not ok:
         raise _fail("patch")
     if result.kind == "net" and change == "D":  # the patch must be of the HEAD blob the frame names
         match = re.fullmatch(rb"index ([0-9a-f]+)\.\.0+", head[2])
@@ -210,12 +216,19 @@ def _fields(kind: str, v: dict[str, str], ref: str | None, commit: str | None, p
         # the old side is the index entry; the working tree is never hashed, so its id and mode are not known
         return GitFileDiff(kind, v["CHANGED"] == "1", None, _mode(v["INDEXMODE"]), None, v["INDEXOID"], None, v["HEADOID"])
     if kind == "net":
-        old_mode, old_oid = _mode(v["OLDMODE"]), v["OLDOID"]  # the blob of HEAD, not the index entry
-        if change == "D" and v["INDEXMODE"] == "" and v["INDEXOID"] == "":  # staged away: no index entry
-            _oids(v["HEADOID"], old_oid)
-        else:
-            _oids(v["HEADOID"], old_oid, v["INDEXOID"])
+        if change == "A":  # a staged addition: nothing in HEAD, the index entry exists (validated, never exposed)
+            if v["OLDMODE"] != "" or v["OLDOID"] != "" or v["INDEXMODE"] == "" or v["INDEXOID"] == "":
+                raise _fail("sides")
+            old_mode = old_oid = None
+            _oids(v["HEADOID"], v["INDEXOID"])
             _mode(v["INDEXMODE"])
+        else:
+            old_mode, old_oid = _mode(v["OLDMODE"]), v["OLDOID"]  # the blob of HEAD, not the index entry
+            if change == "D" and v["INDEXMODE"] == "" and v["INDEXOID"] == "":  # staged away: no index entry
+                _oids(v["HEADOID"], old_oid)
+            else:
+                _oids(v["HEADOID"], old_oid, v["INDEXOID"])
+                _mode(v["INDEXMODE"])
         if head_oid is not None and v["HEADOID"] != head_oid:
             raise _fail("head")
         # the old side is the HEAD blob; the index entry is only validated, and the working tree is never hashed
