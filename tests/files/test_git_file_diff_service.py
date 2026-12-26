@@ -287,6 +287,173 @@ class FileDiffServiceTests(unittest.TestCase):
         self.assertEqual((base != head, staged_head == base), (True, True))
         self.assertTrue(calls)
 
+    # ------------------------------------------------------------------ renames (branch and non-root commit)
+    def rename_repo(self, edit=None, old="a.txt", new="b.txt"):
+        git(self.repo, "branch", "before")
+        git(self.repo, "mv", old, new)
+        if edit is not None:
+            (self.repo / new).write_text(edit)
+        return self.commit("rename")
+
+    def test_a_rename_is_shown_with_its_verified_old_path(self) -> None:
+        self.rename_repo(LINES.replace("line 10\n", "ten\n"))
+        for kind, extra in self.kinds_for():
+            with self.subTest(kind=kind):
+                body = self.diff(kind, "b.txt", **extra)
+                self.assertEqual((body["change"], body["old_path"], body["file"], body["changed"]), ("R", "a.txt", "b.txt", True))
+                self.assertEqual((body["old_mode"], body["new_mode"], self.added(body)), ("100644", "100644", ["ten"]))
+                self.assertEqual(body["old_oid"], git(self.repo, "rev-parse", "before:a.txt"))
+                self.assertEqual(body["new_oid"], git(self.repo, "rev-parse", "HEAD:b.txt"))
+                self.assertEqual(body["head"], git(self.repo, "rev-parse", "HEAD"))
+                self.assertEqual(self.code(kind, "a.txt", **extra), (400, "file_diff_unsupported"))  # the origin is not the destination
+
+    def test_a_pure_rename_has_no_hunks_and_a_mode_change_and_binary_are_kept(self) -> None:
+        (self.repo / "img.bin").write_bytes(bytes(range(256)) * 4)
+        self.commit("binary")
+        git(self.repo, "branch", "before")
+        git(self.repo, "mv", "a.txt", "b.txt")
+        os.chmod(self.repo / "secret.txt", 0o755)
+        git(self.repo, "mv", "secret.txt", "c.txt")
+        git(self.repo, "mv", "img.bin", "pic.bin")
+        (self.repo / "pic.bin").write_bytes(bytes(range(256)) * 4 + b"\0")
+        self.commit("renames")
+        for kind, extra in self.kinds_for():
+            with self.subTest(kind=kind):
+                pure = self.diff(kind, "b.txt", **extra)
+                self.assertEqual((pure["change"], pure["old_path"], pure["diff"]["hunks"], pure["old_oid"] == pure["new_oid"]), ("R", "a.txt", [], True))
+                moded = self.diff(kind, "c.txt", **extra)
+                self.assertEqual((moded["old_mode"], moded["new_mode"], moded["diff"]["hunks"]), ("100644", "100755", []))
+                self.assertTrue(self.diff(kind, "pic.bin", **extra)["diff"]["binary"])
+
+    def test_a_rename_with_a_mode_change_keeps_both_modes(self) -> None:
+        git(self.repo, "branch", "before")
+        git(self.repo, "mv", "a.txt", "b.txt")
+        os.chmod(self.repo / "b.txt", 0o755)
+        self.commit("rename and chmod")
+        for kind, extra in self.kinds_for():
+            with self.subTest(kind=kind):
+                body = self.diff(kind, "b.txt", **extra)
+                self.assertEqual((body["old_mode"], body["new_mode"], body["diff"]["hunks"]), ("100644", "100755", []))
+
+    def test_special_character_rename_paths_are_literal(self) -> None:
+        (self.repo / "q [1] *.txt").write_text(LINES)
+        self.commit("names")
+        git(self.repo, "branch", "before")
+        (self.repo / "d i r").mkdir()
+        git(self.repo, "mv", "q [1] *.txt", 'd i r/caf\u00e9 ?.txt')
+        self.commit("rename")
+        for kind, extra in self.kinds_for():
+            with self.subTest(kind=kind):
+                body = self.diff(kind, 'd i r/caf\u00e9 ?.txt', **extra)
+                self.assertEqual((body["change"], body["old_path"]), ("R", "q [1] *.txt"))
+
+    def test_a_copy_ambiguous_and_non_regular_renames_are_unsupported(self) -> None:
+        git(self.repo, "branch", "before")
+        (self.repo / "copy.txt").write_text(LINES)  # a.txt stays: a copy, not a rename
+        os.symlink("a.txt", self.repo / "link")
+        self.commit("copy and link")
+        base = git(self.repo, "rev-parse", "HEAD")
+        git(self.repo, "branch", "before2")
+        git(self.repo, "mv", "link", "link2")
+        git(self.repo, "rm", "-q", "-f", "secret.txt")
+        (self.repo / "other.txt").write_text("".join(f"x {i}\n" for i in range(30)))  # dissimilar: add and delete
+        self.commit("link move")
+        head = git(self.repo, "rev-parse", "HEAD")
+        self.assertEqual(self.code("branch", "link2", ref="before2"), (400, "file_diff_unsupported"))
+        self.assertEqual(self.code("commit", "link2", commit=head), (400, "file_diff_unsupported"))
+        self.assertEqual(self.added(self.diff("commit", "other.txt", commit=head)), [f"x {i}" for i in range(30)])
+        self.assertEqual(base != head, True)
+
+    def test_a_root_commit_is_never_a_rename(self) -> None:
+        root = git(self.repo, "rev-parse", "HEAD")
+        self.assertEqual(self.diff("commit", "a.txt", commit=root)["change"], None)
+
+    def test_the_client_cannot_name_an_old_path(self) -> None:
+        self.rename_repo()
+        with self.assertRaises(TypeError):
+            self.diff("branch", "b.txt", ref="before", old_path="a.txt")
+
+    def test_a_rename_with_a_protected_origin_or_destination_leaks_nothing_and_runs_no_patch(self) -> None:
+        git(self.repo, "branch", "before")
+        git(self.repo, "mv", "a.txt", "visible.txt")
+        git(self.repo, "mv", "secret.txt", "other.txt")
+        self.commit("renames")
+        self.session.rules = Mock(reason=lambda path, cwd=".": "protected" if "secret" in path else None)
+        wanted = []
+        real = self.session.backend.run
+        self.session.backend.run = lambda command, *a, **kw: (wanted.append("want=" in command), real(command, *a, **kw))[1]
+        for kind, extra in self.kinds_for():
+            with self.subTest(kind=kind):
+                err = self.refused(kind, "visible.txt", **extra)  # the comparison is partial: a hidden entry exists
+                self.assertEqual(err.body.get("code"), "file_diff_unsupported")
+                self.assertNotIn("secret", str(err.body).lower())
+        self.assertNotIn(True, wanted)  # no classified patch was ever requested
+
+    def test_a_protected_destination_runs_no_script(self) -> None:
+        self.rename_repo(old="a.txt", new="secret-moved.txt")
+        self.session.rules = Mock(reason=lambda path, cwd=".": "protected" if "secret" in path else None)
+        calls = self.spy_runs()
+        for kind, extra in self.kinds_for():
+            self.assertEqual(self.code(kind, "secret-moved.txt", **extra), (403, "protected_path"))
+        self.assertNotIn("FILE_DIFF", calls)
+
+    def test_the_old_path_is_checked_again_just_before_the_patch(self) -> None:
+        self.rename_repo()
+        state = {"late": False}
+        self.session.rules = Mock(reason=lambda path, cwd=".": "protected" if state["late"] and path.endswith("a.txt") else None)
+        from src.service import git_projects
+        classify = git_projects._classify
+
+        def after_classify(*a, **kw):
+            out = classify(*a, **kw)
+            state["late"] = True  # the protection appears once the pair is classified, before the patch
+            return out
+
+        wanted = []
+        real = self.session.backend.run
+        self.session.backend.run = lambda command, *a, **kw: (wanted.append("want=" in command), real(command, *a, **kw))[1]
+        with patch("src.service.git_projects._classify", after_classify):
+            for kind, extra in self.kinds_for():
+                with self.subTest(kind=kind):
+                    state["late"] = False
+                    wanted.clear()
+                    err = self.refused(kind, "b.txt", **extra)
+                    self.assertEqual((err.status, err.body.get("code")), (400, "file_diff_unsupported"))
+                    self.assertNotIn("a.txt", str(err.body))
+                    self.assertNotIn(True, wanted)
+        state["late"] = False
+        self.session.backend.run = real
+        self.assertEqual(self.diff("branch", "b.txt", ref="before")["change"], "R")
+
+    def test_rename_limit_and_a_rename_that_moves_are_refused(self) -> None:
+        self.rename_repo()
+        (self.repo / "n1.txt").write_text("1\n")
+        (self.repo / "n2.txt").write_text("2\n")
+        git(self.repo, "rm", "-q", "-f", "secret.txt")
+        self.commit("one deleted, two added")
+        with patch("src.service.git_projects._RENAME_LIMIT", 1):
+            self.assertEqual(self.code("branch", "b.txt", ref="before"), (400, "file_diff_unsupported"))
+        self.assertEqual(self.diff("branch", "b.txt", ref="before")["change"], "R")
+        real = self.session.backend.run
+        state = {"moved": False}
+
+        def moving(command, *a, **kw):
+            if "want=" in command and not state["moved"]:
+                state["moved"] = True
+                (self.repo / "later.txt").write_text("l\n")
+                self.commit("moves HEAD")
+            return real(command, *a, **kw)
+
+        self.session.backend.run = moving
+        self.assertEqual(self.code("branch", "b.txt", ref="before"), (409, "file_diff_stale"))
+
+    def test_a_modified_unrenamed_file_is_not_classified_as_a_rename(self) -> None:
+        self.rename_repo()
+        (self.repo / "b.txt").write_text(LINES.replace("line 3\n", "three\n"))
+        self.commit("edit after the rename")
+        self.assertEqual(self.diff("branch", "b.txt", ref="before")["change"], "R")
+        self.assertEqual(self.diff("commit", "b.txt", commit=git(self.repo, "rev-parse", "HEAD"))["change"], None)
+
     # ------------------------------------------------------------------ additions and deletions (branch and non-root commit)
     def kinds_for(self, base_branch="before"):
         head = git(self.repo, "rev-parse", "HEAD")
