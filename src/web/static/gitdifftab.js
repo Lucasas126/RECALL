@@ -284,6 +284,11 @@
       if (!tab.diff.mixed || !KINDS.includes(kind)) throw new Error("invalid diff kind for this tab");
       onSelect(kind);
     }
+    // The tab is shown or hidden: a hidden one keeps its drawing where it is and a refresh that answers meanwhile waits too.
+    function setActive(on) {
+      if (state.status === "disposed") return;
+      viewer.setActive(on);
+    }
     function dispose() {
       if (state.status === "disposed") return;
       stop();
@@ -292,7 +297,7 @@
       element.replaceChildren();
       element.removeAttribute("aria-busy");
     }
-    return { element, state, load, select, focusSelector, focusContent, dispose };
+    return { element, state, load, select, focusSelector, focusContent, setActive, dispose };
   }
 
   // The panel of a diff tab: a controller mounted in the document body of `entry`. The selector retargets the tab in the store;
@@ -313,6 +318,7 @@
     entry.docBody.replaceChildren(ctl.element);
     entry.render = () => ctl.load();
     entry.focusContent = () => ctl.focusContent();
+    entry.setActive = (on) => ctl.setActive(on);
     entry.dispose = () => ctl.dispose();
     return ctl;
   }

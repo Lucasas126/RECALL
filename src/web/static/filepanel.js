@@ -1380,8 +1380,10 @@ function tabDropIndex(centers, x) {
     }
     function syncPanels() {
       filesPanel.hidden = store.active !== "files";
-      for (const [id, entry] of panels) entry.panel.hidden = store.active !== id;
+      // a panel that stops being shown pauses its drawing before it is hidden (a hidden box forgets its scroll); one shown resumes after
+      for (const [id, entry] of panels) if (store.active !== id) { entry.setActive?.(false); entry.panel.hidden = true; }
       const entry = panels.get(store.active);
+      if (entry) { entry.panel.hidden = false; entry.setActive?.(true); }
       if (entry && !entry.loaded) { entry.loaded = true; entry.render(); }
     }
     function activate(id, { focusTab = false, remember = true } = {}) {

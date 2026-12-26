@@ -282,6 +282,7 @@ function fakeViewer(opts = {}) {
     setLayout(x) { v.calls.push(["layout", x]); v.state.wanted = x; v.state.layout = v.state.splitAvailable ? x : "unified"; v.opts.onChange?.(v.state); },
     next() { v.calls.push(["next"]); v.state.block = Math.min(v.state.block + 1, v.state.blocks - 1); v.opts.onChange?.(v.state); return true; },
     previous() { v.calls.push(["previous"]); v.state.block = Math.max(v.state.block - 1, 0); v.opts.onChange?.(v.state); return true; },
+    setActive(x) { v.calls.push(["active", x]); },
     show(a) { if (v.fail) throw v.fail; v.shown.push(a); }, cancel() { v.cancelled++; }, destroy() { v.destroyed++; }, state: { status: "idle", layout: "unified", wanted: "unified", wrap: false, splitAvailable: false, block: -1, blocks: 0 } };
   return v;
 }
@@ -1106,4 +1107,18 @@ test("focus: mountPanel gives the panel a focusContent that the explorer calls a
   assert.match(src, /focusContent/);
   const mount = fs.readFileSync(path.join(STATIC, "gitdifftab.js"), "utf8");
   assert.match(mount, /entry\.focusContent\s*=/);
+});
+
+test("setActive on the controller reaches the viewer and is ignored once disposed; mountPanel exposes it on the entry", async () => {
+  const { viewer, ctl } = rig();
+  ctl.setActive(false); ctl.setActive(true);
+  assert.deepEqual(viewer.calls.filter((c) => c[0] === "active"), [["active", false], ["active", true]]);
+  ctl.dispose(); ctl.setActive(false);
+  assert.equal(viewer.calls.filter((c) => c[0] === "active").length, 2);
+  const tab = { id: "d1", agent: "example_agent", root: "backend:orion", path: "app", diff: { file: "src/a.py", kind: "net", mixed: false } };
+  const entry = { docBody: el("div") };
+  const v = fakeViewer();
+  gd.mountPanel({ store: {}, tab, entry, client: {}, t, el, createViewer: () => v, hooks: {} });
+  entry.setActive(false);
+  assert.deepEqual(v.calls.at(-1), ["active", false]);
 });
