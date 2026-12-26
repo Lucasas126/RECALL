@@ -210,6 +210,21 @@ class BranchFileDiffScriptTests(unittest.TestCase):
         git(self.root, "checkout", "-q", "main")
         self.fails(18, ref="other")
 
+    def test_two_merge_bases_from_a_commit_tree_dag_are_refused(self):
+        tree = git(self.root, "rev-parse", "HEAD^{tree}")
+        root = git(self.root, "rev-parse", "HEAD")
+        def mk(message, *parents):
+            args = ["commit-tree", tree, "-m", message]
+            for parent in parents:
+                args += ["-p", parent]
+            return git(self.root, *args)
+        a, b = mk("A", root), mk("B", root)
+        ab, ba = mk("A+B", a, b), mk("B+A", b, a)
+        git(self.root, "update-ref", "refs/heads/topic", ab)
+        git(self.root, "reset", "-q", "--hard", ba)
+        self.assertEqual(sorted(git(self.root, "merge-base", "--all", "topic", "HEAD").split()), sorted([a, b]))
+        self.fails(19)
+
     def test_overflow_is_an_error_never_a_truncated_success(self):
         self.diverge()
         self.fails(12, limit=40)
