@@ -92,6 +92,9 @@
     let token = 0, pending = null, run = null, current = null, panelWidth = null, wanted = "unified", observer = null;
     state.layout = "unified";
     state.wanted = "unified";
+    state.wrap = false;
+    let userWrap = null;   // null: follow the layout drawn (split wraps, unified does not); true/false: the caller chose
+    const applyWrap = () => { state.wrap = userWrap ?? state.layout === "split"; mark("dv-wrap", state.wrap); };
     const effective = () => (wanted === "split" && panelWidth != null && panelWidth >= SPLIT_MIN_WIDTH ? "split" : "unified");
     const mark = (cls, on) => {
       const has = rootEl.className.split(" ").includes(cls);
@@ -126,6 +129,7 @@
       current = m;
       state.layout = effective();
       mark("dv-split", state.layout === "split");
+      applyWrap();
       const kids = m.notices.map((n) => el("div", "dv-notice", noticeText(n)));
       rootEl.style.setProperty("--dv-digits", String(m.digits));
       if (m.state !== "lines") {
@@ -202,9 +206,11 @@
       status.textContent = t("Stopped at {n} of {total} lines", { n: state.drawn, total: state.total });
     }
 
+    // true or false overrides the default of the layout; null goes back to it. Only a class changes: nothing is rebuilt.
     function setWrap(on) {
-      if (on) rootEl.className = rootEl.className.split(" ").includes("dv-wrap") ? rootEl.className : `${rootEl.className} dv-wrap`;
-      else rootEl.className = rootEl.className.split(" ").filter((c) => c !== "dv-wrap").join(" ");
+      if (on !== null && typeof on !== "boolean") throw new Error("invalid wrap: use true, false or null");
+      userWrap = on;
+      applyWrap();
     }
 
     // Layout: "split" is only effective while the panel is at least SPLIT_MIN_WIDTH wide. A change of the effective layout redraws
@@ -212,7 +218,7 @@
     function relayout() {
       const next = effective();
       if (next === state.layout) return;
-      if (!current || current.state !== "lines") { state.layout = next; mark("dv-split", next === "split"); return; }   // nothing drawn depends on it
+      if (!current || current.state !== "lines") { state.layout = next; mark("dv-split", next === "split"); applyWrap(); return; }   // nothing drawn depends on it
       if (state.status !== "cancelled") start(current);   // a cancelled render keeps the layout it was drawn in
     }
     function setLayout(value) {
