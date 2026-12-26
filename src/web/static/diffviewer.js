@@ -14,6 +14,73 @@
   const INTRALINE_MAX_CELLS = 6000;  // size of the table of what is left once the common start and end are cut off
   const SPLIT_MIN_WIDTH = 640;   // of the PANEL that holds the viewer, not of the window
 
+  const HIGHLIGHT_MAX_CHARS = 200000;   // per hunk and side: a longer text is drawn plain
+  // Only languages of the bundled highlight.js build; anything else is drawn plain.
+  const LANGUAGES = { py: "python", js: "javascript", mjs: "javascript", cjs: "javascript", jsx: "javascript", ts: "typescript", tsx: "typescript",
+    json: "json", jsonl: "json", sh: "bash", bash: "bash", zsh: "bash", yml: "yaml", yaml: "yaml", html: "xml", htm: "xml", xml: "xml", svg: "xml",
+    css: "css", sql: "sql", md: "markdown", diff: "diff", patch: "diff", toml: "ini", ini: "ini", cfg: "ini", conf: "ini" };
+  function languageOf(file) {
+    const name = String(file ?? "").split("/").pop().toLowerCase();
+    if (name === "dockerfile") return "dockerfile";
+    const dot = name.lastIndexOf(".");
+    return dot > 0 || (dot === 0 && name.length > 1) ? LANGUAGES[name.slice(dot + 1)] || null : null;
+  }
+
+  // ---- syntax highlighting ----
+  // highlight.js returns a string of markup. It is never put in the page: this reads it with a strict reader that accepts only
+  // <span class="..."> with plain class names, </span>, the five entities highlight.js writes and text, and gives back runs of
+  // text with the classes they sit in. Anything else, or text that is not exactly the input, means "no highlighting".
+  const TOKEN = /<span class="([\w -]+)">|<\/span>|&(amp|lt|gt|quot|#x27);|[^<&]+/y;
+  const ENTITY = { amp: "&", lt: "<", gt: ">", quot: '"', "#x27": "'" };
+  function parseMarkup(html) {
+    const out = [], stack = [];
+    TOKEN.lastIndex = 0;
+    while (TOKEN.lastIndex < html.length) {
+      const at = TOKEN.lastIndex, m = TOKEN.exec(html);
+      if (!m || m.index !== at) return null;
+      if (m[1] !== undefined) { if (m[1].split(" ").some((c) => !/^[\w-]+$/.test(c))) return null; stack.push(m[1]); }
+      else if (m[0] === "</span>") { if (!stack.length) return null; stack.pop(); }
+      else out.push({ text: m[2] ? ENTITY[m[2]] : m[0], stack: stack.slice() });
+    }
+    return stack.length ? null : out;
+  }
+
+  // The lines of one side of a hunk as runs [{text, stack}] per line, or null (no language, too long, highlight.js failed or its
+  // answer does not match the text). The lines are highlighted together, so a comment or string that spans lines stays whole.
+  function highlightLines(hljs, language, lines) {
+    if (!hljs || !language || !lines.length || typeof hljs.highlight !== "function") return null;
+    const text = lines.join("\n");
+    if (text.length > HIGHLIGHT_MAX_CHARS) return null;
+    let html;
+    try {
+      if (typeof hljs.getLanguage === "function" && !hljs.getLanguage(language)) return null;
+      html = hljs.highlight(text, { language, ignoreIllegals: true }).value;
+    } catch (e) { return null; }
+    const runs = typeof html === "string" ? parseMarkup(html) : null;
+    if (!runs || runs.map((r) => r.text).join("") !== text) return null;
+    const out = [[]];
+    for (const r of runs) {
+      const parts = r.text.split("\n");
+      parts.forEach((part, i) => {
+        if (i) out.push([]);
+        if (part) out[out.length - 1].push({ text: part, stack: r.stack });
+      });
+    }
+    return out.length === lines.length ? out : null;
+  }
+
+  // The part of the runs of a line between two character offsets, as pieces [{text, stack}].
+  function sliceRuns(runs, from, to) {
+    const out = [];
+    let pos = 0;
+    for (const r of runs) {
+      const a = Math.max(from, pos), b = Math.min(to, pos + r.text.length);
+      if (a < b) out.push({ text: r.text.slice(a - pos, b - pos), stack: r.stack });
+      pos += r.text.length;
+    }
+    return out;
+  }
+
   const bad = (what) => { throw new Error(`invalid diff: ${what}`); };
   const isNo = (v) => v === null || (Number.isInteger(v) && v >= 0);
 
@@ -41,6 +108,7 @@
     }
     notices();
     let prevEnd = 0, digits = 1;
+    model.hunks = [];
     for (const h of diff.hunks) {
       if (!Number.isInteger(h.old_start) || !Number.isInteger(h.old_count) || !Array.isArray(h.lines)) bad("hunk");
       // an empty old side (count 0) is positioned AFTER old_start; otherwise old_start is the first old line
@@ -49,14 +117,21 @@
       if (hidden < 0) bad("hunks overlap");
       if (hidden > 0) model.rows.push({ type: "gap", hidden, section: h.section || "" });
       prevEnd = h.old_count === 0 ? h.old_start : h.old_start + h.old_count - 1;
+      const side = { old: [], new: [], runs: null };   // the text of each side of the hunk, highlighted together on demand
+      model.hunks.push(side);
       for (const l of h.lines) {
         if (!(l.kind in KINDS) || typeof l.text !== "string" || !isNo(l.old_no) || !isNo(l.new_no)) bad("line");
         digits = Math.max(digits, String(l.old_no ?? 0).length, String(l.new_no ?? 0).length);
-        model.rows.push({ type: "line", kind: l.kind, text: l.text, oldNo: l.old_no, newNo: l.new_no, noEol: l.ending === "none" });
+        const row = { type: "line", kind: l.kind, text: l.text, oldNo: l.old_no, newNo: l.new_no, noEol: l.ending === "none", side, at: 0 };
+        if (l.kind === "deleted") { row.at = side.old.length; side.old.push(l.text); }
+        else if (l.kind === "added") { row.at = side.new.length; side.new.push(l.text); }
+        else { row.at = side.new.length; side.old.push(l.text); side.new.push(l.text); }
+        model.rows.push(row);
         model.lines++;
       }
     }
     model.digits = digits;
+    model.language = languageOf(answer.file);
     pairRuns(model.rows);
     return model;
   }
@@ -159,7 +234,7 @@
 
   const visible = (text) => text.replace(/\r/g, "\u240d");   // a CR that is part of the line shows as a symbol
 
-  function createDiffViewer({ el, t, schedule, cancel, chunk = DEFAULT_CHUNK, ResizeObserver: RO = globalThis.ResizeObserver }) {
+  function createDiffViewer({ el, t, schedule, cancel, chunk = DEFAULT_CHUNK, ResizeObserver: RO = globalThis.ResizeObserver, hljs = globalThis.hljs }) {
     if (typeof el !== "function" || typeof t !== "function") throw new Error("createDiffViewer needs el and t");
     const later = schedule || ((fn) => setTimeout(fn, 0));
     const unlater = cancel || ((id) => clearTimeout(id));
@@ -230,18 +305,52 @@
       return m;
     }
 
-    // The code cell of one line: plain text, or text nodes and small spans when it has a mate whose text differs inside the line.
+    // The highlighted runs of a row, or null: each side of a hunk is highlighted once, the first time one of its lines is drawn.
+    function runsOf(r) {
+      if (!r.side || !current || !current.language) return null;
+      const side = r.side;
+      if (!side.runs) side.runs = { old: highlightLines(hljs, current.language, side.old), new: highlightLines(hljs, current.language, side.new) };
+      const lines = r.kind === "deleted" ? side.runs.old : side.runs.new;
+      return lines ? lines[r.at] : null;
+    }
+
+    // Puts pieces [{text, stack}] into `into` as nested spans that carry only the class names of highlight.js and text nodes.
+    function appendPieces(into, pieces) {
+      const open = [{ cls: "", node: into }];
+      for (const p of pieces) {
+        let k = 1;
+        while (k < open.length && k <= p.stack.length && open[k].cls === p.stack[k - 1]) k++;
+        open.length = k;
+        for (; k <= p.stack.length; k++) {
+          const node = el("span", p.stack[k - 1]);
+          open[k - 1].node.append(node);
+          open.push({ cls: p.stack[k - 1], node });
+        }
+        open[open.length - 1].node.append(visible(p.text));
+      }
+    }
+
+    // The code cell of one line: plain text, or text nodes and small spans when it has a mate whose text differs inside the line
+    // or the file has a language. The text is the same in every case.
     function codeCell(cls, r) {
       const cell = el("span", cls);
-      if (!r.mate) { cell.textContent = visible(r.text); return cell; }
-      if (r.pair === undefined) {   // computed once for the pair, read by both sides
+      const runs = runsOf(r);
+      if (r.mate && r.pair === undefined) {   // computed once for the pair, read by both sides
         const deleted = r.kind === "deleted";
         const got = intraline(deleted ? r.text : r.mate.text, deleted ? r.mate.text : r.text);
         r.pair = got ? (deleted ? got.old : got.new) : null;
         r.mate.pair = got ? (deleted ? got.new : got.old) : null;
       }
-      if (!r.pair) { cell.textContent = visible(r.text); return cell; }
-      for (const seg of r.pair) cell.append(seg.changed ? el("span", "dv-ch", visible(seg.text)) : visible(seg.text));
+      if (!runs && !r.pair) { cell.textContent = visible(r.text); return cell; }
+      if (!r.pair) { appendPieces(cell, runs); return cell; }
+      let at = 0;
+      for (const seg of r.pair) {
+        const end = at + seg.text.length;
+        if (!runs) cell.append(seg.changed ? el("span", "dv-ch", visible(seg.text)) : visible(seg.text));
+        else if (seg.changed) { const mark = el("span", "dv-ch"); appendPieces(mark, sliceRuns(runs, at, end)); cell.append(mark); }
+        else appendPieces(cell, sliceRuns(runs, at, end));
+        at = end;
+      }
       return cell;
     }
 
@@ -351,7 +460,7 @@
     return { element: rootEl, state, show, cancel: cancelDrawing, setWrap, setLayout, setPanelWidth, watch, unwatch, destroy };
   }
 
-  const api = { prepare, splitRows, intraline, INTRALINE_MAX_CHARS, INTRALINE_MAX_TOKENS, createDiffViewer, DEFAULT_CHUNK, SPLIT_MIN_WIDTH };
+  const api = { prepare, splitRows, intraline, languageOf, HIGHLIGHT_MAX_CHARS, INTRALINE_MAX_CHARS, INTRALINE_MAX_TOKENS, createDiffViewer, DEFAULT_CHUNK, SPLIT_MIN_WIDTH };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.DiffViewer = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);
