@@ -474,3 +474,28 @@ test("every interface string of the commit files has a Spanish translation", () 
   assert.ok(keys.size > 30);
   for (const key of keys) assert.ok(i18n.includes(`"${key}": "`), `missing Spanish for: ${key}`);
 });
+
+// ---- file rows of the commit detail open as diff tabs
+const gdt = require(path.join(STATIC, "gitdifftab.js"));
+const copener = (calls) => ({ canOpenCompare: (f) => Boolean(gdt.commitPlan(f, { commit: single, parent: 1 })), openCompare: (f, ev) => calls.push(["open", f.path, ev?.detail]), keepCompare: (f) => calls.push(["keep", f.path]) });
+
+test("commit file rows: supported files are buttons (list and tree), others plain; click previews, double click keeps", async () => {
+  for (const view of ["list", "tree"]) {
+    const calls = [];
+    const files = [file("src/a.js"), file("n.js", { status: "renamed", old_path: "o.js" }), file("t.js", { status: "typechange" }), file("sub", { submodule: true })];
+    const out = await drawn({ gitCommit: async () => answer(single, [hex(9)], 1, files) }, { on: copener(calls), steps: [(c) => c.setView(view)] });
+    const rows = out.all((n) => n.className.split(" ").includes("fp-chrow") && !n.className.includes("fp-chfold"));
+    const by = (p) => rows.find((r) => r.attrs["aria-label"].startsWith(p));
+    assert.equal(by("src/a.js").tag, "button", view);
+    assert.equal(by("n.js").tag, "button", view);
+    for (const p of ["t.js", "sub"]) { assert.notEqual(by(p).tag, "button"); assert.equal(by(p).handlers.click, undefined); }
+    by("src/a.js").handlers.click({ detail: 1 });
+    by("src/a.js").handlers.dblclick({});
+    assert.deepEqual(calls, [["open", "src/a.js", 1], ["keep", "src/a.js"]], view);
+  }
+});
+
+test("without handlers the commit file rows stay plain", async () => {
+  const out = await drawn(std);
+  assert.equal(out.all((n) => n.tag === "button" && n.className.includes("fp-chopen")).length, 0);
+});

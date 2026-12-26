@@ -729,3 +729,147 @@ test("client gitDiff: a branch request carries its exact ref, a local one never 
   assert.deepEqual(Object.fromEntries(calls[0]), { agent: "example_agent", root: "backend:orion", path: "app", file: "a.py", kind: "branch", ref: "feat/x y" });
   assert.equal(calls[1].has("ref"), false);
 });
+
+// ---- commit diff tabs (a commit of the History against one of its parents, or a root commit against the empty tree)
+const C1 = "c".repeat(40), C2 = "d".repeat(64);
+const ccard = (commit = C1, parent = 1, file = "a.py") => ({ agent: "example_agent", root: "backend:orion", path: "app", name: "a.py", kind: "diff", diff: { file, kind: "commit", mixed: false, commit, parent } });
+
+test("commit plan: exact commit and selected parent; a root commit has none; invalid ids or parents never open", () => {
+  for (const s of ["modified", "added", "deleted", "renamed"]) assert.deepEqual(gd.commitPlan(cfile("src/a.py", s, s === "renamed" ? { old_path: "old.py" } : {}), { commit: C1, parent: 2 }), { kind: "commit", mixed: false, modes: ["commit"], file: "src/a.py", commit: C1, parent: 2 }, s);
+  assert.equal(gd.commitPlan(cfile("a.py"), { commit: C2, parent: null }).parent, null);
+  for (const s of ["typechange", "copied"]) assert.equal(gd.commitPlan(cfile("a.py", s), { commit: C1, parent: 1 }), null);
+  assert.equal(gd.commitPlan(cfile("s", "modified", { submodule: true }), { commit: C1, parent: 1 }), null);
+  for (const bad of [{}, { commit: "abc", parent: 1 }, { commit: C1.toUpperCase(), parent: 1 }, { commit: C1, parent: 0 }, { commit: C1, parent: 1000 }, { commit: C1, parent: "1" }, { commit: C1, parent: 1.5 }, { commit: C1 }, { commit: "c".repeat(41), parent: null }, null]) assert.equal(gd.commitPlan(cfile("a.py"), bad), null, JSON.stringify(bad));
+});
+
+test("commit request: file, kind, exact commit and the parent only when there is one; nothing defaults", () => {
+  assert.deepEqual(gd.requestOf({ file: "a.py", kind: "commit", commit: C1, parent: 2 }), { file: "a.py", kind: "commit", commit: C1, parent: 2 });
+  assert.deepEqual(gd.requestOf({ file: "a.py", kind: "commit", commit: C1, parent: null }), { file: "a.py", kind: "commit", commit: C1 });
+  for (const d of [{ commit: "x", parent: 1 }, { commit: C1, parent: 0 }, { commit: C1, parent: "1" }, { commit: C1 }, { parent: 1 }]) assert.throws(() => gd.requestOf({ file: "a.py", kind: "commit", ...d }), /commit|parent/, JSON.stringify(d));
+  assert.deepEqual(gd.requestOf({ file: "a.py", kind: "branch", ref: "x", commit: C1, parent: 1 }), { file: "a.py", kind: "branch", ref: "x" });
+  assert.deepEqual(gd.requestOf({ file: "a.py", kind: "net", commit: C1, parent: 1 }), { file: "a.py", kind: "net" });
+});
+
+test("commit card and name: short id in the name, parent shown only for a choice of parents, ES/EN, literal", () => {
+  const plan = gd.commitPlan(cfile("src/a.py"), { commit: C1, parent: 2 });
+  const card = gd.card({ agent: "example_agent", root: "backend:orion", repo: "app", plan, t });
+  assert.deepEqual(card, { agent: "example_agent", root: "backend:orion", path: "app", name: "a.py \u00b7 Commit ccccccc, parent 2", kind: "diff", diff: { file: "src/a.py", kind: "commit", mixed: false, commit: C1, parent: 2 } });
+  assert.equal(gd.tabName("a.py", "commit", t, { commit: C1, parent: 1 }), "a.py \u00b7 Commit ccccccc");
+  assert.equal(gd.tabName("a.py", "commit", t, { commit: C2, parent: null }), "a.py \u00b7 Commit dddddddd".replace("dddddddd", "ddddddd"));
+  assert.equal(gd.tabName("a.py", "commit", es(), { commit: C1, parent: 2 }), "a.py \u00b7 Commit ccccccc, padre 2");
+  assert.notEqual(fp.tabKey(ccard(C1, 1)), fp.tabKey(ccard(C1, 2)));
+  assert.notEqual(fp.tabKey(ccard(C1, 1)), fp.tabKey(ccard(C2, 1)));
+  assert.notEqual(fp.tabKey(ccard(C1, null)), fp.tabKey(ccard(C1, 1)));
+  assert.notEqual(fp.tabKey(ccard(C1, 1)), fp.tabKey(bcard("release")));
+});
+
+test("commit persistence: commit and parent are kept exactly; invalid or undecided ones are skipped, never another parent", () => {
+  const storage = memory();
+  const names = { diffName: (d) => `${d.file}#${d.commit}#${d.parent}` };
+  const store = fp.createTabStore(storage, names);
+  store.open(ccard(C1, 2), { preview: true });
+  store.open(ccard(C2, null, "b.py"));
+  const saved = JSON.parse(storage.data.filePanelTabs).tabs;
+  assert.deepEqual(saved[0].diff, { file: "a.py", kind: "commit", mixed: false, commit: C1, parent: 2 });
+  assert.deepEqual(saved[1].diff, { file: "b.py", kind: "commit", mixed: false, commit: C2, parent: null });
+  const next = fp.createTabStore(storage, names);
+  next.load();
+  assert.deepEqual(next.tabs.map((x) => [x.diff.commit, x.diff.parent, x.preview, x.key]), [[C1, 2, true, fp.tabKey(ccard(C1, 2))], [C2, null, false, fp.tabKey(ccard(C2, null, "b.py"))]]);
+  const bad = memory();
+  const item = (d) => ({ root: "backend:orion", path: "app", name: "a.py", kind: "diff", agent: "example_agent", preview: false, diff: { file: "a.py", kind: "commit", mixed: false, ...d } });
+  bad.data.filePanelTabs = JSON.stringify({ tabs: [item({}), item({ commit: C1 }), item({ commit: C1, parent: "1" }), item({ commit: C1, parent: 0 }), item({ commit: C1, parent: 1000 }), item({ commit: "abc", parent: 1 }), item({ commit: C1.toUpperCase(), parent: 1 }), item({ commit: C1, parent: 1, ref: "main" }), item({ commit: C1, parent: 3 })], active: 0 });
+  const s = fp.createTabStore(bad);
+  s.load();
+  assert.deepEqual(s.tabs.map((x) => [x.diff.commit, x.diff.parent, "ref" in x.diff]), [[C1, 1, false], [C1, 3, false]]);
+});
+
+function crig(commit = C1, parent = 2) {
+  const tab = { agent: "example_agent", root: "backend:orion", path: "app", diff: { file: "src/a.py", kind: "commit", mixed: false, commit, parent } };
+  const requests = [];
+  const client = { gitDiff(agent, root, repo, request, init) { const d = deferred(); requests.push({ request, signal: init.signal, d }); return d.promise; } };
+  const viewer = fakeViewer();
+  return { tab, requests, viewer, ctl: gd.createDiffTab({ client, t, el, tab, createViewer: () => viewer }) };
+}
+const canswer = (commit = C1, parent = 2, extra = {}) => answer("src/a.py", "commit", { commit, parent, base: "e".repeat(40), head: "a".repeat(40), reference: null, merge_base: null, ...extra });
+
+test("commit controller: asks the exact commit and parent, says what is compared, no selector", async () => {
+  const { requests, viewer, ctl } = crig();
+  ctl.load();
+  assert.deepEqual(requests[0].request, { file: "src/a.py", kind: "commit", commit: C1, parent: 2 });
+  requests[0].d.resolve(canswer());
+  await settle();
+  assert.equal(viewer.shown.length, 1);
+  assert.match(text(ctl.element), /Parent 2 to commit ccccccc/);
+  assert.equal(ctl.element.all((n) => n.attrs.role === "radio").length, 0);
+  const root = crig(C2, null);
+  root.ctl.load();
+  assert.deepEqual(root.requests[0].request, { file: "src/a.py", kind: "commit", commit: C2 });
+  root.requests[0].d.resolve(canswer(C2, null, { base: "4".repeat(40) }));
+  await settle();
+  assert.match(text(root.ctl.element), /Empty tree to commit ddddddd/);
+});
+
+test("commit controller: another commit, another parent, a defaulted parent or no base is an error, not a diff", async () => {
+  const cases = [canswer(C2, 2), canswer(C1, 1), canswer(C1, null), canswer(C1, 2, { base: null }), canswer(C1, 2, { commit: null }), answer("src/a.py", "net"), answer("src/other.py", "commit", { commit: C1, parent: 2, base: "e".repeat(40) })];
+  for (const bad of cases) {
+    const { requests, viewer, ctl } = crig();
+    ctl.load();
+    requests[0].d.resolve(bad);
+    await settle();
+    assert.equal(viewer.shown.length, 0);
+    assert.match(text(ctl.element.all((n) => n.attrs.role === "alert")[0]), /not the diff that was asked for/);
+  }
+  const root = crig(C2, null);
+  root.ctl.load();
+  root.requests[0].d.resolve(canswer(C2, 1));   // a root commit answered with a parent
+  await settle();
+  assert.equal(root.viewer.shown.length, 0);
+});
+
+test("commit controller: an invalid stored commit or parent makes no request; late answers of another commit are dropped", async () => {
+  for (const [commit, parent] of [["abc", 1], [C1, 0], [C1, "1"], [C1, undefined]]) {
+    const r = crig(commit, parent);
+    r.ctl.load();
+    assert.equal(r.requests.length, 0, `${commit} ${parent}`);
+    assert.match(text(r.ctl.element.all((n) => n.attrs.role === "alert")[0]), /not valid/);
+  }
+  const r = crig(C1, 1);
+  r.ctl.load();
+  r.tab.diff.parent = 2;
+  r.ctl.load();
+  r.requests[0].d.resolve(canswer(C1, 1));
+  r.requests[1].d.resolve(canswer(C1, 2));
+  await settle();
+  assert.deepEqual(r.viewer.shown.map((a) => a.parent), [2]);
+  const d = crig(); d.ctl.load(); d.ctl.dispose();
+  assert.equal(d.requests[0].signal.aborted, true);
+  d.requests[0].d.resolve(canswer());
+  await settle();
+  assert.equal(d.viewer.shown.length, 0);
+});
+
+test("commit controller: commit errors are fixed translated texts, never the raw message", async () => {
+  const spanish = es();
+  for (const reason of ["commit_not_found", "invalid_commit", "invalid_parent", "file_diff_unsupported"]) {
+    const { requests, ctl } = crig();
+    ctl.load();
+    requests[0].d.reject(Object.assign(new Error("RAW /secret"), { reason }));
+    await settle();
+    assert.doesNotMatch(text(ctl.element), /RAW|secret|could not be shown/, reason);
+    const sp = gd.createDiffTab({ client: { gitDiff: () => Promise.reject(Object.assign(new Error("RAW"), { reason })) }, t: spanish, el, tab: crig().tab, createViewer: fakeViewer });
+    sp.load();
+    await settle();
+    assert.doesNotMatch(text(sp.element), /MISSING|RAW/, reason);
+  }
+});
+
+test("client gitDiff: a commit request carries its commit and parent, only those", async () => {
+  const calls = [];
+  const fetchFn = async (url) => { calls.push(new URL(url, "http://x").searchParams); return { ok: true, status: 200, json: async () => ({}) }; };
+  const client = fp.createFilesClient({ fetchFn, confirm: async () => true });
+  await client.gitDiff("example_agent", "backend:orion", "app", { file: "a.py", kind: "commit", commit: C1, parent: 2, ref: "x" });
+  await client.gitDiff("example_agent", "backend:orion", "app", { file: "a.py", kind: "commit", commit: C2 });
+  assert.deepEqual(Object.fromEntries(calls[0]), { agent: "example_agent", root: "backend:orion", path: "app", file: "a.py", kind: "commit", commit: C1, parent: "2" });
+  assert.equal(calls[1].has("parent"), false);
+  assert.equal(calls[1].has("ref"), false);
+});
