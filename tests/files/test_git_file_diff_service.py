@@ -284,6 +284,85 @@ class FileDiffServiceTests(unittest.TestCase):
         self.assertEqual((base != head, staged_head == base), (True, True))
         self.assertTrue(calls)
 
+    # ------------------------------------------------------------------ additions and deletions (branch and non-root commit)
+    def kinds_for(self, base_branch="before"):
+        head = git(self.repo, "rev-parse", "HEAD")
+        return (("branch", dict(ref=base_branch)), ("commit", dict(commit=head)))
+
+    def test_additions_and_deletions_in_branch_and_commit(self) -> None:
+        git(self.repo, "branch", "before")
+        (self.repo / "new.txt").write_text("x\ny\n")
+        (self.repo / "empty.txt").write_text("")
+        (self.repo / "img.bin").write_bytes(b"\0\1\2")
+        (self.repo / "sp ace [1].txt").write_text("s\n")
+        git(self.repo, "rm", "-q", "a.txt")
+        self.commit("add and delete")
+        for kind, extra in self.kinds_for():
+            with self.subTest(kind=kind):
+                body = self.diff(kind, "new.txt", **extra)
+                self.assertEqual((body["changed"], body["old_mode"], body["old_oid"], body["new_mode"]), (True, None, None, "100644"))
+                self.assertEqual((self.added(body), body["new_oid"]), (["x", "y"], git(self.repo, "rev-parse", "HEAD:new.txt")))
+                self.assertEqual(self.added(self.diff(kind, "sp ace [1].txt", **extra)), ["s"])
+                self.assertEqual(self.diff(kind, "empty.txt", **extra)["diff"]["hunks"], [])
+                self.assertTrue(self.diff(kind, "img.bin", **extra)["diff"]["binary"])
+                gone = self.diff(kind, "a.txt", **extra)
+                self.assertEqual((gone["old_mode"], gone["new_mode"], gone["new_oid"], gone["diff"]["deletions"]), ("100644", None, None, 20))
+                self.assertEqual(gone["head"], git(self.repo, "rev-parse", "HEAD"))
+
+    def test_a_modified_or_missing_file_is_not_reclassified(self) -> None:
+        git(self.repo, "branch", "before")
+        (self.repo / "a.txt").write_text("changed\n")
+        self.commit("edit")
+        self.assertEqual(self.diff("branch", ref="before")["changed"], True)
+        self.assertEqual(self.code("branch", "nope.txt", ref="before"), (404, "file_diff_not_found"))
+
+    def test_a_rename_is_unsupported_for_both_paths_and_a_protected_side_is_not_named(self) -> None:
+        git(self.repo, "branch", "before")
+        git(self.repo, "mv", "secret.txt", "visible.txt")
+        git(self.repo, "mv", "a.txt", "b.txt")
+        self.commit("renames")
+        self.session.rules = Mock(reason=lambda path, cwd=".": "protected" if "secret" in path else None)
+        for kind, extra in self.kinds_for():
+            with self.subTest(kind=kind):
+                for name in ("visible.txt", "b.txt", "a.txt"):
+                    err = self.refused(kind, name, **extra)
+                    self.assertEqual(err.body.get("code"), "file_diff_unsupported")
+                    self.assertNotIn("secret", str(err.body).lower())
+                self.assertEqual(self.code(kind, "secret.txt", **extra), (403, "protected_path"))
+
+    def test_a_rename_from_a_visible_origin_to_a_protected_destination(self) -> None:
+        git(self.repo, "branch", "before")
+        git(self.repo, "mv", "a.txt", "secret-moved.txt")
+        self.commit("rename")
+        self.session.rules = Mock(reason=lambda path, cwd=".": "protected" if "secret" in path else None)
+        for kind, extra in self.kinds_for():
+            with self.subTest(kind=kind):
+                self.assertEqual(self.code(kind, "secret-moved.txt", **extra), (403, "protected_path"))
+                self.assertEqual(self.code(kind, "a.txt", **extra), (400, "file_diff_unsupported"))
+
+    def test_a_copy_of_an_unchanged_protected_source_is_characterized_not_protected(self) -> None:
+        """-M does not detect copies of an unchanged source: the copy is a plain addition. Documents current behaviour only."""
+        git(self.repo, "branch", "before")
+        (self.repo / "copy.txt").write_text(LINES)  # same content as the protected, unchanged secret.txt
+        self.commit("copy")
+        self.session.rules = Mock(reason=lambda path, cwd=".": "protected" if "secret" in path else None)
+        for kind, extra in self.kinds_for():
+            with self.subTest(kind=kind):
+                body = self.diff(kind, "copy.txt", **extra)
+                self.assertEqual((body["old_oid"], body["changed"]), (None, True))
+
+    def test_a_protected_added_or_deleted_file_runs_no_script(self) -> None:
+        git(self.repo, "branch", "before")
+        (self.repo / "secret-new.txt").write_text("S\n")
+        git(self.repo, "rm", "-q", "secret.txt")
+        self.commit("changes")
+        self.session.rules = Mock(reason=lambda path, cwd=".": "protected" if "secret" in path else None)
+        calls = self.spy_runs()
+        for kind, extra in self.kinds_for():
+            for name in ("secret-new.txt", "secret.txt"):
+                self.assertEqual(self.code(kind, name, **extra), (403, "protected_path"))
+        self.assertNotIn("FILE_DIFF", calls)
+
     def test_protected_project_folder_is_refused_before_the_scope(self) -> None:
         self.session.rules = Mock(reason=lambda path, cwd=".": "protected" if path.startswith("proj") else None)
         self.never_runs()
