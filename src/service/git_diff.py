@@ -14,6 +14,7 @@ from typing import Literal
 from src.service.git_status import GitStatusError
 
 LineKind = Literal["context", "added", "deleted"]
+LineEnding = Literal["lf", "crlf", "none"]
 
 
 class GitDiffError(GitStatusError):
@@ -26,6 +27,7 @@ class DiffLine:
     text: str
     old_no: int | None  # None for added lines
     new_no: int | None  # None for deleted lines
+    ending: LineEnding  # "none": the file ends without a newline there; a CR then stays in `text`
 
 
 @dataclass(frozen=True)
@@ -47,6 +49,7 @@ class FileDiff:
 
 
 _HUNK = re.compile(r"@@ -([0-9]{1,10})(?:,([0-9]{1,10}))? \+([0-9]{1,10})(?:,([0-9]{1,10}))? @@(?: (.*))?\Z", re.S)
+_NO_EOL = "\\ No newline at end of file"  # Git's C-locale marker
 _KINDS: dict[str, LineKind] = {" ": "context", "+": "added", "-": "deleted"}
 
 
@@ -65,6 +68,8 @@ def parse_file_diff(patch: bytes) -> FileDiff:
     rows = text.split("\n")[:-1]
     pos = 0
     while pos < len(rows) and not rows[pos].startswith("@@"):
+        if rows[pos].startswith("\\"):
+            raise _fail("misplaced marker")
         pos += 1
     if pos == len(rows):
         raise _fail("no hunks")
@@ -92,12 +97,21 @@ def parse_file_diff(patch: bytes) -> FileDiff:
             left_new -= kind != "deleted"
             if left_old < 0 or left_new < 0:
                 raise _fail("hunk longer than its header")
+            content = rows[pos][1:]
+            pos += 1
+            ending: LineEnding = "lf"
+            if pos < len(rows) and rows[pos].startswith("\\"):
+                if rows[pos] != _NO_EOL:
+                    raise _fail("bad marker")
+                ending = "none"
+                pos += 1
+            elif content.endswith("\r"):
+                content, ending = content[:-1], "crlf"
             lines.append(DiffLine(
-                kind, rows[pos][1:], None if kind == "added" else old_no, None if kind == "deleted" else new_no,
+                kind, content, None if kind == "added" else old_no, None if kind == "deleted" else new_no, ending,
             ))
             old_no += kind != "added"
             new_no += kind != "deleted"
-            pos += 1
         hunks.append(DiffHunk(old_start, old_count, new_start, new_count, match[5] or "", tuple(lines)))
 
     added = sum(line.kind == "added" for h in hunks for line in h.lines)
