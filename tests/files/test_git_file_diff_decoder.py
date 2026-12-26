@@ -20,15 +20,15 @@ BINARY = b"diff --git a/f b/f\nindex 1111111..2222222 100644\nBinary files a/f a
 MODE = b"diff --git a/f b/f\nold mode 100644\nnew mode 100755\n"
 
 FIELDS = {
-    "staged": ("STAGEDDIFF", ["OLDMODE", "NEWMODE", "OLDOID", "NEWOID"]),
-    "unstaged": ("UNSTAGEDDIFF", ["INDEXMODE", "INDEXOID"]),
+    "staged": ("STAGEDDIFF", ["HEADOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID"]),
+    "unstaged": ("UNSTAGEDDIFF", ["HEADOID", "INDEXMODE", "INDEXOID"]),
     "net": ("NETDIFF", ["HEADOID", "INDEXMODE", "INDEXOID"]),
     "branch": ("BRANCHDIFF", ["REF", "REFOID", "HEADOID", "BASEOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID"]),
     "commit": ("COMMITFILEDIFF", ["HEADOID", "COMMITOID", "PARENTS", "PARENT", "BASEOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID"]),
 }
 DEFAULTS = {
-    "staged": dict(OLDMODE="100644", NEWMODE="100644", OLDOID=B, NEWOID=C),
-    "unstaged": dict(INDEXMODE="100644", INDEXOID=C),
+    "staged": dict(HEADOID=A, OLDMODE="100644", NEWMODE="100644", OLDOID=B, NEWOID=C),
+    "unstaged": dict(HEADOID=A, INDEXMODE="100644", INDEXOID=C),
     "net": dict(HEADOID=A, INDEXMODE="100644", INDEXOID=C),
     "branch": dict(REF="refs/heads/topic", REFOID=D, HEADOID=A, BASEOID=E, OLDMODE="100644", NEWMODE="100644", OLDOID=B, NEWOID=C),
     "commit": dict(HEADOID=A, COMMITOID=D, PARENTS=f"{E} {B}", PARENT="1", BASEOID=E, OLDMODE="100644", NEWMODE="100644",
@@ -75,6 +75,7 @@ class SyntheticFrameTests(unittest.TestCase):
         self.assertEqual((got.ref, got.ref_oid, got.head_oid, got.base_oid, got.old_oid, got.new_oid), ("topic", D, A, E, B, C))
         got = decode("net")
         self.assertEqual((got.head_oid, got.new_mode, got.new_oid, got.old_oid), (A, "100644", C, None))
+        self.assertEqual((decode("staged").head_oid, decode("unstaged").head_oid), (A, A))
 
     def test_the_dto_is_frozen(self):
         with self.assertRaises(dataclasses.FrozenInstanceError):
@@ -165,7 +166,7 @@ class SyntheticFrameTests(unittest.TestCase):
                     refused(self, kind, frame(kind, **{key: mode}))
 
     def test_object_ids_are_validated(self):
-        pairs = (("staged", "NEWOID"), ("staged", "OLDOID"), ("unstaged", "INDEXOID"), ("net", "HEADOID"), ("branch", "REFOID"),
+        pairs = (("staged", "NEWOID"), ("staged", "OLDOID"), ("staged", "HEADOID"), ("unstaged", "HEADOID"), ("unstaged", "INDEXOID"), ("net", "HEADOID"), ("branch", "REFOID"),
                  ("branch", "BASEOID"), ("branch", "NEWOID"), ("commit", "HEADOID"), ("commit", "NEWOID"), ("commit", "OLDOID"))
         for oid in ("", "A" * 40, "g" * 40, "a" * 39, "a" * 41, "a" * 40 + " ", "0" * 40, "0" * 64):
             for kind, key in pairs:
@@ -188,12 +189,10 @@ class SyntheticFrameTests(unittest.TestCase):
                 refused(self, "branch", None, ref=bad)
 
     def test_the_pinned_head_is_checked_when_given(self):
-        for kind in ("net", "branch", "commit"):
+        for kind in ("staged", "unstaged", "net", "branch", "commit"):
             with self.subTest(kind=kind):
                 self.assertEqual(decode(kind, head_oid=A).head_oid, A)
                 refused(self, kind, None, head_oid=B)
-        for kind in ("staged", "unstaged"):  # these frames carry no HEAD
-            refused(self, kind, None, head_oid=A)
 
     def test_arguments_of_another_kind_are_rejected(self):
         for text, kind, kw in ((frame("net"), "unknown", {}), (frame("net"), "net", dict(ref="x")),
@@ -295,11 +294,11 @@ class RealScriptOutputTests(unittest.TestCase):
 
     def test_staged_unstaged_and_net_frames(self):
         self.edit()
-        got = decode_file_diff(self.out(scripts.UNSTAGED_FILE_DIFF, path="a.txt"), "unstaged")
-        self.assertEqual((got.changed, got.diff.additions, got.new_oid), (True, 1, git(self.root, "rev-parse", ":a.txt")))
+        got = decode_file_diff(self.out(scripts.UNSTAGED_FILE_DIFF, path="a.txt"), "unstaged", head_oid=self.head())
+        self.assertEqual((got.changed, got.diff.additions, got.new_oid, got.head_oid), (True, 1, git(self.root, "rev-parse", ":a.txt"), self.head()))
         git(self.root, "add", "a.txt")
-        got = decode_file_diff(self.out(scripts.STAGED_FILE_DIFF, path="a.txt"), "staged")
-        self.assertEqual((got.changed, got.old_oid, got.new_oid), (True, git(self.root, "rev-parse", "HEAD:a.txt"), git(self.root, "rev-parse", ":a.txt")))
+        got = decode_file_diff(self.out(scripts.STAGED_FILE_DIFF, path="a.txt"), "staged", head_oid=self.head())
+        self.assertEqual((got.head_oid, got.changed, got.old_oid, got.new_oid), (self.head(), True, git(self.root, "rev-parse", "HEAD:a.txt"), git(self.root, "rev-parse", ":a.txt")))
         got = decode_file_diff(self.out(scripts.NET_FILE_DIFF, path="a.txt"), "net", head_oid=self.head())
         self.assertEqual((got.head_oid, got.diff.deletions), (self.head(), 1))
         self.write("a.txt", LINES)  # undone in the worktree: nets out against HEAD

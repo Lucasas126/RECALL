@@ -553,8 +553,8 @@ def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", 
     commit and parent are validated separately before any backend is contacted, then the protected check runs on the file path
     before the diff script exists in any command: a protected file is `protected_path`, whatever its state. Added, deleted,
     renamed, copied, symlinked, submodule and type-changed files are `file_diff_unsupported` and never name a rename origin, so
-    a visible file cannot disclose a protected path. All ids come from the repository. `staged` and `unstaged` answers carry the
-    limitation `head_not_pinned`: they say nothing about which HEAD the index was compared with.
+    a visible file cannot disclose a protected path. All ids come from the repository. Every frame names the HEAD id the script
+    pinned and rechecked (`head`).
     """
     file, kind, ref, commit, index = file_diff_request(file, kind, ref, commit, parent)
     path, session, base, project, _, common, _, scope = _scope(panel, root, path)
@@ -588,5 +588,4 @@ def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", 
         "head": got.head_oid, "reference": {"name": got.ref, "commit": got.ref_oid} if kind == "branch" else None,
         "merge_base": got.base_oid if kind == "branch" else None, "commit": got.commit_oid,
         "parent": got.parent, "base": got.base_oid if kind == "commit" else None,
-        "limitations": ["head_not_pinned"] if kind in ("staged", "unstaged") else [],
     }

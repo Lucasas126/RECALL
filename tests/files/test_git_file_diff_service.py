@@ -69,14 +69,15 @@ class FileDiffServiceTests(unittest.TestCase):
         self.edit()
         body = self.diff("unstaged")
         self.assertEqual((body["kind"], body["file"], body["changed"], self.added(body)), ("unstaged", "a.txt", True, ["ten"]))
-        self.assertEqual(body["limitations"], ["head_not_pinned"])
+        self.assertEqual(body["head"], git(self.repo, "rev-parse", "HEAD"))
+        self.assertNotIn("limitations", body)
         self.assertEqual(self.diff("staged", **{})["changed"], False)  # nothing staged yet
         git(self.repo, "add", "a.txt")
         staged = self.diff("staged")
         self.assertEqual((staged["changed"], staged["old_mode"], staged["new_mode"], self.added(staged)), (True, "100644", "100644", ["ten"]))
-        self.assertEqual(staged["limitations"], ["head_not_pinned"])
+        self.assertEqual(staged["head"], git(self.repo, "rev-parse", "HEAD"))
         net = self.diff("net")
-        self.assertEqual((net["head"], self.added(net), net["limitations"]), (git(self.repo, "rev-parse", "HEAD"), ["ten"], []))
+        self.assertEqual((net["head"], self.added(net)), (git(self.repo, "rev-parse", "HEAD"), ["ten"]))
         self.assertEqual(len(net["diff"]["hunks"][0]["lines"]), 8)  # 3 lines of context
 
     def test_branch_kind_is_merge_base_to_head_and_ignores_uncommitted_changes(self) -> None:
@@ -218,6 +219,71 @@ class FileDiffServiceTests(unittest.TestCase):
         self.assertEqual(self.diff("net")["changed"], False)  # a visible file still works
         self.assertIn("FILE_DIFF", calls)
 
+    def spy_runs(self):
+        calls = []
+        real = self.session.backend.run
+
+        def spy(command, *a, **kw):
+            calls.append("FILE_DIFF" if any(f"@{t}DIFF" in command for t in ("STAGED", "UNSTAGED", "NET", "BRANCH")) or "@COMMITFILEDIFF" in command
+                         else "scope")
+            return real(command, *a, **kw)
+
+        self.session.backend.run = spy
+        return calls
+
+    def test_a_symlinked_alias_of_a_protected_file_is_not_diffed(self) -> None:
+        """A tracked symlink to a protected file is `file_diff_unsupported`; a protected name is refused before any script."""
+        os.symlink("secret.txt", self.repo / "alias.txt")
+        self.commit("alias")
+        (self.repo / "secret.txt").write_text("SECRET-CONTENT\n")
+        self.session.rules = Mock(reason=lambda path, cwd=".": "protected" if "secret" in path else None)
+        calls = self.spy_runs()
+        for kind, extra in (("net", {}), ("unstaged", {}), ("staged", {}), ("branch", {}),
+                            ("commit", dict(commit=git(self.repo, "rev-parse", "HEAD")))):
+            with self.subTest(kind=kind):
+                err = self.refused(kind, "alias.txt", **extra)
+                self.assertEqual((err.status, err.body.get("code")), (400, "file_diff_unsupported"))
+                self.assertNotIn("SECRET", str(err.body))
+        # a path through a symlinked directory is just another literal name: it is not in Git, so it is never read from disk
+        os.symlink("..", self.repo / "up")
+        self.assertEqual(self.code("net", "up/proj/a.txt")[1], "file_diff_not_found")
+        self.assertNotIn("SECRET", self.audit.read_text(encoding="utf-8"))
+        self.assertTrue(calls)
+
+    def test_a_protected_name_is_refused_whatever_its_spelling_and_runs_no_diff(self) -> None:
+        self.session.rules = Mock(reason=lambda path, cwd=".": "protected" if "secret" in path.lower() else None)
+        calls = self.spy_runs()
+        for spelling in ("secret.txt", "SECRET.txt", "sub/secret.txt"):
+            with self.subTest(spelling=spelling):
+                self.assertEqual(self.code("net", spelling), (403, "protected_path"))
+        self.assertNotIn("FILE_DIFF", calls)
+
+    def test_a_protected_rename_origin_leaks_no_content_in_any_kind(self) -> None:
+        (self.repo / "secret.txt").write_text("SECRET-CONTENT\n" + LINES)
+        self.commit("content")
+        base = git(self.repo, "rev-parse", "HEAD")
+        git(self.repo, "branch", "before")
+        git(self.repo, "mv", "secret.txt", "visible.txt")
+        git(self.repo, "add", "-A")
+        staged_head = git(self.repo, "rev-parse", "HEAD")
+        self.session.rules = Mock(reason=lambda path, cwd=".": "protected" if "secret" in path else None)
+        calls = self.spy_runs()
+        for kind, extra in (("staged", {}), ("net", {}), ("unstaged", {})):
+            with self.subTest(kind=kind):
+                err = self.refused(kind, "visible.txt", **extra)
+                self.assertEqual(err.body.get("code"), "file_diff_unsupported")
+                self.assertNotIn("secret", str(err.body).lower().replace("file_diff", ""))
+        head = self.commit("rename")
+        for kind, extra in (("branch", dict(ref="before")), ("commit", dict(commit=head))):
+            with self.subTest(kind=kind):
+                err = self.refused(kind, "visible.txt", **extra)
+                self.assertEqual(err.body.get("code"), "file_diff_unsupported")
+                self.assertNotIn("secret", str(err.body).lower().replace("file_diff", ""))
+        self.assertEqual(self.code("branch", "secret.txt", ref="before"), (403, "protected_path"))
+        self.assertNotIn("SECRET", self.audit.read_text(encoding="utf-8"))
+        self.assertEqual((base != head, staged_head == base), (True, True))
+        self.assertTrue(calls)
+
     def test_protected_project_folder_is_refused_before_the_scope(self) -> None:
         self.session.rules = Mock(reason=lambda path, cwd=".": "protected" if path.startswith("proj") else None)
         self.never_runs()
@@ -257,6 +323,39 @@ class FileDiffServiceTests(unittest.TestCase):
         self.session.backend.run = cut
         self.assertEqual(self.code("net"), (400, "unsupported_layout"))
         self.assertTrue(self.audit.exists())
+
+    def test_a_two_mib_patch_travels_in_one_untruncated_stdout(self) -> None:
+        """The largest allowed patch (2 MiB raw, about 2.8 MiB of base64) comes back whole through the backend's stdout."""
+        from src.terminal.backends import run_process
+
+        class Real:  # the real process runner of the local and ssh backends (no output cap of its own)
+            def run(self, command, cwd, timeout, stdin=None):
+                env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+                return run_process(["/bin/bash", "-c", command], cwd=cwd, env=env, timeout=timeout, stdin=None)
+
+        self.session.backend = Real()
+        limit = 2 * 1024 * 1024
+        (self.repo / "big.txt").write_text("".join(f"{i:07d}\n" for i in range(5)))
+        self.commit("big")
+        # a patch of exactly the limit: the old side one line, the new side padded to hit the byte count
+        head = b"diff --git a/big.txt b/big.txt\n"
+        probe = self.measure(b"x")
+        pad = limit - probe + 1
+        (self.repo / "big.txt").write_text("x" * pad + "\n")
+        raw = self.measure(None)
+        self.assertEqual(raw, limit)
+        self.assertEqual(self.diff("net", "big.txt")["changed"], True)
+        (self.repo / "big.txt").write_text("x" * (pad + 1) + "\n")
+        self.assertEqual(self.code("net", "big.txt"), (413, "file_diff_too_large"))
+        self.assertIsNotNone(head)
+
+    def measure(self, content):
+        """Size of the `git diff HEAD` patch of big.txt (a stand-in for what the script bounds)."""
+        if content is not None:
+            (self.repo / "big.txt").write_text(content.decode() + "\n")
+        import subprocess
+        return len(subprocess.run([GIT, "diff", "--no-ext-diff", "--no-renames", "--no-color", "-U3", "--no-abbrev", "HEAD", "--", "big.txt"],
+                                  cwd=self.repo, capture_output=True, check=True).stdout)
 
     def test_the_supported_kinds_are_the_five_scripts(self) -> None:
         self.assertEqual(sorted(FILE_DIFF_KINDS), ["branch", "commit", "net", "staged", "unstaged"])

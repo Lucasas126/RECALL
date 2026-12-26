@@ -1,6 +1,6 @@
 """Pure decoder of the single-file Git diff wire frames (see the `*_FILE_DIFF` scripts in `git_project_scripts.py`).
 
-One strict function, `decode_file_diff(text, kind, ...)`, for the five internal frames: `staged` (`@STAGEDDIFF`), `unstaged`
+One strict function, `decode_file_diff(text, kind, ...)`, for the five internal frames: `staged` (`@STAGEDDIFF`, with the pinned `@HEADOID`), `unstaged`
 (`@UNSTAGEDDIFF`), `net` (`@NETDIFF`), `branch` (`@BRANCHDIFF`) and `commit` (`@COMMITFILEDIFF`). It checks the envelope
 (exact lines in the exact order), every field against the request the caller made (branch name, commit id, parent index, pinned
 HEAD), the object ids (one width, never all zeros), the modes (regular files only: 100644 or 100755), the declared and the real
@@ -27,8 +27,8 @@ _REGULAR = ("100644", "100755")
 _HEADS = "refs/heads/"
 # kind -> (first line, the fields before @CHANGED in order)
 _FRAMES = {
-    "staged": ("@STAGEDDIFF 1", ("OLDMODE", "NEWMODE", "OLDOID", "NEWOID")),
-    "unstaged": ("@UNSTAGEDDIFF 1", ("INDEXMODE", "INDEXOID")),
+    "staged": ("@STAGEDDIFF 1", ("HEADOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID")),
+    "unstaged": ("@UNSTAGEDDIFF 1", ("HEADOID", "INDEXMODE", "INDEXOID")),
     "net": ("@NETDIFF 1", ("HEADOID", "INDEXMODE", "INDEXOID")),
     "branch": ("@BRANCHDIFF 1", ("REF", "REFOID", "HEADOID", "BASEOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID")),
     "commit": ("@COMMITFILEDIFF 1", ("HEADOID", "COMMITOID", "PARENTS", "PARENT", "BASEOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID")),
@@ -101,7 +101,7 @@ def decode_file_diff(text: str, kind: str, *, ref: str | None = None, commit: st
         raise _fail("limit")
     if (ref is not None) != (kind == "branch") or (commit is not None) != (kind == "commit") or (parent is not None and kind != "commit"):
         raise _fail("request")
-    if head_oid is not None and (kind in ("staged", "unstaged") or not isinstance(head_oid, str) or not _OID.fullmatch(head_oid)):
+    if head_oid is not None and (not isinstance(head_oid, str) or not _OID.fullmatch(head_oid)):
         raise _fail("request")
     if kind == "branch":
         if not isinstance(ref, str) or not ref or ref.startswith("-") or any(ord(c) < 32 or ord(c) == 127 for c in ref):
@@ -162,11 +162,16 @@ def _fields(kind: str, v: dict[str, str], ref: str | None, commit: str | None, p
             head_oid: str | None) -> GitFileDiff:
     """The request-bound fields of the frame as a result without a diff."""
     if kind == "staged":
-        _oids(v["OLDOID"], v["NEWOID"])
-        return GitFileDiff(kind, v["CHANGED"] == "1", None, _mode(v["OLDMODE"]), _mode(v["NEWMODE"]), v["OLDOID"], v["NEWOID"])
+        _oids(v["HEADOID"], v["OLDOID"], v["NEWOID"])
+        if head_oid is not None and v["HEADOID"] != head_oid:
+            raise _fail("head")
+        return GitFileDiff(kind, v["CHANGED"] == "1", None, _mode(v["OLDMODE"]), _mode(v["NEWMODE"]), v["OLDOID"], v["NEWOID"],
+                           v["HEADOID"])
     if kind == "unstaged":
-        _oids(v["INDEXOID"])
-        return GitFileDiff(kind, v["CHANGED"] == "1", None, None, _mode(v["INDEXMODE"]), None, v["INDEXOID"])
+        _oids(v["HEADOID"], v["INDEXOID"])
+        if head_oid is not None and v["HEADOID"] != head_oid:
+            raise _fail("head")
+        return GitFileDiff(kind, v["CHANGED"] == "1", None, None, _mode(v["INDEXMODE"]), None, v["INDEXOID"], v["HEADOID"])
     if kind == "net":
         _oids(v["HEADOID"], v["INDEXOID"])
         if head_oid is not None and v["HEADOID"] != head_oid:
