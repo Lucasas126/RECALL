@@ -1,0 +1,266 @@
+"""Internal single-file diff service (`FilePanel.git_file_diff`): scope, grants, protected paths, validation, real repositories."""
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+os.environ.setdefault("RECALL_SESSION_SECRET", "x")
+
+from src.service.files import FileError, FileGrants, FilePanel
+from src.service.git_projects import FILE_DIFF_KINDS
+from src.terminal.backends import Result
+from tests.files.test_file_panel_api import AGENT
+from tests.files.test_git_projects import GIT, Session, git
+
+LINES = "".join(f"line {i}\n" for i in range(1, 21))
+
+
+@unittest.skipUnless(GIT, "git is not installed")
+class FileDiffServiceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name).resolve()
+        self.work = self.tmp / "work"
+        self.work.mkdir()
+        self.audit = self.tmp / "audit.jsonl"
+        self.session = Session(self.work, self.audit)
+        self.panel = FilePanel("user-a", AGENT, Mock(names=lambda: []), {"atlas": self.session}, FileGrants(), "sid")
+        self.panel.grant("atlas")
+        self.repo = self.work / "proj"
+        self.repo.mkdir()
+        git(self.repo, "init", "-q", "-b", "main")
+        (self.repo / "a.txt").write_text(LINES)
+        (self.repo / "secret.txt").write_text(LINES)
+        git(self.repo, "add", ".")
+        git(self.repo, "commit", "-q", "-m", "first")
+
+    def diff(self, kind="net", file="a.txt", path="proj", root="backend:atlas", panel=None, **kw):
+        return (panel or self.panel).git_file_diff(root, path, file, kind, **kw)
+
+    def refused(self, *args, **kw) -> FileError:
+        with self.assertRaises(FileError) as caught:
+            self.diff(*args, **kw)
+        return caught.exception
+
+    def code(self, *args, **kw):
+        err = self.refused(*args, **kw)
+        return err.status, err.body.get("code")
+
+    def never_runs(self):
+        self.session.backend.run = Mock(side_effect=AssertionError("must not run"))
+
+    def edit(self, text=None):
+        (self.repo / "a.txt").write_text(text or LINES.replace("line 10\n", "ten\n"))
+
+    def commit(self, message="c"):
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", message)
+        return git(self.repo, "rev-parse", "HEAD")
+
+    def added(self, body):
+        return [line["text"] for h in body["diff"]["hunks"] for line in h["lines"] if line["kind"] == "added"]
+
+    # ------------------------------------------------------------------ supported kinds
+    def test_worktree_kinds(self) -> None:
+        self.edit()
+        body = self.diff("unstaged")
+        self.assertEqual((body["kind"], body["file"], body["changed"], self.added(body)), ("unstaged", "a.txt", True, ["ten"]))
+        self.assertEqual(body["limitations"], ["head_not_pinned"])
+        self.assertEqual(self.diff("staged", **{})["changed"], False)  # nothing staged yet
+        git(self.repo, "add", "a.txt")
+        staged = self.diff("staged")
+        self.assertEqual((staged["changed"], staged["old_mode"], staged["new_mode"], self.added(staged)), (True, "100644", "100644", ["ten"]))
+        self.assertEqual(staged["limitations"], ["head_not_pinned"])
+        net = self.diff("net")
+        self.assertEqual((net["head"], self.added(net), net["limitations"]), (git(self.repo, "rev-parse", "HEAD"), ["ten"], []))
+        self.assertEqual(len(net["diff"]["hunks"][0]["lines"]), 8)  # 3 lines of context
+
+    def test_branch_kind_is_merge_base_to_head_and_ignores_uncommitted_changes(self) -> None:
+        base = git(self.repo, "rev-parse", "HEAD")
+        git(self.repo, "branch", "topic")
+        self.edit()
+        head = self.commit()
+        (self.repo / "a.txt").write_text("dirty\n")
+        body = self.diff("branch", ref="topic")
+        self.assertEqual((body["reference"], body["merge_base"], body["head"], self.added(body)), ({"name": "topic", "commit": base}, base, head, ["ten"]))
+        self.assertEqual(self.diff("branch", ref="topic", file="secret.txt")["changed"], False)
+        self.assertEqual(self.diff("branch")["reference"]["name"], "main")  # the default reference
+
+    def test_commit_kind_default_first_and_second_parent_and_root(self) -> None:
+        root = git(self.repo, "rev-parse", "HEAD")
+        git(self.repo, "switch", "-q", "-c", "side")
+        (self.repo / "a.txt").write_text(LINES.replace("line 2\n", "side\n"))
+        side = self.commit("side")
+        git(self.repo, "switch", "-q", "main")
+        self.edit()
+        main = self.commit("main")
+        git(self.repo, "merge", "-q", "--no-ff", "--no-edit", "side")
+        merge = git(self.repo, "rev-parse", "HEAD")
+        first = self.diff("commit", commit=merge)
+        self.assertEqual((first["parent"], first["base"], self.added(first)), (1, main, ["side"]))
+        second = self.diff("commit", commit=merge, parent="2")
+        self.assertEqual((second["parent"], second["base"], self.added(second)), (2, side, ["ten"]))
+        added = self.diff("commit", commit=root, file="a.txt")  # a root commit: a regular addition against the empty tree
+        self.assertEqual((added["parent"], added["old_mode"], added["changed"]), (None, None, True))
+        self.assertEqual(self.diff("commit", commit=main, parent="")["parent"], 1)
+
+    def test_binary_unchanged_and_mode_only(self) -> None:
+        (self.repo / "img.bin").write_bytes(b"\0\1old")
+        self.commit("bin")
+        (self.repo / "img.bin").write_bytes(b"\0\1new")
+        body = self.diff("net", "img.bin")
+        self.assertEqual((body["diff"]["binary"], body["diff"]["hunks"], body["diff"]["additions"]), (True, [], None))
+        self.assertNotIn("patch", str(body))
+        clean = self.diff("net", "secret.txt")
+        self.assertEqual((clean["changed"], clean["diff"]), (False, None))
+        git(self.repo, "update-index", "--chmod=+x", "secret.txt")
+        mode = self.diff("staged", "secret.txt")
+        self.assertEqual((mode["changed"], mode["old_mode"], mode["new_mode"], mode["diff"]["hunks"]), (True, "100644", "100755", []))
+
+    def test_special_character_paths_are_literal(self) -> None:
+        for name in ("sp ace.txt", "[a]*.txt", "-dash.txt", "caf\u00e9.txt", "d i r/in.txt"):
+            (self.repo / name).parent.mkdir(exist_ok=True)
+            (self.repo / name).write_text("one\n")
+        self.commit("names")
+        for name in ("sp ace.txt", "[a]*.txt", "-dash.txt", "caf\u00e9.txt", "d i r/in.txt"):
+            (self.repo / name).write_text("two\n")
+            with self.subTest(name=name):
+                self.assertEqual(self.added(self.diff("net", name)), ["two"])
+        self.assertEqual(self.code("net", "*.txt"), (404, "file_diff_not_found"))
+
+    def test_the_project_may_be_a_linked_worktree_and_audit_records_the_tool(self) -> None:
+        git(self.repo, "worktree", "add", "-q", "-b", "topic", str(self.work / "wt"))
+        (self.work / "wt" / "a.txt").write_text("changed\n")
+        self.assertEqual(self.diff("unstaged", path="wt")["changed"], True)
+        self.assertIn("file_panel_git_file_diff", self.audit.read_text(encoding="utf-8"))
+
+    # ------------------------------------------------------------------ unsupported and fixed errors
+    def test_unsupported_cases_are_refused_explicitly(self) -> None:
+        self.edit()
+        git(self.repo, "mv", "secret.txt", "moved.txt")
+        (self.repo / "new.txt").write_text("x\n")
+        git(self.repo, "add", "new.txt")
+        for kind in ("staged", "net", "unstaged"):
+            for name in ("secret.txt", "moved.txt", "new.txt"):
+                with self.subTest(kind=kind, name=name):
+                    self.assertEqual(self.code(kind, name)[1], "file_diff_unsupported")
+        self.commit("rename")
+        os.symlink("a.txt", self.repo / "link")
+        self.commit("link")
+        self.assertEqual(self.code("net", "link"), (400, "file_diff_unsupported"))
+        self.assertEqual(self.code("net", "missing.txt"), (404, "file_diff_not_found"))
+
+    def test_git_level_errors_are_fixed(self) -> None:
+        git(self.repo, "branch", "topic")
+        self.assertEqual(self.code("branch", ref="nope"), (404, "reference_not_found"))
+        self.assertEqual(self.code("commit", commit="0" * 40), (404, "commit_not_found"))
+        other = git(self.repo, "rev-parse", "HEAD^{tree}")
+        self.assertEqual(self.code("commit", commit=other), (404, "commit_not_found"))
+        self.assertEqual(self.code("commit", commit=git(self.repo, "rev-parse", "HEAD"), parent="2"), (400, "invalid_parent"))
+        (self.repo / "a.txt").write_text(LINES.replace("line 10\n", "x" * 3000 + "\n"))
+        with patch("src.service.git_projects.FILE_DIFF_RAW_LIMIT", 100):
+            self.assertEqual(self.code("net"), (413, "file_diff_too_large"))
+
+    # ------------------------------------------------------------------ validation before any backend
+    def test_invalid_requests_never_reach_the_backend(self) -> None:
+        self.never_runs()
+        head = "a" * 40
+        cases = [
+            dict(kind="other"), dict(kind=""), dict(kind=None), dict(kind="net", ref="main"), dict(kind="net", commit=head),
+            dict(kind="net", parent="1"), dict(kind="branch", commit=head), dict(kind="branch", parent="1"),
+            dict(kind="commit", ref="main", commit=head), dict(kind="commit", commit="HEAD"), dict(kind="commit", commit=""),
+            dict(kind="commit", commit=head.upper()), dict(kind="commit", commit=head, parent="0"),
+            dict(kind="commit", commit=head, parent="x"), dict(kind="commit", commit=head, parent="1000"),
+            dict(kind="commit", commit=head, parent="1; touch x"), dict(kind="branch", ref="-x"), dict(kind="branch", ref="a\nb"),
+            dict(kind="staged", ref="x"),
+        ]
+        for case in cases:
+            with self.subTest(case=case):
+                err = self.refused(**case)
+                self.assertEqual(err.status, 400)
+                self.assertNotIn("touch", str(err))
+        for bad in ("", "/a.txt", "../a.txt", "a/../b", "./a.txt", "a//b", "a/", ".", "..", "a\nb", "a\x00b", ".git/config", "x/.GIT/y",
+                    "a\\..\\b".replace("\\", "/") + "/../", 1, None):
+            with self.subTest(file=bad):
+                self.assertEqual(self.code("net", bad)[0], 400)
+        self.assertEqual(self.code("net", "a.txt", path="../elsewhere")[0], 400)
+
+    def test_error_text_never_echoes_input_or_git_output(self) -> None:
+        secret = "SECRET-NAME"
+        for kw in (dict(kind="branch", ref="x\n" + secret), dict(kind="commit", commit=secret), dict(file="../" + secret),
+                   dict(kind="net", parent=secret)):
+            with self.subTest(kw=kw):
+                self.assertNotIn(secret, str(self.refused(**kw)))
+        self.assertNotIn("secret", str(self.refused("net", "missing-secret.txt")).lower().replace("file_diff_not_found", ""))
+
+    # ------------------------------------------------------------------ protected paths and grants
+    def test_protected_file_never_invokes_the_diff_script(self) -> None:
+        self.session.rules = Mock(reason=lambda path, cwd=".": "protected" if "secret" in path else None)
+        calls = []
+        real = self.session.backend.run
+
+        def spy(command, *a, **kw):
+            calls.append("FILE_DIFF" if "@NETDIFF" in command or "@COMMITFILEDIFF" in command or "@BRANCHDIFF" in command
+                         or "@STAGEDDIFF" in command or "@UNSTAGEDDIFF" in command else "scope")
+            return real(command, *a, **kw)
+
+        self.session.backend.run = spy
+        for kind, extra in (("net", {}), ("staged", {}), ("unstaged", {}), ("branch", {}),
+                            ("commit", dict(commit=git(self.repo, "rev-parse", "HEAD")))):
+            with self.subTest(kind=kind):
+                self.assertEqual(self.code(kind, "secret.txt", **extra), (403, "protected_path"))
+                self.assertEqual(self.code(kind, "sub/../secret.txt", **extra)[0], 400)
+        self.assertNotIn("FILE_DIFF", calls)
+        self.assertEqual(self.diff("net")["changed"], False)  # a visible file still works
+        self.assertIn("FILE_DIFF", calls)
+
+    def test_protected_project_folder_is_refused_before_the_scope(self) -> None:
+        self.session.rules = Mock(reason=lambda path, cwd=".": "protected" if path.startswith("proj") else None)
+        self.never_runs()
+        self.assertEqual(self.code("net")[0], 403)
+
+    def test_a_visible_file_never_discloses_a_protected_rename_origin(self) -> None:
+        git(self.repo, "mv", "secret.txt", "visible.txt")
+        self.commit("rename")
+        self.session.rules = Mock(reason=lambda path, cwd=".": "protected" if "secret" in path else None)
+        err = self.refused("commit", "visible.txt", commit=git(self.repo, "rev-parse", "HEAD"))
+        self.assertEqual(err.body.get("code"), "file_diff_unsupported")
+        self.assertNotIn("secret", str(err))
+        self.assertEqual(self.code("commit", "secret.txt", commit=git(self.repo, "rev-parse", "HEAD"))[1], "protected_path")
+
+    def test_grants_open_backends_and_isolation(self) -> None:
+        self.never_runs()
+        stranger = FilePanel("user-b", AGENT, Mock(names=lambda: []), {"atlas": self.session}, FileGrants(), "sid")
+        self.assertEqual(self.code("net", panel=stranger), (403, None))  # not granted to this user and agent
+        other_agent = FilePanel("user-a", "other_agent", Mock(names=lambda: []), {"atlas": self.session}, self.panel.grants, "sid")
+        self.assertEqual(self.code("net", panel=other_agent)[0], 403)
+        self.assertEqual(self.code("net", root="backend:nowhere")[0], 404)
+        self.assertEqual(self.code("net", root="notes")[0], 404)  # no sources here; and never a source
+        self.assertEqual(self.code("net", root="")[0], 404)
+        self.assertFalse(self.audit.exists())
+        with patch("src.service.files.FILE_PANEL", Mock(max_file_mib=25, max_entries=10, open_backends=["atlas"])):
+            self.session.backend.run = Mock(return_value=Result(9, "", ""))
+            self.assertEqual(self.code("net", panel=stranger)[1], "unsupported_layout")  # reached the backend: no grant needed
+
+    def test_audit_must_be_writable_and_a_truncated_answer_is_refused(self) -> None:
+        self.edit()
+        real = self.session.backend.run
+
+        def cut(command, *a, **kw):
+            result = real(command, *a, **kw)
+            return Result(result.exit_code, result.stdout, result.stderr, truncated="@NETDIFF" in command)
+
+        self.session.backend.run = cut
+        self.assertEqual(self.code("net"), (400, "unsupported_layout"))
+        self.assertTrue(self.audit.exists())
+
+    def test_the_supported_kinds_are_the_five_scripts(self) -> None:
+        self.assertEqual(sorted(FILE_DIFF_KINDS), ["branch", "commit", "net", "staged", "unstaged"])
+
+
+if __name__ == "__main__":
+    unittest.main()

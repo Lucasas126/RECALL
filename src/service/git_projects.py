@@ -20,7 +20,10 @@ from src.service.git_compare import CompareTooLarge, GitCompareError, decode_com
 from src.service.git_commit import CommitRequestError, GitCommitError, commit_request, decode_commit
 from src.service.git_history import (GitHistoryError, HistoryRequestError, HistoryTooDeep, decode_history,
                                      history_request, parse_history)
-from src.service.git_project_scripts import COMMIT_DIFF, COMMON, COMPARE_DIFF, HISTORY, READ, ROOT, STATUS, VERIFY, assign
+from src.service.git_diff import MAX_PATCH_BYTES
+from src.service.git_file_diff import FileDiffTooLarge, GitFileDiffError, decode_file_diff
+from src.service.git_project_scripts import (BRANCH_FILE_DIFF, COMMIT_DIFF, COMMIT_FILE_DIFF, COMMON, COMPARE_DIFF, HISTORY, NET_FILE_DIFF,
+                                             READ, ROOT, STAGED_FILE_DIFF, STATUS, UNSTAGED_FILE_DIFF, VERIFY, assign)
 from src.service.git_status import GitStatusError, StatusTooLarge, decode_envelope, parse_status
 
 STATUS_MAX_ENTRIES = 5000  # records of one status answer
@@ -468,4 +471,122 @@ def commit_detail(panel, root: str, path: str, commit: str, parent: str = "") ->
                    "mode_only": f.mode_only} for f in cmp_.files],
         "totals": {"files": t.files, "additions": t.additions, "deletions": t.deletions, "binary": t.binary},
         "partial": cmp_.partial, "exclusions": ["submodule_contents", "patches"],
+    }
+
+
+FILE_DIFF_RAW_LIMIT = MAX_PATCH_BYTES  # raw bytes of one patch; the wire form is base64, 4/3 of it plus a short envelope
+FILE_DIFF_KINDS = {"staged": STAGED_FILE_DIFF, "unstaged": UNSTAGED_FILE_DIFF, "net": NET_FILE_DIFF, "branch": BRANCH_FILE_DIFF,
+                   "commit": COMMIT_FILE_DIFF}
+_FILE_DIFF_ERRORS = {
+    12: (413, "the file diff is too large", "file_diff_too_large"),
+    13: (400, "partial clones are not supported", "partial_clone_unsupported"),
+    16: (409, "the repository has no commits yet", "unborn_head"),
+    17: (400, "shallow repositories are not supported", "shallow_unsupported"),
+    23: (400, "this file cannot be shown as a diff", "file_diff_unsupported"),
+    24: (404, "no such tracked file", "file_diff_not_found"),
+}
+# Exit 22 is both "bad path" and "bad parent selector" in the scripts. Both are validated here first, so a 22 can only be the
+# selector of a commit (beyond the commit's own parent list) or, for the other kinds, an inconsistency.
+_FILE_DIFF_KIND_ERRORS = {
+    "branch": {k: v for k, v in _COMPARE_ERRORS.items() if k not in (12, 16, 17)},
+    "commit": {k: v for k, v in _COMMIT_ERRORS.items() if k not in (12, 16, 17)},
+}
+
+
+def _invalid_diff(code: str = "invalid_file_diff_request", message: str = "invalid file diff request") -> FileError:
+    return FileError(400, message, code=code)
+
+
+def file_diff_path(file) -> str:
+    """The literal project-relative path of one file (no normalization): checked before any backend is contacted.
+
+    Strict UTF-8, no control characters, not empty, absolute, `.`/`..` or empty component, trailing slash or `.git` component,
+    at most 4096 bytes. It is never a glob, pathspec or revision: the scripts take it only as a literal path after `--`.
+    """
+    try:
+        size = len(file.encode("utf-8")) if isinstance(file, str) else 0
+    except UnicodeEncodeError:
+        size = 0
+    parts = file.split("/") if size else []
+    if not 0 < size <= 4096 or any(ord(c) < 32 or ord(c) == 127 for c in file) or any(p in ("", ".", "..") for p in parts) \
+            or any(p.lower() == ".git" for p in parts):
+        raise _invalid_diff("invalid_path", "invalid path")
+    return file
+
+
+def file_diff_request(file, kind, ref, commit, parent) -> tuple[str, str, str, str, int | None]:
+    """(file, kind, ref, commit, parent index) validated independently of each other and of the backend, or FileError 400."""
+    file = file_diff_path(file)
+    if not isinstance(kind, str) or kind not in FILE_DIFF_KINDS:
+        raise _invalid_diff()
+    ref, commit, parent = (None if v in ("", None) else v for v in (ref, commit, parent))
+    if kind != "branch" and ref is not None or kind != "commit" and (commit is not None or parent is not None):
+        raise _invalid_diff()
+    index = None
+    if kind == "branch":
+        ref = compare_ref(ref or "")
+    elif kind == "commit":
+        try:
+            commit, index = commit_request(commit or "", _number(parent, "parent") if parent is not None else None)
+        except CommitRequestError as exc:
+            name = "commit" if "commit" in str(exc) else "parent"
+            raise FileError(400, f"invalid {name}", code=f"invalid_{name}") from None
+    return file, kind, ref or "", commit or "", index
+
+
+def _diff_dto(diff) -> dict | None:
+    if diff is None:
+        return None
+    return {"hunks": [{"old_start": h.old_start, "old_count": h.old_count, "new_start": h.new_start, "new_count": h.new_count,
+                       "section": h.section,
+                       "lines": [{"kind": ln.kind, "text": ln.text, "old_no": ln.old_no, "new_no": ln.new_no, "ending": ln.ending}
+                                 for ln in h.lines]} for h in diff.hunks],
+            "additions": diff.additions, "deletions": diff.deletions, "binary": diff.binary, "submodule": diff.submodule}
+
+
+def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", commit: str = "", parent: str = "") -> dict:
+    """The diff of ONE regular tracked file of the project folder `path`, of one `kind` (internal; no HTTP route yet).
+
+    `staged` (HEAD to index), `unstaged` (index to working tree), `net` (HEAD to working tree), `branch` (unique merge base with
+    the local branch `ref`, default `main`, to HEAD) and `commit` (against a 1-based parent of a commit HEAD reaches, default the
+    first; a root commit is an addition). Same grant, scope, protected paths and audit as `compare`. The file, kind, reference,
+    commit and parent are validated separately before any backend is contacted, then the protected check runs on the file path
+    before the diff script exists in any command: a protected file is `protected_path`, whatever its state. Added, deleted,
+    renamed, copied, symlinked, submodule and type-changed files are `file_diff_unsupported` and never name a rename origin, so
+    a visible file cannot disclose a protected path. All ids come from the repository. `staged` and `unstaged` answers carry the
+    limitation `head_not_pinned`: they say nothing about which HEAD the index was compared with.
+    """
+    file, kind, ref, commit, index = file_diff_request(file, kind, ref, commit, parent)
+    path, session, base, project, _, common, _, scope = _scope(panel, root, path)
+    if _hider(session, project, base)(file):
+        raise FileError(403, "protected path", code="protected_path")
+    values = dict(common=common, path=file, limit=FILE_DIFF_RAW_LIMIT)
+    if kind == "branch":
+        values["ref"] = ref
+    if kind == "commit":
+        values.update(commit=commit, parent="" if index is None else index)
+    result = panel._run(session, "file_panel_git_file_diff", "git file diff", scope + assign(**values) + FILE_DIFF_KINDS[kind])
+    if result.exit_code != 0:
+        if result.exit_code == 22:
+            raise _invalid_diff("invalid_parent", "invalid parent") if kind == "commit" else _invalid_diff("invalid_path", "invalid path")
+        status_code, message, code = _FILE_DIFF_ERRORS.get(result.exit_code) or _FILE_DIFF_KIND_ERRORS.get(kind, {}).get(
+            result.exit_code) or _ERRORS.get(result.exit_code, (400, "cannot read the project", "git_failed"))
+        if kind == "commit" and result.exit_code == 12:
+            status_code, message, code = _FILE_DIFF_ERRORS[12]
+        raise FileError(status_code, message, code=code)
+    if getattr(result, "truncated", False):
+        raise _unsupported()
+    try:
+        got = decode_file_diff(result.stdout, kind, ref=ref or None, commit=commit or None, parent=index, max_bytes=FILE_DIFF_RAW_LIMIT)
+    except FileDiffTooLarge:
+        raise FileError(*_FILE_DIFF_ERRORS[12][:2], code=_FILE_DIFF_ERRORS[12][2]) from None
+    except GitFileDiffError:
+        raise FileError(502, "cannot read the file diff", code="file_diff_unreadable") from None
+    return {
+        "root": root, "path": path, "file": file, "kind": kind, "changed": got.changed, "diff": _diff_dto(got.diff),
+        "old_mode": got.old_mode, "new_mode": got.new_mode, "old_oid": got.old_oid, "new_oid": got.new_oid,
+        "head": got.head_oid, "reference": {"name": got.ref, "commit": got.ref_oid} if kind == "branch" else None,
+        "merge_base": got.base_oid if kind == "branch" else None, "commit": got.commit_oid,
+        "parent": got.parent, "base": got.base_oid if kind == "commit" else None,
+        "limitations": ["head_not_pinned"] if kind in ("staged", "unstaged") else [],
     }
