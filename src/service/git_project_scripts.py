@@ -505,3 +505,84 @@ cmp -s "$tmp/idx" "$tmp/idx0" && cmp -s "$tmp/head" "$tmp/head0" || exit 11
 printf '@STAGEDDIFF 1\n@OLDMODE %s\n@NEWMODE %s\n@OLDOID %s\n@NEWOID %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
   "$oldmode" "$newmode" "$oldoid" "$newoid" "$changed" "$size" "$enc"
 """
+
+# needs: as `STAGED_FILE_DIFF`. Internal contract of the unstaged (index to working tree) diff of ONE already tracked regular
+# file; no service uses it yet. Same path rules, literal pathspec, pinned Git, bounds and exit codes as `STAGED_FILE_DIFF`
+# (9, 10, 11, 12, 13, 16, 17, 22, 23, 24). The file must be a regular file in HEAD and a stage 0 regular file in the index
+# (mode 100644 or 100755); anything else (added, intent-to-add, deleted, symlink, gitlink, conflict, rename) is 23. In the
+# working tree no component of the path may be a symlink and the last one must be a regular file: a missing file, a type change
+# (symlink, directory, fifo, device) or a symlinked parent is 23, never followed. Git runs `diff-files -p` (plumbing: unlike
+# porcelain `diff` it never refreshes and rewrites the index, even with stale stat data) with no external diff or text
+# conversion; a clean filter could only run when one is configured, which the preflight refuses (9).
+# Identical content is the distinct success `@CHANGED 0`. Before and after Git runs, the index entry, the HEAD id and the file's identity (device, inode, size, mtime, type) are read and any
+# difference is 11 (the identity needs GNU `stat`). Exit 0 prints, each line ending with LF:
+#   @UNSTAGEDDIFF 1 / @INDEXMODE <mode> / @INDEXOID <oid> / @CHANGED <0|1> / @BYTES <n> / @DATA / <one base64 line> / @END
+UNSTAGED_FILE_DIFF = _HELPERS + _GIT_READY + r"""
+case "$limit" in ''|*[!0-9]*) exit 9;; esac
+bad "$path" && exit 22
+lc=$(printf '%s' "$path" | tr 'A-Z' 'a-z')
+case "$path" in ''|/*|*/|*//*|.|..|./*|*/.|*/./*|../*|*/..|*/../*) exit 22;; esac
+case "$lc" in .git|.git/*|*/.git|*/.git/*) exit 22;; esac
+unset GIT_DIFF_OPTS GIT_ICASE_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS
+export GIT_LITERAL_PATHSPECS=1
+headoid=$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)
+oid "$headoid" || exit 16
+[ -e "$common/shallow" ] && exit 17
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/recall-unstaged.XXXXXX") || exit 11
+trap 'rm -rf "$tmp"' EXIT
+tab=$(printf '\t')
+entries() {
+  git ls-files -s -z -- "$path" 2>/dev/null > "$tmp/idx" || exit 11
+  git ls-tree -z "$headoid" -- "$path" 2>/dev/null > "$tmp/head" || exit 11
+  ic=$(tr -cd '\000' < "$tmp/idx" | wc -c | tr -d ' ')
+  hc=$(tr -cd '\000' < "$tmp/head" | wc -c | tr -d ' ')
+}
+# a regular file, no symlink in any component below the root (the root is already its own real path)
+worktree() {
+  rest=$path
+  cur=.
+  while [ -n "$rest" ]; do
+    part=${rest%%/*}
+    if [ "$part" = "$rest" ]; then rest=; else rest=${rest#*/}; fi
+    cur=$cur/$part
+    [ -L "$cur" ] && return 1
+    [ -e "$cur" ] || return 1
+    if [ -n "$rest" ]; then [ -d "$cur" ] || return 1; fi
+  done
+  [ -f "$cur" ] || return 1
+  stat -c '%d:%i:%s:%Y.%y:%f' -- "$cur" 2>/dev/null > "$tmp/wt" || exit 11
+}
+entries
+[ "$ic" = 0 ] && [ "$hc" = 0 ] && exit 24
+[ "$ic" = 1 ] && [ "$hc" = 1 ] || exit 23
+irec=$(tr '\000' '\n' < "$tmp/idx")
+hrec=$(tr '\000' '\n' < "$tmp/head")
+[ "${irec#*"$tab"}" = "$path" ] && [ "${hrec#*"$tab"}" = "$path" ] || exit 23
+set -- ${irec%%"$tab"*}
+indexmode=$1 indexoid=$2 stage=$3
+set -- ${hrec%%"$tab"*}
+headmode=$1 headtype=$2
+[ "$stage" = 0 ] && [ "$headtype" = blob ] || exit 23
+case "$headmode" in 100644|100755) ;; *) exit 23;; esac
+case "$indexmode" in 100644|100755) ;; *) exit 23;; esac
+oid "$indexoid" || exit 11
+cd -P -- "$root" 2>/dev/null || exit 9
+worktree || exit 23
+{
+  git -c diff.external= -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.context=3 -c diff.renames=false \
+    -c diff.ignoreSubmodules=all -c diff.algorithm=default -c color.ui=false -c core.quotePath=false \
+    diff-files -p --no-ext-diff --no-textconv --no-renames --no-color --no-color-moved --no-abbrev --diff-algorithm=default \
+    --src-prefix=a/ --dst-prefix=b/ -U3 -- "$path" 2>/dev/null
+  echo $? > "$tmp/rc"
+} | head -c "$((limit + 1))" > "$tmp/out"
+[ "$?" = 0 ] || exit 11
+""" + _FRAME_CHECK + r"""
+if [ "$size" = 0 ]; then changed=0; else changed=1; fi
+cp "$tmp/idx" "$tmp/idx0" && cp "$tmp/head" "$tmp/head0" && cp "$tmp/wt" "$tmp/wt0" || exit 11
+entries
+worktree || exit 11
+cmp -s "$tmp/idx" "$tmp/idx0" && cmp -s "$tmp/head" "$tmp/head0" && cmp -s "$tmp/wt" "$tmp/wt0" || exit 11
+[ "$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" = "$headoid" ] || exit 11
+printf '@UNSTAGEDDIFF 1\n@INDEXMODE %s\n@INDEXOID %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
+  "$indexmode" "$indexoid" "$changed" "$size" "$enc"
+"""
