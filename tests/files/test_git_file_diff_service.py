@@ -148,7 +148,7 @@ class FileDiffServiceTests(unittest.TestCase):
         git(self.repo, "add", "new.txt")
         for kind in ("staged", "net", "unstaged"):
             for name in ("secret.txt", "moved.txt", "new.txt"):
-                if (kind, name) in (("staged", "new.txt"), ("net", "new.txt"), ("unstaged", "new.txt"), ("staged", "moved.txt"), ("unstaged", "moved.txt")):
+                if (kind, name) in (("staged", "new.txt"), ("net", "new.txt"), ("unstaged", "new.txt"), ("staged", "moved.txt"), ("unstaged", "moved.txt"), ("net", "moved.txt")):
                     continue  # a genuine staged addition or rename is shown (see their own tests)
                 with self.subTest(kind=kind, name=name):
                     self.assertEqual(self.code(kind, name)[1], "file_diff_unsupported")
@@ -631,7 +631,7 @@ class FileDiffServiceTests(unittest.TestCase):
         self.assertEqual((body["old_mode"], body["new_mode"], body["head"]), ("100644", "100644", git(self.repo, "rev-parse", "HEAD")))
         self.assertEqual((body["old_oid"], body["new_oid"]), (git(self.repo, "rev-parse", "HEAD:a.txt"), git(self.repo, "rev-parse", ":b.txt")))
         self.assertEqual(self.code("staged", "a.txt"), (400, "file_diff_unsupported"))  # the origin is a deletion with a rename partner
-        self.assertEqual(self.code("net", "b.txt")[1], "file_diff_unsupported")  # net renames are not part of this step
+        self.assertEqual(self.diff("net", "b.txt")["old_path"], "a.txt")
 
     # ------------------------------------------------------------------ unstaged edits at a staged rename destination
     def test_unstaged_edits_at_a_staged_rename_destination_are_a_plain_change_against_the_index(self) -> None:
@@ -738,6 +738,110 @@ class FileDiffServiceTests(unittest.TestCase):
         self.session.rules = Mock(reason=lambda path, cwd=".": "protected" if "secret" in path else None)
         calls = self.spy_runs()
         self.assertEqual(self.code("unstaged", "secret-moved.txt"), (403, "protected_path"))
+        self.assertNotIn("FILE_DIFF", calls)
+
+    # ------------------------------------------------------------------ net: HEAD original to the current worktree destination
+    def test_net_of_a_staged_rename_is_the_final_content_against_head_and_the_three_modes_agree(self) -> None:
+        self.staged_rename(LINES.replace("line 10\n", "staged\n"))
+        (self.repo / "b.txt").write_text(LINES.replace("line 10\n", "staged\n").replace("line 3\n", "worktree\n"))
+        head = git(self.repo, "rev-parse", "HEAD:a.txt")
+        staged, unstaged, net = (self.diff(k, "b.txt") for k in ("staged", "unstaged", "net"))
+        self.assertEqual((staged["change"], unstaged["change"], net["change"]), ("R", None, "R"))
+        self.assertEqual(self.added(staged), ["staged"])  # HEAD original to index
+        self.assertEqual(self.added(unstaged), ["worktree"])  # index to worktree
+        self.assertEqual(sorted(self.added(net)), ["staged", "worktree"])  # HEAD original to worktree, together
+        self.assertEqual((net["old_path"], net["old_oid"], net["old_mode"], net["new_oid"], net["new_mode"]), ("a.txt", head, "100644", None, None))
+        self.assertEqual((staged["old_path"], unstaged["old_path"]), ("a.txt", "a.txt"))
+        self.assertEqual(net["head"], git(self.repo, "rev-parse", "HEAD"))
+        (self.repo / "b.txt").write_text(LINES)  # every edit reverted: only the rename remains
+        net = self.diff("net", "b.txt")
+        self.assertEqual((net["change"], net["diff"]["hunks"]), ("R", []))
+        self.assertEqual(self.diff("unstaged", "b.txt")["changed"], True)  # the staged edit is undone against the index
+
+    def test_net_rename_pure_mode_binary_and_special_paths(self) -> None:
+        (self.repo / "img.bin").write_bytes(bytes(range(256)) * 4)
+        (self.repo / "q [1] *.txt").write_text("".join(f"q {i}\n" for i in range(20)))
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "more")
+        git(self.repo, "mv", "a.txt", "b.txt")
+        git(self.repo, "mv", "img.bin", "pic.bin")
+        (self.repo / "pic.bin").write_bytes(bytes(range(256)) * 4 + b"\0")
+        (self.repo / "d i r").mkdir()
+        git(self.repo, "mv", "q [1] *.txt", "d i r/caf\u00e9 ?.txt")
+        git(self.repo, "add", "-A")
+        os.chmod(self.repo / "b.txt", 0o755)  # the mode change is only in the working tree
+        pure = self.diff("net", "b.txt")
+        self.assertEqual((pure["diff"]["hunks"], pure["change"]), ([], "R"))
+        self.assertTrue(self.diff("net", "pic.bin")["diff"]["binary"])
+        self.assertEqual(self.diff("net", "d i r/caf\u00e9 ?.txt")["old_path"], "q [1] *.txt")
+
+    def test_net_rename_after_extensive_edits_or_a_missing_destination_is_refused_not_mislabeled(self) -> None:
+        self.staged_rename()
+        (self.repo / "b.txt").write_text("".join(f"all new {i}\n" for i in range(30)))  # Git no longer pairs HEAD with the worktree file
+        self.assertEqual(self.code("net", "b.txt"), (400, "file_diff_unsupported"))
+        self.assertEqual(self.diff("unstaged", "b.txt")["old_path"], "a.txt")  # the index pairing still holds there
+        (self.repo / "b.txt").unlink()
+        self.assertEqual(self.code("net", "b.txt"), (400, "file_diff_unsupported"))  # never a deletion of the origin
+        os.symlink("a.txt", self.repo / "b.txt")
+        self.assertEqual(self.code("net", "b.txt"), (400, "file_diff_unsupported"))
+
+    def test_net_rename_never_reads_untracked_files_and_writes_nothing(self) -> None:
+        self.staged_rename()
+        (self.repo / "a.txt").write_text("untracked at the origin\n")
+        (self.repo / "untracked.txt").write_text("u\n")
+        index = (self.repo / ".git" / "index").read_bytes()
+        body = self.diff("net", "b.txt")
+        self.assertEqual((body["change"], body["diff"]["hunks"]), ("R", []))
+        self.assertNotIn("untracked", str(body))
+        self.assertEqual((self.repo / ".git" / "index").read_bytes(), index)
+        self.assertFalse((self.repo / ".git" / "index.lock").exists())
+
+    def test_net_rename_protection_both_sides_recheck_stale_and_ambiguity(self) -> None:
+        self.staged_rename(old="a.txt", new="b.txt")
+        (self.repo / "b.txt").write_text(LINES + "more\n")
+        git(self.repo, "mv", "secret.txt", "other.txt")
+        self.session.rules = Mock(reason=lambda path, cwd=".": "protected" if "secret" in path else None)
+        wanted = []
+        real = self.session.backend.run
+        self.session.backend.run = lambda command, *a, **kw: (wanted.append("xindex=" in command), real(command, *a, **kw))[1]
+        err = self.refused("net", "b.txt")  # a hidden record: partial comparison
+        self.assertEqual(err.body.get("code"), "file_diff_unsupported")
+        self.assertNotIn("secret", str(err.body).lower())
+        self.assertNotIn(True, wanted)
+        git(self.repo, "mv", "other.txt", "secret.txt")
+        from src.service import git_projects
+        classify = git_projects._classify
+
+        def after_classify(*a, **kw):
+            out = classify(*a, **kw)
+            self.session.rules = Mock(reason=lambda path, cwd=".": "protected" if path.endswith("a.txt") else None)
+            return out
+
+        self.session.rules = Mock(reason=lambda path, cwd=".": None)
+        wanted.clear()
+        with patch("src.service.git_projects._classify", after_classify):
+            err = self.refused("net", "b.txt")
+        self.assertEqual((err.status, err.body.get("code")), (400, "file_diff_unsupported"))
+        self.assertNotIn("a.txt", str(err.body))
+        self.assertNotIn(True, wanted)
+        self.session.rules = Mock(reason=lambda path, cwd=".": None)
+        state = {"moved": False}
+
+        def moving(command, *a, **kw):
+            if "xindex=" in command and not state["moved"]:
+                state["moved"] = True
+                (self.repo / "o.txt").write_text("o\n")
+                git(self.repo, "add", "o.txt")
+            return real(command, *a, **kw)
+
+        self.session.backend.run = moving
+        self.assertEqual(self.code("net", "b.txt"), (409, "file_diff_stale"))
+
+    def test_a_protected_net_rename_destination_runs_no_script(self) -> None:
+        self.staged_rename(old="a.txt", new="secret-moved.txt")
+        self.session.rules = Mock(reason=lambda path, cwd=".": "protected" if "secret" in path else None)
+        calls = self.spy_runs()
+        self.assertEqual(self.code("net", "secret-moved.txt"), (403, "protected_path"))
         self.assertNotIn("FILE_DIFF", calls)
 
     def test_a_pure_staged_rename_mode_binary_and_special_paths(self) -> None:
@@ -977,7 +1081,7 @@ class FileDiffServiceTests(unittest.TestCase):
         self.assertEqual(self.code("net", "new.txt"), (400, "file_diff_unsupported"))
         (self.repo / "new.txt").rmdir()
         git(self.repo, "mv", "a.txt", "b.txt")  # a rename is never an addition
-        self.assertEqual(self.code("net", "b.txt"), (400, "file_diff_unsupported"))
+        self.assertEqual(self.diff("net", "b.txt")["change"], "R")
 
     def test_net_addition_protection_is_path_based_and_partial_comparisons_are_refused(self) -> None:
         git(self.repo, "mv", "secret.txt", "visible.txt")
@@ -1284,7 +1388,7 @@ class FileDiffServiceTests(unittest.TestCase):
     def test_net_deletion_rename_and_untracked_are_not_deletions(self) -> None:
         git(self.repo, "mv", "secret.txt", "moved.txt")
         self.assertEqual(self.code("net", "secret.txt"), (400, "file_diff_unsupported"))
-        self.assertEqual(self.code("net", "moved.txt")[1], "file_diff_unsupported")
+        self.assertEqual(self.diff("net", "moved.txt")["change"], "R")
         (self.repo / "untracked.txt").write_text("u\n")
         self.assertEqual(self.code("net", "untracked.txt"), (404, "file_diff_not_found"))
 

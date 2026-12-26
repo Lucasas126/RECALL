@@ -31,7 +31,7 @@ _HEADS = "refs/heads/"
 _FRAMES = {
     "staged": ("@STAGEDDIFF 1", ("HEADOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID", "OLDPATH")),
     "unstaged": ("@UNSTAGEDDIFF 1", ("HEADOID", "INDEXMODE", "INDEXOID", "OLDPATH")),
-    "net": ("@NETDIFF 1", ("HEADOID", "OLDMODE", "OLDOID", "INDEXMODE", "INDEXOID")),
+    "net": ("@NETDIFF 1", ("HEADOID", "OLDMODE", "OLDOID", "INDEXMODE", "INDEXOID", "OLDPATH")),
     "branch": ("@BRANCHDIFF 1", ("REF", "REFOID", "HEADOID", "BASEOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID", "OLDPATH")),
     "commit": ("@COMMITFILEDIFF 1", ("HEADOID", "COMMITOID", "PARENTS", "PARENT", "BASEOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID", "OLDPATH")),
 }
@@ -111,7 +111,7 @@ def decode_file_diff(text: str, kind: str, *, ref: str | None = None, commit: st
     if change not in (None, "A", "D", "R") or (change is not None and kind not in ("staged", "unstaged", "net", "branch", "commit")):
         raise _fail("request")
     if change == "R":
-        if kind not in ("staged", "unstaged", "branch", "commit") or not all(isinstance(v, str) and v for v in (old_path, path)) or old_path == path:
+        if kind not in ("staged", "unstaged", "net", "branch", "commit") or not all(isinstance(v, str) and v for v in (old_path, path)) or old_path == path:
             raise _fail("request")
     elif old_path is not None or path is not None:
         raise _fail("request")
@@ -214,7 +214,8 @@ def _renamed(raw: bytes, diff: FileDiff, result: GitFileDiff, old_path: str, pat
             or names != [f"rename from {_quoted(old_path)}".encode(), f"rename to {_quoted(path)}".encode()]
             or any(r.startswith((b"copy ", b"new file mode ", b"deleted file mode ")) for r in head)):
         raise _fail("patch")
-    identical = result.old_oid == result.new_oid
+    # `net` does not know the working tree id: there the similarity alone says whether the content is identical
+    identical = int(sims[0][1]) == 100 if result.new_oid is None else result.old_oid == result.new_oid
     if (int(sims[0][1]) == 100) != identical or int(sims[0][1]) > 100 or (identical and (diff.hunks or diff.binary)):
         raise _fail("patch")
     if not identical and not diff.hunks and not diff.binary:

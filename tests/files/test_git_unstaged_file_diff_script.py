@@ -494,17 +494,13 @@ exit $rc
         self.assertEqual(snapshot, {p: p.stat().st_mtime_ns for p in self.gitdir.rglob("*") if p.is_file()})
         self.assertFalse((self.gitdir / "index.lock").exists())
 
-    def test_special_character_names_and_the_net_script_never_takes_a_rename(self):
+    def test_special_character_names(self):
         self.track("q [1] *.txt", LINES)
         (self.root / "d i r").mkdir()
         git(self.root, "mv", "q [1] *.txt", "d i r/caf\u00e9 ?.txt")
         pins = self.pins()
         self.write("d i r/caf\u00e9 ?.txt", LINES + "more\n")
         self.assertEqual(self.ok("d i r/caf\u00e9 ?.txt", want="R", pins=pins, oldpath="q [1] *.txt")["OLDPATH"], "q [1] *.txt")
-        text = scripts.assign(base=str(self.base), root=str(self.root), gitdir=str(self.gitdir), common=str(self.common), path="d i r/caf\u00e9 ?.txt",
-                              limit=LIMIT, want="R", oldpath="q [1] *.txt", **pins) + scripts.NET_FILE_DIFF
-        r = subprocess.run(["bash", "-c", text], cwd=self.base, env={"PATH": os.environ["PATH"], "HOME": str(self.base)}, capture_output=True, text=True)
-        self.assertEqual((r.returncode, r.stdout), (23, ""))
 
     def test_post_add_edits_are_a_modification_against_the_index(self):
         pins = self.stage_new()

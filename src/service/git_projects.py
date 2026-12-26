@@ -601,7 +601,7 @@ def _classify(panel, session, scope: str, common: str, project: str, base: str, 
     if len(found) != 1:
         raise _unsupported_diff()
     f = found[0]
-    if f.status == "renamed" and rename and only in (None, "R", "A,R"):
+    if f.status == "renamed" and rename and only in (None, "R", "A,R", "A,R,D"):
         used = [g for g in files if g is not f and file_diff_names(g) & {f.old_path, f.path}]
         if (f.old_path is None or f.submodule or used or f.old_mode not in _REGULAR_MODES or f.new_mode not in _REGULAR_MODES
                 or hide(f.old_path) or hide(f.path) or f.old_path == f.path):
@@ -682,7 +682,9 @@ def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", 
         result = panel._run(session, "file_panel_git_file_diff", "git file diff",
                             scope + assign(**values, want=change) + FILE_DIFF_KINDS[kind])
         if result.exit_code == 23:
-            change, pins = _classify(panel, session, scope, common, project, base, "staged", ref, commit, index, file)
+            change, pins = _classify(panel, session, scope, common, project, base, "staged", ref, commit, index, file,
+                                     only="A,R,D", rename=True)
+            _recheck_rename(session, project, base, file, change, pins)
             result = panel._run(session, "file_panel_git_file_diff", "git file diff",
                                 scope + assign(**values, want=change, **pins) + FILE_DIFF_KINDS[kind])
     elif result.exit_code == 23 and kind in ("staged", "branch", "commit"):

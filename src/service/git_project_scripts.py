@@ -686,7 +686,7 @@ absent() {
   done
   return 1
 }
-case "${want:-}" in ''|D|A) [ -z "${oldpath:-}" ] || exit 23;; R) [ "@NET@" = 0 ] && rn=1 || exit 23;; *) exit 23;; esac
+case "${want:-}" in ''|D|A) [ -z "${oldpath:-}" ] || exit 23;; R) rn=1;; *) exit 23;; esac
 if [ "$rn" = 1 ]; then
   # edits at the destination of a rename staged in the index: the literal `oldpath` (the server's own classification, never a
   # client value) is only in HEAD, the destination only in the index
@@ -739,6 +739,7 @@ if [ "$rn" = 1 ]; then
   [ "$ohtype" = blob ] || exit 23
   case "$ohmode" in 100644|100755) ;; *) exit 23;; esac
   oid "$ohoid" || exit 11
+  headmode=$ohmode headblob=$ohoid
 fi
 indexmode= indexoid=
 if [ "$gone" = 0 ]; then
@@ -753,13 +754,11 @@ fi
 @RENAMEPAIR@cd -P -- "$root" 2>/dev/null || exit 9
 # the working tree: a regular file, or (a deletion, or an addition removed again) provably absent
 if [ "${want:-}" = D ]; then absent || exit 23
-elif [ "$fresh" = 1 ]; then worktree || absent || exit 23
+elif [ "$fresh" = 1 ] && { [ "$rn" = 0 ] || [ "@NET@" = 0 ]; }; then worktree || absent || exit 23
 else worktree || exit 23; fi
+@NETPAIR@
 {
-  git -c diff.external= -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.context=3 -c diff.renames=false \
-    -c diff.ignoreSubmodules=all -c diff.algorithm=default -c color.ui=false -c core.quotePath=false \
-    @GITDIFF@ --no-ext-diff --no-textconv --no-renames --no-color --no-color-moved --no-abbrev --diff-algorithm=default \
-    --src-prefix=a/ --dst-prefix=b/ -U3 @PIN@-- "$path" 2>/dev/null
+  @PATCH@
   echo $? > "$tmp/rc"
 } | head -c "$((limit + 1))" > "$tmp/out"
 [ "$?" = 0 ] || exit 11
@@ -769,20 +768,46 @@ cp "$tmp/idx" "$tmp/idx0" && cp "$tmp/head" "$tmp/head0" && cp "$tmp/wt" "$tmp/w
 if [ "$rn" = 1 ]; then cp "$tmp/oidx" "$tmp/oidx0" && cp "$tmp/ohead" "$tmp/ohead0" || exit 11; fi
 entries
 if [ "${want:-}" = D ]; then absent || exit 11
-elif [ "$fresh" = 1 ]; then worktree || absent || exit 11
+elif [ "$fresh" = 1 ] && { [ "$rn" = 0 ] || [ "@NET@" = 0 ]; }; then worktree || absent || exit 11
 else worktree || exit 11; fi
 cmp -s "$tmp/idx" "$tmp/idx0" && cmp -s "$tmp/head" "$tmp/head0" && cmp -s "$tmp/wt" "$tmp/wt0" || exit 11
 if [ "$rn" = 1 ]; then cmp -s "$tmp/oidx" "$tmp/oidx0" && cmp -s "$tmp/ohead" "$tmp/ohead0" || exit 11; fi
 if [ "$gone" = 1 ] || [ "$fresh" = 1 ]; then indexfp; [ "$fp" = "$xindex" ] || exit 25; fi
 [ "$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" = "$headoid" ] || exit 11
 if [ "@NET@" = 1 ]; then
-  printf '@@@TAG@@ 1\n@HEADOID %s\n@OLDMODE %s\n@OLDOID %s\n@INDEXMODE %s\n@INDEXOID %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
-    "$headoid" "$headmode" "$headblob" "$indexmode" "$indexoid" "$changed" "$size" "$enc"
+  printf '@@@TAG@@ 1\n@HEADOID %s\n@OLDMODE %s\n@OLDOID %s\n@INDEXMODE %s\n@INDEXOID %s\n@OLDPATH %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
+    "$headoid" "$headmode" "$headblob" "$indexmode" "$indexoid" "$([ "$rn" = 1 ] && printf '%s' "$oldpath")" "$changed" "$size" "$enc"
 else
   printf '@@@TAG@@ 1\n@HEADOID %s\n@INDEXMODE %s\n@INDEXOID %s\n@OLDPATH %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
     "$headoid" "$indexmode" "$indexoid" "$([ "$rn" = 1 ] && printf '%s' "$oldpath")" "$changed" "$size" "$enc"
 fi
 """
+
+_PLAIN_PATCH = r"""git -c diff.external= -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.context=3 -c diff.renames=false \
+    -c diff.ignoreSubmodules=all -c diff.algorithm=default -c color.ui=false -c core.quotePath=false \
+    @GITDIFF@ --no-ext-diff --no-textconv --no-renames --no-color --no-color-moved --no-abbrev --diff-algorithm=default \
+    --src-prefix=a/ --dst-prefix=b/ -U3 @PIN@-- "$path" 2>/dev/null"""
+
+# net only: after the staged pairing (HEAD original to index destination), Git must pair the same two literal paths again from
+# HEAD to the working tree (nothing is hashed or written; an untracked file is never a candidate), and then draws that one patch
+_NET_PAIR = r"""
+if [ "$rn" = 1 ]; then
+  git -c diff.renames=true -c diff.renameLimit=1000 -c diff.ignoreSubmodules=all -c core.quotePath=false -c diff.external= \
+    diff-index -r -z --raw -M --no-ext-diff --no-textconv --no-color --no-abbrev "$headoid" -- "$oldpath" "$path" \
+    2>/dev/null | head -c 8192 | tr '\000' '\n' > "$tmp/wraw"
+  [ "$(wc -l < "$tmp/wraw" | tr -d ' ')" = 3 ] || exit 23
+  [ "$(sed -n 2p "$tmp/wraw")" = "$oldpath" ] && [ "$(sed -n 3p "$tmp/wraw")" = "$path" ] || exit 23
+  case "$(sed -n 1p "$tmp/wraw")" in ":$ohmode "[0-7][0-7][0-7][0-7][0-7][0-7]" $ohoid "*" R"[0-9][0-9][0-9]) ;; *) exit 23;; esac
+fi
+"""
+_NET_PATCH = r"""if [ "$rn" = 1 ]; then
+    git -c diff.external= -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.context=3 -c diff.renames=true \
+      -c diff.renameLimit=1000 -c diff.ignoreSubmodules=all -c diff.algorithm=default -c color.ui=false -c core.quotePath=false \
+      diff-index -p --no-ext-diff --no-textconv -M --no-color --no-color-moved --no-abbrev --diff-algorithm=default \
+      --src-prefix=a/ --dst-prefix=b/ -U3 "$headoid" -- "$oldpath" "$path" 2>/dev/null
+  else
+    """ + "@PLAIN@" + r"""
+  fi"""
 
 _RENAME_PAIR = r"""
 if [ "$rn" = 1 ]; then
@@ -796,7 +821,8 @@ if [ "$rn" = 1 ]; then
 fi
 """
 
-UNSTAGED_FILE_DIFF = (_TRACKED_FILE_DIFF.replace("@RENAMEPAIR@", _RENAME_PAIR).replace("@STAGEDD@", "0").replace("@NET@", "0").replace("@GITDIFF@", "diff-files -p").replace("@PIN@", "").replace("@@@TAG@@", "@UNSTAGEDDIFF"))
+_PLAIN = _PLAIN_PATCH
+UNSTAGED_FILE_DIFF = (_TRACKED_FILE_DIFF.replace("@NETPAIR@", "").replace("@PATCH@", _PLAIN_PATCH).replace("@RENAMEPAIR@", _RENAME_PAIR).replace("@STAGEDD@", "0").replace("@NET@", "0").replace("@GITDIFF@", "diff-files -p").replace("@PIN@", "").replace("@@@TAG@@", "@UNSTAGEDDIFF"))
 
 # needs: as `STAGED_FILE_DIFF`. Internal contract of the net (HEAD to working tree) diff of ONE already tracked regular file,
 # staged and unstaged changes together; no service uses it yet. It shares everything with `UNSTAGED_FILE_DIFF` (path rules,
@@ -805,7 +831,7 @@ UNSTAGED_FILE_DIFF = (_TRACKED_FILE_DIFF.replace("@RENAMEPAIR@", _RENAME_PAIR).r
 # undone in the working tree, or the other way round, nets out to the distinct success `@CHANGED 0`. Exit 0 prints, each line
 # ending with LF:
 #   @NETDIFF 1 / @HEADOID <oid> / @OLDMODE <HEAD blob mode> / @OLDOID <HEAD blob id> / @INDEXMODE <mode> / @INDEXOID <oid> / @CHANGED <0|1> / @BYTES <n> / @DATA / <base64> / @END
-NET_FILE_DIFF = (_TRACKED_FILE_DIFF.replace("@RENAMEPAIR@", "").replace("@STAGEDD@", "1").replace("@NET@", "1").replace("@GITDIFF@", "diff-index -p").replace("@PIN@", '"$headoid" ').replace("@@@TAG@@", "@NETDIFF"))
+NET_FILE_DIFF = (_TRACKED_FILE_DIFF.replace("@NETPAIR@", _NET_PAIR).replace("@PATCH@", _NET_PATCH.replace("@PLAIN@", _PLAIN_PATCH)).replace("@RENAMEPAIR@", _RENAME_PAIR).replace("@STAGEDD@", "1").replace("@NET@", "1").replace("@GITDIFF@", "diff-index -p").replace("@PIN@", '"$headoid" ').replace("@@@TAG@@", "@NETDIFF"))
 
 # needs: as `COMPARE_BASE` (base, root, gitdir, common, ref) plus path (as `STAGED_FILE_DIFF`) and limit (digits: maximum raw bytes
 # of the patch). Internal contract of the committed diff of ONE regular file between the unique merge base of the local branch

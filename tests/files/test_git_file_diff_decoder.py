@@ -24,14 +24,14 @@ RENAME = (b"diff --git a/old.txt b/new.txt\nsimilarity index 90%\nrename from ol
 FIELDS = {
     "staged": ("STAGEDDIFF", ["HEADOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID", "OLDPATH"]),
     "unstaged": ("UNSTAGEDDIFF", ["HEADOID", "INDEXMODE", "INDEXOID", "OLDPATH"]),
-    "net": ("NETDIFF", ["HEADOID", "OLDMODE", "OLDOID", "INDEXMODE", "INDEXOID"]),
+    "net": ("NETDIFF", ["HEADOID", "OLDMODE", "OLDOID", "INDEXMODE", "INDEXOID", "OLDPATH"]),
     "branch": ("BRANCHDIFF", ["REF", "REFOID", "HEADOID", "BASEOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID", "OLDPATH"]),
     "commit": ("COMMITFILEDIFF", ["HEADOID", "COMMITOID", "PARENTS", "PARENT", "BASEOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID", "OLDPATH"]),
 }
 DEFAULTS = {
     "staged": dict(HEADOID=A, OLDMODE="100644", NEWMODE="100644", OLDOID=B, NEWOID=C, OLDPATH=""),
     "unstaged": dict(HEADOID=A, INDEXMODE="100644", INDEXOID=C, OLDPATH=""),
-    "net": dict(HEADOID=A, OLDMODE="100644", OLDOID=B, INDEXMODE="100644", INDEXOID=C),
+    "net": dict(HEADOID=A, OLDMODE="100644", OLDOID=B, INDEXMODE="100644", INDEXOID=C, OLDPATH=""),
     "branch": dict(REF="refs/heads/topic", REFOID=D, HEADOID=A, BASEOID=E, OLDMODE="100644", NEWMODE="100644", OLDOID=B, NEWOID=C, OLDPATH=""),
     "commit": dict(HEADOID=A, COMMITOID=D, PARENTS=f"{E} {B}", PARENT="1", BASEOID=E, OLDMODE="100644", NEWMODE="100644",
                    OLDOID=B, NEWOID=C, OLDPATH=""),
@@ -346,6 +346,24 @@ class SyntheticFrameTests(unittest.TestCase):
                 refused(self, "unstaged", text, **args)
         with self.assertRaises(GitFileDiffError):
             decode("net", change="R", old_path="old.txt", path="new.txt")
+
+    def test_net_change_r_is_the_head_original_against_the_worktree(self):
+        pure = b"diff --git a/old.txt b/new.txt\nsimilarity index 100%\nrename from old.txt\nrename to new.txt\n"
+        kw = dict(change="R", old_path="old.txt", path="new.txt")
+        ok = dict(OLDPATH="old.txt")
+        got = decode("net", frame("net", RENAME, **ok), **kw)
+        self.assertEqual((got.change, got.old_path, got.old_oid, got.new_oid, got.new_mode, got.diff.additions), ("R", "old.txt", B, None, None, 1))
+        got = decode("net", frame("net", pure, **ok), **kw)  # pure: the worktree is not hashed, so the similarity decides
+        self.assertEqual(got.diff.hunks, ())
+        mode = pure.replace(b"similarity", b"old mode 100644\nnew mode 100755\nsimilarity")
+        self.assertEqual(decode("net", frame("net", mode, **ok), **kw).diff.hunks, ())
+        for text, args in ((frame("net", RENAME), kw), (frame("net", RENAME, OLDPATH="x.txt"), kw), (frame("net", PATCH, **ok), kw),
+                           (frame("net", ADDITION, **ok), kw), (frame("net", RENAME.replace(b"similarity index 90%", b"similarity index 100%"), **ok), kw),
+                           (frame("net", pure.replace(b"100%", b"90%"), **ok), kw), (frame("net", b"", "0", **ok), kw),
+                           (frame("net", RENAME, **ok), {**kw, "old_path": "x.txt"}), (frame("net", RENAME, **ok), {**kw, "change": "A"}),
+                           (frame("net", RENAME, OLDMODE="120000", **ok), kw), (frame("net", RENAME + RENAME, **ok), kw)):
+            with self.subTest(text=text[:70], args=args):
+                refused(self, "net", text, **args)
 
     def test_the_net_head_blob_is_validated(self):
         for key, value in (("OLDOID", ""), ("OLDOID", "x" * 40), ("OLDOID", "0" * 40), ("OLDOID", B[:39]), ("OLDOID", "b" * 64),
