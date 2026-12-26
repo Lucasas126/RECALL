@@ -179,7 +179,14 @@
     return { selected: focus, manual: false, focus };
   }
 
+  // A diff tab has its own identity (a JSON list, so no file path can look like it): repository, agent, file, kind, ref, commit
+  // and parent. Whether the file is mixed (selector shown) is not part of it.
+  const isDiffCard = (card) => card?.kind === "diff" && Boolean(card.diff) && typeof card.diff === "object";
   function tabKey(card) {
+    if (isDiffCard(card)) {
+      const d = card.diff;
+      return JSON.stringify(["diff", card.agent || "", card.root || "", normalizePath(card.path), String(d.file ?? ""), String(d.kind ?? ""), String(d.ref ?? ""), String(d.commit ?? ""), String(d.parent ?? "")]);
+    }
     return [card.agent || "", card.root || "", normalizePath(card.path)].join("|");
   }
 
@@ -220,7 +227,26 @@ function tabDropIndex(centers, x) {
     };
   }
   const TABS_KEY = "filePanelTabs";
-  function createTabStore(storage) {
+  // A stored diff descriptor is checked field by field and rebuilt from scratch: only these local kinds, a relative file path,
+  // a terminal backend root and plain strings; anything else is null (skipped, never read as a file). Extra fields are dropped.
+  const DIFF_KINDS = ["staged", "unstaged", "net", "branch", "commit"];
+  const FULL_OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+  const validCommitParent = (d) => typeof d.commit === "string" && FULL_OID.test(d.commit) && (d.parent === null || (Number.isInteger(d.parent) && d.parent >= 1 && d.parent <= 999));
+  // A branch name as the server accepts it (strict text, no control characters, no leading dash or slash, at most 255 bytes).
+  const validRef = (ref) => typeof ref === "string" && ref !== "" && !/^[-/]/.test(ref) && !/[\u0000-\u001f\u007f]/.test(ref)
+    && !/[\ud800-\udfff]/.test(ref.replace(/[\ud800-\udbff][\udc00-\udfff]/g, "")) && new TextEncoder().encode(ref).length <= 255;
+  function cleanDiffItem(item) {
+    const d = item?.diff;
+    if (!d || typeof d !== "object" || item.kind !== "diff") return null;
+    if (typeof item.root !== "string" || !item.root.startsWith("backend:") || typeof item.path !== "string" || typeof item.agent !== "string" || !item.agent) return null;
+    if (typeof d.file !== "string" || !d.file || d.file.startsWith("/") || d.file.split("/").some((part) => part === "" || part === "..")) return null;
+    if (!DIFF_KINDS.includes(d.kind)) return null;
+    const base = { root: item.root, path: item.path, agent: item.agent, preview: item.preview === true };
+    if (d.kind === "commit") return validCommitParent(d) ? { ...base, diff: { file: d.file, kind: "commit", mixed: false, commit: d.commit, parent: d.parent } } : null;
+    if (d.kind === "branch") return validRef(d.ref) ? { ...base, diff: { file: d.file, kind: "branch", mixed: false, ref: d.ref } } : null;
+    return { ...base, diff: { file: d.file, kind: d.kind, mixed: d.mixed === true } };
+  }
+  function createTabStore(storage, { diffName = null } = {}) {
     let counter = 0;
     const store = {
       tabs: [],
@@ -240,6 +266,7 @@ function tabDropIndex(centers, x) {
             id: `fp${++counter}`, key: tabKey(card), root: card.root, path: normalizePath(card.path),
             name: card.name || baseName(card.path) || card.path, kind: card.kind || null, agent, dot: false, preview,
           };
+          if (isDiffCard(card)) tab.diff = { ...card.diff };
           const old = preview ? store.tabs.findIndex((other) => other.preview && other.agent === agent) : -1;
           if (old >= 0) {
             replaced = store.tabs[old].id;
@@ -250,6 +277,26 @@ function tabDropIndex(centers, x) {
         if (focus) store.focus(tab.id);
         store.save();
         return { tab, created, replaced };
+      },
+      // The selector of a diff tab picks another comparison of the same file: the tab takes the new identity and name. When a tab
+      // of that identity is already open nothing changes here and `{ merged: id }` names it (a kept tab makes it kept); the caller
+      // shows it and closes this one. Null: not a diff tab.
+      retarget(id, change, name) {
+        const tab = store.get(id);
+        if (!tab || !tab.diff || !change || typeof change.kind !== "string" || !change.kind) return null;
+        const next = { ...tab.diff, kind: change.kind };
+        const key = tabKey({ ...tab, diff: next });
+        const other = store.tabs.find((x) => x.key === key && x.id !== id);
+        if (other) {
+          if (!tab.preview) other.preview = false;
+          store.save();
+          return { merged: other.id };
+        }
+        tab.diff = next;
+        tab.key = key;
+        if (typeof name === "string" && name) tab.name = name;
+        store.save();
+        return { tab };
       },
       // The person keeps a preview tab: it is permanent from now on.
       keep(id) {
@@ -297,7 +344,10 @@ function tabDropIndex(centers, x) {
       save() {
         try {
           storage?.setItem(TABS_KEY, JSON.stringify({
-            tabs: store.tabs.map(({ root, path, name, kind, agent, preview }) => ({ root, path, name, kind, agent, preview: Boolean(preview) })),
+            // a diff tab stores its descriptor only (never the answer, patch, old path or a translated name)
+            tabs: store.tabs.map(({ root, path, name, kind, agent, preview, diff }) => (diff
+              ? { root, path, name: baseName(diff.file), kind: "diff", agent, preview: Boolean(preview), diff: diff.kind === "commit" ? { file: diff.file, kind: "commit", mixed: false, commit: diff.commit, parent: diff.parent } : diff.kind === "branch" ? { file: diff.file, kind: "branch", mixed: false, ref: diff.ref } : { file: diff.file, kind: diff.kind, mixed: Boolean(diff.mixed) } }
+              : { root, path, name, kind, agent, preview: Boolean(preview) })),
             active: store.active === "files" ? -1 : store.tabs.findIndex((tab) => tab.id === store.active),
           }));
         } catch { /* storage may be blocked */ }
@@ -306,10 +356,25 @@ function tabDropIndex(centers, x) {
         try {
           const saved = JSON.parse(storage?.getItem(TABS_KEY) || "null");
           if (!saved || !Array.isArray(saved.tabs)) return;
+          const ids = [];   // the tab each stored descriptor became (null: skipped)
+          const moved = new Map();   // a preview that a later one replaced -> the tab that took its place
           for (const item of saved.tabs) {
-            if (item && typeof item.root === "string" && typeof item.path === "string") store.open(item, { focus: false, preview: item.preview === true });
+            if (item && (item.diff !== undefined || item.kind === "diff")) {
+              const clean = cleanDiffItem(item);
+              if (!clean) { ids.push(null); continue; }
+              const name = diffName ? diffName(clean.diff) : baseName(clean.diff.file);
+              const { tab, replaced } = store.open({ ...clean, kind: "diff", name }, { focus: false, preview: clean.preview });
+              if (replaced) moved.set(replaced, tab.id);
+              ids.push(tab.id);
+            } else if (item && typeof item.root === "string" && typeof item.path === "string") {
+              const { tab, replaced } = store.open(item, { focus: false, preview: item.preview === true });
+              if (replaced) moved.set(replaced, tab.id);
+              ids.push(tab.id);
+            } else ids.push(null);
           }
-          store.active = store.tabs[saved.active]?.id || "files";
+          let wanted = ids[saved.active] || null;
+          while (wanted && moved.has(wanted)) wanted = moved.get(wanted);
+          store.active = wanted && store.get(wanted) ? wanted : "files";
         } catch { /* a damaged value is ignored */ }
       },
     };
@@ -407,6 +472,8 @@ function tabDropIndex(centers, x) {
       gitHistory: (agent, rootId, path, { skip, tip } = {}) => request("git/history", { agent, root: rootId, path, skip, tip }).then((r) => r.json()),
       gitCommit: (agent, rootId, path, commit, parent) => request("git/commit", { agent, root: rootId, path, commit, parent }).then((r) => r.json()),
       gitCompare: (agent, rootId, path, ref) => request("git/compare", { agent, root: rootId, path, ref }).then((r) => r.json()),
+      // the diff of ONE tracked file (GET only); `signal` aborts it
+      gitDiff: (agent, rootId, path, { file, kind, ref, commit, parent }, { signal } = {}) => request("git/diff", { agent, root: rootId, path, file, kind, ...(kind === "branch" ? { ref } : {}), ...(kind === "commit" ? { commit, ...(parent == null ? {} : { parent }) } : {}) }, { signal }).then((r) => r.json()),
       gitStatus: (agent, rootId, path) => request("git/status", { agent, root: rootId, path }).then((r) => r.json()),
       removeGitPin: (agent, rootId, path) => request("git/pins", { agent, root: rootId, path }, { method: "DELETE" }).then((r) => r.json()),
     };
@@ -459,6 +526,10 @@ function tabDropIndex(centers, x) {
       check: '<path d="m5 12 5 5 9-10"/>',
       more: '<path d="M6 12h.01M12 12h.01M18 12h.01"/>',
       wrap: '<path d="M4 6h16M4 12h13a3 3 0 0 1 0 6h-4m0 0 2-2m-2 2 2 2M4 18h5"/>',
+      split: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/>',
+      unified: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 15h10"/>',
+      arrowup: '<path d="M12 19V5m0 0-6 6m6-6 6 6"/>',
+      arrowdown: '<path d="M12 5v14m0 0-6-6m6 6 6-6"/>',
       branch: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 5-12 2-12 7"/>',
     };
     const icon = (name) => {
@@ -493,7 +564,7 @@ function tabDropIndex(centers, x) {
     let storageSession = null;
     try { storageLocal = window.localStorage; storageSession = window.sessionStorage; } catch { /* blocked */ }
 
-    const store = createTabStore(storageSession);
+    const store = createTabStore(storageSession, { diffName: (d) => (root.GitDiffTab ? root.GitDiffTab.tabName(d.file, d.kind, t, root.GitDiffTab.nameExtra(d)) : baseName(d.file)) });
     const client = createFilesClient({
       fetchFn: (...args) => fetch(...args),
       confirm: (options) => (typeof confirmDialog === "function" ? confirmDialog(options) : Promise.resolve(window.confirm(options.message))),
@@ -761,6 +832,7 @@ function tabDropIndex(centers, x) {
             setView: (id) => { focusKey = `view:${id}`; gitChanges.setView(id); },
             toggleFolder: (path) => { focusKey = `fold:${path}`; gitChanges.toggleFolder(path); },
             foldAll: (paths, folded) => gitChanges.setAllFolders(paths, folded),
+            ...changeOpeners(),
           }));
         } else if (gitView === "history" && gitCommit?.state.place && gitProjects?.state.active) {
           list.setAttribute("aria-busy", String(gitCommit.state.status === "loading"));
@@ -772,6 +844,7 @@ function tabDropIndex(centers, x) {
             setView: (id) => { focusKey = `view:${id}`; gitCommit.setView(id); },
             toggleFolder: (path) => { focusKey = `fold:${path}`; gitCommit.toggleFolder(path); },
             foldAll: (paths, folded) => gitCommit.setAllFolders(paths, folded),
+            ...changeOpeners("commit"),
           }));
         } else if (gitView === "history" && gitHistory && gitProjects?.state.active) {
           list.setAttribute("aria-busy", String(gitHistory.state.status === "loading"));
@@ -1003,6 +1076,55 @@ function tabDropIndex(centers, x) {
         try { storageLocal?.setItem(SORT_KEY, JSON.stringify({ by, desc })); } catch { /* ignore */ }
         explorer.entries = sortEntries(explorer.rawEntries, by, desc);
         renderExplorer();
+      }
+      // A local change row opens as a diff tab: one click previews, a native second click or a double click keeps it.
+      function changeCard(entry) {
+        const place = gitProjects?.state.active;
+        const plan = root.GitDiffTab?.plan(entry);
+        if (!place || !plan) return null;
+        return root.GitDiffTab.card({ agent: explorer.agent, root: place.root, repo: place.path, plan, t });
+      }
+      // A file of the Branch comparison on screen: the branch is the one whose answer is drawn (never a default).
+      function compareCard(file) {
+        const place = gitProjects?.state.active;
+        const shown = gitChanges?.state.compare;
+        const ref = shown?.status === "ready" ? shown.data?.reference?.name : null;
+        const plan = root.GitDiffTab?.branchPlan(file, ref);
+        if (!place || !plan || ref !== gitChanges.state.ref) return null;
+        return root.GitDiffTab.card({ agent: explorer.agent, root: place.root, repo: place.path, plan, t });
+      }
+      // A file of the commit detail on screen: the exact commit and the parent whose answer is drawn (null for a root commit).
+      function commitCard(file) {
+        const place = gitProjects?.state.active;
+        const shown = gitCommit?.state;
+        const got = shown?.status === "ready" ? shown.data : null;
+        if (!place || !got || got.commit?.commit !== shown.commit || (got.parent ?? null) !== (shown.parent ?? null)) return null;
+        const plan = root.GitDiffTab?.commitPlan(file, { commit: shown.commit, parent: got.parent ?? null });
+        return plan ? root.GitDiffTab.card({ agent: explorer.agent, root: place.root, repo: place.path, plan, t }) : null;
+      }
+      function changeOpeners(kind = "changes") {
+        if (!root.GitDiffTab || !root.DiffViewer) return {};
+        if (kind === "commit") {
+          return {
+            canOpenCompare: (file) => Boolean(commitCard(file)),
+            openCompare: (file, event) => { gesture.clear(); const card = commitCard(file); const tab = card && openCard(card, { preview: true }); if (tab?.preview) gesture.note(event, tab.id); },
+            keepCompare: (file) => { const card = commitCard(file); if (card) keepKey(tabKey(card)); },
+          };
+        }
+        const preview = (card, event) => {
+          gesture.clear();
+          const tab = card && openCard(card, { preview: true });
+          if (tab?.preview) gesture.note(event, tab.id);
+        };
+        const keep = (card) => { if (card) keepKey(tabKey(card)); };
+        return {
+          canOpen: (entry) => Boolean(changeCard(entry)),
+          openChange: (entry, event) => preview(changeCard(entry), event),
+          keepChange: (entry) => keep(changeCard(entry)),
+          canOpenCompare: (file) => Boolean(compareCard(file)),
+          openCompare: (file, event) => preview(compareCard(file), event),
+          keepCompare: (file) => keep(compareCard(file)),
+        };
       }
       function entryRow(entry) {
         const li = el("li");
@@ -1412,20 +1534,37 @@ function tabDropIndex(centers, x) {
       panel.hidden = true;
       const header = el("div", "fp-dochead");
       const title = el("div", "fp-doctitle");
-      title.append(el("strong", "fp-docname", tab.name), el("span", "fp-docpath", `${AGENT_ROOTS.has(tab.root) ? `${agentName(tab.agent)} · ` : ""}${tab.root}:${tab.path}`));
+      const docName = el("strong", "fp-docname", tab.name);
+      const docPath = el("span", "fp-docpath", tab.diff && root.GitDiffTab ? root.GitDiffTab.title(tab) : `${AGENT_ROOTS.has(tab.root) ? `${agentName(tab.agent)} · ` : ""}${tab.root}:${tab.path}`);
+      title.append(docName, docPath);
       const actions = el("div", "fp-docactions");
       const docBody = el("div", "fp-docbody");
       const entry = { panel, loaded: false, closed: false, docBody, info: null, dispose: null, render: null, syncKeep: null };
-      const dl = iconButton("download", t("Download"), () => download(tab.root, tab.path, tab.agent));
+      const dl = tab.diff ? null : iconButton("download", t("Download"), () => download(tab.root, tab.path, tab.agent));
       const refresh = iconButton("refresh", t("Refresh"), () => entry.render());
       entry.actions = actions;
       const keep = iconButton("check", t("Keep tab"), () => keepTab(tab.id));
       entry.syncKeep = () => { keep.hidden = !tab.preview; panel.classList.toggle("fp-doc-preview", Boolean(tab.preview)); };
       entry.syncKeep();
-      actions.append(keep, dl, refresh);
+      actions.append(...[keep, dl, refresh].filter(Boolean));
       header.append(title, actions);
       panel.append(header, docBody);
       entry.render = () => renderDocument(tab, entry);
+      if (tab.diff && root.GitDiffTab && root.DiffViewer) {
+        // a diff tab shows the diff controller instead of a document; no download (there is no file to fetch)
+        root.GitDiffTab.mountPanel({
+          store, tab, entry, client, t, el, icon,
+          createViewer: (options) => {
+            const viewer = root.DiffViewer.createDiffViewer({ el, t, ...options });
+            if (typeof ResizeObserver === "function") viewer.watch(panel);
+            return viewer;
+          },
+          hooks: {
+            show: (id) => activate(id), close: (id) => closeTab(id), tabsChanged: () => renderTabs(),
+            retitle: (changed) => { docName.textContent = changed.name; },
+          },
+        });
+      }
       panels.set(tab.id, entry);
       body.append(panel);
     }
