@@ -1122,3 +1122,14 @@ test("setActive on the controller reaches the viewer and is ignored once dispose
   entry.setActive(false);
   assert.deepEqual(v.calls.at(-1), ["active", false]);
 });
+
+test("focus: only a real click on a tab button moves focus into its diff content; keys, drag, close and restore do not", () => {
+  const src = fs.readFileSync(path.join(STATIC, "filepanel.js"), "utf8");
+  const click = src.match(/button\.addEventListener\("click", \(event\) => \{[^\n]*\n?[\s\S]*?\}\);\n/);
+  assert.ok(click, "the tab click handler is a function of the event");
+  assert.match(click[0], /activate\(item\.id\)/);
+  assert.match(click[0], /event\.detail\s*>\s*0/);          // a keyboard Enter or Space click has detail 0
+  assert.match(click[0], /focusContent\?\.\(\)/);
+  assert.doesNotMatch(src.match(/function activate\([\s\S]*?\n    \}\n/)[0], /focusContent/);   // activate itself (restore, history, keys) never takes focus
+  assert.doesNotMatch(src.match(/function closeTab\([\s\S]*?\n    \}\n/)[0], /focusContent/);
+});

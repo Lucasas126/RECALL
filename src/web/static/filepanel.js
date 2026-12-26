@@ -1319,7 +1319,11 @@ function tabDropIndex(centers, x) {
         button.append(el("span", "fp-tab-label", item.name));
         if (item.preview) button.classList.add("fp-tab-preview");
         if (!item.fixed) button.title = `${shared.agents.length > 1 && item.agent ? `${agentName(item.agent)} \u00b7 ` : ""}${item.root}:${item.path}`;
-        button.addEventListener("click", () => activate(item.id));
+        button.addEventListener("click", (event) => {
+          activate(item.id);
+          // a real pointer click on a diff tab puts the focus in its content so Esc works at once (a key press has detail 0 and keeps the tab strip focus)
+          if (event.detail > 0 && store.active === item.id) panels.get(item.id)?.focusContent?.();
+        });
         if (item.preview) button.addEventListener("dblclick", () => keepTab(item.id));
         button.addEventListener("auxclick", (event) => { if (event.button === 1 && !item.fixed) { event.preventDefault(); closeTab(item.id); } });
         button.addEventListener("mousedown", (event) => { if (event.button === 1) event.preventDefault(); });
