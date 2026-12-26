@@ -403,6 +403,24 @@ function tabDropIndex(centers, x) {
   }
   const historyCan = (history, dir, valid) => historyStep(history, dir, valid) !== null;
 
+  // ---- keyboard return from a diff tab. Esc is only a plain Escape (no modifier, no composition, not already handled, not typed
+  // into a field or an editable target).
+  function isPlainEscape(event) {
+    if (!event || event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return false;
+    const target = event.target;
+    return !(target && (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable));
+  }
+  // The row a diff tab was opened from, kept in memory only: { agent, root, repo, view, mode, ref, commit, parent, key, scroll }.
+  // It is used again only while the explorer shows exactly that context (same agent, project, section, mode, branch, commit and parent).
+  const ORIGIN_FIELDS = ["agent", "root", "repo", "view", "mode", "ref", "commit", "parent"];
+  const originMatches = (origin, now) => Boolean(origin && now && origin.key && ORIGIN_FIELDS.every((f) => (origin[f] ?? null) === (now[f] ?? null)));
+  // Up / Down in a list of rows that can open: the neighbour of the focused one, null at the ends or for anything else.
+  function nextOpenRow(rows, current, key, mods = {}) {
+    if ((key !== "ArrowUp" && key !== "ArrowDown") || mods.altKey || mods.ctrlKey || mods.metaKey || mods.shiftKey) return null;
+    const at = rows.indexOf(current);
+    return at < 0 ? null : rows[at + (key === "ArrowDown" ? 1 : -1)] || null;
+  }
+
   // ---- the API client. A backend that is not open answers 403 { error: "approval_required", backend }: the person is
   // asked once, the grant is posted and the request retried. Concurrent requests for one backend share one question.
   class FilesError extends Error {
@@ -481,7 +499,7 @@ function tabDropIndex(centers, x) {
 
   const api = {
     parseCsv, normalizePath, joinPath, parentPath, breadcrumbs, collapseCrumbs, SORT_CHOICES, sameSort, fileIconName, pickAgent, baseName, formatSize, formatDate, sortEntries, guessKind, orderRoots, isLockedRoot,
-    tabDropIndex, createOpenGesture, GESTURE_SLOP_PX, codeLanguageFor, extension, tabKey, HISTORY_CAP, historyNew, historyPush, historyStep, historyCan, sameStop, createTabStore, createFilesClient, FilesError, CSV_MAX_ROWS, TEXT_MAX_CHARS,
+    isPlainEscape, originMatches, nextOpenRow, tabDropIndex, createOpenGesture, GESTURE_SLOP_PX, codeLanguageFor, extension, tabKey, HISTORY_CAP, historyNew, historyPush, historyStep, historyCan, sameStop, createTabStore, createFilesClient, FilesError, CSV_MAX_ROWS, TEXT_MAX_CHARS,
   };
 
   // ------------------------------------------------------------------ the panel (browser only)
@@ -881,6 +899,7 @@ function tabDropIndex(centers, x) {
         if (keepScroll !== null) { scroller(filesBody).scrollTop = keepScroll; keepScroll = null; }
         markSelected();
         if (gitProjects) restoreGitFocus(filesBody);
+        if (!filesBody.dataset.openRowKeys) { filesBody.dataset.openRowKeys = "1"; filesBody.addEventListener("keydown", openRowKeys); }
         if (gitCommit && !filesBody.dataset.commitKeys) { filesBody.dataset.commitKeys = "1"; filesBody.addEventListener("keydown", commitKeys); }
       }
       // ---- saved Git projects (state and rules in gitprojects.js; this is only the drawing and the wiring)
@@ -913,6 +932,42 @@ function tabDropIndex(centers, x) {
         focusKey = "commit:back";
         keepScroll = 0;
         gitCommit.open(active.root, active.path, { commit: row.id, parents: row.parents });
+      }
+      // The context a row of the Git lists is drawn in, to come back to it from a diff tab (see originMatches).
+      function originContext() {
+        const place = gitProjects?.state.active;
+        if (!place || !gitChanges || gitView === "files") return null;
+        const detail = gitView === "history" && gitCommit?.state.place ? gitCommit.state : null;
+        if (gitView === "history" && !detail) return null;
+        const compare = gitView === "changes" && gitChanges.state.mode === "compare";
+        return { agent: explorer.agent, root: place.root, repo: place.path, view: gitView, mode: gitView === "changes" ? gitChanges.state.mode : "", ref: compare ? gitChanges.state.ref : "", commit: detail ? detail.commit : "", parent: detail ? (detail.parent ?? null) : null };
+      }
+      function captureOrigin(key) {
+        const context = originContext();
+        const body = opts.mount();
+        return key && context && body ? { ...context, key, scroll: scroller(body).scrollTop } : null;
+      }
+      const originHolds = (origin) => originMatches(origin, originContext());
+      // Shows the row again (scroll first, then focus) when the context is the same and the row is still drawn; false otherwise,
+      // and then nothing is read, changed or focused here.
+      function restoreOrigin(origin) {
+        const body = opts.mount();
+        if (!body || !originHolds(origin)) return false;
+        const row = Array.from(body.querySelectorAll?.("[data-gp]") || []).find((node) => node.dataset.gp === origin.key);
+        if (!row) return false;
+        scroller(body).scrollTop = origin.scroll;
+        row.focus?.({ preventScroll: true });
+        return true;
+      }
+      // Up and Down move the focus among the rows that open a diff and are drawn now; Enter and Space stay native.
+      function openRowKeys(event) {
+        const current = event.target;
+        if (!current?.matches?.("button.fp-chopen")) return;
+        const rows = Array.from(event.currentTarget.querySelectorAll("button.fp-chopen"));
+        const next = nextOpenRow(rows, current, event.key, event);
+        if (!next) return;
+        event.preventDefault();
+        next.focus();
       }
       function closeCommit() {
         if (!gitCommit?.state.place) return;
@@ -1107,22 +1162,24 @@ function tabDropIndex(centers, x) {
         if (kind === "commit") {
           return {
             canOpenCompare: (file) => Boolean(commitCard(file)),
-            openCompare: (file, event) => { gesture.clear(); const card = commitCard(file); const tab = card && openCard(card, { preview: true }); if (tab?.preview) gesture.note(event, tab.id); },
+            openCompare: (file, event, key) => { gesture.clear(); const card = commitCard(file); const origin = card ? captureOrigin(key) : null; const tab = card && openCard(card, { preview: true }); if (tab) tab.origin = origin; if (tab?.preview) gesture.note(event, tab.id); },
             keepCompare: (file) => { const card = commitCard(file); if (card) keepKey(tabKey(card)); },
           };
         }
-        const preview = (card, event) => {
+        const preview = (card, event, key) => {
           gesture.clear();
+          const origin = card ? captureOrigin(key) : null;   // before the panel changes
           const tab = card && openCard(card, { preview: true });
+          if (tab) tab.origin = origin;
           if (tab?.preview) gesture.note(event, tab.id);
         };
         const keep = (card) => { if (card) keepKey(tabKey(card)); };
         return {
           canOpen: (entry) => Boolean(changeCard(entry)),
-          openChange: (entry, event) => preview(changeCard(entry), event),
+          openChange: (entry, event, key) => preview(changeCard(entry), event, key),
           keepChange: (entry) => keep(changeCard(entry)),
           canOpenCompare: (file) => Boolean(compareCard(file)),
-          openCompare: (file, event) => preview(compareCard(file), event),
+          openCompare: (file, event, key) => preview(compareCard(file), event, key),
           keepCompare: (file) => keep(compareCard(file)),
         };
       }
@@ -1160,7 +1217,7 @@ function tabDropIndex(centers, x) {
       // a step of the history: back to a folder (no new stop is recorded) or to a tab
       const go = (stop) => loadList(stop.root, stop.path, { remember: false });
       return {
-        state: explorer, ensure, render: renderExplorer, record, here, syncNav, go, validStop,
+        state: explorer, ensure, render: renderExplorer, record, here, syncNav, go, validStop, restoreOrigin, originHolds,
         history: () => explorer.hist, setHistory: (h) => { explorer.hist = h; syncNav(); },
       };
     }
@@ -1345,12 +1402,19 @@ function tabDropIndex(centers, x) {
       const step = explorer && historyStep(explorer.history(), dir, explorer.validStop);
       if (!step) return false;
       const hadFocus = panelEl.contains(document.activeElement);
+      const origin = store.get(store.active)?.diff ? store.get(store.active).origin : null;   // the diff tab being left
       explorer.setHistory(step.history);
       if (step.stop.kind === "tab") activate(step.stop.id, { remember: false });
       else {
         store.focus("files");
-        explorer.go(step.stop);
-        renderTabs();
+        if (origin && sameStop(step.stop, explorer.here()) && explorer.originHolds(origin)) {
+          // back to the Files tab where the diff came from: the same list is still there, so show its row again instead of reloading
+          renderTabs();
+          explorer.restoreOrigin(origin);
+        } else {
+          explorer.go(step.stop);
+          renderTabs();
+        }
       }
       // the list is redrawn: keep the focus in the panel so Alt+arrows go on working
       if (hadFocus && !panelEl.contains(document.activeElement)) panelEl.focus({ preventScroll: true });
@@ -1386,6 +1450,12 @@ function tabDropIndex(centers, x) {
       renderTabs();
     }
     const keepKey = (key) => { const tab = store.tabs.find((other) => other.key === key); if (tab) keepTab(tab.id); };
+    // Esc on a diff tab: back to the Files tab without closing it, and to the row it came from when that context is still shown.
+    function leaveDiff(tab) {
+      activate("files");
+      const explorer = currentExplorer();
+      if (!(tab.origin && explorer?.restoreOrigin(tab.origin))) tablist?.querySelector('[data-tab="files"]')?.focus();
+    }
     function closeTab(id) {
       dropPanel(id);
       store.close(id);
@@ -1563,6 +1633,14 @@ function tabDropIndex(centers, x) {
             show: (id) => activate(id), close: (id) => closeTab(id), tabsChanged: () => renderTabs(),
             retitle: (changed) => { docName.textContent = changed.name; },
           },
+        });
+      }
+      if (tab.diff) {
+        panel.addEventListener("keydown", (event) => {
+          if (!isPlainEscape(event) || store.active !== tab.id || document.querySelector?.(".fp-menu")) return;   // an open menu takes its own Escape
+          event.preventDefault();
+          event.stopPropagation();
+          leaveDiff(tab);
         });
       }
       panels.set(tab.id, entry);
