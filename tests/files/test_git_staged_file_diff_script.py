@@ -269,6 +269,74 @@ exit $rc
         self.fails(25, "new.txt", want="A", pins=good)
         self.assertEqual(self.ok("new.txt", want="A")["CHANGED"], "1")
 
+    def many_entries(self, count=3000):
+        info = "".join(f"100644 {git(self.root, 'rev-parse', 'HEAD:a.txt')} 0\tbulk/dir{i % 50}/file_{i}.txt\n" for i in range(count))
+        subprocess.run([GIT, "update-index", "--add", "--index-info"], cwd=self.root, input=info, text=True, check=True,
+                       env={**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull})
+
+    def compare(self, path_env=None, tmpdir=None):
+        text = scripts.assign(base=str(self.base), root=str(self.root), gitdir=str(self.gitdir), common=str(self.common),
+                              limit=LIMIT) + scripts.STAGED_COMPARE
+        env = {"PATH": path_env or os.environ["PATH"], "HOME": str(self.base), **({"TMPDIR": str(tmpdir)} if tmpdir else {})}
+        return subprocess.run(["bash", "-c", text], cwd=self.base, env=env, capture_output=True, text=True, timeout=60)
+
+    def tool(self, name, body):
+        d = self.base / "tools"
+        d.mkdir(exist_ok=True)
+        f = d / name
+        f.write_text(f"#!/bin/sh\n{body}\n")
+        f.chmod(0o755)
+        return f"{d}:{os.environ['PATH']}"
+
+    def test_the_fingerprint_is_the_digest_of_exactly_the_index_listing(self):
+        self.many_entries(50)
+        want = subprocess.run([GIT, "ls-files", "-s", "-z"], cwd=self.root, capture_output=True, check=True).stdout
+        r = self.compare()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.split("\n")[2], "@INDEXFP " + hashlib.sha1(want).hexdigest())
+        self.assertEqual(self.pins()["xindex"], hashlib.sha1(want).hexdigest())
+
+    def test_the_fingerprint_is_stable_and_follows_any_index_change(self):
+        first, again = self.pins()["xindex"], self.pins()["xindex"]
+        self.assertEqual(first, again)
+        os.utime(self.root / "a.txt", (1, 1))  # stat data is not part of it
+        self.assertEqual(self.pins()["xindex"], first)
+        for change in (("update-index", "--chmod=+x", "a.txt"), ("rm", "-q", "-f", "--cached", "a.txt")):
+            git(self.root, *change)
+            now = self.pins()["xindex"]
+            self.assertNotEqual(now, first)
+            first = now
+
+    def test_a_failing_index_listing_fails_closed_in_every_use(self):
+        broken = self.tool("git", f'case "$*" in *ls-files*-s*) echo partial; exit 3;; esac\nexec {GIT} "$@"')
+        r = self.compare(path_env=broken)
+        self.assertEqual((r.returncode, r.stdout), (11, ""))
+        self.stage("new.txt", "x\n")
+        good = self.pins()
+        self.fails(11, "new.txt", want="A", pins=good, path_env=broken)
+
+    def test_a_failing_or_garbled_digest_tool_fails_closed(self):
+        for body in ("cat >/dev/null; exit 4", "cat >/dev/null; echo nothex -", "cat >/dev/null"):
+            with self.subTest(body=body):
+                r = self.compare(path_env=self.tool("sha1sum", body))
+                self.assertEqual((r.returncode, r.stdout), (11, ""))
+
+    def test_no_temporary_file_holds_the_index_listing(self):
+        self.many_entries()
+        listing = len(subprocess.run([GIT, "ls-files", "-s", "-z"], cwd=self.root, capture_output=True, check=True).stdout)
+        self.assertGreater(listing, 200_000)
+        scratch = self.base / "scratch"
+        scratch.mkdir()
+        log = self.base / "du.log"
+        probe = self.tool("sha1sum", f'{shutil.which("sha1sum")} "$@" > "{self.base}/out.txt"; rc=$?; '
+                                      f'[ -e "{self.base}/seen" ] || {{ : > "{self.base}/seen"; '
+                                      f'find "{scratch}" -type f -size +{listing // 4}c >> "{log}"; echo ran >> "{log}"; }}; '
+                                      f'cat "{self.base}/out.txt"; exit $rc')
+        r = self.compare(path_env=probe, tmpdir=scratch)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(log.read_text(), "ran\n")  # at the first digest no scratch file is near the size of the listing
+        self.assertEqual(list(scratch.iterdir()), [])
+
     def test_intent_to_add_is_never_shown_as_an_addition(self):
         (self.root / "ita.txt").write_text("x\n")
         git(self.root, "add", "-N", "ita.txt")

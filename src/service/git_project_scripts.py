@@ -470,11 +470,22 @@ oid "$headoid" || exit 16
 # Exit 0 prints, each line ending with LF:
 #   @STAGEDDIFF 1 / @HEADOID <oid> / @OLDMODE <mode> / @NEWMODE <mode> / @OLDOID <oid> / @NEWOID <oid> / @CHANGED <0|1> / @BYTES <n> / @DATA /
 #   <one base64 line, empty when not changed> / @END
-# Fingerprint of the whole index (stage, mode, id and path of every entry; nothing is written).
+# Fingerprint of the whole index: the SHA-1 (or, for a repository with 64 digit ids, SHA-256) of exactly the bytes of
+# `git ls-files -s -z` (stage, mode, id and path of every entry), streamed through a pipe so memory and disk stay bounded
+# whatever the index size; nothing is written but two status words. Needs `tmp` and `headoid`. `indexfp` sets `fp` (never use it
+# in a command substitution, where `exit` would not stop the script) and exits 11 unless the listing AND the digest tool both
+# finished with status 0 and printed one digest of the expected width.
 _INDEX_FP = r"""
 indexfp() {
-  git ls-files -s -z 2>/dev/null > "$tmp/all" || exit 11
-  git hash-object --stdin < "$tmp/all" 2>/dev/null || exit 11
+  fp=
+  rm -f "$tmp/fp.l" "$tmp/fp.d" "$tmp/fp.out"
+  if [ "${#headoid}" = 64 ]; then tool=sha256sum; width=64; else tool=sha1sum; width=40; fi
+  command -v "$tool" >/dev/null 2>&1 || exit 11
+  { git ls-files -s -z 2>/dev/null; echo $? > "$tmp/fp.l"; } | { "$tool" 2>/dev/null > "$tmp/fp.out"; echo $? > "$tmp/fp.d"; }
+  [ "$(cat "$tmp/fp.l" 2>/dev/null)" = 0 ] && [ "$(cat "$tmp/fp.d" 2>/dev/null)" = 0 ] || exit 11
+  [ "$(wc -l < "$tmp/fp.out" | tr -d ' ')" = 1 ] || exit 11
+  read -r fp rest < "$tmp/fp.out" || exit 11
+  [ "${#fp}" = "$width" ] && oid "$fp" && [ "$rest" = "-" ] || exit 11
 }
 """
 
@@ -492,7 +503,8 @@ entries() {
 entries
 case "${want:-}" in ''|A|D) ;; *) exit 23;; esac
 if [ -n "${want:-}" ]; then
-  [ "${xhead:-}" = "$headoid" ] && [ -n "${xindex:-}" ] && [ "$(indexfp)" = "$xindex" ] || exit 25
+  indexfp
+  [ "${xhead:-}" = "$headoid" ] && [ -n "${xindex:-}" ] && [ "$fp" = "$xindex" ] || exit 25
 fi
 [ "$ic" = 0 ] && [ "$hc" = 0 ] && exit 24
 if [ "${want:-}" = A ] && [ "$ic" = 1 ] && [ "$hc" = 0 ]; then
@@ -544,7 +556,7 @@ cp "$tmp/idx" "$tmp/idx0" && cp "$tmp/head" "$tmp/head0" || exit 11
 entries
 cmp -s "$tmp/idx" "$tmp/idx0" && cmp -s "$tmp/head" "$tmp/head0" || exit 11
 [ "$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" = "$headoid" ] || exit 11
-if [ -n "${want:-}" ]; then [ "$(indexfp)" = "$xindex" ] || exit 25; fi
+if [ -n "${want:-}" ]; then indexfp; [ "$fp" = "$xindex" ] || exit 25; fi
 printf '@STAGEDDIFF 1\n@HEADOID %s\n@OLDMODE %s\n@NEWMODE %s\n@OLDOID %s\n@NEWOID %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
   "$headoid" "$oldmode" "$newmode" "$oldoid" "$newoid" "$changed" "$size" "$enc"
 """
@@ -563,8 +575,8 @@ oid "$headoid" || exit 16
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/recall-stagedcmp.XXXXXX") || exit 11
 trap 'rm -rf "$tmp"' EXIT
 """ + _INDEX_FP + r"""
-fp1=$(indexfp)
-oid "$fp1" || exit 11
+indexfp
+fp1=$fp
 {
   git -c diff.renames=true -c diff.renameLimit=1000 -c diff.ignoreSubmodules=all -c core.quotePath=false -c diff.external= \
     diff-index --cached -z --raw --numstat -M --no-ext-diff --no-textconv --no-color --no-abbrev "$headoid" -- 2>/dev/null
@@ -572,7 +584,8 @@ oid "$fp1" || exit 11
 } | head -c "$((limit + 1))" > "$tmp/out"
 [ "$?" = 0 ] || exit 11
 """ + _FRAME_CHECK + r"""
-[ "$(indexfp)" = "$fp1" ] || exit 11
+indexfp
+[ "$fp" = "$fp1" ] || exit 11
 [ "$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" = "$headoid" ] || exit 11
 printf '@STAGEDCOMPARE 1\n@HEADOID %s\n@INDEXFP %s\n@BYTES %s\n@DATA\n%s\n@END\n' "$headoid" "$fp1" "$size" "$enc"
 """

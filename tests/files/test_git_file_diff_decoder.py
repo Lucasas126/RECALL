@@ -8,7 +8,7 @@ import unittest
 from src.service import git_project_scripts as scripts
 from src.service.git_commit import EMPTY_TREES, CommitRequestError
 from src.service.git_diff import MAX_PATCH_BYTES, FileDiff
-from src.service.git_file_diff import FileDiffTooLarge, GitFileDiffError, decode_file_diff
+from src.service.git_file_diff import FileDiffTooLarge, GitFileDiffError, decode_file_diff, decode_staged_compare
 from tests.files import test_git_unstaged_file_diff_script as base
 from tests.files.test_git_unstaged_file_diff_script import GIT, LINES, git
 
@@ -425,3 +425,21 @@ class RealScriptOutputTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StagedCompareFrameTests(unittest.TestCase):
+    def frame(self, head=A, fp=B, raw=b"", **over):
+        lines = ["@STAGEDCOMPARE 1", f"@HEADOID {head}", f"@INDEXFP {fp}", f"@BYTES {len(raw)}", "@DATA",
+                 base64.b64encode(raw).decode(), "@END", ""]
+        return "\n".join(lines)
+
+    def test_a_digest_of_the_index_has_the_object_id_shape_and_width(self):
+        self.assertEqual(decode_staged_compare(self.frame(), 1000), (A, B, b""))
+        self.assertEqual(decode_staged_compare(self.frame("a" * 64, "b" * 64, b"x"), 1000), ("a" * 64, "b" * 64, b"x"))
+
+    def test_malformed_frames_are_refused(self):
+        for text in (self.frame(fp="b" * 64), self.frame(fp="B" * 40), self.frame(fp="0" * 40), self.frame(fp="xyz"),
+                     self.frame(head="a" * 64), self.frame().replace("@END\n", ""), self.frame(raw=b"abc", ).replace("@BYTES 3", "@BYTES 2"),
+                     self.frame().replace("@INDEXFP", "@INDEX"), self.frame(raw=b"x" * 50)):
+            with self.subTest(text=text[:50]), self.assertRaises(GitFileDiffError):
+                decode_staged_compare(text, 10)
