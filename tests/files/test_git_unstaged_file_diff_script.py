@@ -89,8 +89,10 @@ exit $rc
         lines = r.stdout.split("\n")
         return dict(xhead=lines[1].split(" ", 1)[1], xindex=lines[2].split(" ", 1)[1])
 
-    def run_script(self, path="a.txt", limit=LIMIT, hostile_env=None, path_env=None, want=None, pins=None):
+    def run_script(self, path="a.txt", limit=LIMIT, hostile_env=None, path_env=None, want=None, pins=None, oldpath=None):
         extra = {} if want is None else dict(want=want)
+        if oldpath is not None:
+            extra["oldpath"] = oldpath
         text = scripts.assign(base=str(self.base), root=str(self.root), gitdir=str(self.gitdir), common=str(self.common),
                               path=path, limit=limit, **extra, **(pins or {})) + scripts.UNSTAGED_FILE_DIFF
         env = {"PATH": path_env or os.environ["PATH"], "HOME": str(self.base), **(hostile_env or {})}
@@ -376,6 +378,134 @@ exit $rc
         git(self.root, "add", "--", name)
         return self.pins()
 
+    def staged_rename(self, old="a.txt", new="b.txt", text=None):
+        git(self.root, "mv", old, new)
+        if text is not None:
+            self.write(new, text)
+            git(self.root, "add", "--", new)
+        return self.pins()
+
+    def test_a_staged_rename_destination_is_unchanged_or_a_plain_modification_against_the_index(self):
+        pins = self.staged_rename(text=LINES.replace("line 10\n", "staged\n"))
+        got = self.ok("b.txt", want="R", pins=pins, oldpath="a.txt")
+        self.assertEqual((got["CHANGED"], got["OLDPATH"], got["INDEXMODE"], got["INDEXOID"], got["RAW"]),
+                         ("0", "a.txt", "100644", git(self.root, "rev-parse", ":b.txt"), b""))
+        self.write("b.txt", LINES.replace("line 10\n", "staged\n").replace("line 3\n", "worktree\n"))
+        got = self.ok("b.txt", want="R", pins=pins, oldpath="a.txt")
+        diff = parse_file_diff(got["RAW"])
+        self.assertEqual((got["CHANGED"], diff.additions, diff.deletions, got["HEADOID"]), ("1", 1, 1, pins["xhead"]))
+        self.assertEqual([line.text for h in diff.hunks for line in h.lines if line.kind == "added"], ["worktree"])  # the staged edit is not in it
+        self.assertNotIn(b"rename", got["RAW"])
+        self.assertNotIn(b"staged", got["RAW"])
+
+    def test_a_removed_staged_rename_destination_is_a_deletion_against_the_index(self):
+        pins = self.staged_rename()
+        os.remove(self.root / "b.txt")
+        got = self.ok("b.txt", want="R", pins=pins, oldpath="a.txt")
+        self.assertEqual(got["CHANGED"], "1")
+        self.assertIn(b"deleted file mode 100644", got["RAW"])
+        self.assertEqual(len([line for h in parse_file_diff(got["RAW"]).hunks for line in h.lines if line.kind == "deleted"]), 20)
+
+    def test_a_rename_request_needs_the_pins_and_a_literal_valid_old_path(self):
+        pins = self.staged_rename()
+        self.fails(23, "b.txt", want="R", pins=pins)
+        self.fails(23, "b.txt", want="R", pins=pins, oldpath="")
+        self.fails(23, "b.txt", want="R", pins=pins, oldpath="b.txt")
+        self.fails(23, "b.txt", want="R", pins={"xhead": pins["xhead"], "xindex": ""}, oldpath="a.txt")
+        self.fails(23, "b.txt", want="R", oldpath="a.txt")
+        self.fails(23, "b.txt", want="D", pins=pins, oldpath="a.txt")
+        self.fails(23, "b.txt", want="A", pins=pins, oldpath="a.txt")
+        self.fails(23, "b.txt", pins=None, oldpath="a.txt")
+        for old in ("../a.txt", "/a.txt", "a.txt/", ".git/x", "x/.GIT", "a\ntxt", "./a.txt", "a//b"):
+            with self.subTest(old=old):
+                self.fails(22, "b.txt", want="R", pins=pins, oldpath=old)
+
+    def test_stale_pins_and_a_moved_index_or_head_are_refused(self):
+        pins = self.staged_rename()
+        self.fails(25, "b.txt", want="R", pins={**pins, "xhead": "0" * 40}, oldpath="a.txt")
+        self.fails(25, "b.txt", want="R", pins={**pins, "xindex": "0" * 40}, oldpath="a.txt")
+        self.write("other.txt", "o\n")
+        git(self.root, "add", "other.txt")
+        self.fails(25, "b.txt", want="R", pins=pins, oldpath="a.txt")
+
+    def test_only_a_real_one_to_one_regular_stage_zero_rename_is_accepted(self):
+        self.track("c.txt", "".join(f"c {i}\n" for i in range(20)))
+        git(self.root, "mv", "a.txt", "b.txt")
+        git(self.root, "mv", "c.txt", "d.txt")
+        pins = self.pins()
+        self.ok("d.txt", want="R", pins=pins, oldpath="c.txt")
+        self.fails(23, "d.txt", want="R", pins=pins, oldpath="a.txt")  # crossed pair
+        self.fails(23, "b.txt", want="R", pins=pins, oldpath="nope.txt")
+        self.fails(23, "a.txt", want="R", pins=pins, oldpath="b.txt")
+        git(self.root, "reset", "-q", "--hard")
+        self.write("copy.txt", LINES)  # a copy: a.txt stays in the index
+        git(self.root, "add", "copy.txt")
+        self.fails(23, "copy.txt", want="R", pins=self.pins(), oldpath="a.txt")
+        git(self.root, "reset", "-q", "--hard")
+        git(self.root, "clean", "-qfd")
+        git(self.root, "rm", "-q", "-f", "a.txt")
+        self.write("e.txt", "".join(f"other {i}\n" for i in range(30)))
+        git(self.root, "add", "e.txt")
+        self.fails(23, "e.txt", want="R", pins=self.pins(), oldpath="a.txt")  # dissimilar: not paired by Git
+
+    def test_symlink_intent_to_add_gitlink_untracked_and_worktree_replacements_are_refused(self):
+        pins = self.staged_rename()
+        os.remove(self.root / "b.txt")
+        os.symlink("a.txt", self.root / "b.txt")
+        self.fails(23, "b.txt", want="R", pins=pins, oldpath="a.txt")
+        os.remove(self.root / "b.txt")
+        os.mkdir(self.root / "b.txt")
+        self.fails(23, "b.txt", want="R", pins=pins, oldpath="a.txt")
+        os.rmdir(self.root / "b.txt")
+        self.write("b.txt", LINES)
+        git(self.root, "reset", "-q", "--hard")
+        git(self.root, "clean", "-qfd")
+        os.symlink("a.txt", self.root / "ln")
+        git(self.root, "add", "ln")
+        git(self.root, "commit", "-q", "-m", "ln")
+        git(self.root, "mv", "ln", "ln2")
+        self.fails(23, "ln2", want="R", pins=self.pins(), oldpath="ln")
+        git(self.root, "reset", "-q", "--hard")
+        git(self.root, "rm", "-q", "--cached", "a.txt")
+        self.write("ita.txt", LINES)
+        git(self.root, "add", "-N", "ita.txt")
+        self.fails(23, "ita.txt", want="R", pins=self.pins(), oldpath="a.txt")
+        git(self.root, "reset", "-q", "--hard")
+        self.write("untracked.txt", "u\n")
+        self.fails(24, "untracked.txt", want="R", pins=self.pins(), oldpath="a.txt")
+
+    def test_a_staged_rename_drift_between_the_reads_is_a_failure(self):
+        pins = self.staged_rename()
+        self.write("b.txt", "edited\n")
+        self.fails(11, "b.txt", want="R", pins=pins, oldpath="a.txt", path_env=self.shim("diff-files", f'printf "other\n" > "{self.root}/b.txt"'))
+        (self.base / "shim-done").unlink(missing_ok=True)
+        self.fails(11, "b.txt", want="R", pins=pins, oldpath="a.txt", path_env=self.shim("diff-files", f'rm -f "{self.root}/b.txt"'))
+        (self.base / "shim-done").unlink(missing_ok=True)
+        self.write("b.txt", "again\n")
+        self.fails(11, "b.txt", want="R", pins=pins, oldpath="a.txt", path_env=self.shim("diff-files", '"$realgit" mv b.txt c.txt'))
+
+    def test_a_staged_rename_writes_nothing_and_does_not_refresh_the_index(self):
+        pins = self.staged_rename()
+        self.write("b.txt", "changed later\n")
+        digest = hashlib.sha256((self.gitdir / "index").read_bytes()).hexdigest()
+        snapshot = {p: p.stat().st_mtime_ns for p in self.gitdir.rglob("*") if p.is_file()}
+        self.ok("b.txt", want="R", pins=pins, oldpath="a.txt")
+        self.assertEqual(hashlib.sha256((self.gitdir / "index").read_bytes()).hexdigest(), digest)
+        self.assertEqual(snapshot, {p: p.stat().st_mtime_ns for p in self.gitdir.rglob("*") if p.is_file()})
+        self.assertFalse((self.gitdir / "index.lock").exists())
+
+    def test_special_character_names_and_the_net_script_never_takes_a_rename(self):
+        self.track("q [1] *.txt", LINES)
+        (self.root / "d i r").mkdir()
+        git(self.root, "mv", "q [1] *.txt", "d i r/caf\u00e9 ?.txt")
+        pins = self.pins()
+        self.write("d i r/caf\u00e9 ?.txt", LINES + "more\n")
+        self.assertEqual(self.ok("d i r/caf\u00e9 ?.txt", want="R", pins=pins, oldpath="q [1] *.txt")["OLDPATH"], "q [1] *.txt")
+        text = scripts.assign(base=str(self.base), root=str(self.root), gitdir=str(self.gitdir), common=str(self.common), path="d i r/caf\u00e9 ?.txt",
+                              limit=LIMIT, want="R", oldpath="q [1] *.txt", **pins) + scripts.NET_FILE_DIFF
+        r = subprocess.run(["bash", "-c", text], cwd=self.base, env={"PATH": os.environ["PATH"], "HOME": str(self.base)}, capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout), (23, ""))
+
     def test_post_add_edits_are_a_modification_against_the_index(self):
         pins = self.stage_new()
         got = self.ok("new.txt", want="A", pins=pins)
@@ -593,7 +723,8 @@ exit $rc
         text = scripts.UNSTAGED_FILE_DIFF
         for needle in ("diff-files -p", "--no-ext-diff", "--no-textconv", "--no-renames", "-U3", "GIT_LITERAL_PATHSPECS=1"):
             self.assertIn(needle, text)
-        self.assertLessEqual(text.count("--cached"), 1)  # only the net addition probe, unreachable here
+        self.assertLessEqual(text.count("--cached"), 2)  # the addition probe and the rename pairing, never the diff itself
+        self.assertIn("diff-index --cached -r -z --raw -M", text)
         self.assertLess(text.index("( " + scripts.STATUS_PREFLIGHT_BODY), text.index("git -c"))
 
 

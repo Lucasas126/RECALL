@@ -601,7 +601,7 @@ def _classify(panel, session, scope: str, common: str, project: str, base: str, 
     if len(found) != 1:
         raise _unsupported_diff()
     f = found[0]
-    if f.status == "renamed" and rename:
+    if f.status == "renamed" and rename and only in (None, "R", "A,R"):
         used = [g for g in files if g is not f and file_diff_names(g) & {f.old_path, f.path}]
         if (f.old_path is None or f.submodule or used or f.old_mode not in _REGULAR_MODES or f.new_mode not in _REGULAR_MODES
                 or hide(f.old_path) or hide(f.path) or f.old_path == f.path):
@@ -609,9 +609,9 @@ def _classify(panel, session, scope: str, common: str, project: str, base: str, 
         return "R", dict(pins, oldpath=f.old_path)
     if f.old_path is not None or f.submodule:
         raise _unsupported_diff()
-    if f.status == "added" and f.old_mode is None and f.new_mode in _REGULAR_MODES and only != "D":
+    if f.status == "added" and f.old_mode is None and f.new_mode in _REGULAR_MODES and only not in ("D", "R"):
         return "A", pins
-    if f.status == "deleted" and f.new_mode is None and f.old_mode in _REGULAR_MODES and only != "A":
+    if f.status == "deleted" and f.new_mode is None and f.old_mode in _REGULAR_MODES and only not in ("A", "R", "A,R"):
         return "D", pins
     raise _unsupported_diff()
 
@@ -619,6 +619,15 @@ def _classify(panel, session, scope: str, common: str, project: str, base: str, 
 def file_diff_names(entry) -> set:
     """Every path a comparison record uses (destination and rename or copy origin)."""
     return {entry.path, entry.old_path} - {None}
+
+
+def _recheck_rename(session, project: str, base: str, file: str, change: str, pins: dict) -> None:
+    """Both sides of a classified rename are checked against the protected paths again immediately before the patch exists in
+    any command; a failure says nothing about which side."""
+    if change == "R":
+        hide = _hider(session, project, base)
+        if hide(pins["oldpath"]) or hide(file):
+            raise _unsupported_diff()
 
 
 def _unsupported_diff() -> FileError:
@@ -661,7 +670,8 @@ def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", 
         result = panel._run(session, "file_panel_git_file_diff", "git file diff",
                             scope + assign(**values, want=change) + FILE_DIFF_KINDS[kind])
         if result.exit_code == 23:
-            change, pins = _classify(panel, session, scope, common, project, base, "staged", ref, commit, index, file, only="A")
+            change, pins = _classify(panel, session, scope, common, project, base, "staged", ref, commit, index, file, only="A,R", rename=True)
+            _recheck_rename(session, project, base, file, change, pins)
             result = panel._run(session, "file_panel_git_file_diff", "git file diff",
                                 scope + assign(**values, want=change, **pins) + FILE_DIFF_KINDS[kind])
     elif result.exit_code == 23 and kind == "net":
@@ -678,12 +688,7 @@ def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", 
     elif result.exit_code == 23 and kind in ("staged", "branch", "commit"):
         change, pins = _classify(panel, session, scope, common, project, base, kind, ref, commit, index, file,
                                  rename=True)
-        if change == "R":
-            # both sides were checked against the protected paths when they were classified; check them again immediately
-            # before the patch exists in any command, and say nothing about which one failed
-            hide = _hider(session, project, base)
-            if hide(pins["oldpath"]) or hide(file):
-                raise _unsupported_diff()
+        _recheck_rename(session, project, base, file, change, pins)
         result = panel._run(session, "file_panel_git_file_diff", "git file diff",
                             scope + assign(**values, want=change, **pins) + FILE_DIFF_KINDS[kind])
     if result.exit_code != 0:

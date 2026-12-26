@@ -23,14 +23,14 @@ RENAME = (b"diff --git a/old.txt b/new.txt\nsimilarity index 90%\nrename from ol
 
 FIELDS = {
     "staged": ("STAGEDDIFF", ["HEADOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID", "OLDPATH"]),
-    "unstaged": ("UNSTAGEDDIFF", ["HEADOID", "INDEXMODE", "INDEXOID"]),
+    "unstaged": ("UNSTAGEDDIFF", ["HEADOID", "INDEXMODE", "INDEXOID", "OLDPATH"]),
     "net": ("NETDIFF", ["HEADOID", "OLDMODE", "OLDOID", "INDEXMODE", "INDEXOID"]),
     "branch": ("BRANCHDIFF", ["REF", "REFOID", "HEADOID", "BASEOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID", "OLDPATH"]),
     "commit": ("COMMITFILEDIFF", ["HEADOID", "COMMITOID", "PARENTS", "PARENT", "BASEOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID", "OLDPATH"]),
 }
 DEFAULTS = {
     "staged": dict(HEADOID=A, OLDMODE="100644", NEWMODE="100644", OLDOID=B, NEWOID=C, OLDPATH=""),
-    "unstaged": dict(HEADOID=A, INDEXMODE="100644", INDEXOID=C),
+    "unstaged": dict(HEADOID=A, INDEXMODE="100644", INDEXOID=C, OLDPATH=""),
     "net": dict(HEADOID=A, OLDMODE="100644", OLDOID=B, INDEXMODE="100644", INDEXOID=C),
     "branch": dict(REF="refs/heads/topic", REFOID=D, HEADOID=A, BASEOID=E, OLDMODE="100644", NEWMODE="100644", OLDOID=B, NEWOID=C, OLDPATH=""),
     "commit": dict(HEADOID=A, COMMITOID=D, PARENTS=f"{E} {B}", PARENT="1", BASEOID=E, OLDMODE="100644", NEWMODE="100644",
@@ -328,6 +328,24 @@ class SyntheticFrameTests(unittest.TestCase):
         empty = decode("unstaged", frame("unstaged", b"", "0"), change="A")
         self.assertEqual((empty.changed, empty.change, empty.diff), (False, None, None))
         refused(self, "unstaged", frame("unstaged", ADDITION), change="A")
+
+    def test_unstaged_change_r_keeps_the_verified_old_path_and_never_a_rename_patch(self):
+        gone = b"diff --git a/f b/f\ndeleted file mode 100644\nindex " + C[:7].encode() + b"..0000000\n--- a/f\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n"
+        kw = dict(change="R", old_path="old.txt", path="new.txt")
+        ok = dict(OLDPATH="old.txt")
+        got = decode("unstaged", frame("unstaged", PATCH, **ok), **kw)  # edits since the rename was staged: a plain change
+        self.assertEqual((got.change, got.old_path, got.old_oid, got.new_oid, got.diff.additions), (None, "old.txt", C, None, 1))
+        got = decode("unstaged", frame("unstaged", gone, **ok), **kw)  # removed since: a deletion against the index
+        self.assertEqual((got.change, got.old_path, got.diff.deletions), ("D", "old.txt", 1))
+        got = decode("unstaged", frame("unstaged", b"", "0", **ok), **kw)
+        self.assertEqual((got.changed, got.change, got.old_path, got.diff), (False, None, "old.txt", None))
+        for text, args in ((frame("unstaged", PATCH), kw), (frame("unstaged", PATCH, OLDPATH="x.txt"), kw), (frame("unstaged", PATCH, **ok), {**kw, "old_path": "x.txt"}),
+                           (frame("unstaged", RENAME, **ok), kw), (frame("unstaged", ADDITION, **ok), kw), (frame("unstaged", PATCH, **ok), {**kw, "path": "old.txt"}),
+                           (frame("unstaged", PATCH, **ok), {**kw, "change": "A"}), (frame("unstaged", PATCH, **ok), {})):
+            with self.subTest(text=text[:70], args=args):
+                refused(self, "unstaged", text, **args)
+        with self.assertRaises(GitFileDiffError):
+            decode("net", change="R", old_path="old.txt", path="new.txt")
 
     def test_the_net_head_blob_is_validated(self):
         for key, value in (("OLDOID", ""), ("OLDOID", "x" * 40), ("OLDOID", "0" * 40), ("OLDOID", B[:39]), ("OLDOID", "b" * 64),

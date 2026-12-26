@@ -30,7 +30,7 @@ _HEADS = "refs/heads/"
 # kind -> (first line, the fields before @CHANGED in order)
 _FRAMES = {
     "staged": ("@STAGEDDIFF 1", ("HEADOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID", "OLDPATH")),
-    "unstaged": ("@UNSTAGEDDIFF 1", ("HEADOID", "INDEXMODE", "INDEXOID")),
+    "unstaged": ("@UNSTAGEDDIFF 1", ("HEADOID", "INDEXMODE", "INDEXOID", "OLDPATH")),
     "net": ("@NETDIFF 1", ("HEADOID", "OLDMODE", "OLDOID", "INDEXMODE", "INDEXOID")),
     "branch": ("@BRANCHDIFF 1", ("REF", "REFOID", "HEADOID", "BASEOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID", "OLDPATH")),
     "commit": ("@COMMITFILEDIFF 1", ("HEADOID", "COMMITOID", "PARENTS", "PARENT", "BASEOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID", "OLDPATH")),
@@ -111,7 +111,7 @@ def decode_file_diff(text: str, kind: str, *, ref: str | None = None, commit: st
     if change not in (None, "A", "D", "R") or (change is not None and kind not in ("staged", "unstaged", "net", "branch", "commit")):
         raise _fail("request")
     if change == "R":
-        if kind not in ("staged", "branch", "commit") or not all(isinstance(v, str) and v for v in (old_path, path)) or old_path == path:
+        if kind not in ("staged", "unstaged", "branch", "commit") or not all(isinstance(v, str) and v for v in (old_path, path)) or old_path == path:
             raise _fail("request")
     elif old_path is not None or path is not None:
         raise _fail("request")
@@ -144,13 +144,14 @@ def decode_file_diff(text: str, kind: str, *, ref: str | None = None, commit: st
     count = int(values["BYTES"])
     if count > max_bytes:
         raise FileDiffTooLarge("git file diff is too large")
-    added = kind == "unstaged" and change == "A"  # a staged addition seen from the index: a modification, or a deletion
+    # a staged addition or rename destination seen from the index: a modification, or a deletion
+    added = kind == "unstaged" and change in ("A", "R")
+    origin = old_path if change == "R" else None
+    if (values["OLDPATH"] if "OLDPATH" in values else "") != (origin or ""):
+        raise _fail("old path")
     if added:
         change = None
-    if (values["OLDPATH"] if "OLDPATH" in values else "") != (old_path if change == "R" else ""):
-        raise _fail("old path")
-    result = dataclasses.replace(_fields(kind, values, ref, commit, parent, head_oid, change), change=change,
-                                 old_path=old_path if change == "R" else None)
+    result = dataclasses.replace(_fields(kind, values, ref, commit, parent, head_oid, change), change=change, old_path=origin)
     raw = _payload(lines[-3], count)
     two_sided = kind in ("staged", "branch", "commit")
     if change is not None and not changed and not (kind == "net" and change == "A"):  # an addition removed from disk is empty
@@ -161,7 +162,7 @@ def decode_file_diff(text: str, kind: str, *, ref: str | None = None, commit: st
         if two_sided and result.old_oid is None:
             raise _fail("unchanged")
         return result
-    renamed = change == "R"
+    renamed = change == "R"  # never for unstaged: its patch is against the index, so it holds no rename
     if not count or (two_sided and not renamed and result.old_oid is not None and (result.old_mode, result.old_oid) == (result.new_mode, result.new_oid)):
         raise _fail("changed")
     try:

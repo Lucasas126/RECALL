@@ -640,11 +640,16 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/recall-unstaged.XXXXXX") || exit 11
 trap 'rm -rf "$tmp"' EXIT
 """ + _INDEX_FP + r"""
 tab=$(printf '\t')
+rn=0
 entries() {
   git ls-files -s -z -- "$path" 2>/dev/null > "$tmp/idx" || exit 11
   git ls-tree -z "$headoid" -- "$path" 2>/dev/null > "$tmp/head" || exit 11
   ic=$(tr -cd '\000' < "$tmp/idx" | wc -c | tr -d ' ')
   hc=$(tr -cd '\000' < "$tmp/head" | wc -c | tr -d ' ')
+  if [ "$rn" = 1 ]; then
+    git ls-files -s -z -- "$oldpath" 2>/dev/null > "$tmp/oidx" || exit 11
+    git ls-tree -z "$headoid" -- "$oldpath" 2>/dev/null > "$tmp/ohead" || exit 11
+  fi
 }
 # a regular file, no symlink in any component below the root (the root is already its own real path)
 worktree() {
@@ -681,7 +686,16 @@ absent() {
   done
   return 1
 }
-case "${want:-}" in ''|D|A) ;; *) exit 23;; esac
+case "${want:-}" in ''|D|A) [ -z "${oldpath:-}" ] || exit 23;; R) [ "@NET@" = 0 ] && rn=1 || exit 23;; *) exit 23;; esac
+if [ "$rn" = 1 ]; then
+  # edits at the destination of a rename staged in the index: the literal `oldpath` (the server's own classification, never a
+  # client value) is only in HEAD, the destination only in the index
+  [ -n "${oldpath:-}" ] || exit 23
+  bad "$oldpath" && exit 22
+  case "$oldpath" in /*|*/|*//*|.|..|./*|*/.|*/./*|../*|*/..|*/../*) exit 22;; esac
+  case "$(printf '%s' "$oldpath" | tr 'A-Z' 'a-z')" in .git|.git/*|*/.git|*/.git/*) exit 22;; esac
+  [ "$oldpath" != "$path" ] || exit 23
+fi
 entries
 [ "$ic" = 0 ] && [ "$hc" = 0 ] && exit 24
 # a staged deletion (HEAD entry, no index entry; the net diff only) or a staged addition (index entry, no HEAD entry), asked
@@ -689,10 +703,10 @@ entries
 gone=0 fresh=0
 if [ "$ic" = 0 ] && [ "$hc" = 1 ] && [ "${want:-}" = D ] && [ "@STAGEDD@" = 1 ]; then
   gone=1
-elif [ "$ic" = 1 ] && [ "$hc" = 0 ] && [ "${want:-}" = A ]; then
+elif [ "$ic" = 1 ] && [ "$hc" = 0 ] && { [ "${want:-}" = A ] || [ "$rn" = 1 ]; }; then
   fresh=1
 else
-  [ "$ic" = 1 ] && [ "$hc" = 1 ] && [ "${want:-}" != A ] || exit 23
+  [ "$ic" = 1 ] && [ "$hc" = 1 ] && [ "${want:-}" != A ] && [ "$rn" = 0 ] || exit 23
 fi
 if [ "$gone" = 1 ] || [ "$fresh" = 1 ]; then
   [ -n "${xindex:-}" ] && [ -n "${xhead:-}" ] || exit 23
@@ -715,6 +729,17 @@ if [ "$fresh" = 0 ]; then
   case "$headmode" in 100644|100755) ;; *) exit 23;; esac
   oid "$headblob" || exit 11
 fi
+ohmode= ohoid=
+if [ "$rn" = 1 ]; then
+  [ "$(tr -cd '\000' < "$tmp/oidx" | wc -c | tr -d ' ')" = 0 ] && [ "$(tr -cd '\000' < "$tmp/ohead" | wc -c | tr -d ' ')" = 1 ] || exit 23
+  orec=$(tr '\000' '\n' < "$tmp/ohead")
+  [ "${orec#*"$tab"}" = "$oldpath" ] || exit 23
+  set -- ${orec%%"$tab"*}
+  ohmode=$1 ohtype=$2 ohoid=$3
+  [ "$ohtype" = blob ] || exit 23
+  case "$ohmode" in 100644|100755) ;; *) exit 23;; esac
+  oid "$ohoid" || exit 11
+fi
 indexmode= indexoid=
 if [ "$gone" = 0 ]; then
   irec=$(tr '\000' '\n' < "$tmp/idx")
@@ -725,7 +750,7 @@ if [ "$gone" = 0 ]; then
   case "$indexmode" in 100644|100755) ;; *) exit 23;; esac
   oid "$indexoid" || exit 11
 fi
-cd -P -- "$root" 2>/dev/null || exit 9
+@RENAMEPAIR@cd -P -- "$root" 2>/dev/null || exit 9
 # the working tree: a regular file, or (a deletion, or an addition removed again) provably absent
 if [ "${want:-}" = D ]; then absent || exit 23
 elif [ "$fresh" = 1 ]; then worktree || absent || exit 23
@@ -741,23 +766,37 @@ else worktree || exit 23; fi
 """ + _FRAME_CHECK + r"""
 if [ "$size" = 0 ]; then changed=0; else changed=1; fi
 cp "$tmp/idx" "$tmp/idx0" && cp "$tmp/head" "$tmp/head0" && cp "$tmp/wt" "$tmp/wt0" || exit 11
+if [ "$rn" = 1 ]; then cp "$tmp/oidx" "$tmp/oidx0" && cp "$tmp/ohead" "$tmp/ohead0" || exit 11; fi
 entries
 if [ "${want:-}" = D ]; then absent || exit 11
 elif [ "$fresh" = 1 ]; then worktree || absent || exit 11
 else worktree || exit 11; fi
 cmp -s "$tmp/idx" "$tmp/idx0" && cmp -s "$tmp/head" "$tmp/head0" && cmp -s "$tmp/wt" "$tmp/wt0" || exit 11
+if [ "$rn" = 1 ]; then cmp -s "$tmp/oidx" "$tmp/oidx0" && cmp -s "$tmp/ohead" "$tmp/ohead0" || exit 11; fi
 if [ "$gone" = 1 ] || [ "$fresh" = 1 ]; then indexfp; [ "$fp" = "$xindex" ] || exit 25; fi
 [ "$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" = "$headoid" ] || exit 11
 if [ "@NET@" = 1 ]; then
   printf '@@@TAG@@ 1\n@HEADOID %s\n@OLDMODE %s\n@OLDOID %s\n@INDEXMODE %s\n@INDEXOID %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
     "$headoid" "$headmode" "$headblob" "$indexmode" "$indexoid" "$changed" "$size" "$enc"
 else
-  printf '@@@TAG@@ 1\n@HEADOID %s\n@INDEXMODE %s\n@INDEXOID %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
-    "$headoid" "$indexmode" "$indexoid" "$changed" "$size" "$enc"
+  printf '@@@TAG@@ 1\n@HEADOID %s\n@INDEXMODE %s\n@INDEXOID %s\n@OLDPATH %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
+    "$headoid" "$indexmode" "$indexoid" "$([ "$rn" = 1 ] && printf '%s' "$oldpath")" "$changed" "$size" "$enc"
 fi
 """
 
-UNSTAGED_FILE_DIFF = (_TRACKED_FILE_DIFF.replace("@STAGEDD@", "0").replace("@NET@", "0").replace("@GITDIFF@", "diff-files -p").replace("@PIN@", "").replace("@@@TAG@@", "@UNSTAGEDDIFF"))
+_RENAME_PAIR = r"""
+if [ "$rn" = 1 ]; then
+  # Git itself must pair exactly these two literal paths in the staged comparison (one record, status R, the ids and modes read)
+  git -c diff.renames=true -c diff.renameLimit=1000 -c diff.ignoreSubmodules=all -c core.quotePath=false -c diff.external= \
+    diff-index --cached -r -z --raw -M --no-ext-diff --no-textconv --no-color --no-abbrev "$headoid" -- "$oldpath" "$path" \
+    2>/dev/null | head -c 8192 | tr '\000' '\n' > "$tmp/raw"
+  [ "$(wc -l < "$tmp/raw" | tr -d ' ')" = 3 ] || exit 23
+  [ "$(sed -n 2p "$tmp/raw")" = "$oldpath" ] && [ "$(sed -n 3p "$tmp/raw")" = "$path" ] || exit 23
+  case "$(sed -n 1p "$tmp/raw")" in ":$ohmode $indexmode $ohoid $indexoid R"[0-9][0-9][0-9]) ;; *) exit 23;; esac
+fi
+"""
+
+UNSTAGED_FILE_DIFF = (_TRACKED_FILE_DIFF.replace("@RENAMEPAIR@", _RENAME_PAIR).replace("@STAGEDD@", "0").replace("@NET@", "0").replace("@GITDIFF@", "diff-files -p").replace("@PIN@", "").replace("@@@TAG@@", "@UNSTAGEDDIFF"))
 
 # needs: as `STAGED_FILE_DIFF`. Internal contract of the net (HEAD to working tree) diff of ONE already tracked regular file,
 # staged and unstaged changes together; no service uses it yet. It shares everything with `UNSTAGED_FILE_DIFF` (path rules,
@@ -766,7 +805,7 @@ UNSTAGED_FILE_DIFF = (_TRACKED_FILE_DIFF.replace("@STAGEDD@", "0").replace("@NET
 # undone in the working tree, or the other way round, nets out to the distinct success `@CHANGED 0`. Exit 0 prints, each line
 # ending with LF:
 #   @NETDIFF 1 / @HEADOID <oid> / @OLDMODE <HEAD blob mode> / @OLDOID <HEAD blob id> / @INDEXMODE <mode> / @INDEXOID <oid> / @CHANGED <0|1> / @BYTES <n> / @DATA / <base64> / @END
-NET_FILE_DIFF = (_TRACKED_FILE_DIFF.replace("@STAGEDD@", "1").replace("@NET@", "1").replace("@GITDIFF@", "diff-index -p").replace("@PIN@", '"$headoid" ').replace("@@@TAG@@", "@NETDIFF"))
+NET_FILE_DIFF = (_TRACKED_FILE_DIFF.replace("@RENAMEPAIR@", "").replace("@STAGEDD@", "1").replace("@NET@", "1").replace("@GITDIFF@", "diff-index -p").replace("@PIN@", '"$headoid" ').replace("@@@TAG@@", "@NETDIFF"))
 
 # needs: as `COMPARE_BASE` (base, root, gitdir, common, ref) plus path (as `STAGED_FILE_DIFF`) and limit (digits: maximum raw bytes
 # of the patch). Internal contract of the committed diff of ONE regular file between the unique merge base of the local branch
