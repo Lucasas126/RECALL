@@ -179,7 +179,14 @@
     return { selected: focus, manual: false, focus };
   }
 
+  // A diff tab has its own identity (a JSON list, so no file path can look like it): repository, agent, file, kind, ref, commit
+  // and parent. Whether the file is mixed (selector shown) is not part of it.
+  const isDiffCard = (card) => card?.kind === "diff" && Boolean(card.diff) && typeof card.diff === "object";
   function tabKey(card) {
+    if (isDiffCard(card)) {
+      const d = card.diff;
+      return JSON.stringify(["diff", card.agent || "", card.root || "", normalizePath(card.path), String(d.file ?? ""), String(d.kind ?? ""), String(d.ref ?? ""), String(d.commit ?? ""), String(d.parent ?? "")]);
+    }
     return [card.agent || "", card.root || "", normalizePath(card.path)].join("|");
   }
 
@@ -240,6 +247,7 @@ function tabDropIndex(centers, x) {
             id: `fp${++counter}`, key: tabKey(card), root: card.root, path: normalizePath(card.path),
             name: card.name || baseName(card.path) || card.path, kind: card.kind || null, agent, dot: false, preview,
           };
+          if (isDiffCard(card)) tab.diff = { ...card.diff };
           const old = preview ? store.tabs.findIndex((other) => other.preview && other.agent === agent) : -1;
           if (old >= 0) {
             replaced = store.tabs[old].id;
@@ -250,6 +258,26 @@ function tabDropIndex(centers, x) {
         if (focus) store.focus(tab.id);
         store.save();
         return { tab, created, replaced };
+      },
+      // The selector of a diff tab picks another comparison of the same file: the tab takes the new identity and name. When a tab
+      // of that identity is already open nothing changes here and `{ merged: id }` names it (a kept tab makes it kept); the caller
+      // shows it and closes this one. Null: not a diff tab.
+      retarget(id, change, name) {
+        const tab = store.get(id);
+        if (!tab || !tab.diff || !change || typeof change.kind !== "string" || !change.kind) return null;
+        const next = { ...tab.diff, kind: change.kind };
+        const key = tabKey({ ...tab, diff: next });
+        const other = store.tabs.find((x) => x.key === key && x.id !== id);
+        if (other) {
+          if (!tab.preview) other.preview = false;
+          store.save();
+          return { merged: other.id };
+        }
+        tab.diff = next;
+        tab.key = key;
+        if (typeof name === "string" && name) tab.name = name;
+        store.save();
+        return { tab };
       },
       // The person keeps a preview tab: it is permanent from now on.
       keep(id) {
