@@ -518,6 +518,7 @@ class FileDiffServiceTests(unittest.TestCase):
         self.assertTrue(self.diff("unstaged", "img.bin")["diff"]["binary"])
         self.assertEqual(self.diff("unstaged", "sp ace [1].txt")["diff"]["deletions"], 1)
         self.assertEqual(self.diff("net", "a.txt")["diff"]["deletions"], 20)
+        self.assertEqual(self.diff("net", "a.txt")["old_oid"], git(self.repo, "rev-parse", "HEAD:a.txt"))
 
     def test_unstaged_deletion_edge_cases_stay_unsupported(self) -> None:
         os.symlink("a.txt", self.repo / "ln")
@@ -575,6 +576,8 @@ class FileDiffServiceTests(unittest.TestCase):
         body = self.diff("net", "a.txt")
         self.assertEqual((body["kind"], body["changed"], body["old_mode"], body["new_mode"], body["new_oid"]), ("net", True, "100644", None, None))
         self.assertEqual(body["diff"]["deletions"], 20)  # the HEAD lines, never the index text
+        self.assertEqual((body["old_oid"], body["old_mode"]), (git(self.repo, "rev-parse", "HEAD:a.txt"), "100644"))
+        self.assertNotEqual(body["old_oid"], git(self.repo, "rev-parse", ":a.txt"))
         self.assertNotIn("staged text", str(body))
         self.assertEqual(body["head"], git(self.repo, "rev-parse", "HEAD"))
         self.assertEqual(self.diff("net", "empty.txt")["diff"]["hunks"], [])
@@ -586,6 +589,7 @@ class FileDiffServiceTests(unittest.TestCase):
         calls = self.spy_runs()
         body = self.diff("net", "a.txt")
         self.assertEqual((body["changed"], body["old_mode"], body["new_mode"], body["diff"]["deletions"]), (True, "100644", None, 20))
+        self.assertEqual((body["old_oid"], body["new_oid"]), (git(self.repo, "rev-parse", "HEAD:a.txt"), None))
         self.assertEqual(body["head"], git(self.repo, "rev-parse", "HEAD"))
         self.assertGreaterEqual(calls.count("FILE_DIFF"), 2)
 

@@ -664,9 +664,10 @@ fi
 hrec=$(tr '\000' '\n' < "$tmp/head")
 [ "${hrec#*"$tab"}" = "$path" ] || exit 23
 set -- ${hrec%%"$tab"*}
-headmode=$1 headtype=$2
+headmode=$1 headtype=$2 headblob=$3
 [ "$headtype" = blob ] || exit 23
 case "$headmode" in 100644|100755) ;; *) exit 23;; esac
+oid "$headblob" || exit 11
 indexmode= indexoid=
 if [ "$gone" = 0 ]; then
   irec=$(tr '\000' '\n' < "$tmp/idx")
@@ -695,11 +696,16 @@ if [ "${want:-}" = D ]; then absent || exit 11; else worktree || exit 11; fi
 cmp -s "$tmp/idx" "$tmp/idx0" && cmp -s "$tmp/head" "$tmp/head0" && cmp -s "$tmp/wt" "$tmp/wt0" || exit 11
 if [ "$gone" = 1 ]; then indexfp; [ "$fp" = "$xindex" ] || exit 25; fi
 [ "$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" = "$headoid" ] || exit 11
-printf '@@@TAG@@ 1\n@HEADOID %s\n@INDEXMODE %s\n@INDEXOID %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
-  "$headoid" "$indexmode" "$indexoid" "$changed" "$size" "$enc"
+if [ "@NET@" = 1 ]; then
+  printf '@@@TAG@@ 1\n@HEADOID %s\n@OLDMODE %s\n@OLDOID %s\n@INDEXMODE %s\n@INDEXOID %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
+    "$headoid" "$headmode" "$headblob" "$indexmode" "$indexoid" "$changed" "$size" "$enc"
+else
+  printf '@@@TAG@@ 1\n@HEADOID %s\n@INDEXMODE %s\n@INDEXOID %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
+    "$headoid" "$indexmode" "$indexoid" "$changed" "$size" "$enc"
+fi
 """
 
-UNSTAGED_FILE_DIFF = (_TRACKED_FILE_DIFF.replace("@STAGEDD@", "0").replace("@GITDIFF@", "diff-files -p").replace("@PIN@", "").replace("@@@TAG@@", "@UNSTAGEDDIFF"))
+UNSTAGED_FILE_DIFF = (_TRACKED_FILE_DIFF.replace("@STAGEDD@", "0").replace("@NET@", "0").replace("@GITDIFF@", "diff-files -p").replace("@PIN@", "").replace("@@@TAG@@", "@UNSTAGEDDIFF"))
 
 # needs: as `STAGED_FILE_DIFF`. Internal contract of the net (HEAD to working tree) diff of ONE already tracked regular file,
 # staged and unstaged changes together; no service uses it yet. It shares everything with `UNSTAGED_FILE_DIFF` (path rules,
@@ -707,8 +713,8 @@ UNSTAGED_FILE_DIFF = (_TRACKED_FILE_DIFF.replace("@STAGEDD@", "0").replace("@GIT
 # pinned HEAD id, plumbing that compares a commit with the working tree and never rewrites the index. A change staged and then
 # undone in the working tree, or the other way round, nets out to the distinct success `@CHANGED 0`. Exit 0 prints, each line
 # ending with LF:
-#   @NETDIFF 1 / @HEADOID <oid> / @INDEXMODE <mode> / @INDEXOID <oid> / @CHANGED <0|1> / @BYTES <n> / @DATA / <base64> / @END
-NET_FILE_DIFF = (_TRACKED_FILE_DIFF.replace("@STAGEDD@", "1").replace("@GITDIFF@", "diff-index -p").replace("@PIN@", '"$headoid" ').replace("@@@TAG@@", "@NETDIFF"))
+#   @NETDIFF 1 / @HEADOID <oid> / @OLDMODE <HEAD blob mode> / @OLDOID <HEAD blob id> / @INDEXMODE <mode> / @INDEXOID <oid> / @CHANGED <0|1> / @BYTES <n> / @DATA / <base64> / @END
+NET_FILE_DIFF = (_TRACKED_FILE_DIFF.replace("@STAGEDD@", "1").replace("@NET@", "1").replace("@GITDIFF@", "diff-index -p").replace("@PIN@", '"$headoid" ').replace("@@@TAG@@", "@NETDIFF"))
 
 # needs: as `COMPARE_BASE` (base, root, gitdir, common, ref) plus path (as `STAGED_FILE_DIFF`) and limit (digits: maximum raw bytes
 # of the patch). Internal contract of the committed diff of ONE regular file between the unique merge base of the local branch

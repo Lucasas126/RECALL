@@ -31,7 +31,7 @@ _HEADS = "refs/heads/"
 _FRAMES = {
     "staged": ("@STAGEDDIFF 1", ("HEADOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID")),
     "unstaged": ("@UNSTAGEDDIFF 1", ("HEADOID", "INDEXMODE", "INDEXOID")),
-    "net": ("@NETDIFF 1", ("HEADOID", "INDEXMODE", "INDEXOID")),
+    "net": ("@NETDIFF 1", ("HEADOID", "OLDMODE", "OLDOID", "INDEXMODE", "INDEXOID")),
     "branch": ("@BRANCHDIFF 1", ("REF", "REFOID", "HEADOID", "BASEOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID")),
     "commit": ("@COMMITFILEDIFF 1", ("HEADOID", "COMMITOID", "PARENTS", "PARENT", "BASEOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID")),
 }
@@ -157,8 +157,6 @@ def decode_file_diff(text: str, kind: str, *, ref: str | None = None, commit: st
         raise _fail("patch") from None
     if diff.submodule:
         raise _fail("patch")
-    if kind == "net" and change == "D":
-        result = _head_side(raw, result)
     if change is not None:
         _one_sided(raw, diff, change, result)
     elif two_sided and result.old_oid is not None:
@@ -170,17 +168,6 @@ def decode_file_diff(text: str, kind: str, *, ref: str | None = None, commit: st
     return dataclasses.replace(result, diff=dataclasses.replace(diff, patch=None))
 
 
-def _head_side(raw: bytes, result: GitFileDiff) -> GitFileDiff:
-    """The old side of a net deletion is the HEAD blob: its mode comes from the patch header, never from the index entry.
-
-    The id is not known: the plumbing patch header abbreviates it, and the index entry may differ from HEAD."""
-    head = raw.split(b"\n", 2)
-    mode = head[1].decode("utf-8", "replace").removeprefix("deleted file mode ") if len(head) >= 2 else ""
-    if mode not in _REGULAR:
-        raise _fail("patch")
-    return dataclasses.replace(result, old_mode=mode)
-
-
 def _one_sided(raw: bytes, diff: FileDiff, change: str, result: GitFileDiff) -> None:
     """An addition (`A`) or deletion (`D`) patch: the matching mode line and no line of the other side."""
     mode = result.new_mode if change == "A" else result.old_mode
@@ -188,6 +175,10 @@ def _one_sided(raw: bytes, diff: FileDiff, change: str, result: GitFileDiff) -> 
     head = raw.split(b"\n", 3)
     if len(head) < 3 or not head[0].startswith(b"diff --git ") or head[1].decode("utf-8", "replace") != header:
         raise _fail("patch")
+    if result.kind == "net" and change == "D":  # the patch must be of the HEAD blob the frame names
+        match = re.fullmatch(rb"index ([0-9a-f]+)\.\.0+", head[2])
+        if not match or not (result.old_oid or "").startswith(match.group(1).decode()):
+            raise _fail("patch")
     own = "added" if change == "A" else "deleted"
     for hunk in diff.hunks:
         if (hunk.old_count if change == "A" else hunk.new_count) or any(line.kind != own for line in hunk.lines):
@@ -220,18 +211,18 @@ def _fields(kind: str, v: dict[str, str], ref: str | None, commit: str | None, p
             return GitFileDiff(kind, v["CHANGED"] == "1", None, _mode(v["INDEXMODE"]), None, v["INDEXOID"], None, v["HEADOID"])
         return GitFileDiff(kind, v["CHANGED"] == "1", None, None, _mode(v["INDEXMODE"]), None, v["INDEXOID"], v["HEADOID"])
     if kind == "net":
+        old_mode, old_oid = _mode(v["OLDMODE"]), v["OLDOID"]  # the blob of HEAD, not the index entry
         if change == "D" and v["INDEXMODE"] == "" and v["INDEXOID"] == "":  # staged away: no index entry
-            _oids(v["HEADOID"])
-            if head_oid is not None and v["HEADOID"] != head_oid:
-                raise _fail("head")
-            return GitFileDiff(kind, v["CHANGED"] == "1", None, None, None, None, None, v["HEADOID"])
-        _oids(v["HEADOID"], v["INDEXOID"])
+            _oids(v["HEADOID"], old_oid)
+            index_side = (None, None)
+        else:
+            _oids(v["HEADOID"], old_oid, v["INDEXOID"])
+            index_side = (_mode(v["INDEXMODE"]), v["INDEXOID"])
         if head_oid is not None and v["HEADOID"] != head_oid:
             raise _fail("head")
-        if change == "D":  # the old side is the HEAD blob, filled in from the patch
-            _mode(v["INDEXMODE"])
-            return GitFileDiff(kind, v["CHANGED"] == "1", None, None, None, None, None, v["HEADOID"])
-        return GitFileDiff(kind, v["CHANGED"] == "1", None, None, _mode(v["INDEXMODE"]), None, v["INDEXOID"], v["HEADOID"])
+        if change == "D":  # nothing is left on the new side
+            return GitFileDiff(kind, v["CHANGED"] == "1", None, old_mode, None, old_oid, None, v["HEADOID"])
+        return GitFileDiff(kind, v["CHANGED"] == "1", None, old_mode, index_side[0], old_oid, index_side[1], v["HEADOID"])
     if kind == "branch":
         full = v["REF"]
         if not full.startswith(_HEADS) or full[len(_HEADS):] != ref:

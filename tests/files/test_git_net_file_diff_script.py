@@ -50,6 +50,7 @@ class NetFileDiffScriptTests(unittest.TestCase):
     def test_the_wire_header_names_the_pinned_head_and_the_index_entry(self):
         self.write("a.txt", self.version(1))
         got = self.ok()
+        self.assertEqual((got["OLDMODE"], got["OLDOID"]), ("100644", git(self.root, "rev-parse", "HEAD:a.txt")))
         self.assertEqual((got["HEADOID"], got["INDEXMODE"], got["CHANGED"]), (git(self.root, "rev-parse", "HEAD"), "100644", "1"))
         self.assertEqual(got["INDEXOID"], git(self.root, "rev-parse", ":a.txt"))
 
@@ -252,6 +253,10 @@ class NetFileDiffScriptTests(unittest.TestCase):
         got = self.ok(want="D")
         self.assertEqual((got["CHANGED"], got["HEADOID"], got["INDEXOID"]), ("1", git(self.root, "rev-parse", "HEAD"), git(self.root, "rev-parse", ":a.txt")))
         self.assertEqual(deleted(got["RAW"]), [f"line {n}" for n in range(1, 21)])  # HEAD text, never the index text
+        head_blob = git(self.root, "rev-parse", "HEAD:a.txt")
+        self.assertEqual((got["OLDMODE"], got["OLDOID"]), ("100644", head_blob))  # the HEAD blob, not the index entry
+        self.assertNotEqual(got["OLDOID"], got["INDEXOID"])
+        self.assertNotEqual(got["OLDOID"], got["HEADOID"])
         self.assertEqual(added(got["RAW"]), [])
         self.assertIn(b"deleted file mode 100644\n", got["RAW"])
         self.assertNotIn(b"staged only", got["RAW"])
@@ -279,6 +284,7 @@ class NetFileDiffScriptTests(unittest.TestCase):
         pins = self.pins()
         got = self.ok(want="D", pins=pins)
         self.assertEqual((got["CHANGED"], got["INDEXMODE"], got["INDEXOID"], got["HEADOID"]), ("1", "", "", pins["xhead"]))
+        self.assertEqual((got["OLDMODE"], got["OLDOID"]), ("100644", git(self.root, "rev-parse", "HEAD:a.txt")))
         self.assertEqual(deleted(got["RAW"]), [f"line {n}" for n in range(1, 21)])
         self.fails(25, want="D", pins={**pins, "xhead": "0" * 40})
         self.fails(25, want="D", pins={**pins, "xindex": "0" * 40})
@@ -357,6 +363,39 @@ class NetFileDiffScriptTests(unittest.TestCase):
         self.write("other.txt", "o\n")
         pins = self.pins()
         self.fails(25, path_env=self.shim("diff-index", f'"$realgit" add other.txt'), want="D", pins=pins)
+
+    def test_the_head_blob_keeps_its_own_mode_not_the_index_mode(self):
+        git(self.root, "update-index", "--chmod=+x", "a.txt")
+        (self.root / "a.txt").unlink()
+        got = self.ok(want="D")
+        self.assertEqual((got["OLDMODE"], got["INDEXMODE"]), ("100644", "100755"))
+        self.assertIn(b"deleted file mode 100644\n", got["RAW"])
+
+    def test_sha256_repository_staged_fingerprint_and_net_deletion(self):
+        other = self.base / "p256"
+        other.mkdir()
+        git(other, "init", "-q", "--object-format=sha256", "-b", "main")
+        (other / "f.txt").write_text(LINES)
+        (other / "g.txt").write_text("g\n")
+        git(other, "add", ".")
+        git(other, "commit", "-q", "-m", "init")
+        self.root, self.gitdir = other, other / ".git"
+        self.common = self.gitdir
+        head, blob = git(other, "rev-parse", "HEAD"), git(other, "rev-parse", "HEAD:f.txt")
+        self.assertEqual((len(head), len(blob)), (64, 64))
+        (other / "f.txt").write_text("staged\n")
+        git(other, "add", "f.txt")
+        (other / "f.txt").unlink()  # staged content differs from HEAD, then removed
+        got = self.ok("f.txt", want="D")
+        self.assertEqual((got["OLDOID"], got["HEADOID"], len(got["INDEXOID"])), (blob, head, 64))
+        self.assertNotEqual(got["INDEXOID"], blob)
+        git(other, "rm", "-q", "-f", "g.txt")  # staged deletion: pins carry a 64 digit fingerprint
+        pins = self.pins()
+        self.assertEqual((len(pins["xhead"]), len(pins["xindex"])), (64, 64))
+        self.assertEqual(pins["xindex"], hashlib.sha256(subprocess.run([GIT, "ls-files", "-s", "-z"], cwd=other, capture_output=True, check=True).stdout).hexdigest())
+        got = self.ok("g.txt", want="D", pins=pins)
+        self.assertEqual((got["OLDOID"], got["INDEXOID"], got["HEADOID"]), (git(other, "rev-parse", "HEAD:g.txt"), "", head))
+        self.fails(25, "g.txt", want="D", pins={**pins, "xindex": "0" * 64})
 
     def test_a_deletion_runs_against_the_pinned_head(self):
         (self.root / "a.txt").unlink()

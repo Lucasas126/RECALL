@@ -22,14 +22,14 @@ MODE = b"diff --git a/f b/f\nold mode 100644\nnew mode 100755\n"
 FIELDS = {
     "staged": ("STAGEDDIFF", ["HEADOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID"]),
     "unstaged": ("UNSTAGEDDIFF", ["HEADOID", "INDEXMODE", "INDEXOID"]),
-    "net": ("NETDIFF", ["HEADOID", "INDEXMODE", "INDEXOID"]),
+    "net": ("NETDIFF", ["HEADOID", "OLDMODE", "OLDOID", "INDEXMODE", "INDEXOID"]),
     "branch": ("BRANCHDIFF", ["REF", "REFOID", "HEADOID", "BASEOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID"]),
     "commit": ("COMMITFILEDIFF", ["HEADOID", "COMMITOID", "PARENTS", "PARENT", "BASEOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID"]),
 }
 DEFAULTS = {
     "staged": dict(HEADOID=A, OLDMODE="100644", NEWMODE="100644", OLDOID=B, NEWOID=C),
     "unstaged": dict(HEADOID=A, INDEXMODE="100644", INDEXOID=C),
-    "net": dict(HEADOID=A, INDEXMODE="100644", INDEXOID=C),
+    "net": dict(HEADOID=A, OLDMODE="100644", OLDOID=B, INDEXMODE="100644", INDEXOID=C),
     "branch": dict(REF="refs/heads/topic", REFOID=D, HEADOID=A, BASEOID=E, OLDMODE="100644", NEWMODE="100644", OLDOID=B, NEWOID=C),
     "commit": dict(HEADOID=A, COMMITOID=D, PARENTS=f"{E} {B}", PARENT="1", BASEOID=E, OLDMODE="100644", NEWMODE="100644",
                    OLDOID=B, NEWOID=C),
@@ -74,7 +74,7 @@ class SyntheticFrameTests(unittest.TestCase):
         got = decode("branch")
         self.assertEqual((got.ref, got.ref_oid, got.head_oid, got.base_oid, got.old_oid, got.new_oid), ("topic", D, A, E, B, C))
         got = decode("net")
-        self.assertEqual((got.head_oid, got.new_mode, got.new_oid, got.old_oid), (A, "100644", C, None))
+        self.assertEqual((got.head_oid, got.new_mode, got.new_oid, got.old_mode, got.old_oid), (A, "100644", C, "100644", B))
         self.assertEqual((decode("staged").head_oid, decode("unstaged").head_oid), (A, A))
 
     def test_the_dto_is_frozen(self):
@@ -200,24 +200,37 @@ class SyntheticFrameTests(unittest.TestCase):
                 change="A")  # a root commit has its own rule
 
     def test_a_net_deletion_decodes_with_or_without_an_index_entry(self):
-        deletion = b"diff --git a/f b/f\ndeleted file mode 100755\nindex " + B.encode() + b"..0000000\n--- a/f\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n"
-        for over in ({}, dict(INDEXMODE="", INDEXOID="")):  # present in the index, or staged away
+        deletion = b"diff --git a/f b/f\ndeleted file mode 100755\nindex " + B[:7].encode() + b"..0000000\n--- a/f\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n"
+        for over in ({}, dict(INDEXMODE="", INDEXOID=""), dict(INDEXOID=E)):  # in the index, staged away, a different staged blob
             with self.subTest(over=over):
-                got = decode("net", frame("net", deletion, **over), change="D", head_oid=A)
-                self.assertEqual((got.old_mode, got.new_mode, got.new_oid, got.head_oid, got.diff.deletions, got.diff.additions),
-                                 ("100755", None, None, A, 1, 0))
-                self.assertIsNone(got.old_oid)  # the plumbing header only abbreviates it
-        refused(self, "net", frame("net", deletion, INDEXMODE="100644", INDEXOID=""), change="D")  # half an entry
-        refused(self, "net", frame("net", deletion, INDEXMODE="", INDEXOID=C), change="D")
-        refused(self, "net", frame("net", deletion, INDEXMODE="120000"), change="D")
-        refused(self, "net", frame("net", deletion), change="D", head_oid=B)  # not the pinned HEAD
-        refused(self, "net", frame("net", ADDITION), change="D")  # the opposite patch
-        refused(self, "net", frame("net", PATCH), change="D")
-        refused(self, "net", frame("net", deletion.replace(b"100755", b"120000")), change="D")
-        refused(self, "net", frame("net", b"", "0"), change="D")  # a deletion always changes
-        refused(self, "net", frame("net", ADDITION), change="A")  # no net addition
-        refused(self, "net", frame("net", deletion, INDEXMODE="", INDEXOID=""))  # an empty entry needs the classification
+                got = decode("net", frame("net", deletion, OLDMODE="100755", **over), change="D", head_oid=A)
+                self.assertEqual((got.old_mode, got.old_oid, got.new_mode, got.new_oid, got.head_oid, got.diff.deletions, got.diff.additions),
+                                 ("100755", B, None, None, A, 1, 0))  # the HEAD blob, never the index entry
+        base = dict(OLDMODE="100755")
+        refused(self, "net", frame("net", deletion, INDEXMODE="100644", INDEXOID="", **base), change="D")  # half an entry
+        refused(self, "net", frame("net", deletion, INDEXMODE="", INDEXOID=C, **base), change="D")
+        refused(self, "net", frame("net", deletion, INDEXMODE="120000", **base), change="D")
+        refused(self, "net", frame("net", deletion, **base), change="D", head_oid=B)  # not the pinned HEAD
+        refused(self, "net", frame("net", deletion, OLDMODE="100644"), change="D")  # HEAD mode differs from the patch
+        refused(self, "net", frame("net", deletion, OLDMODE="120000"), change="D")
+        refused(self, "net", frame("net", deletion, OLDOID=C, **base), change="D")  # patch header names another blob
+        refused(self, "net", frame("net", ADDITION, **base), change="D")  # the opposite patch
+        refused(self, "net", frame("net", PATCH, **base), change="D")
+        refused(self, "net", frame("net", b"", "0", **base), change="D")  # a deletion always changes
+        refused(self, "net", frame("net", ADDITION, **base), change="A")  # no net addition
+        refused(self, "net", frame("net", deletion, INDEXMODE="", INDEXOID="", **base))  # an empty entry needs the classification
         refused(self, "net", frame("net", INDEXMODE="", INDEXOID=""))
+
+    def test_the_net_head_blob_is_validated(self):
+        for key, value in (("OLDOID", ""), ("OLDOID", "x" * 40), ("OLDOID", "0" * 40), ("OLDOID", B[:39]), ("OLDOID", "b" * 64),
+                           ("OLDMODE", ""), ("OLDMODE", "120000"), ("OLDMODE", "160000"), ("OLDMODE", "100666")):
+            with self.subTest(key=key, value=value):
+                refused(self, "net", frame("net", **{key: value}))
+        wide = "b" * 64
+        got = decode("net", frame("net", HEADOID="a" * 64, OLDOID=wide, INDEXOID="c" * 64), head_oid="a" * 64)
+        self.assertEqual(got.old_oid, wide)
+        refused(self, "net", frame("net", HEADOID="a" * 64))  # widths must agree
+        refused(self, "unstaged", frame("unstaged").replace("@INDEXMODE", "@OLDMODE 100644\n@OLDOID " + B + "\n@INDEXMODE"))
 
     def test_only_regular_file_modes_are_accepted(self):
         pairs = (("staged", "NEWMODE"), ("staged", "OLDMODE"), ("unstaged", "INDEXMODE"), ("net", "INDEXMODE"),
