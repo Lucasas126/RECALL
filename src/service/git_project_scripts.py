@@ -593,3 +593,60 @@ UNSTAGED_FILE_DIFF = (_TRACKED_FILE_DIFF.replace("@GITDIFF@", "diff-files -p").r
 #   @NETDIFF 1 / @HEADOID <oid> / @INDEXMODE <mode> / @INDEXOID <oid> / @CHANGED <0|1> / @BYTES <n> / @DATA / <base64> / @END
 NET_FILE_DIFF = (_TRACKED_FILE_DIFF.replace("@GITDIFF@", "diff-index -p").replace("@PIN@", '"$headoid" ').replace("@@@TAG@@", "@NETDIFF")
                  .replace("@@HEADLINE@@", "@HEADOID %s\\n").replace("@@HEADARG@@", '"$headoid" '))
+
+# needs: as `COMPARE_BASE` (base, root, gitdir, common, ref) plus path (as `STAGED_FILE_DIFF`) and limit (digits: maximum raw bytes
+# of the patch). Internal contract of the committed diff of ONE regular file between the unique merge base of the local branch
+# `ref` and the pinned HEAD, the same comparison as `COMPARE_DIFF`; no service uses it yet. The ids are resolved here and never
+# taken from the caller; the working tree and the index are not read. The path is only a literal pathspec after `--`. The entry
+# must be exactly that path as a blob of mode 100644 or 100755 in BOTH trees: added, deleted (also the other side of a rename),
+# symlink, gitlink, directory or type change is refused with 23 and never shown as a plain change (renames are not detected,
+# `--no-renames`); absent in both trees is 24. Identical mode and id is the distinct success `@CHANGED 0` with no patch. Otherwise
+# one `git diff-tree -p -U3` between the two ids runs with no external diff, text conversion, color, prefix or config context,
+# bounded at the source (12 over `limit`). Only immutable commits are compared, so a HEAD or branch that moves during the run
+# does not change the result. Exit codes of `_COMPARE_RESOLVE` (9, 10, 11, 13 to 19) plus 12, 22, 23 and 24. Exit 0 prints, each
+# line ending with LF:
+#   @BRANCHDIFF 1 / @REF refs/heads/<ref> / @REFOID <oid> / @HEADOID <oid> / @BASEOID <oid> / @OLDMODE <mode> / @NEWMODE <mode> /
+#   @OLDOID <oid> / @NEWOID <oid> / @CHANGED <0|1> / @BYTES <n> / @DATA / <one base64 line, empty when not changed> / @END
+BRANCH_FILE_DIFF = _COMPARE_RESOLVE + _FILE_DIFF_START.replace("""headoid=$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)
+oid "$headoid" || exit 16
+""", "") + r"""
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/recall-branchdiff.XXXXXX") || exit 11
+trap 'rm -rf "$tmp"' EXIT
+tab=$(printf '\t')
+git ls-tree -z "$baseoid" -- "$path" 2>/dev/null > "$tmp/old" || exit 11
+git ls-tree -z "$headoid" -- "$path" 2>/dev/null > "$tmp/new" || exit 11
+oc=$(tr -cd '\000' < "$tmp/old" | wc -c | tr -d ' ')
+nc=$(tr -cd '\000' < "$tmp/new" | wc -c | tr -d ' ')
+[ "$oc" = 0 ] && [ "$nc" = 0 ] && exit 24
+[ "$oc" = 1 ] && [ "$nc" = 1 ] || exit 23
+orec=$(tr '\000' '\n' < "$tmp/old")
+nrec=$(tr '\000' '\n' < "$tmp/new")
+[ "${orec#*"$tab"}" = "$path" ] && [ "${nrec#*"$tab"}" = "$path" ] || exit 23
+set -- ${orec%%"$tab"*}
+oldmode=$1 oldtype=$2 oldoid=$3
+set -- ${nrec%%"$tab"*}
+newmode=$1 newtype=$2 newoid=$3
+[ "$oldtype" = blob ] && [ "$newtype" = blob ] || exit 23
+case "$oldmode" in 100644|100755) ;; *) exit 23;; esac
+case "$newmode" in 100644|100755) ;; *) exit 23;; esac
+oid "$oldoid" && oid "$newoid" || exit 11
+if [ "$newmode" = "$oldmode" ] && [ "$newoid" = "$oldoid" ]; then
+  size=0
+  enc=
+  changed=0
+else
+  changed=1
+  {
+    git -c diff.external= -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.context=3 -c diff.renames=false \
+      -c diff.ignoreSubmodules=all -c diff.algorithm=default -c color.ui=false -c core.quotePath=false \
+      diff-tree -p --no-ext-diff --no-textconv --no-renames --no-color --no-color-moved --no-abbrev --diff-algorithm=default \
+      --src-prefix=a/ --dst-prefix=b/ -U3 "$baseoid" "$headoid" -- "$path" 2>/dev/null
+    echo $? > "$tmp/rc"
+  } | head -c "$((limit + 1))" > "$tmp/out"
+  [ "$?" = 0 ] || exit 11
+""" + _FRAME_CHECK + r"""
+  [ "$size" -gt 0 ] || exit 11
+fi
+printf '@BRANCHDIFF 1\n@REF refs/heads/%s\n@REFOID %s\n@HEADOID %s\n@BASEOID %s\n@OLDMODE %s\n@NEWMODE %s\n@OLDOID %s\n@NEWOID %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
+  "$ref" "$refoid" "$headoid" "$baseoid" "$oldmode" "$newmode" "$oldoid" "$newoid" "$changed" "$size" "$enc"
+"""
