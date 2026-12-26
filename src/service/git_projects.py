@@ -635,7 +635,7 @@ def _unsupported_diff() -> FileError:
 
 
 def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", commit: str = "", parent: str = "") -> dict:
-    """The diff of ONE regular tracked file of the project folder `path`, of one `kind` (internal; no HTTP route yet).
+    """The diff of ONE regular tracked file of the project folder `path`, of one `kind` (behind `GET /api/files/git/diff`).
 
     `staged` (HEAD to index), `unstaged` (index to working tree), `net` (HEAD to working tree), `branch` (unique merge base with
     the local branch `ref`, default `main`, to HEAD) and `commit` (against a 1-based parent of a commit HEAD reaches, default the

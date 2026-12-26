@@ -125,6 +125,17 @@ def build_router(service, current_user: Callable, grants: FileGrants) -> APIRout
                          agent: str = Depends(agent_param), owner: str = Depends(owner_of)):
         return await run_in_threadpool(lambda: respond(lambda: panel(request, agent, owner).git_commit(root, path, commit, parent)))
 
+    @router.get("/api/files/git/diff")
+    async def git_diff(request: Request, root: str = "", path: str = "", file: str = "", kind: str = "", ref: str = "",
+                       commit: str = "", parent: str = "", agent: str = Depends(agent_param), owner: str = Depends(owner_of)):
+        """The diff of one tracked file; private content, so no response (error included) may be cached."""
+        def run():
+            answer = respond(lambda: panel(request, agent, owner).git_file_diff(root, path, file, kind, ref, commit, parent))
+            response = answer if isinstance(answer, Response) else JSONResponse(answer)
+            response.headers["Cache-Control"] = "no-store"
+            return response
+        return await run_in_threadpool(run)
+
     def pin_identity(root: str, path: str) -> tuple[str, str]:
         """(backend name, normalized folder) of a shortcut, validated like the stored form; only `backend:NAME` roots."""
         if not root.startswith(BACKEND_PREFIX):
