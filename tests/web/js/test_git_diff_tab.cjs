@@ -44,10 +44,16 @@ test("plan: staged only, unstaged only and mixed (net by default, selector only 
   assert.equal(gd.plan(status("a.py", "added", "deleted")).kind, "net");
 });
 
-test("plan: untracked, conflicts, renames, copies, type changes, folders and empty entries do not open", () => {
+test("plan: a rename opens at its destination only; the source never goes to the request", () => {
+  const r = gd.plan(status("new.py", "renamed", null, { kind: "renamed", orig_path: "old.py" }));
+  assert.deepEqual(r, { kind: "staged", mixed: false, modes: ["staged"], file: "new.py" });
+  assert.equal(gd.plan(status("new.py", "renamed", "modified", { kind: "renamed", orig_path: "old.py" })).kind, "net");
+  assert.deepEqual(gd.requestOf(r), { file: "new.py", kind: "staged" });
+});
+
+test("plan: untracked, conflicts, copies, type changes, folders and empty entries do not open", () => {
   assert.equal(gd.plan({ path: "u.txt", kind: "untracked", staged: null, unstaged: null }), null);
   assert.equal(gd.plan(status("c.py", "modified", "modified", { kind: "conflict", conflict: "UU" })), null);
-  assert.equal(gd.plan(status("r.py", "renamed", null, { kind: "renamed", orig_path: "o.py" })), null);
   assert.equal(gd.plan(status("r.py", "copied", null, { kind: "copied", orig_path: "o.py" })), null);
   assert.equal(gd.plan(status("t.py", "typechange", null)), null);
   assert.equal(gd.plan(status("t.py", "modified", "typechange")), null);
