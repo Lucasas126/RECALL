@@ -47,6 +47,9 @@
     return { agent, root: rootId, path: repo, name: tabName(p.file, p.kind, t), kind: "diff", diff: { file: p.file, kind: p.kind, mixed: p.mixed } };
   }
 
+  // One descendant: a DOM selector in the browser, a predicate on the tiny fake DOM of the tests.
+  const pick = (node, test, selector) => (typeof node.querySelector === "function" ? node.querySelector(selector) : node.all(test)[0]);
+
   function createDiffTab({ client, t = defaultT, el, tab, createViewer, onSelect = () => {} }) {
     const element = el("div", "fp-diff");
     const state = { status: "idle", error: null };
@@ -90,11 +93,10 @@
       if (body) parts.push(body);
       parts.push(viewer.element);
       element.replaceChildren(...parts);
-      if (focusKind) { const b = element.all?.((n) => n.dataset?.mode === focusKind)[0]; b?.focus(); }
+      if (focusKind) { const b = pick(element, (n) => n.dataset?.mode === focusKind, `[data-mode="${focusKind}"]`); b?.focus(); }
     }
     function focusSelector() {
-      const b = element.all?.((n) => n.attrs?.role === "radio" && n.attrs["aria-checked"] === "true")[0];
-      b?.focus();
+      pick(element, (n) => n.attrs?.role === "radio" && n.attrs["aria-checked"] === "true", '[role="radio"][aria-checked="true"]')?.focus();
     }
 
     function load() {
@@ -154,7 +156,28 @@
     return { element, state, load, select, focusSelector, dispose };
   }
 
-  const api = { plan, requestOf, card, tabName, title, createDiffTab, KINDS };
+  // The panel of a diff tab: a controller mounted in the document body of `entry`. The selector retargets the tab in the store;
+  // `hooks` are what only the panel can do: show(id), close(id), tabsChanged(), retitle(tab). Null for a tab without a diff.
+  function mountPanel({ store, tab, entry, client, t = defaultT, el, createViewer, hooks }) {
+    if (!tab?.diff) return null;
+    const ctl = createDiffTab({
+      client, t, el, tab, createViewer,
+      onSelect(kind) {
+        const result = store.retarget(tab.id, { kind }, tabName(tab.diff.file, kind, t));
+        if (!result) return;
+        if (result.merged) { hooks.show(result.merged); hooks.close(tab.id); return; }
+        hooks.retitle(tab);
+        hooks.tabsChanged();
+        ctl.load();
+      },
+    });
+    entry.docBody.replaceChildren(ctl.element);
+    entry.render = () => ctl.load();
+    entry.dispose = () => ctl.dispose();
+    return ctl;
+  }
+
+  const api = { mountPanel, plan, requestOf, card, tabName, title, createDiffTab, KINDS };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.GitDiffTab = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

@@ -1442,20 +1442,37 @@ function tabDropIndex(centers, x) {
       panel.hidden = true;
       const header = el("div", "fp-dochead");
       const title = el("div", "fp-doctitle");
-      title.append(el("strong", "fp-docname", tab.name), el("span", "fp-docpath", `${AGENT_ROOTS.has(tab.root) ? `${agentName(tab.agent)} · ` : ""}${tab.root}:${tab.path}`));
+      const docName = el("strong", "fp-docname", tab.name);
+      const docPath = el("span", "fp-docpath", tab.diff && root.GitDiffTab ? root.GitDiffTab.title(tab) : `${AGENT_ROOTS.has(tab.root) ? `${agentName(tab.agent)} · ` : ""}${tab.root}:${tab.path}`);
+      title.append(docName, docPath);
       const actions = el("div", "fp-docactions");
       const docBody = el("div", "fp-docbody");
       const entry = { panel, loaded: false, closed: false, docBody, info: null, dispose: null, render: null, syncKeep: null };
-      const dl = iconButton("download", t("Download"), () => download(tab.root, tab.path, tab.agent));
+      const dl = tab.diff ? null : iconButton("download", t("Download"), () => download(tab.root, tab.path, tab.agent));
       const refresh = iconButton("refresh", t("Refresh"), () => entry.render());
       entry.actions = actions;
       const keep = iconButton("check", t("Keep tab"), () => keepTab(tab.id));
       entry.syncKeep = () => { keep.hidden = !tab.preview; panel.classList.toggle("fp-doc-preview", Boolean(tab.preview)); };
       entry.syncKeep();
-      actions.append(keep, dl, refresh);
+      actions.append(...[keep, dl, refresh].filter(Boolean));
       header.append(title, actions);
       panel.append(header, docBody);
       entry.render = () => renderDocument(tab, entry);
+      if (tab.diff && root.GitDiffTab && root.DiffViewer) {
+        // a diff tab shows the diff controller instead of a document; no download (there is no file to fetch)
+        root.GitDiffTab.mountPanel({
+          store, tab, entry, client, t, el,
+          createViewer: () => {
+            const viewer = root.DiffViewer.createDiffViewer({ el, t });
+            if (typeof ResizeObserver === "function") viewer.watch(panel);
+            return viewer;
+          },
+          hooks: {
+            show: (id) => activate(id), close: (id) => closeTab(id), tabsChanged: () => renderTabs(),
+            retitle: (changed) => { docName.textContent = changed.name; },
+          },
+        });
+      }
       panels.set(tab.id, entry);
       body.append(panel);
     }
