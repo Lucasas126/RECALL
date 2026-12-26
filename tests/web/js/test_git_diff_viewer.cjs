@@ -670,3 +670,157 @@ test("destroy is terminal: late observer callbacks, setters, watch and pending d
   v.destroy();
   assert.equal(disconnected, 1);
 });
+
+// ---- syntax highlighting: the bundled highlight.js, read back as data, never inserted as markup ----
+const realHljs = () => {
+  const ctx = {}; ctx.window = ctx;
+  require("node:vm").runInNewContext(fs.readFileSync(path.join(STATIC, "vendor", "highlight.min.js"), "utf8"), ctx);
+  return ctx.hljs;
+};
+const jsAnswer = (lines, file = "src/prices.js") => ({ ...answer([hunk(1, 3, 1, 3, lines)]), file });
+const plain = (c) => c.children.length === 0;   // textContent only: no span, no extra text node
+const classesOf = (node) => node.all((n) => n.tag === "span" && n.className && !n.has("dv-code") && !n.has("dv-ch")).map((n) => n.className);
+const drawn = (a, opts = {}, setup) => {
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, ...s, ...opts });
+  if (setup) setup(v);
+  v.show(a); s.drain();
+  return { v, s, codes: v.element.all((n) => n.has("dv-code")) };
+};
+
+test("highlight: known language gets token classes, the text of every cell stays exactly the line", () => {
+  const lines = [ln("context", "\tconst a = \"x<y\" & 'q';", 1, 1), ln("deleted", "let n = 1; // old", 2, null), ln("added", "let n = 2; // new", null, 2)];
+  const { codes } = drawn(jsAnswer(lines), { hljs: realHljs() });
+  assert.deepEqual(codes.map((c) => c.textContent), [lines[0].text, lines[1].text, lines[2].text]);
+  assert.ok(classesOf(codes[0]).includes("hljs-keyword") && classesOf(codes[0]).includes("hljs-string"));
+  assert.ok(classesOf(codes[1]).includes("hljs-comment"));
+  assert.equal(codes[0].all((n) => n.tag === "script" || n.tag === "img").length, 0);
+});
+
+test("highlight: a multi-line comment is coloured on every line of a hunk side", () => {
+  const { codes } = drawn(jsAnswer([ln("context", "/* start", 1, 1), ln("context", "   middle", 2, 2), ln("context", "end */ let x;", 3, 3)]), { hljs: realHljs() });
+  assert.ok(classesOf(codes[1]).includes("hljs-comment"));
+  assert.ok(classesOf(codes[2]).includes("hljs-keyword"));
+  assert.equal(codes[1].textContent, "   middle");
+});
+
+test("highlight: whitespace, tabs, CR and Unicode are kept; a CR still shows as its symbol", () => {
+  const text = "\t\tlet  s = \"caf\u00e9 \ud83d\ude00\";\r";
+  const { codes } = drawn(jsAnswer([ln("context", text, 1, 1)]), { hljs: realHljs() });
+  assert.equal(codes[0].textContent, text.replace("\r", "\u240d"));
+});
+
+test("highlight: with intraline the emphasis spans keep the token classes and every character", () => {
+  const a = "const total = count + 1;", b = "const total = items + 1;";
+  const { codes } = drawn(jsAnswer([ln("deleted", a, 1, null), ln("added", b, null, 1)]), { hljs: realHljs() });
+  assert.deepEqual(codes.map((c) => c.textContent), [a, b]);
+  assert.deepEqual(codes[1].all((n) => n.has("dv-ch")).map((n) => n.textContent), ["items"]);
+  assert.ok(classesOf(codes[1]).includes("hljs-keyword") && classesOf(codes[1]).includes("hljs-number"));
+});
+
+test("highlight: a changed word inside a string keeps the string class around the emphasis", () => {
+  const { codes } = drawn(jsAnswer([ln("deleted", "x = \"red car\";", 1, null), ln("added", "x = \"blue car\";", null, 1)]), { hljs: realHljs() });
+  const mark = codes[1].all((n) => n.has("dv-ch"))[0];
+  assert.equal(mark.textContent, "blue");
+  assert.deepEqual(codes.map((c) => c.textContent), ["x = \"red car\";", "x = \"blue car\";"]);
+  assert.ok(codes[1].all((n) => n.has("hljs-string")).length >= 1);
+});
+
+test("highlight: split layout highlights both sides and the context on both", () => {
+  const lines = [ln("context", "return 1;", 1, 1), ln("deleted", "let a = 'x';", 2, null), ln("added", "let a = 'y';", null, 2)];
+  const { codes } = drawn(jsAnswer(lines), { hljs: realHljs() }, (v) => { v.setLayout("split"); v.setPanelWidth(900); });
+  assert.deepEqual(codes.map((c) => c.textContent), ["return 1;", "return 1;", "let a = 'x';", "let a = 'y';"]);
+  for (const c of codes) assert.ok(classesOf(c).length > 0, c.textContent);
+});
+
+test("highlight: each side of each hunk is highlighted once, in the language of the file name", () => {
+  const calls = [];
+  const fake = { getLanguage: (l) => ({ name: l }), highlight: (text, o) => { calls.push([o.language, text]); return { value: text.replace(/&/g, "&amp;").replace(/</g, "&lt;") }; } };
+  const a = answer([hunk(1, 2, 1, 2, [ln("context", "a", 1, 1), ln("deleted", "b", 2, null), ln("added", "c", null, 2)]), hunk(10, 1, 10, 1, [ln("context", "z", 10, 10)])], {}, {});
+  a.file = "pkg/mod.py";
+  drawn(a, { hljs: fake });
+  assert.deepEqual(calls, [["python", "a\nb"], ["python", "a\nc"], ["python", "z"], ["python", "z"]]);
+});
+
+test("highlight: unknown extension, no extension or no hljs draws plain text nodes and never calls hljs", () => {
+  let calls = 0;
+  const fake = { getLanguage: () => ({}), highlight: () => { calls++; return { value: "" }; } };
+  for (const file of ["notes.xyz", "Makefile", "dir.js/README", ".gitignore"]) {
+    const { codes } = drawn(jsAnswer([ln("context", "let a = 1;", 1, 1)], file), { hljs: fake });
+    assert.ok(plain(codes[0]), file);
+  }
+  assert.equal(calls, 0);
+  const { codes } = drawn(jsAnswer([ln("context", "let a = 1;", 1, 1)]), { hljs: null });
+  assert.ok(plain(codes[0]));
+});
+
+test("highlight: Dockerfile and file names are matched case-insensitively", () => {
+  assert.equal(dv.languageOf("a/Dockerfile"), "dockerfile");
+  assert.equal(dv.languageOf("src/App.JS"), "javascript");
+  assert.equal(dv.languageOf("x/y.tar.gz"), null);
+  assert.equal(dv.languageOf("Makefile"), null);
+  assert.equal(dv.languageOf(null), null);
+});
+
+test("highlight: a language the build does not have, a throw, or a side over 200000 characters falls back to plain", () => {
+  const lines = [ln("context", "let a = 1;", 1, 1)];
+  const missing = { getLanguage: () => undefined, highlight: () => { throw new Error("must not run"); } };
+  const throws = { getLanguage: () => ({}), highlight: () => { throw new Error("boom"); } };
+  for (const h of [missing, throws]) assert.ok(plain(drawn(jsAnswer(lines), { hljs: h }).codes[0]));
+  let calls = 0;
+  const counting = { getLanguage: () => ({}), highlight: () => { calls++; return { value: "" }; } };
+  const big = ln("context", "x".repeat(dv.HIGHLIGHT_MAX_CHARS + 1), 1, 1);
+  assert.ok(plain(drawn(jsAnswer([big]), { hljs: counting }).codes[0]));
+  assert.equal(calls, 0);
+  const edge = drawn(jsAnswer([ln("context", "x".repeat(dv.HIGHLIGHT_MAX_CHARS), 1, 1)]), { hljs: counting });
+  assert.equal(calls, 2);   // old and new side
+  assert.equal(edge.codes[0].textContent.length, dv.HIGHLIGHT_MAX_CHARS);
+});
+
+test("highlight: markup that is not exactly spans with plain classes, or text that differs from the input, is refused", () => {
+  const lines = [ln("context", "a < b", 1, 1)];
+  const evil = ['<img src=x onerror=alert(1)>', '<span class="a" onclick="x">a &lt; b</span>', '<span class="a b">a &lt; b', 'a &lt; b</span>', '<span class="a&quot;">a &lt; b</span>',
+    'a &lt; c', 'a &lt; b<script>1</script>', 'a &nbsp;&lt; b', '<span class="">a &lt; b</span>', 'a &lt; b\nextra'];
+  for (const value of evil) {
+    const { codes } = drawn(jsAnswer(lines), { hljs: { getLanguage: () => ({}), highlight: () => ({ value }) } });
+    assert.ok(plain(codes[0]), value);
+    assert.equal(codes[0].textContent, "a < b");
+    assert.equal(codes[0].all((n) => n.tag !== "#text" && n.tag !== "span").length, 0);
+  }
+  const ok = drawn(jsAnswer(lines), { hljs: { getLanguage: () => ({}), highlight: () => ({ value: '<span class="hljs-x y">a</span> &lt; b' }) } });
+  assert.equal(ok.codes[0].textContent, "a < b");
+  assert.ok(ok.codes[0].all((n) => n.className === "hljs-x y").length === 1);
+});
+
+test("highlight: markup-looking and entity-looking text in the file stays literal", () => {
+  const text = "<b>&amp; &lt;script&gt;</b>";
+  const { codes } = drawn(jsAnswer([ln("context", text, 1, 1)], "page.html"), { hljs: realHljs() });
+  assert.equal(codes[0].textContent, text);
+  assert.equal(codes[0].all((n) => n.tag !== "#text" && n.tag !== "span").length, 0);
+});
+
+test("highlight: progressive cancel and destroy still hold, and a side is not highlighted before its lines are drawn", () => {
+  let calls = 0;
+  const fake = { getLanguage: () => ({}), highlight: (text) => { calls++; return { value: text }; } };
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, ...s, chunk: 2, hljs: fake });
+  const hunks = [hunk(1, 2, 1, 2, [ln("context", "a", 1, 1), ln("context", "b", 2, 2)]), hunk(20, 2, 20, 2, [ln("context", "c", 20, 20), ln("context", "d", 21, 21)])];
+  v.show({ ...answer(hunks), file: "a.js" });
+  s.step();
+  assert.equal(calls, 2);             // old and new side of the first hunk; the second is not drawn yet, so not highlighted
+  v.cancel(); s.drain();
+  assert.equal(calls, 2);
+  assert.equal(v.state.status, "cancelled");
+  v.destroy();
+  assert.equal(v.element.children.length, 0);
+});
+
+test("highlight: a new answer re-reads its own language and never reuses another file's runs", () => {
+  const seen = [];
+  const fake = { getLanguage: () => ({}), highlight: (text, o) => { seen.push(o.language); return { value: text }; } };
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, ...s, hljs: fake });
+  v.show(jsAnswer([ln("context", "a", 1, 1)], "a.py")); s.drain();
+  v.show(jsAnswer([ln("context", "a", 1, 1)], "b.css")); s.drain();
+  assert.deepEqual(seen, ["python", "python", "css", "css"]);   // old and new side of each
+});
