@@ -270,3 +270,42 @@ test("the openable row has a button reset and a hover in the CSS", () => {
   assert.match(css, /button\.fp-chopen[^{]*\{[^}]*background:\s*none/);
   assert.match(css, /button\.fp-chopen:hover/);
 });
+
+// ---- Branch comparison rows
+const cmpFile = (p, status = "modified", extra = {}) => ({ path: p, status, old_path: null, old_mode: "100644", new_mode: "100644", additions: 2, deletions: 1, binary: false, submodule: false, mode_only: false, ...extra });
+async function compared(files, mode, on) {
+  const ctl = gc.createGitChanges({ client: { gitStatus: async () => data([]), gitCompare: async () => ({ root: "r", path: "p", reference: { name: "main", commit: "c".repeat(40) }, head: { commit: "a".repeat(40), detached: false }, merge_base: "b".repeat(40), files, totals: { files: files.length, additions: 2, deletions: 1, binary: 0 }, partial: false, exclusions: [] }) } });
+  ctl.reset("example_agent");
+  await ctl.load("backend:orion", "app");
+  await ctl.setMode("compare");
+  ctl.setView(mode);
+  return gv.draw(helpers, gc.view(ctl.state), { setView() {}, toggleFolder() {}, foldAll() {}, ...on });
+}
+const cmpOpener = (calls) => ({ canOpenCompare: (f) => Boolean(gd.branchPlan(f, "main")), openCompare: (f, ev) => calls.push(["open", f.path, ev?.detail]), keepCompare: (f) => calls.push(["keep", f.path]) });
+
+test("branch rows: supported files are buttons named like the row, others stay plain; click previews, double click keeps", async () => {
+  const calls = [];
+  const root = await compared([cmpFile("a.py"), cmpFile("new.py", "renamed", { old_path: "old.py" }), cmpFile("t.py", "typechange"), cmpFile("sub", "modified", { submodule: true })], "list", cmpOpener(calls));
+  const rows = root.all((n) => n.className.split(" ").includes("fp-chrow"));
+  const by = (p) => rows.find((r) => r.attrs["aria-label"].startsWith(p));
+  assert.equal(by("a.py").tag, "button");
+  assert.equal(by("a.py").type, "button");
+  assert.match(by("a.py").attrs["aria-label"], /^a\.py, Modified/);
+  assert.equal(by("new.py").tag, "button");
+  for (const p of ["t.py", "sub"]) { assert.notEqual(by(p).tag, "button", p); assert.equal(by(p).handlers.click, undefined); }
+  by("a.py").handlers.click({ detail: 1 });
+  by("a.py").handlers.dblclick({});
+  assert.deepEqual(calls, [["open", "a.py", 1], ["keep", "a.py"]]);
+});
+
+test("branch rows in the tree open too, with the fixed tracks; without handlers nothing opens (commit detail)", async () => {
+  const calls = [];
+  const tree = await compared([cmpFile("src/a.py")], "tree", cmpOpener(calls));
+  const btn = tree.all((n) => n.tag === "button" && n.className.includes("fp-chopen"))[0];
+  assert.ok(btn);
+  assert.deepEqual(btn.children.map((c) => c.className.split(" ")[0]), ["fp-chname", "fp-chcell", "fp-chcell", "fp-chcell"]);
+  btn.handlers.click({ detail: 1 });
+  assert.deepEqual(calls, [["open", "src/a.py", 1]]);
+  const plain = await compared([cmpFile("src/a.py")], "list", {});
+  assert.equal(plain.all((n) => n.tag === "button" && n.className.includes("fp-chrow")).length, 0);
+});

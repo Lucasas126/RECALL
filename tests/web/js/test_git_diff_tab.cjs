@@ -588,3 +588,134 @@ test("the script is loaded before the file panel and cached by the service worke
   assert.ok(html.indexOf("/static/gitdifftab.js") < html.indexOf("/static/filepanel.js"));
   assert.match(fs.readFileSync(path.join(STATIC, "..", "sw.js"), "utf8"), /\/static\/gitdifftab\.js/);
 });
+
+// ---- branch comparison tabs (merge base with a local branch to HEAD)
+const cfile = (p, status = "modified", extra = {}) => ({ path: p, status, old_path: null, old_mode: "100644", new_mode: "100644", additions: 1, deletions: 0, binary: false, submodule: false, mode_only: false, ...extra });
+const bcard = (ref = "release", file = "a.py") => ({ agent: "example_agent", root: "backend:orion", path: "app", name: "a.py", kind: "diff", diff: { file, kind: "branch", mixed: false, ref } });
+
+test("branch plan: supported statuses open at the destination with the exact ref; the rest never opens", () => {
+  for (const s of ["modified", "added", "deleted", "renamed"]) assert.deepEqual(gd.branchPlan(cfile("src/a.py", s, s === "renamed" ? { old_path: "old.py" } : {}), "release"), { kind: "branch", mixed: false, modes: ["branch"], file: "src/a.py", ref: "release" }, s);
+  for (const s of ["typechange", "copied", "unknown"]) assert.equal(gd.branchPlan(cfile("a.py", s), "release"), null, s);
+  assert.equal(gd.branchPlan(cfile("sub", "modified", { submodule: true }), "release"), null);
+  assert.equal(gd.branchPlan(cfile("", "modified"), "release"), null);
+  assert.equal(gd.branchPlan(null, "release"), null);
+  for (const bad of ["", null, undefined, "-x", "/x", "a\nb", "a\u0000b", "x".repeat(256), 7]) assert.equal(gd.branchPlan(cfile("a.py"), bad), null, `ref ${JSON.stringify(bad)} never falls back to main`);
+  assert.notEqual(gd.branchPlan(cfile("a.py"), "feat/\u00e9"), null);
+});
+
+test("branch request: file, kind and the exact ref; an invalid ref throws, nothing defaults to main", () => {
+  assert.deepEqual(gd.requestOf({ file: "a.py", kind: "branch", ref: "feat/x" }), { file: "a.py", kind: "branch", ref: "feat/x" });
+  for (const ref of ["", undefined, null, "-x", "/x", "a\nb", "x".repeat(256)]) assert.throws(() => gd.requestOf({ file: "a.py", kind: "branch", ref }), /ref/);
+  assert.throws(() => gd.requestOf({ file: "a.py", kind: "commit", commit: "a".repeat(40) }), /kind/);
+  assert.deepEqual(gd.requestOf({ file: "a.py", kind: "net", ref: "main" }), { file: "a.py", kind: "net" }, "a local kind never sends a ref");
+});
+
+test("branch card and name: ref in the descriptor, literal in the name, no selector", () => {
+  const plan = gd.branchPlan(cfile("src/a.py"), "feat/x");
+  const card = gd.card({ agent: "example_agent", root: "backend:orion", repo: "app", plan, t });
+  assert.deepEqual(card, { agent: "example_agent", root: "backend:orion", path: "app", name: "a.py \u00b7 Branch feat/x", kind: "diff", diff: { file: "src/a.py", kind: "branch", mixed: false, ref: "feat/x" } });
+  assert.equal(gd.tabName("src/a.py", "branch", t, "<b>x"), "a.py \u00b7 Branch <b>x");
+  assert.equal(gd.tabName("a.py", "branch", es(), "dev"), "a.py \u00b7 Rama dev");
+  assert.notEqual(fp.tabKey(bcard("release")), fp.tabKey(bcard("main")));
+  assert.equal(fp.tabKey(bcard("release")), fp.tabKey({ ...bcard("release"), name: "other" }));
+});
+
+test("branch persistence: the descriptor keeps the exact ref; an invalid or missing ref is skipped, never main", () => {
+  const storage = memory();
+  const store = fp.createTabStore(storage, { diffName: (d) => `${d.file}#${d.kind}#${d.ref}` });
+  store.open(bcard("feat/x"), { preview: true });
+  store.open(bcard("release", "b.py"));
+  assert.deepEqual(JSON.parse(storage.data.filePanelTabs).tabs[0].diff, { file: "a.py", kind: "branch", mixed: false, ref: "feat/x" });
+  const next = fp.createTabStore(storage, { diffName: (d) => `${d.file}#${d.kind}#${d.ref}` });
+  next.load();
+  assert.deepEqual(next.tabs.map((x) => [x.diff.ref, x.preview, x.name]), [["feat/x", true, "a.py#branch#feat/x"], ["release", false, "b.py#branch#release"]]);
+  assert.equal(next.tabs[0].key, fp.tabKey(bcard("feat/x")));
+  const bad = memory();
+  const item = (ref) => ({ root: "backend:orion", path: "app", name: "a.py", kind: "diff", agent: "example_agent", preview: false, diff: { file: "a.py", kind: "branch", mixed: false, ...(ref === undefined ? {} : { ref }) } });
+  bad.data.filePanelTabs = JSON.stringify({ tabs: [item(undefined), item(""), item("-x"), item("a\nb"), item(5), item("x".repeat(256)), item("ok")], active: 0 });
+  const s = fp.createTabStore(bad);
+  s.load();
+  assert.deepEqual(s.tabs.map((x) => x.diff.ref), ["ok"]);
+  assert.equal(s.active, "files");
+});
+
+test("branch retarget keeps the original ref", () => {
+  const store = fp.createTabStore(memory());
+  const tab = store.open({ ...bcard("release"), diff: { file: "a.py", kind: "branch", mixed: true, ref: "release" } }).tab;
+  const r = store.retarget(tab.id, { kind: "branch" }, "n");
+  assert.equal(r.tab.diff.ref, "release");
+});
+
+function brig(ref = "release") {
+  const tab = { agent: "example_agent", root: "backend:orion", path: "app", diff: { file: "src/a.py", kind: "branch", mixed: false, ref } };
+  const requests = [];
+  const client = { gitDiff(agent, root, repo, request, init) { const d = deferred(); requests.push({ request, signal: init.signal, d }); return d.promise; } };
+  const viewer = fakeViewer();
+  const ctl = gd.createDiffTab({ client, t, el, tab, createViewer: () => viewer });
+  return { tab, requests, viewer, ctl };
+}
+const banswer = (ref = "release", file = "src/a.py", extra = {}) => answer(file, "branch", { reference: { name: ref, commit: "c".repeat(40) }, merge_base: "b".repeat(40), head: "a".repeat(40), ...extra });
+
+test("branch controller: asks file, kind and ref; names the comparison; no selector; shows the answer", async () => {
+  const { requests, viewer, ctl } = brig("feat/x");
+  ctl.load();
+  assert.deepEqual(requests[0].request, { file: "src/a.py", kind: "branch", ref: "feat/x" });
+  requests[0].d.resolve(banswer("feat/x"));
+  await settle();
+  assert.equal(viewer.shown.length, 1);
+  assert.match(text(ctl.element), /Merge base with feat\/x to HEAD/);
+  assert.equal(ctl.element.all((n) => n.attrs.role === "radio" || n.attrs.role === "radiogroup").length, 0);
+  const sp = brig("dev"); sp.ctl.load();
+  const spanish = es();
+  const r = gd.createDiffTab({ client: { gitDiff: () => new Promise(() => {}) }, t: spanish, el, tab: sp.tab, createViewer: fakeViewer });
+  r.load();
+  assert.doesNotMatch(text(r.element), /MISSING/);
+});
+
+test("branch controller: an answer for another ref, kind, file or without a merge base is an error", async () => {
+  for (const bad of [banswer("main"), banswer("release", "src/other.py"), answer("src/a.py", "net"), banswer("release", "src/a.py", { reference: null }), banswer("release", "src/a.py", { merge_base: null }), banswer("release", "src/a.py", { reference: { name: "release" } })]) {
+    const { requests, viewer, ctl } = brig();
+    ctl.load();
+    requests[0].d.resolve(bad);
+    await settle();
+    assert.equal(viewer.shown.length, 0);
+    assert.match(text(ctl.element.all((n) => n.attrs.role === "alert")[0]), /not the diff that was asked for/);
+  }
+});
+
+test("branch controller: an invalid stored ref makes no request and says so; a late answer of the old ref is dropped", async () => {
+  const bad = brig("-x");
+  bad.ctl.load();
+  assert.equal(bad.requests.length, 0);
+  assert.equal(bad.ctl.element.all((n) => n.attrs.role === "alert").length, 1);
+  const r = brig("one");
+  r.ctl.load();
+  r.tab.diff.ref = "two";
+  r.ctl.load();
+  assert.equal(r.requests[0].signal.aborted, true);
+  r.requests[0].d.resolve(banswer("one"));
+  r.requests[1].d.resolve(banswer("two"));
+  await settle();
+  assert.deepEqual(r.viewer.shown.map((a) => a.reference.name), ["two"]);
+  const d = brig(); d.ctl.load(); d.ctl.dispose();
+  assert.equal(d.requests[0].signal.aborted, true);
+  d.requests[0].d.resolve(banswer());
+  await settle();
+  assert.equal(d.viewer.shown.length, 0);
+});
+
+test("branch controller: reference errors are fixed translated texts, never the raw message", async () => {
+  const spanish = es();
+  for (const reason of ["reference_not_found", "invalid_reference", "no_common_history", "ambiguous_merge_base", "shallow_unsupported"]) {
+    const { requests, ctl } = brig();
+    ctl.load();
+    requests[0].d.reject(Object.assign(new Error("RAW /secret/path"), { reason }));
+    await settle();
+    assert.doesNotMatch(text(ctl.element), /RAW|secret/, reason);
+    assert.doesNotMatch(text(ctl.element), /could not be shown/, `${reason} has its own text`);
+    const sp = gd.createDiffTab({ client: { gitDiff: () => Promise.reject(Object.assign(new Error("RAW"), { reason })) }, t: spanish, el, tab: brig().tab, createViewer: fakeViewer });
+    sp.load();
+    await settle();
+    assert.doesNotMatch(text(sp.element), /MISSING|[A-Z][a-z]+ (the|is|was) /, reason);
+  }
+});
