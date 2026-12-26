@@ -227,7 +227,18 @@ function tabDropIndex(centers, x) {
     };
   }
   const TABS_KEY = "filePanelTabs";
-  function createTabStore(storage) {
+  // A stored diff descriptor is checked field by field and rebuilt from scratch: only these local kinds, a relative file path,
+  // a terminal backend root and plain strings; anything else is null (skipped, never read as a file). Extra fields are dropped.
+  const DIFF_KINDS = ["staged", "unstaged", "net"];
+  function cleanDiffItem(item) {
+    const d = item?.diff;
+    if (!d || typeof d !== "object" || item.kind !== "diff") return null;
+    if (typeof item.root !== "string" || !item.root.startsWith("backend:") || typeof item.path !== "string" || typeof item.agent !== "string" || !item.agent) return null;
+    if (typeof d.file !== "string" || !d.file || d.file.startsWith("/") || d.file.split("/").some((part) => part === "" || part === "..")) return null;
+    if (!DIFF_KINDS.includes(d.kind)) return null;
+    return { root: item.root, path: item.path, agent: item.agent, preview: item.preview === true, diff: { file: d.file, kind: d.kind, mixed: d.mixed === true } };
+  }
+  function createTabStore(storage, { diffName = null } = {}) {
     let counter = 0;
     const store = {
       tabs: [],
@@ -325,7 +336,10 @@ function tabDropIndex(centers, x) {
       save() {
         try {
           storage?.setItem(TABS_KEY, JSON.stringify({
-            tabs: store.tabs.map(({ root, path, name, kind, agent, preview }) => ({ root, path, name, kind, agent, preview: Boolean(preview) })),
+            // a diff tab stores its descriptor only (never the answer, patch, old path or a translated name)
+            tabs: store.tabs.map(({ root, path, name, kind, agent, preview, diff }) => (diff
+              ? { root, path, name: baseName(diff.file), kind: "diff", agent, preview: Boolean(preview), diff: { file: diff.file, kind: diff.kind, mixed: Boolean(diff.mixed) } }
+              : { root, path, name, kind, agent, preview: Boolean(preview) })),
             active: store.active === "files" ? -1 : store.tabs.findIndex((tab) => tab.id === store.active),
           }));
         } catch { /* storage may be blocked */ }
@@ -334,10 +348,25 @@ function tabDropIndex(centers, x) {
         try {
           const saved = JSON.parse(storage?.getItem(TABS_KEY) || "null");
           if (!saved || !Array.isArray(saved.tabs)) return;
+          const ids = [];   // the tab each stored descriptor became (null: skipped)
+          const moved = new Map();   // a preview that a later one replaced -> the tab that took its place
           for (const item of saved.tabs) {
-            if (item && typeof item.root === "string" && typeof item.path === "string") store.open(item, { focus: false, preview: item.preview === true });
+            if (item && (item.diff !== undefined || item.kind === "diff")) {
+              const clean = cleanDiffItem(item);
+              if (!clean) { ids.push(null); continue; }
+              const name = diffName ? diffName(clean.diff) : baseName(clean.diff.file);
+              const { tab, replaced } = store.open({ ...clean, kind: "diff", name }, { focus: false, preview: clean.preview });
+              if (replaced) moved.set(replaced, tab.id);
+              ids.push(tab.id);
+            } else if (item && typeof item.root === "string" && typeof item.path === "string") {
+              const { tab, replaced } = store.open(item, { focus: false, preview: item.preview === true });
+              if (replaced) moved.set(replaced, tab.id);
+              ids.push(tab.id);
+            } else ids.push(null);
           }
-          store.active = store.tabs[saved.active]?.id || "files";
+          let wanted = ids[saved.active] || null;
+          while (wanted && moved.has(wanted)) wanted = moved.get(wanted);
+          store.active = wanted && store.get(wanted) ? wanted : "files";
         } catch { /* a damaged value is ignored */ }
       },
     };
@@ -523,7 +552,7 @@ function tabDropIndex(centers, x) {
     let storageSession = null;
     try { storageLocal = window.localStorage; storageSession = window.sessionStorage; } catch { /* blocked */ }
 
-    const store = createTabStore(storageSession);
+    const store = createTabStore(storageSession, { diffName: (d) => (root.GitDiffTab ? root.GitDiffTab.tabName(d.file, d.kind, t) : baseName(d.file)) });
     const client = createFilesClient({
       fetchFn: (...args) => fetch(...args),
       confirm: (options) => (typeof confirmDialog === "function" ? confirmDialog(options) : Promise.resolve(window.confirm(options.message))),
