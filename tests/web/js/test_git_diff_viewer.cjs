@@ -12,11 +12,11 @@ class Node {
   constructor(tag, cls) { this.tag = tag; this.className = cls || ""; this.children = []; this.attrs = {}; this.dataset = {}; this.vars = {}; this.text = ""; this.handlers = {}; this.style = { setProperty: (k, v) => { this.vars[k] = v; } }; }
   set textContent(v) { this.text = String(v); this.children = []; }
   get textContent() { return this.text + this.children.map((c) => c.textContent).join(""); }
-  append(...k) { this.children.push(...k.filter((c) => c != null).map((c) => { if (typeof c === "string") { const n = new Node("#text"); n.text = c; return n; } return c; })); }
+  append(...k) { this.children.push(...k.filter((c) => c != null).map((c) => { if (typeof c === "string") { const n = new Node("#text"); n.text = c; return n; } c.parent = this; return c; })); }
   replaceChildren(...k) { this.children = []; this.text = ""; this.append(...k); }
   setAttribute(k, v) { this.attrs[k] = String(v); }
   removeAttribute(k) { delete this.attrs[k]; }
-  remove() { this.removed = true; }
+  remove() { if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this); this.parent = null; }
   walk(fn) { fn(this); this.children.forEach((c) => c.walk(fn)); }
   all(test) { const out = []; this.walk((n) => test(n) && out.push(n)); return out; }
   has(cls) { return this.className.split(" ").includes(cls); }

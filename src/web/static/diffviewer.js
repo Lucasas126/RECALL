@@ -130,7 +130,7 @@
         return;
       }
       state.status = "done";
-      rootEl.replaceChildren(...rootEl.children.filter((c) => c !== status));
+      status.remove();
       run = null;
     }
 
