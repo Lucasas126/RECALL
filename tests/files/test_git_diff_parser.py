@@ -1,6 +1,7 @@
 import unittest
 
-from src.service.git_diff import GitDiffError, parse_file_diff
+from src.service import git_diff
+from src.service.git_diff import DiffTooLarge, GitDiffError, parse_file_diff
 
 HEADER = b"diff --git a/f.txt b/f.txt\nindex 1111111..2222222 100644\n--- a/f.txt\n+++ b/f.txt\n"
 
@@ -180,6 +181,95 @@ class MetadataOnlyTests(unittest.TestCase):
             with self.subTest(bad=bad):
                 with self.assertRaises(GitDiffError):
                     parse_file_diff(bad)
+
+
+def hunk(old, new, body):
+    return b"@@ -%s +%s @@\n" % (old, new) + body
+
+
+def raises(case, bad, error=GitDiffError):
+    with case.subTest(bad=bad[:80]):
+        with case.assertRaises(error) as ctx:
+            parse_file_diff(bad)
+        case.assertNotIn("zzz", str(ctx.exception))
+
+
+class LimitTests(unittest.TestCase):
+    def test_raw_size_cap_is_inclusive_and_checked_before_decoding(self):
+        self.assertEqual(git_diff.MAX_PATCH_BYTES, 2 * 1024 * 1024)
+        self.assertEqual(git_diff.MAX_DIFF_LINES, 20_000)
+        head = b"@@ -1 +1 @@\n-a\n+"
+        fill = git_diff.MAX_PATCH_BYTES - len(head) - 1
+        self.assertEqual(len(parse_file_diff(head + b"x" * fill + b"\n").patch), git_diff.MAX_PATCH_BYTES)
+        raises(self, head + b"x" * (fill + 1) + b"\n", DiffTooLarge)
+        raises(self, b"\xff" * (git_diff.MAX_PATCH_BYTES + 1), DiffTooLarge)
+
+    def test_line_cap_is_inclusive_and_fixed_error(self):
+        n = git_diff.MAX_DIFF_LINES
+        ok = parse_file_diff(hunk(b"1,%d" % n, b"1,%d" % n, b" x\n" * n))
+        self.assertEqual(sum(len(h.lines) for h in ok.hunks), n)
+        raises(self, hunk(b"1,%d" % (n + 1), b"1,%d" % (n + 1), b" x\n" * (n + 1)), DiffTooLarge)
+        many = b"".join(hunk(b"%d" % (3 * i + 1), b"%d" % (3 * i + 1), b"-a\n+b\n") for i in range(10001))
+        raises(self, many, DiffTooLarge)
+
+    def test_newline_heavy_input_is_rejected_cheaply(self):
+        raises(self, b"\n" * (git_diff.MAX_PATCH_BYTES), DiffTooLarge)
+        raises(self, b"@@ -1 +1 @@\n-a\n+b\n" + b"\n" * 100_000, DiffTooLarge)
+
+
+class StrictnessTests(unittest.TestCase):
+    def test_nul_and_malformed_headers(self):
+        raises(self, b"@@ -1 +1 @@\n-a\n+b\x00zzz\n")
+        raises(self, b"diff --git a/x b/x\ndiff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n")
+        raises(self, b"diff --git a/x b/x\nindex 1..2 100644\nindex 1..2 100644\n@@ -1 +1 @@\n-a\n+b\n")
+        raises(self, b"diff --git a/x b/x\n--- a/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n")
+        raises(self, b"diff --git a/x b/x\n--- a/x\n@@ -1 +1 @@\n-a\n+b\n")
+        raises(self, b"diff --git a/x b/x\nzzz\n@@ -1 +1 @@\n-a\n+b\n")
+
+    def test_invalid_ranges(self):
+        raises(self, hunk(b"0,1", b"1", b"-a\n+b\n"))
+        raises(self, hunk(b"1", b"0,1", b"-a\n+b\n"))
+        raises(self, hunk(b"0,0", b"0,0", b""))
+        raises(self, hunk(b"1,2", b"1,1", b"-a\n+b\n"))
+        raises(self, hunk(b"01x", b"1", b"-a\n+b\n"))
+
+    def test_numbers_over_two_pow_31_minus_1_including_the_end(self):
+        top = 2**31 - 1
+        raises(self, hunk(b"%d" % (top + 1), b"1", b"-a\n+b\n"))
+        raises(self, hunk(b"1", b"%d,2" % top, b"+a\n+b\n-c\n"))
+        raises(self, hunk(b"99999999999", b"1", b"-a\n+b\n"))
+        self.assertEqual(parse_file_diff(hunk(b"%d" % top, b"%d" % top, b"-a\n+b\n")).additions, 1)
+
+    def test_hunks_out_of_order_or_overlapping(self):
+        one = hunk(b"5,2", b"5,2", b" a\n b\n")
+        raises(self, one + hunk(b"6,2", b"6,2", b" a\n b\n"))
+        raises(self, one + hunk(b"1,2", b"1,2", b" a\n b\n"))
+        raises(self, one + hunk(b"4", b"7,0", b"-a\n"))
+        parse_file_diff(one + hunk(b"7,2", b"7,2", b" a\n b\n"))
+        parse_file_diff(hunk(b"1,0", b"1,1", b"+a\n") + hunk(b"3", b"4", b"-b\n+c\n"))
+
+    def test_same_side_content_after_no_newline_marker(self):
+        raises(self, b"@@ -1,2 +1 @@\n-a\n" + M + b"-b\n+c\n")
+        raises(self, b"@@ -1,2 +1,2 @@\n-a\n" + M + b" b\n+c\n")
+        raises(self, b"@@ -1 +1,2 @@\n+a\n" + M + b"+b\n-c\n")
+        raises(self, b"@@ -1 +1 @@\n-a\n" + M + b"+b\n@@ -3 +3 @@\n-c\n+d\n")
+        raises(self, b"@@ -1 +1 @@\n a\n" + M + b"@@ -3 +3 @@\n+d\n-c\n")
+        parse_file_diff(b"@@ -1 +1 @@\n-a\n" + M + b"+b\n")
+        parse_file_diff(b"@@ -1 +1,2 @@\n-a\n" + M + b"+b\n+c\n")
+        parse_file_diff(b"@@ -1 +1 @@\n-a\n" + M + b"+b\n@@ -3,0 +3,1 @@\n+c\n")
+
+    def test_pure_mode_change_rename_and_empty_file_without_hunks(self):
+        for raw in (
+            b"diff --git a/f b/f\nold mode 100644\nnew mode 100755\n",
+            b"diff --git a/f b/g\nsimilarity index 100%\nrename from f\nrename to g\n",
+            b"diff --git a/e b/e\nnew file mode 100644\nindex 0000000..e69de29\n",
+        ):
+            with self.subTest(raw=raw[:30]):
+                diff = parse_file_diff(raw)
+                self.assertEqual((diff.hunks, diff.additions, diff.deletions, diff.binary, diff.submodule),
+                                 ((), 0, 0, False, False))
+        raises(self, b"diff --git a/f b/f\n")
+        raises(self, b"")
 
 
 if __name__ == "__main__":
