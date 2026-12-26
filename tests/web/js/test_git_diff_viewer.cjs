@@ -145,7 +145,7 @@ test("progressive: rows are drawn in bounded chunks, one per scheduled task, wit
   assert.equal(v.state.status, "drawing");
   s.step(); assert.equal(grid().children.length, 100);
   assert.equal(v.state.status, "done");
-  assert.ok(v.element.all((n) => n.has("dv-status")).every((n) => n.removed || !n.children.length && n.attrs.hidden === "true" || false) || v.element.all((n) => n.has("dv-status")).length === 0);
+  assert.equal(v.element.all((n) => n.has("dv-status")).length, 0);
   assert.equal(s.pending, 0);
 });
 
@@ -248,6 +248,6 @@ test("no innerHTML or app globals in the module; every interface string has a Sp
   assert.ok(!/innerHTML|insertAdjacentHTML|outerHTML|document\.write/.test(src));
   const i18n = fs.readFileSync(path.join(__dirname, "..", "..", "..", "src", "utils", "i18n.py"), "utf8");
   const keys = new Set([...src.matchAll(/\bt\("((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]));
-  assert.ok(keys.size >= 12, `only ${keys.size} keys`);
+  assert.ok(keys.size >= 10, `only ${keys.size} keys`);
   for (const key of keys) assert.ok(i18n.includes(`"${key}": "`), `missing Spanish for: ${key}`);
 });

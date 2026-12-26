@@ -1,0 +1,164 @@
+// Reusable viewer for the diff of ONE file (the answer of GET /api/files/git/diff). prepare() turns the answer into a plain model
+// (rows, notices, a state for answers without lines); createDiffViewer() draws that model as a unified view in bounded chunks and
+// can be cancelled or destroyed. Every text goes in with textContent or setAttribute, never as markup. Gaps are drawn only where
+// the hunks skip lines and are plain text: nothing here can show lines the answer did not carry. The caller passes its element
+// and translation helpers (and, in tests, a scheduler); the module holds no global state.
+"use strict";
+
+(function (root) {
+  const KINDS = { context: "ctx", added: "add", deleted: "del" };
+  const SIGN = { context: "", added: "+", deleted: "\u2212" };
+  const DEFAULT_CHUNK = 400;
+
+  const bad = (what) => { throw new Error(`invalid diff: ${what}`); };
+  const isNo = (v) => v === null || (Number.isInteger(v) && v >= 0);
+
+  // The model of one answer. State is "lines" or the reason there are none to show.
+  function prepare(answer) {
+    if (!answer || typeof answer !== "object") bad("the answer is not an object");
+    const diff = answer.diff;
+    if (diff != null && (typeof diff !== "object" || !Array.isArray(diff.hunks))) bad("diff hunks must be an array");
+    const oldMode = answer.old_mode || null, newMode = answer.new_mode || null;
+    const modeChanged = Boolean(oldMode && newMode && oldMode !== newMode);
+    const renamed = answer.change === "R" && Boolean(answer.old_path);
+    const model = { state: "lines", rows: [], notices: [], digits: 1, lines: 0, additions: diff?.additions ?? null, deletions: diff?.deletions ?? null,
+      oldPath: renamed ? answer.old_path : null, oldMode, newMode };
+    const notices = () => {
+      if (renamed) model.notices.push({ kind: "rename", oldPath: answer.old_path });
+      if (modeChanged) model.notices.push({ kind: "mode", from: oldMode, to: newMode });
+    };
+    if (!answer.changed || diff == null) { model.state = "unchanged"; return model; }
+    if (diff.binary) { model.state = "binary"; return model; }
+    if (diff.submodule) { model.state = "submodule"; return model; }
+    if (!diff.hunks.length) {
+      if (renamed) { model.state = "rename"; if (modeChanged) model.notices.push({ kind: "mode", from: oldMode, to: newMode }); }
+      else model.state = modeChanged ? "mode" : "empty";
+      return model;
+    }
+    notices();
+    let prevEnd = 0, digits = 1;
+    for (const h of diff.hunks) {
+      if (!Number.isInteger(h.old_start) || !Number.isInteger(h.old_count) || !Array.isArray(h.lines)) bad("hunk");
+      // an empty old side (count 0) is positioned AFTER old_start; otherwise old_start is the first old line
+      const first = h.old_count === 0 ? h.old_start + 1 : h.old_start;
+      const hidden = first - prevEnd - 1;
+      if (hidden < 0) bad("hunks overlap");
+      if (hidden > 0) model.rows.push({ type: "gap", hidden, section: h.section || "" });
+      prevEnd = h.old_count === 0 ? h.old_start : h.old_start + h.old_count - 1;
+      for (const l of h.lines) {
+        if (!(l.kind in KINDS) || typeof l.text !== "string" || !isNo(l.old_no) || !isNo(l.new_no)) bad("line");
+        digits = Math.max(digits, String(l.old_no ?? 0).length, String(l.new_no ?? 0).length);
+        model.rows.push({ type: "line", kind: l.kind, text: l.text, oldNo: l.old_no, newNo: l.new_no, noEol: l.ending === "none" });
+        model.lines++;
+      }
+    }
+    model.digits = digits;
+    return model;
+  }
+
+  const visible = (text) => text.replace(/\r/g, "\u240d");   // a CR that is part of the line shows as a symbol
+
+  function createDiffViewer({ el, t, schedule, cancel, chunk = DEFAULT_CHUNK }) {
+    if (typeof el !== "function" || typeof t !== "function") throw new Error("createDiffViewer needs el and t");
+    const later = schedule || ((fn) => setTimeout(fn, 0));
+    const unlater = cancel || ((id) => clearTimeout(id));
+    const rootEl = el("div", "dv");
+    rootEl.setAttribute("role", "region");
+    rootEl.setAttribute("tabindex", "0");
+    rootEl.setAttribute("aria-label", t("File diff"));
+    const state = { status: "idle", drawn: 0, total: 0 };
+    let token = 0, pending = null, run = null;
+
+    const stop = () => { token++; if (pending != null) { unlater(pending); pending = null; } run = null; };
+    const gapText = (r) => {
+      const base = t(r.hidden === 1 ? "1 unchanged line" : "{n} unchanged lines", { n: r.hidden });
+      return r.section ? `${base} \u00b7 ${r.section}` : base;
+    };
+    const noticeText = (n) => (n.kind === "rename" ? t("Renamed from {old}", { old: n.oldPath }) : t("Mode changed from {from} to {to}", { from: n.from, to: n.to }));
+    const stateText = (m) => ({
+      unchanged: () => t("No changes"),
+      binary: () => t("Binary file: no text diff"),
+      submodule: () => t("Submodule: no text diff"),
+      rename: () => t("Renamed from {old} without content changes", { old: m.oldPath }),
+      mode: () => t("Mode changed from {from} to {to}", { from: m.oldMode, to: m.newMode }),
+      empty: () => t("The file is empty"),
+    })[m.state]();
+
+    function show(answer) {
+      if (state.status === "destroyed") throw new Error("the diff viewer is destroyed");
+      stop();
+      const m = prepare(answer);
+      const kids = m.notices.map((n) => el("div", "dv-notice", noticeText(n)));
+      rootEl.style.setProperty("--dv-digits", String(m.digits));
+      if (m.state !== "lines") {
+        const s = el("div", "dv-state", stateText(m));
+        s.setAttribute("role", "status");
+        rootEl.replaceChildren(...kids, s);
+        Object.assign(state, { status: "done", drawn: 0, total: 0 });
+        return m;
+      }
+      const grid = el("div", "dv-grid");
+      const status = el("div", "dv-status");
+      status.setAttribute("role", "status");
+      rootEl.replaceChildren(...kids, grid, status);
+      const mine = ++token;
+      run = { mine, m, grid, status, at: 0 };
+      Object.assign(state, { status: "drawing", drawn: 0, total: m.lines });
+      status.textContent = t("Showing {n} of {total} lines…", { n: 0, total: m.lines });
+      pending = later(() => step(mine));
+      return m;
+    }
+
+    function step(mine) {
+      if (mine !== token || !run) return;   // a stale callback of a cancelled or replaced run draws nothing
+      pending = null;
+      const { m, grid, status } = run;
+      let lines = 0;
+      while (run.at < m.rows.length && lines < chunk) {
+        const r = m.rows[run.at++];
+        if (r.type === "gap") { grid.append(el("div", "dv-gap", gapText(r))); continue; }
+        const c = KINDS[r.kind];
+        grid.append(el("span", `dv-n dv-n1 dv-${c}`, r.oldNo == null ? "" : String(r.oldNo)), el("span", `dv-n dv-n2 dv-${c}`, r.newNo == null ? "" : String(r.newNo)),
+          el("span", `dv-sg dv-${c}`, SIGN[r.kind]), el("span", `dv-code dv-${c}`, visible(r.text)));
+        if (r.noEol) grid.append(el("div", "dv-eol", t("No newline at end of file")));
+        lines++;
+        state.drawn++;
+      }
+      if (run.at < m.rows.length) {
+        status.textContent = t("Showing {n} of {total} lines…", { n: state.drawn, total: state.total });
+        pending = later(() => step(mine));
+        return;
+      }
+      state.status = "done";
+      rootEl.replaceChildren(...rootEl.children.filter((c) => c !== status));
+      run = null;
+    }
+
+    // Stops drawing and keeps what is drawn, saying how far it got.
+    function cancelDrawing() {
+      if (state.status !== "drawing") return;
+      const status = run.status;
+      stop();
+      state.status = "cancelled";
+      status.textContent = t("Stopped at {n} of {total} lines", { n: state.drawn, total: state.total });
+    }
+
+    function setWrap(on) {
+      if (on) rootEl.className = rootEl.className.split(" ").includes("dv-wrap") ? rootEl.className : `${rootEl.className} dv-wrap`;
+      else rootEl.className = rootEl.className.split(" ").filter((c) => c !== "dv-wrap").join(" ");
+    }
+
+    function destroy() {
+      if (state.status === "destroyed") return;
+      stop();
+      rootEl.replaceChildren();
+      state.status = "destroyed";
+    }
+
+    return { element: rootEl, state, show, cancel: cancelDrawing, setWrap, destroy };
+  }
+
+  const api = { prepare, createDiffViewer, DEFAULT_CHUNK };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.DiffViewer = api;
+})(typeof globalThis !== "undefined" ? globalThis : this);
