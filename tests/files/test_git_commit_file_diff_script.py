@@ -34,11 +34,16 @@ class CommitFileDiffScriptTests(unittest.TestCase):
     track = base.UnstagedFileDiffScriptTests.track
     shim = base.UnstagedFileDiffScriptTests.shim
 
-    def run_script(self, commit=None, path="a.txt", parent="", limit=LIMIT, hostile_env=None, path_env=None):
+    def run_script(self, commit=None, path="a.txt", parent="", limit=LIMIT, hostile_env=None, path_env=None, want=None, pins=None):
+        extra = {} if want is None else dict(want=want, **(pins or self.pins(commit, parent)))
         text = scripts.assign(base=str(self.base), root=str(self.root), gitdir=str(self.gitdir), common=str(self.common),
-                              commit=commit or self.head(), parent=parent, path=path, limit=limit) + scripts.COMMIT_FILE_DIFF
+                              commit=commit or self.head(), parent=parent, path=path, limit=limit, **extra) + scripts.COMMIT_FILE_DIFF
         env = {"PATH": path_env or os.environ["PATH"], "HOME": str(self.base), **(hostile_env or {})}
         return subprocess.run(["bash", "-c", text], cwd=self.base, env=env, capture_output=True, text=True, timeout=60)
+
+    def pins(self, commit=None, parent=""):
+        commit = commit or self.head()
+        return dict(xhead=self.head(), xbase=git(self.root, "rev-parse", f"{commit}^{parent or 1}"))
 
     def ok(self, commit=None, path="a.txt", parent="", **kw):
         r = self.run_script(commit, path, parent, **kw)
@@ -166,6 +171,26 @@ class CommitFileDiffScriptTests(unittest.TestCase):
         self.write("new.txt", "x\n")
         self.commit()
         self.fails(23, path="new.txt")
+
+    def test_explicit_addition_and_deletion_in_a_non_root_commit(self):
+        self.write("new.txt", "x\ny\n")
+        self.write("empty.txt", "")
+        self.write("img.bin", b"\0\1")
+        git(self.root, "rm", "-q", "a.txt")
+        self.commit("add and delete")
+        for name in ("new.txt", "a.txt", "empty.txt"):
+            self.fails(23, path=name)
+        got = self.ok(path="new.txt", want="A")
+        self.assertEqual((got["CHANGED"], got["OLDMODE"], got["OLDOID"], got["NEWMODE"]), ("1", "", "", "100644"))
+        self.assertEqual(added(got["RAW"]), ["x", "y"])
+        got = self.ok(path="a.txt", want="D")
+        self.assertEqual((got["OLDMODE"], got["NEWMODE"], got["NEWOID"], len(deleted(got["RAW"]))), ("100644", "", "", 20))
+        self.assertEqual(parse_file_diff(self.ok(path="empty.txt", want="A")["RAW"]).hunks, ())
+        self.assertTrue(parse_file_diff(self.ok(path="img.bin", want="A")["RAW"]).binary)
+        self.fails(23, path="new.txt", want="D")
+        self.fails(23, path="a.txt", want="A")
+        self.fails(25, path="new.txt", want="A", pins={"xhead": "0" * 40, "xbase": self.pins()["xbase"]})
+        self.fails(25, path="new.txt", want="A", pins={"xhead": self.head(), "xbase": "0" * 40})
 
     def test_deleted_symlink_type_change_gitlink_and_directory_are_refused(self):
         os.symlink("a.txt", self.root / "link")

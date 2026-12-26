@@ -35,9 +35,10 @@ class BranchFileDiffScriptTests(unittest.TestCase):
     track = base.UnstagedFileDiffScriptTests.track
     shim = base.UnstagedFileDiffScriptTests.shim
 
-    def run_script(self, path="a.txt", ref="topic", limit=LIMIT, hostile_env=None, path_env=None):
+    def run_script(self, path="a.txt", ref="topic", limit=LIMIT, hostile_env=None, path_env=None, want=None, pins=None):
+        extra = {} if want is None else dict(want=want, **(pins or self.pins(ref)))
         text = scripts.assign(base=str(self.base), root=str(self.root), gitdir=str(self.gitdir), common=str(self.common),
-                              ref=ref, path=path, limit=limit) + scripts.BRANCH_FILE_DIFF
+                              ref=ref, path=path, limit=limit, **extra) + scripts.BRANCH_FILE_DIFF
         env = {"PATH": path_env or os.environ["PATH"], "HOME": str(self.base), **(hostile_env or {})}
         return subprocess.run(["bash", "-c", text], cwd=self.base, env=env, capture_output=True, text=True, timeout=60)
 
@@ -49,6 +50,10 @@ class BranchFileDiffScriptTests(unittest.TestCase):
     def fails(self, code, path="a.txt", **kw):
         r = self.run_script(path, **kw)
         self.assertEqual((r.returncode, r.stdout), (code, ""), r.stderr)
+
+    def pins(self, ref="topic"):
+        return dict(xhead=git(self.root, "rev-parse", "HEAD"), xref=git(self.root, "rev-parse", ref),
+                    xbase=git(self.root, "merge-base", ref, "HEAD"))
 
     def version(self, n):
         return LINES.replace("line 10\n", f"version {n}\n")
@@ -167,13 +172,91 @@ class BranchFileDiffScriptTests(unittest.TestCase):
         self.fails(23, "d")
         self.fails(23, "link")
 
-    def test_added_and_deleted_files_are_refused_not_shown_as_plain_changes(self):
+    def test_added_and_deleted_files_are_refused_without_the_explicit_request(self):
         git(self.root, "branch", "topic")
         self.write("new.txt", "x\n")
         git(self.root, "rm", "-q", "a.txt")
         self.commit("add and delete")
         self.fails(23, "new.txt")
         self.fails(23, "a.txt")
+        for want in ("", "X", "AD", "a"):
+            with self.subTest(want=want):
+                self.fails(23, "new.txt", want=want)
+
+    def test_an_explicit_addition_and_deletion_are_shown_against_the_empty_side(self):
+        git(self.root, "branch", "topic")
+        self.write("new.txt", "x\ny\n")
+        self.write("empty.txt", "")
+        self.write("img.bin", b"\0\1\2")
+        git(self.root, "rm", "-q", "a.txt")
+        self.commit("add and delete")
+        got = self.ok("new.txt", want="A")
+        self.assertEqual((got["CHANGED"], got["OLDMODE"], got["OLDOID"], got["NEWMODE"]), ("1", "", "", "100644"))
+        self.assertEqual(got["NEWOID"], git(self.root, "rev-parse", "HEAD:new.txt"))
+        self.assertEqual((added(got["RAW"]), deleted(got["RAW"])), (["x", "y"], []))
+        got = self.ok("a.txt", want="D")
+        self.assertEqual((got["CHANGED"], got["OLDMODE"], got["NEWMODE"], got["NEWOID"]), ("1", "100644", "", ""))
+        self.assertEqual(got["OLDOID"], git(self.root, "rev-parse", "topic:a.txt"))
+        self.assertEqual((added(got["RAW"]), len(deleted(got["RAW"]))), ([], 20))
+        got = self.ok("empty.txt", want="A")
+        self.assertEqual((got["OLDOID"], got["NEWMODE"], parse_file_diff(got["RAW"]).hunks), ("", "100644", ()))
+        self.assertTrue(parse_file_diff(self.ok("img.bin", want="A")["RAW"]).binary)
+
+    def test_the_requested_kind_must_match_the_trees(self):
+        git(self.root, "branch", "topic")
+        self.write("new.txt", "x\n")
+        git(self.root, "rm", "-q", "a.txt")
+        self.write("b.txt", "kept\n")
+        self.commit("changes")
+        self.fails(23, "new.txt", want="D")
+        self.fails(23, "a.txt", want="A")
+        self.fails(24, "missing.txt", want="A")
+
+    def test_a_modified_file_is_refused_when_an_addition_or_deletion_is_requested(self):
+        git(self.root, "branch", "topic")
+        self.write("a.txt", self.version(1))
+        self.commit("edit")
+        self.fails(23, want="A")
+        self.fails(23, want="D")
+
+    def test_stale_pins_are_refused_before_any_patch(self):
+        git(self.root, "branch", "topic")
+        self.write("new.txt", "x\n")
+        self.commit("add")
+        good = self.pins()
+        for key in good:
+            with self.subTest(key=key):
+                self.fails(25, "new.txt", want="A", pins={**good, key: "0" * 40})
+                self.fails(25, "new.txt", want="A", pins={**good, key: ""})
+
+    def test_addition_does_not_depend_on_the_working_tree(self):
+        git(self.root, "branch", "topic")
+        self.write("new.txt", "x\n")
+        self.commit("add")
+        os.remove(self.root / "new.txt")
+        self.assertEqual(added(self.ok("new.txt", want="A")["RAW"]), ["x"])
+
+    def test_a_file_replaced_by_a_directory_is_refused(self):
+        git(self.root, "branch", "topic")
+        git(self.root, "rm", "-q", "a.txt")
+        self.write("a.txt/inner.txt", "x\n")
+        self.commit("file to directory")
+        self.fails(23, "a.txt", want="D")
+        self.assertEqual(added(self.ok("a.txt/inner.txt", want="A")["RAW"]), ["x"])
+
+    def test_symlink_and_submodule_additions_and_deletions_are_refused(self):
+        os.symlink("a.txt", self.root / "link")
+        self.commit("link")
+        git(self.root, "branch", "topic")
+        os.remove(self.root / "link")
+        os.symlink("a.txt", self.root / "link2")
+        git(self.root, "update-index", "--add", "--cacheinfo", "160000", git(self.root, "rev-parse", "HEAD"), "sub")
+        git(self.root, "add", "link2")
+        git(self.root, "rm", "-q", "--cached", "link")
+        git(self.root, "commit", "-q", "-m", "changes")
+        for name, want in (("link", "D"), ("link2", "A"), ("sub", "A")):
+            with self.subTest(name=name):
+                self.fails(23, name, want=want)
 
     def test_a_rename_is_refused_on_both_paths_even_with_edits(self):
         git(self.root, "branch", "topic")

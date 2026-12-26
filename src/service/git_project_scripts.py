@@ -629,11 +629,16 @@ git ls-tree -z "$target" -- "$path" 2>/dev/null > "$tmp/new" || exit 11
 oc=$(tr -cd '\000' < "$tmp/old" | wc -c | tr -d ' ')
 nc=$(tr -cd '\000' < "$tmp/new" | wc -c | tr -d ' ')
 [ "$oc" = 0 ] && [ "$nc" = 0 ] && exit 24
-oldmode= oldoid=
-if [ "$oc" = 0 ] && [ "$nc" = 1 ] && [ "$allow_add" = 1 ]; then
+oldmode= oldoid= newmode= newoid=
+case "${want:-}" in ''|A|D) ;; *) exit 23;; esac
+if [ "$oc" = 0 ] && [ "$nc" = 1 ] && { [ "$allow_add" = 1 ] || [ "${want:-}" = A ]; }; then
+  :
+elif [ "$oc" = 1 ] && [ "$nc" = 0 ] && [ "${want:-}" = D ]; then
   :
 else
-  [ "$oc" = 1 ] && [ "$nc" = 1 ] || exit 23
+  [ "$oc" = 1 ] && [ "$nc" = 1 ] && [ -z "${want:-}" ] || exit 23
+fi
+if [ "$oc" = 1 ]; then
   orec=$(tr '\000' '\n' < "$tmp/old")
   [ "${orec#*"$tab"}" = "$path" ] || exit 23
   set -- ${orec%%"$tab"*}
@@ -642,14 +647,16 @@ else
   case "$oldmode" in 100644|100755) ;; *) exit 23;; esac
   oid "$oldoid" || exit 11
 fi
-nrec=$(tr '\000' '\n' < "$tmp/new")
-[ "${nrec#*"$tab"}" = "$path" ] || exit 23
-set -- ${nrec%%"$tab"*}
-newmode=$1 newtype=$2 newoid=$3
-[ "$newtype" = blob ] || exit 23
-case "$newmode" in 100644|100755) ;; *) exit 23;; esac
-oid "$newoid" || exit 11
-if [ "$newmode" = "$oldmode" ] && [ "$newoid" = "$oldoid" ]; then
+if [ "$nc" = 1 ]; then
+  nrec=$(tr '\000' '\n' < "$tmp/new")
+  [ "${nrec#*"$tab"}" = "$path" ] || exit 23
+  set -- ${nrec%%"$tab"*}
+  newmode=$1 newtype=$2 newoid=$3
+  [ "$newtype" = blob ] || exit 23
+  case "$newmode" in 100644|100755) ;; *) exit 23;; esac
+  oid "$newoid" || exit 11
+fi
+if [ "$nc" = 1 ] && [ "$newmode" = "$oldmode" ] && [ "$newoid" = "$oldoid" ]; then
   size=0
   enc=
   changed=0
@@ -672,6 +679,7 @@ BRANCH_FILE_DIFF = _COMPARE_RESOLVE + _FILE_DIFF_PATH + r"""
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/recall-branchdiff.XXXXXX") || exit 11
 trap 'rm -rf "$tmp"' EXIT
 target=$headoid allow_add=0
+if [ -n "${want:-}" ]; then [ "${xhead:-}" = "$headoid" ] && [ "${xref:-}" = "$refoid" ] && [ "${xbase:-}" = "$baseoid" ] || exit 25; fi
 """ + _COMMITTED_FILE_DIFF + r"""
 printf '@BRANCHDIFF 1\n@REF refs/heads/%s\n@REFOID %s\n@HEADOID %s\n@BASEOID %s\n@OLDMODE %s\n@NEWMODE %s\n@OLDOID %s\n@NEWOID %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
   "$ref" "$refoid" "$headoid" "$baseoid" "$oldmode" "$newmode" "$oldoid" "$newoid" "$changed" "$size" "$enc"
@@ -689,6 +697,7 @@ printf '@BRANCHDIFF 1\n@REF refs/heads/%s\n@REFOID %s\n@HEADOID %s\n@BASEOID %s\
 COMMIT_FILE_DIFF = _HELPERS + _GIT_READY + _FILE_DIFF_PATH + _COMMIT_RESOLVE + r"""
 target=$commit
 if [ "$count" = 0 ]; then allow_add=1; else allow_add=0; fi
+if [ -n "${want:-}" ]; then [ "${xhead:-}" = "$headoid" ] && [ "${xbase:-}" = "$baseoid" ] || exit 25; fi
 """ + _COMMITTED_FILE_DIFF + r"""
 printf '@COMMITFILEDIFF 1\n@HEADOID %s\n@COMMITOID %s\n@PARENTS %s\n@PARENT %s\n@BASEOID %s\n@OLDMODE %s\n@NEWMODE %s\n@OLDOID %s\n@NEWOID %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
   "$headoid" "$commit" "$parents" "$index" "$baseoid" "$oldmode" "$newmode" "$oldoid" "$newoid" "$changed" "$size" "$enc"
