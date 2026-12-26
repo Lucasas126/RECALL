@@ -430,3 +430,77 @@ fi
 printf '@COMMIT 1\n@HEADOID %s\n@COMMITOID %s\n@PARENTS %s\n@PARENT %s\n@BASEOID %s\n@DETACHED %s\n@META %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
   "$headoid" "$commit" "$parents" "$index" "$baseoid" "$detached" "$meta" "$size" "$enc"
 """
+
+# needs: base, root, gitdir, common, path (one tracked file, relative to the root, no control characters, no empty, `.` or `..`
+# component, no `.git` component) and limit (digits: maximum raw bytes of the patch). Same preflight, pinned Git and partial
+# clone refusal as STATUS. Internal contract of the staged (HEAD to index) diff of ONE regular file; no service uses it yet.
+# The path is only ever a literal pathspec after `--` (GIT_LITERAL_PATHSPECS=1): no glob, magic or revision. The index entry
+# and the HEAD entry are read first and must each be exactly that path as a regular file (mode 100644 or 100755, stage 0);
+# a missing HEAD entry (added), a missing index entry (deleted, or the other side of a rename), a symlink, a gitlink, a
+# directory or a conflict is refused with 23 and never shown as a plain change: renames are not detected (`--no-renames`)
+# and are therefore refused on both paths. Identical entries are the distinct success `@CHANGED 0` with no patch. Otherwise
+# one `git diff --cached -U3` of that path runs with no external diff, text conversion, color, prefix or context from config,
+# its output is bounded at the source and the entries are read again to detect a concurrent change. The patch is raw bytes for
+# `parse_file_diff`, which never trusts its paths; binary files give Git's one-line summary. Exit codes of `STATUS` (9, 10, 11,
+# 12, 13) plus 16 HEAD is unborn, 17 shallow repository, 22 invalid path, 23 unsupported entry, 24 no such tracked path.
+# Exit 0 prints, each line ending with LF:
+#   @STAGEDDIFF 1 / @OLDMODE <mode> / @NEWMODE <mode> / @OLDOID <oid> / @NEWOID <oid> / @CHANGED <0|1> / @BYTES <n> / @DATA /
+#   <one base64 line, empty when not changed> / @END
+STAGED_FILE_DIFF = _HELPERS + _GIT_READY + r"""
+case "$limit" in ''|*[!0-9]*) exit 9;; esac
+bad "$path" && exit 22
+lc=$(printf '%s' "$path" | tr 'A-Z' 'a-z')
+case "$path" in ''|/*|*/|*//*|.|..|./*|*/.|*/./*|../*|*/..|*/../*) exit 22;; esac
+case "$lc" in .git|.git/*|*/.git|*/.git/*) exit 22;; esac
+unset GIT_DIFF_OPTS GIT_ICASE_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS
+export GIT_LITERAL_PATHSPECS=1
+headoid=$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)
+oid "$headoid" || exit 16
+[ -e "$common/shallow" ] && exit 17
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/recall-staged.XXXXXX") || exit 11
+trap 'rm -rf "$tmp"' EXIT
+tab=$(printf '\t')
+entries() {
+  git ls-files -s -z -- "$path" 2>/dev/null > "$tmp/idx" || exit 11
+  git ls-tree -z "$headoid" -- "$path" 2>/dev/null > "$tmp/head" || exit 11
+  ic=$(tr -cd '\000' < "$tmp/idx" | wc -c | tr -d ' ')
+  hc=$(tr -cd '\000' < "$tmp/head" | wc -c | tr -d ' ')
+}
+entries
+[ "$ic" = 0 ] && [ "$hc" = 0 ] && exit 24
+[ "$ic" = 1 ] && [ "$hc" = 1 ] || exit 23
+# `<mode> <oid> <stage><TAB><path>` and `<mode> <type> <oid><TAB><path>`; control characters are refused above, so one line each
+irec=$(tr '\000' '\n' < "$tmp/idx")
+hrec=$(tr '\000' '\n' < "$tmp/head")
+[ "${irec#*"$tab"}" = "$path" ] && [ "${hrec#*"$tab"}" = "$path" ] || exit 23
+set -- ${irec%%"$tab"*}
+newmode=$1 newoid=$2 stage=$3
+set -- ${hrec%%"$tab"*}
+oldmode=$1 oldtype=$2 oldoid=$3
+[ "$stage" = 0 ] && [ "$oldtype" = blob ] || exit 23
+case "$oldmode" in 100644|100755) ;; *) exit 23;; esac
+case "$newmode" in 100644|100755) ;; *) exit 23;; esac
+oid "$newoid" && oid "$oldoid" || exit 11
+if [ "$newmode" = "$oldmode" ] && [ "$newoid" = "$oldoid" ]; then
+  size=0
+  enc=
+  changed=0
+else
+  changed=1
+  {
+    git -c diff.external= -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.context=3 -c diff.renames=false \
+      -c diff.ignoreSubmodules=all -c diff.algorithm=default -c color.ui=false -c core.quotePath=false \
+      diff --cached --no-ext-diff --no-textconv --no-renames --no-color --no-color-moved --no-abbrev --diff-algorithm=default \
+      --src-prefix=a/ --dst-prefix=b/ -U3 -- "$path" 2>/dev/null
+    echo $? > "$tmp/rc"
+  } | head -c "$((limit + 1))" > "$tmp/out"
+  [ "$?" = 0 ] || exit 11
+""" + _FRAME_CHECK + r"""
+  [ "$size" -gt 0 ] || exit 11
+  cp "$tmp/idx" "$tmp/idx0" && cp "$tmp/head" "$tmp/head0" || exit 11
+  entries
+  cmp -s "$tmp/idx" "$tmp/idx0" && cmp -s "$tmp/head" "$tmp/head0" || exit 11
+fi
+printf '@STAGEDDIFF 1\n@OLDMODE %s\n@NEWMODE %s\n@OLDOID %s\n@NEWOID %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
+  "$oldmode" "$newmode" "$oldoid" "$newoid" "$changed" "$size" "$enc"
+"""
