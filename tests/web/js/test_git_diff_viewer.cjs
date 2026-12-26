@@ -9,7 +9,7 @@ const STATIC = path.join(__dirname, "..", "..", "..", "src", "web", "static");
 const dv = require(path.join(STATIC, "diffviewer.js"));
 
 class Node {
-  constructor(tag, cls) { this.tag = tag; this.className = cls || ""; this.children = []; this.attrs = {}; this.dataset = {}; this.vars = {}; this.text = ""; this.handlers = {}; this.style = { setProperty: (k, v) => { this.vars[k] = v; } }; }
+  constructor(tag, cls) { this.tag = tag; this.className = cls || ""; this.children = []; this.attrs = {}; this.dataset = {}; this.vars = {}; this.text = ""; this.handlers = {}; this.scrollTop = 0; this.scrollLeft = 0; this.clientHeight = 300; this.rowTop = 0; this.style = { setProperty: (k, v) => { this.vars[k] = v; } }; }
   set textContent(v) { this.text = String(v); this.children = []; }
   get textContent() { return this.text + this.children.map((c) => c.textContent).join(""); }
   append(...k) { this.children.push(...k.filter((c) => c != null).map((c) => { if (typeof c === "string") { const n = new Node("#text"); n.text = c; return n; } c.parent = this; return c; })); }
@@ -20,6 +20,10 @@ class Node {
   walk(fn) { fn(this); this.children.forEach((c) => c.walk(fn)); }
   all(test) { const out = []; this.walk((n) => test(n) && out.push(n)); return out; }
   has(cls) { return this.className.split(" ").includes(cls); }
+  addEventListener(type, fn) { (this.handlers[type] ||= []).push(fn); }
+  removeEventListener(type, fn) { this.handlers[type] = (this.handlers[type] || []).filter((f) => f !== fn); }
+  getBoundingClientRect() { return { top: this.rowTop }; }
+  fire(type, ev) { const e = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, target: this, ...ev }; for (const f of this.handlers[type] || []) f(e); return e; }
   set innerHTML(_) { throw new Error("innerHTML must not be used"); }
 }
 const el = (tag, cls, text) => { const n = new Node(tag, cls); if (text != null) n.textContent = text; return n; };
@@ -823,4 +827,169 @@ test("highlight: a new answer re-reads its own language and never reuses another
   v.show(jsAnswer([ln("context", "a", 1, 1)], "a.py")); s.drain();
   v.show(jsAnswer([ln("context", "a", 1, 1)], "b.css")); s.drain();
   assert.deepEqual(seen, ["python", "python", "css", "css"]);   // old and new side of each
+});
+
+// ---- navigation between changes: next/previous, position, keyboard on the focused viewer, scroll kept on redraw ----
+// three blocks: [-a, +b] / [+c] / [-d]; context lines separate them
+const navAnswer = () => answer([hunk(1, 8, 1, 8, [
+  ln("context", "k1", 1, 1), ln("deleted", "a", 2, null), ln("added", "b", null, 2), ln("context", "k2", 3, 3),
+  ln("added", "c", null, 4), ln("context", "k3", 4, 5), ln("context", "k4", 5, 6), ln("deleted", "d", 6, null), ln("context", "k5", 7, 6)])]);
+const curText = (v) => v.element.all((n) => n.has("dv-cur") && n.has("dv-code")).map((n) => n.textContent);
+const place = (v) => v.element.all((n) => n.has("dv-n") || n.has("dv-code") || n.has("dv-sg")).forEach((n, i) => { n.rowTop = i * 10; });
+
+test("navigation: blocks are runs of added and deleted lines; context and gaps end a block", () => {
+  const m = dv.prepare(navAnswer());
+  assert.equal(m.blocks, 3);
+  assert.deepEqual(m.rows.filter((r) => r.type === "line").map((r) => r.block), [undefined, 0, 0, undefined, 1, undefined, undefined, 2, undefined]);
+  const apart = dv.prepare(answer([hunk(1, 1, 1, 1, [ln("added", "x", null, 1)]), hunk(9, 1, 10, 1, [ln("added", "y", null, 10)])]));
+  assert.equal(apart.blocks, 2);                         // a gap between two changed lines splits them
+  assert.equal(dv.prepare(answer([])).blocks, 0);
+});
+
+test("navigation: next and previous move through the drawn blocks, clamp at the ends and mark the block", () => {
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, ...s });
+  v.show(navAnswer()); s.drain(); place(v);
+  assert.deepEqual([v.state.block, v.state.blocks], [-1, 3]);
+  assert.equal(v.next(), true);
+  assert.deepEqual([v.state.block, curText(v)], [0, ["a", "b"]]);
+  assert.equal(v.next(), true); assert.equal(v.next(), true);
+  assert.deepEqual([v.state.block, curText(v)], [2, ["d"]]);
+  assert.equal(v.next(), false); assert.equal(v.state.block, 2);
+  assert.equal(v.previous(), true); assert.equal(v.state.block, 1);
+  v.previous(); assert.equal(v.previous(), false); assert.equal(v.state.block, 0);
+  assert.equal(v.element.all((n) => n.has("dv-cur") && n.has("dv-n")).length, 2);   // numbers of the block, not of others
+});
+
+test("navigation: previous from no position goes to the first change, like next", () => {
+  const s = sched(); const v = dv.createDiffViewer({ el, t, ...s });
+  v.show(navAnswer()); s.drain();
+  assert.equal(v.previous(), true); assert.equal(v.state.block, 0);
+});
+
+test("navigation: the position is announced in a polite live region and reported to the caller", () => {
+  const s = sched(); const seen = [];
+  const v = dv.createDiffViewer({ el, t: es(), ...s, onNavigate: (p) => seen.push(p) });
+  v.show(navAnswer()); s.drain();
+  const live = v.element.all((n) => n.has("dv-pos"))[0];
+  assert.equal(live.attrs["aria-live"], "polite"); assert.equal(live.attrs.role, "status"); assert.equal(live.textContent, "");
+  v.next(); v.next();
+  assert.equal(live.textContent, "Cambio 2 de 3");
+  assert.deepEqual(seen, [{ block: 0, blocks: 3 }, { block: 1, blocks: 3 }]);
+  assert.equal(v.position(), "Cambio 2 de 3");
+});
+
+test("navigation: scrolls the first line of the block to a third of the viewer and shows the start of the line", () => {
+  const s = sched(); const v = dv.createDiffViewer({ el, t, ...s });
+  v.show(navAnswer()); s.drain(); place(v);
+  v.element.scrollLeft = 80;
+  v.next();
+  const first = v.element.all((n) => n.has("dv-cur"))[0];
+  assert.equal(v.element.scrollTop, first.rowTop - 100);
+  assert.equal(v.element.scrollLeft, 0);
+});
+
+test("navigation: n and p work only on the focused viewer, without modifiers or editing targets", () => {
+  const s = sched(); const v = dv.createDiffViewer({ el, t, ...s });
+  v.show(navAnswer()); s.drain();
+  const key = (k, o = {}) => v.element.fire("keydown", { key: k, ...o });
+  assert.equal(key("n").defaultPrevented, true); assert.equal(v.state.block, 0);
+  key("n"); assert.equal(v.state.block, 1);
+  assert.equal(key("p").defaultPrevented, true); assert.equal(v.state.block, 0);
+  for (const o of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { shiftKey: true }, { isComposing: true }]) {
+    assert.equal(key("n", o).defaultPrevented, false, JSON.stringify(o)); assert.equal(v.state.block, 0);
+  }
+  for (const target of [{ tagName: "INPUT" }, { tagName: "TEXTAREA" }, { tagName: "SELECT" }, { isContentEditable: true }]) {
+    assert.equal(key("n", { target }).defaultPrevented, false); assert.equal(v.state.block, 0);
+  }
+  for (const k of ["N", "x", "Escape", "ArrowDown", "j"]) assert.equal(key(k).defaultPrevented, false, k);
+  assert.equal(v.state.block, 0);
+  assert.equal(typeof globalThis.document, "undefined");   // nothing global is listened to
+});
+
+test("navigation: only blocks already drawn can be reached; the rest stays out of reach until drawn", () => {
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, chunk: 3, ...s });
+  v.show(navAnswer());
+  assert.equal(v.next(), false); assert.equal(v.state.block, -1);       // nothing drawn yet
+  s.step();                                                              // k1, a, b and the line that ends the chunk
+  assert.equal(v.state.blocksDrawn, 1);
+  assert.equal(v.next(), true); assert.equal(v.next(), false); assert.equal(v.state.block, 0);
+  s.drain();
+  assert.equal(v.state.blocksDrawn, 3);
+  assert.equal(v.next(), true); assert.equal(v.state.block, 1);
+});
+
+test("navigation: a block drawn after it became current is marked when it is drawn; cancel keeps navigation of what is drawn", () => {
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, chunk: 2, ...s });
+  v.show(navAnswer()); s.step();
+  v.next();
+  s.step();                                                              // the rest of block 0 is drawn later
+  assert.deepEqual(curText(v), ["a", "b"]);
+  v.cancel();
+  assert.equal(v.state.status, "cancelled");
+  s.drain();
+  assert.equal(v.next(), v.state.blocksDrawn > 1);
+  assert.ok(v.state.blocksDrawn < 3);
+  assert.equal(v.next(), false);
+});
+
+test("navigation: a new answer clears the position; a state without lines has no blocks", () => {
+  const s = sched(); const v = dv.createDiffViewer({ el, t, ...s });
+  v.show(navAnswer()); s.drain(); v.next();
+  v.show(answer([hunk(1, 1, 1, 1, [ln("added", "x", null, 1)])])); s.drain();
+  assert.deepEqual([v.state.block, v.state.blocks, curText(v)], [-1, 1, []]);
+  assert.equal(v.element.all((n) => n.has("dv-pos"))[0].textContent, "");
+  v.show({ ...navAnswer(), changed: false, diff: null });
+  assert.deepEqual([v.state.block, v.state.blocks], [-1, 0]);
+  assert.equal(v.next(), false); assert.equal(v.previous(), false);
+  assert.equal(key_ok(v), false);
+});
+const key_ok = (v) => v.element.fire("keydown", { key: "n" }).defaultPrevented && v.state.block !== -1;
+
+test("navigation: a layout change redraws with the same block current and restores the scroll without fighting the reader", () => {
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, chunk: 2, ...s });
+  v.setLayout("split"); v.setPanelWidth(900);
+  v.show(navAnswer()); s.drain();
+  v.next(); v.next();
+  v.element.scrollTop = 123; v.element.scrollLeft = 7;
+  v.setPanelWidth(500);                                                  // unified now: redrawn from the model
+  assert.equal(v.state.block, 1);
+  s.step();
+  assert.equal(v.element.scrollTop, 123); assert.equal(v.element.scrollLeft, 7);
+  s.drain();
+  assert.deepEqual([v.state.status, v.state.block, curText(v)], ["done", 1, ["c"]]);
+  assert.equal(v.element.scrollTop, 123);
+  // the reader scrolls while a redraw is going on: the old position is not forced back
+  v.setPanelWidth(900);
+  s.step(); v.element.scrollTop = 40;
+  s.step();
+  assert.equal(v.element.scrollTop, 40);
+});
+
+test("navigation: a cancelled render keeps its block and scroll across a width change; destroy makes everything inert", () => {
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, chunk: 2, ...s });
+  v.show(navAnswer()); s.step(); v.next(); v.cancel();
+  v.element.scrollTop = 55;
+  v.setPanelWidth(900); v.setLayout("split");
+  assert.equal(v.element.scrollTop, 55); assert.equal(v.state.block, 0);
+  v.destroy();
+  const ev = v.element.fire("keydown", { key: "n" });
+  assert.equal(ev.defaultPrevented, false);
+  assert.equal(v.next(), false); assert.equal(v.previous(), false);
+  assert.equal((v.element.handlers.keydown || []).length, 0);
+  assert.equal(v.element.scrollTop, 55);
+  s.drain();
+  assert.equal(v.element.children.length, 0);
+});
+
+test("navigation: split layout marks both sides of the block and numbers", () => {
+  const s = sched(); const v = dv.createDiffViewer({ el, t, ...s });
+  v.setLayout("split"); v.setPanelWidth(900);
+  v.show(navAnswer()); s.drain(); v.next();
+  assert.deepEqual(curText(v), ["a", "b"]);
+  assert.equal(v.element.all((n) => n.has("dv-cur") && n.has("dv-n")).length, 2);
 });
