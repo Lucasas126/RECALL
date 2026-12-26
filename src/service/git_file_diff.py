@@ -52,8 +52,8 @@ class GitFileDiff:
     changed: bool
     diff: FileDiff | None  # parsed hunks, never the raw patch; None when nothing changed
     old_mode: str | None = None  # None where the frame has no such side (and for an addition)
-    new_mode: str | None = None  # for `unstaged` and `net`: the index entry
-    old_oid: str | None = None
+    new_mode: str | None = None  # None for `unstaged` and `net`: the working tree is not hashed, its id and mode are unknown
+    old_oid: str | None = None  # `unstaged`: the index blob; `net`: the HEAD blob
     new_oid: str | None = None
     head_oid: str | None = None
     ref: str | None = None  # branch name without `refs/heads/`
@@ -207,22 +207,19 @@ def _fields(kind: str, v: dict[str, str], ref: str | None, commit: str | None, p
         _oids(v["HEADOID"], v["INDEXOID"])
         if head_oid is not None and v["HEADOID"] != head_oid:
             raise _fail("head")
-        if change == "D":  # the index entry is what disappeared from the working tree
-            return GitFileDiff(kind, v["CHANGED"] == "1", None, _mode(v["INDEXMODE"]), None, v["INDEXOID"], None, v["HEADOID"])
-        return GitFileDiff(kind, v["CHANGED"] == "1", None, None, _mode(v["INDEXMODE"]), None, v["INDEXOID"], v["HEADOID"])
+        # the old side is the index entry; the working tree is never hashed, so its id and mode are not known
+        return GitFileDiff(kind, v["CHANGED"] == "1", None, _mode(v["INDEXMODE"]), None, v["INDEXOID"], None, v["HEADOID"])
     if kind == "net":
         old_mode, old_oid = _mode(v["OLDMODE"]), v["OLDOID"]  # the blob of HEAD, not the index entry
         if change == "D" and v["INDEXMODE"] == "" and v["INDEXOID"] == "":  # staged away: no index entry
             _oids(v["HEADOID"], old_oid)
-            index_side = (None, None)
         else:
             _oids(v["HEADOID"], old_oid, v["INDEXOID"])
-            index_side = (_mode(v["INDEXMODE"]), v["INDEXOID"])
+            _mode(v["INDEXMODE"])
         if head_oid is not None and v["HEADOID"] != head_oid:
             raise _fail("head")
-        if change == "D":  # nothing is left on the new side
-            return GitFileDiff(kind, v["CHANGED"] == "1", None, old_mode, None, old_oid, None, v["HEADOID"])
-        return GitFileDiff(kind, v["CHANGED"] == "1", None, old_mode, index_side[0], old_oid, index_side[1], v["HEADOID"])
+        # the old side is the HEAD blob; the index entry is only validated, and the working tree is never hashed
+        return GitFileDiff(kind, v["CHANGED"] == "1", None, old_mode, None, old_oid, None, v["HEADOID"])
     if kind == "branch":
         full = v["REF"]
         if not full.startswith(_HEADS) or full[len(_HEADS):] != ref:

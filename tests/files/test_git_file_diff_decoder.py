@@ -74,7 +74,16 @@ class SyntheticFrameTests(unittest.TestCase):
         got = decode("branch")
         self.assertEqual((got.ref, got.ref_oid, got.head_oid, got.base_oid, got.old_oid, got.new_oid), ("topic", D, A, E, B, C))
         got = decode("net")
-        self.assertEqual((got.head_oid, got.new_mode, got.new_oid, got.old_mode, got.old_oid), (A, "100644", C, "100644", B))
+        self.assertEqual((got.head_oid, got.old_mode, got.old_oid, got.new_mode, got.new_oid), (A, "100644", B, None, None))  # HEAD blob; the working tree is not described
+        got = decode("unstaged")
+        self.assertEqual((got.head_oid, got.old_mode, got.old_oid, got.new_mode, got.new_oid), (A, "100644", C, None, None))  # the index entry
+        for kind in ("unstaged", "net"):  # an index entry is never presented as the working tree
+            for change in (None, "D"):
+                with self.subTest(kind=kind, change=change):
+                    got = decode(kind, frame(kind, ADDITION if False else PATCH) if change is None else
+                                 frame(kind, b"diff --git a/f b/f\ndeleted file mode 100644\nindex " + (C if kind == "unstaged" else B)[:7].encode()
+                                       + b"..0000000\n--- a/f\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n"), change=change)
+                    self.assertEqual((got.new_mode, got.new_oid), (None, None))
         self.assertEqual((decode("staged").head_oid, decode("unstaged").head_oid), (A, A))
 
     def test_the_dto_is_frozen(self):
@@ -370,7 +379,7 @@ class RealScriptOutputTests(unittest.TestCase):
     def test_staged_unstaged_and_net_frames(self):
         self.edit()
         got = decode_file_diff(self.out(scripts.UNSTAGED_FILE_DIFF, path="a.txt"), "unstaged", head_oid=self.head())
-        self.assertEqual((got.changed, got.diff.additions, got.new_oid, got.head_oid), (True, 1, git(self.root, "rev-parse", ":a.txt"), self.head()))
+        self.assertEqual((got.changed, got.diff.additions, got.old_oid, got.new_oid, got.head_oid), (True, 1, git(self.root, "rev-parse", ":a.txt"), None, self.head()))
         git(self.root, "add", "a.txt")
         got = decode_file_diff(self.out(scripts.STAGED_FILE_DIFF, path="a.txt"), "staged", head_oid=self.head())
         self.assertEqual((got.head_oid, got.changed, got.old_oid, got.new_oid), (self.head(), True, git(self.root, "rev-parse", "HEAD:a.txt"), git(self.root, "rev-parse", ":a.txt")))
@@ -378,7 +387,7 @@ class RealScriptOutputTests(unittest.TestCase):
         self.assertEqual((got.head_oid, got.diff.deletions), (self.head(), 1))
         self.write("a.txt", LINES)  # undone in the worktree: nets out against HEAD
         got = decode_file_diff(self.out(scripts.NET_FILE_DIFF, path="a.txt"), "net")
-        self.assertEqual((got.changed, got.diff), (False, None))
+        self.assertEqual((got.changed, got.diff, got.old_oid, got.new_oid), (False, None, git(self.root, "rev-parse", "HEAD:a.txt"), None))
 
     def test_binary_and_mode_only_frames(self):
         self.track("img.bin", b"\0\1old")

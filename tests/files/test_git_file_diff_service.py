@@ -503,6 +503,48 @@ class FileDiffServiceTests(unittest.TestCase):
         self.assertEqual(self.added(self.diff("staged", "new.txt")), ["x"])
         self.assertIn("file_panel_git_staged_compare", self.audit.read_text(encoding="utf-8"))
 
+    # ------------------------------------------------------------------ sides of the working-tree kinds
+    def test_worktree_kinds_never_describe_the_index_as_the_working_tree(self) -> None:
+        head = git(self.repo, "rev-parse", "HEAD:a.txt")
+        self.edit(LINES.replace("line 10\n", "staged\n"))
+        git(self.repo, "add", "a.txt")
+        index = git(self.repo, "rev-parse", ":a.txt")
+        self.edit(LINES.replace("line 10\n", "worktree\n"))  # three different versions: HEAD, index, working tree
+        unstaged, net = self.diff("unstaged"), self.diff("net")
+        self.assertEqual(self.added(unstaged), ["worktree"])
+        self.assertEqual((unstaged["old_oid"], unstaged["old_mode"], unstaged["new_oid"], unstaged["new_mode"]), (index, "100644", None, None))
+        self.assertEqual(self.added(net), ["worktree"])
+        self.assertEqual((net["old_oid"], net["old_mode"], net["new_oid"], net["new_mode"]), (head, "100644", None, None))
+        self.assertNotEqual(index, head)
+        self.assertNotIn(index, str(net))  # the index id is not part of the net answer
+        staged = self.diff("staged")
+        self.assertEqual((staged["old_oid"], staged["new_oid"]), (head, index))  # staged still names both blobs
+
+    def test_a_staged_change_cancelled_in_the_working_tree(self) -> None:
+        head = git(self.repo, "rev-parse", "HEAD:a.txt")
+        self.edit()
+        git(self.repo, "add", "a.txt")
+        (self.repo / "a.txt").write_text(LINES)  # back to the HEAD text
+        net, unstaged = self.diff("net"), self.diff("unstaged")
+        self.assertEqual((net["changed"], net["diff"], net["old_oid"], net["old_mode"], net["new_oid"], net["new_mode"]),
+                         (False, None, head, "100644", None, None))
+        self.assertEqual((unstaged["changed"], self.added(unstaged), unstaged["old_oid"], unstaged["new_oid"]),
+                         (True, ["line 10"], git(self.repo, "rev-parse", ":a.txt"), None))
+
+    def test_a_mode_change_in_the_working_tree_is_not_reported_as_a_new_mode(self) -> None:
+        (self.repo / "a.txt").chmod(0o755)
+        for kind in ("unstaged", "net"):
+            with self.subTest(kind=kind):
+                body = self.diff(kind)
+                self.assertEqual((body["changed"], body["old_mode"], body["new_mode"], body["new_oid"], body["diff"]["hunks"]),
+                                 (True, "100644", None, None, []))
+        git(self.repo, "add", "a.txt")  # the index mode is now the old side of the unstaged diff
+        (self.repo / "a.txt").chmod(0o644)
+        body = self.diff("unstaged")
+        self.assertEqual((body["changed"], body["old_mode"], body["old_oid"], body["new_mode"], body["new_oid"]),
+                         (True, "100755", git(self.repo, "rev-parse", ":a.txt"), None, None))
+        self.assertEqual(self.diff("net")["old_mode"], "100644")  # HEAD's mode
+
     # ------------------------------------------------------------------ unstaged deletions (index to working tree)
     def test_unstaged_deletion_is_shown_against_the_index(self) -> None:
         (self.repo / "empty.txt").write_text("")
