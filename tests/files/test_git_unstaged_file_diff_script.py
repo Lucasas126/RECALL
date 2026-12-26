@@ -80,9 +80,10 @@ exit $rc
         f.chmod(0o755)
         return f"{d}:{os.environ['PATH']}"
 
-    def run_script(self, path="a.txt", limit=LIMIT, hostile_env=None, path_env=None):
+    def run_script(self, path="a.txt", limit=LIMIT, hostile_env=None, path_env=None, want=None):
+        extra = {} if want is None else dict(want=want)
         text = scripts.assign(base=str(self.base), root=str(self.root), gitdir=str(self.gitdir), common=str(self.common),
-                              path=path, limit=limit) + scripts.UNSTAGED_FILE_DIFF
+                              path=path, limit=limit, **extra) + scripts.UNSTAGED_FILE_DIFF
         env = {"PATH": path_env or os.environ["PATH"], "HOME": str(self.base), **(hostile_env or {})}
         return subprocess.run(["bash", "-c", text], cwd=self.base, env=env, capture_output=True, text=True, timeout=60)
 
@@ -174,6 +175,139 @@ exit $rc
     def test_deleted_in_the_working_tree_is_refused(self):
         (self.root / "a.txt").unlink()
         self.fails(23)
+
+    def test_an_explicit_unstaged_deletion_is_a_patch_against_the_index(self):
+        self.track("empty.txt", "")
+        self.track("img.bin", b"\0\1\2")
+        self.track("sp ace [1].txt", "s\n")
+        self.track("d i r/in.txt", "i\n")
+        for name in ("a.txt", "empty.txt", "img.bin", "sp ace [1].txt", "d i r/in.txt"):
+            (self.root / name).unlink()
+        for name in ("a.txt", "empty.txt"):
+            self.fails(23, name)  # refused unless the deletion is asked for
+        got = self.ok("a.txt", want="D")
+        self.assertEqual((got["CHANGED"], got["INDEXMODE"], got["INDEXOID"]), ("1", "100644", git(self.root, "rev-parse", ":a.txt")))
+        diff = parse_file_diff(got["RAW"])
+        self.assertEqual((diff.deletions, diff.additions), (20, 0))
+        self.assertIn(b"deleted file mode 100644\n", got["RAW"])
+        self.assertEqual(parse_file_diff(self.ok("empty.txt", want="D")["RAW"]).hunks, ())
+        self.assertTrue(parse_file_diff(self.ok("img.bin", want="D")["RAW"]).binary)
+        self.assertEqual(parse_file_diff(self.ok("sp ace [1].txt", want="D")["RAW"]).deletions, 1)
+        self.assertEqual(parse_file_diff(self.ok("d i r/in.txt", want="D")["RAW"]).deletions, 1)
+
+    def test_a_deletion_is_relative_to_the_index_not_to_head(self):
+        self.write("a.txt", LINES.replace("line 10\n", "staged\n"))
+        git(self.root, "add", "a.txt")
+        (self.root / "a.txt").unlink()
+        got = self.ok(want="D")
+        self.assertIn("staged", [l.text for h in parse_file_diff(got["RAW"]).hunks for l in h.lines if l.kind == "deleted"])
+        self.assertEqual(got["INDEXOID"], git(self.root, "rev-parse", ":a.txt"))
+
+    def test_a_whole_deleted_directory_is_a_deletion_of_its_files(self):
+        self.track("d/f.txt", "x\n")
+        shutil.rmtree(self.root / "d")
+        self.assertEqual(parse_file_diff(self.ok("d/f.txt", want="D")["RAW"]).deletions, 1)
+
+    def test_want_d_is_not_a_classification_the_script_trusts(self):
+        self.fails(23, want="D")  # the file is present
+        self.edit10()
+        self.fails(23, want="D")  # modified, still there
+        for want in ("A", "", "X", "DD", "d"):
+            with self.subTest(want=want):
+                (self.root / "a.txt").unlink(missing_ok=True)
+                self.fails(23, want=want)
+
+    def test_reappearing_or_replaced_paths_are_not_deletions(self):
+        (self.root / "a.txt").unlink()
+        self.write("a.txt", LINES)  # reappears
+        self.fails(23, want="D")
+        (self.root / "a.txt").unlink()
+        (self.root / "a.txt").mkdir()
+        self.fails(23, want="D")
+        (self.root / "a.txt").rmdir()
+        outside = self.base / "outside.txt"
+        outside.write_text("marker\n")
+        os.symlink(outside, self.root / "a.txt")
+        r = self.run_script(want="D")
+        self.assertEqual((r.returncode, r.stdout), (23, ""))
+        (self.root / "a.txt").unlink()
+        os.symlink("/nonexistent", self.root / "a.txt")  # dangling symlink: a type change, never a deletion
+        self.fails(23, want="D")
+        (self.root / "a.txt").unlink()
+        os.mkfifo(self.root / "a.txt")
+        self.fails(23, want="D")
+
+    def test_a_symlinked_or_replaced_parent_is_not_a_deletion(self):
+        self.track("d/f.txt", "x\n")
+        (self.root / "d" / "f.txt").unlink()
+        (self.root / "d").rename(self.root / "e")
+        os.symlink("e", self.root / "d")
+        self.fails(23, "d/f.txt", want="D")
+        (self.root / "d").unlink()
+        shutil.rmtree(self.root / "e")
+        self.write("d", "now a file\n")
+        self.fails(23, "d/f.txt", want="D")
+
+    def test_an_unreadable_parent_is_not_a_deletion(self):
+        if os.geteuid() == 0:
+            self.skipTest("permissions do not apply to root")
+        self.track("d/f.txt", "x\n")
+        (self.root / "d").chmod(0)
+        self.addCleanup((self.root / "d").chmod, 0o755)
+        self.fails(23, "d/f.txt", want="D")
+
+    def test_staged_renames_and_untracked_paths_are_not_deletions(self):
+        git(self.root, "mv", "a.txt", "b.txt")
+        self.fails(23, "a.txt", want="D")  # no index entry: the staged side of a rename
+        self.fails(23, "b.txt", want="D")  # present
+        git(self.root, "reset", "-q", "--hard")
+        self.write("new.txt", "x\n")  # untracked
+        self.fails(24, "new.txt", want="D")
+        git(self.root, "add", "new.txt")  # staged addition, not in HEAD
+        (self.root / "new.txt").unlink()
+        self.fails(23, "new.txt", want="D")
+        self.fails(24, "missing.txt", want="D")
+
+    def test_tracked_symlink_gitlink_and_conflict_are_not_deletions(self):
+        os.symlink("t1", self.root / "ln")
+        git(self.root, "add", "ln")
+        git(self.root, "commit", "-q", "-m", "ln")
+        (self.root / "ln").unlink()
+        self.fails(23, "ln", want="D")
+        git(self.root, "update-index", "--add", "--cacheinfo", f"160000,{git(self.root, 'rev-parse', 'HEAD')},mod")
+        self.fails(23, "mod", want="D")
+        git(self.root, "reset", "-q", "--hard")
+        git(self.root, "switch", "-q", "-c", "side")
+        self.write("a.txt", "side\n")
+        git(self.root, "commit", "-qam", "side")
+        git(self.root, "switch", "-q", "main")
+        self.write("a.txt", "main\n")
+        git(self.root, "commit", "-qam", "main")
+        subprocess.run([GIT, "merge", "side"], cwd=self.root, env={**os.environ, **ENV}, capture_output=True)
+        (self.root / "a.txt").unlink()
+        self.fails(23, want="D")
+
+    def test_a_file_that_reappears_between_the_reads_is_a_failure(self):
+        (self.root / "a.txt").unlink()
+        back = f'printf "back\\n" > "{self.root}/a.txt"'
+        self.fails(11, path_env=self.shim("diff-files", back) , want="D")
+
+    def test_the_index_changing_between_the_reads_is_a_failure_for_a_deletion(self):
+        (self.root / "a.txt").unlink()
+        self.fails(11, path_env=self.shim("ls-files", '"$realgit" update-index --force-remove a.txt'), want="D")
+
+    def test_a_deletion_writes_nothing_and_does_not_refresh_the_index(self):
+        (self.root / "a.txt").unlink()
+        digest = hashlib.sha256((self.gitdir / "index").read_bytes()).hexdigest()
+        snapshot = {p: p.stat().st_mtime_ns for p in self.gitdir.rglob("*") if p.is_file()}
+        self.ok(want="D")
+        self.assertEqual(hashlib.sha256((self.gitdir / "index").read_bytes()).hexdigest(), digest)
+        self.assertEqual(snapshot, {p: p.stat().st_mtime_ns for p in self.gitdir.rglob("*") if p.is_file()})
+        self.assertFalse((self.gitdir / "index.lock").exists())
+
+    def test_a_deletion_patch_over_the_limit_is_12(self):
+        (self.root / "a.txt").unlink()
+        self.fails(12, want="D", limit=40)
 
     def test_type_changes_in_the_working_tree_are_refused_and_never_followed(self):
         outside = self.base / "outside.txt"

@@ -104,7 +104,8 @@ def decode_file_diff(text: str, kind: str, *, ref: str | None = None, commit: st
         raise _fail("limit")
     if (ref is not None) != (kind == "branch") or (commit is not None) != (kind == "commit") or (parent is not None and kind != "commit"):
         raise _fail("request")
-    if change not in (None, "A", "D") or (change is not None and kind not in ("staged", "branch", "commit")):
+    if change not in (None, "A", "D") or (change is not None and kind not in ("staged", "unstaged", "branch", "commit")) \
+            or (change == "A" and kind == "unstaged"):
         raise _fail("request")
     if head_oid is not None and (not isinstance(head_oid, str) or not _OID.fullmatch(head_oid)):
         raise _fail("request")
@@ -202,6 +203,8 @@ def _fields(kind: str, v: dict[str, str], ref: str | None, commit: str | None, p
         _oids(v["HEADOID"], v["INDEXOID"])
         if head_oid is not None and v["HEADOID"] != head_oid:
             raise _fail("head")
+        if change == "D":  # the index entry is what disappeared from the working tree
+            return GitFileDiff(kind, v["CHANGED"] == "1", None, _mode(v["INDEXMODE"]), None, v["INDEXOID"], None, v["HEADOID"])
         return GitFileDiff(kind, v["CHANGED"] == "1", None, None, _mode(v["INDEXMODE"]), None, v["INDEXOID"], v["HEADOID"])
     if kind == "net":
         _oids(v["HEADOID"], v["INDEXOID"])

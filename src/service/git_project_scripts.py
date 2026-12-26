@@ -613,6 +613,28 @@ worktree() {
   [ -f "$cur" ] || return 1
   stat -c '%d:%i:%s:%Y.%y:%f' -- "$cur" 2>/dev/null > "$tmp/wt" || exit 11
 }
+# the path is genuinely absent: every existing component is a real, readable and searchable directory (no symlink anywhere,
+# not even a dangling one) and the first missing one is neither a file, a link nor hidden behind a denied permission
+absent() {
+  rest=$path
+  cur=.
+  while [ -n "$rest" ]; do
+    part=${rest%%/*}
+    if [ "$part" = "$rest" ]; then rest=; else rest=${rest#*/}; fi
+    next=$cur/$part
+    [ -L "$next" ] && return 1
+    if [ ! -e "$next" ]; then
+      [ -d "$cur" ] && [ -r "$cur" ] && [ -x "$cur" ] || return 1
+      echo absent > "$tmp/wt"
+      return 0
+    fi
+    [ -n "$rest" ] && { [ -d "$next" ] || return 1; }
+    cur=$next
+  done
+  return 1
+}
+case "${want:-}" in ''|D) ;; *) exit 23;; esac
+[ -z "${want:-}" ] || [ "@ALLOWD@" = 1 ] || exit 23
 entries
 [ "$ic" = 0 ] && [ "$hc" = 0 ] && exit 24
 [ "$ic" = 1 ] && [ "$hc" = 1 ] || exit 23
@@ -628,7 +650,7 @@ case "$headmode" in 100644|100755) ;; *) exit 23;; esac
 case "$indexmode" in 100644|100755) ;; *) exit 23;; esac
 oid "$indexoid" || exit 11
 cd -P -- "$root" 2>/dev/null || exit 9
-worktree || exit 23
+if [ "${want:-}" = D ]; then absent || exit 23; else worktree || exit 23; fi
 {
   git -c diff.external= -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.context=3 -c diff.renames=false \
     -c diff.ignoreSubmodules=all -c diff.algorithm=default -c color.ui=false -c core.quotePath=false \
@@ -641,14 +663,14 @@ worktree || exit 23
 if [ "$size" = 0 ]; then changed=0; else changed=1; fi
 cp "$tmp/idx" "$tmp/idx0" && cp "$tmp/head" "$tmp/head0" && cp "$tmp/wt" "$tmp/wt0" || exit 11
 entries
-worktree || exit 11
+if [ "${want:-}" = D ]; then absent || exit 11; else worktree || exit 11; fi
 cmp -s "$tmp/idx" "$tmp/idx0" && cmp -s "$tmp/head" "$tmp/head0" && cmp -s "$tmp/wt" "$tmp/wt0" || exit 11
 [ "$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" = "$headoid" ] || exit 11
 printf '@@@TAG@@ 1\n@HEADOID %s\n@INDEXMODE %s\n@INDEXOID %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
   "$headoid" "$indexmode" "$indexoid" "$changed" "$size" "$enc"
 """
 
-UNSTAGED_FILE_DIFF = (_TRACKED_FILE_DIFF.replace("@GITDIFF@", "diff-files -p").replace("@PIN@", "").replace("@@@TAG@@", "@UNSTAGEDDIFF"))
+UNSTAGED_FILE_DIFF = (_TRACKED_FILE_DIFF.replace("@ALLOWD@", "1").replace("@GITDIFF@", "diff-files -p").replace("@PIN@", "").replace("@@@TAG@@", "@UNSTAGEDDIFF"))
 
 # needs: as `STAGED_FILE_DIFF`. Internal contract of the net (HEAD to working tree) diff of ONE already tracked regular file,
 # staged and unstaged changes together; no service uses it yet. It shares everything with `UNSTAGED_FILE_DIFF` (path rules,
@@ -657,7 +679,7 @@ UNSTAGED_FILE_DIFF = (_TRACKED_FILE_DIFF.replace("@GITDIFF@", "diff-files -p").r
 # undone in the working tree, or the other way round, nets out to the distinct success `@CHANGED 0`. Exit 0 prints, each line
 # ending with LF:
 #   @NETDIFF 1 / @HEADOID <oid> / @INDEXMODE <mode> / @INDEXOID <oid> / @CHANGED <0|1> / @BYTES <n> / @DATA / <base64> / @END
-NET_FILE_DIFF = (_TRACKED_FILE_DIFF.replace("@GITDIFF@", "diff-index -p").replace("@PIN@", '"$headoid" ').replace("@@@TAG@@", "@NETDIFF"))
+NET_FILE_DIFF = (_TRACKED_FILE_DIFF.replace("@ALLOWD@", "0").replace("@GITDIFF@", "diff-index -p").replace("@PIN@", '"$headoid" ').replace("@@@TAG@@", "@NETDIFF"))
 
 # needs: as `COMPARE_BASE` (base, root, gitdir, common, ref) plus path (as `STAGED_FILE_DIFF`) and limit (digits: maximum raw bytes
 # of the patch). Internal contract of the committed diff of ONE regular file between the unique merge base of the local branch
