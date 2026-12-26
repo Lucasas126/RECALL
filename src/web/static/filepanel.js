@@ -526,6 +526,10 @@ function tabDropIndex(centers, x) {
       check: '<path d="m5 12 5 5 9-10"/>',
       more: '<path d="M6 12h.01M12 12h.01M18 12h.01"/>',
       wrap: '<path d="M4 6h16M4 12h13a3 3 0 0 1 0 6h-4m0 0 2-2m-2 2 2 2M4 18h5"/>',
+      split: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/>',
+      unified: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 15h10"/>',
+      arrowup: '<path d="M12 19V5m0 0-6 6m6-6 6 6"/>',
+      arrowdown: '<path d="M12 5v14m0 0-6-6m6 6 6-6"/>',
       branch: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 5-12 2-12 7"/>',
     };
     const icon = (name) => {
@@ -1549,7 +1553,7 @@ function tabDropIndex(centers, x) {
       if (tab.diff && root.GitDiffTab && root.DiffViewer) {
         // a diff tab shows the diff controller instead of a document; no download (there is no file to fetch)
         root.GitDiffTab.mountPanel({
-          store, tab, entry, client, t, el,
+          store, tab, entry, client, t, el, icon,
           createViewer: () => {
             const viewer = root.DiffViewer.createDiffViewer({ el, t });
             if (typeof ResizeObserver === "function") viewer.watch(panel);

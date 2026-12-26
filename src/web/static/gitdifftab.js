@@ -109,10 +109,10 @@
   // One descendant: a DOM selector in the browser, a predicate on the tiny fake DOM of the tests.
   const pick = (node, test, selector) => (typeof node.querySelector === "function" ? node.querySelector(selector) : node.all(test)[0]);
 
-  function createDiffTab({ client, t = defaultT, el, tab, createViewer, onSelect = () => {} }) {
+  function createDiffTab({ client, t = defaultT, el, icon = null, tab, createViewer, onSelect = () => {} }) {
     const element = el("div", "fp-diff");
     const state = { status: "idle", error: null };
-    const viewer = createViewer();
+    const viewer = createViewer({ onChange: () => syncToolbar() });
     viewer.element.hidden = true;
     let token = 0, abort = null, focusKind = null;
     const kindNow = () => tab.diff.kind;
@@ -152,9 +152,54 @@
       box.append(line);
       return box;
     }
+    // The tools of the diff itself: wrap, before / after (only while the panel is wide enough), previous and next change. The viewer
+    // keeps every state (wrap, layout, position); this only draws it and asks the viewer to act. Nothing is stored.
+    let bar = null, barFocus = null;
+    function toolButton(key, label, name, pressed, onClick) {
+      const b = el("button", "icon-btn fp-btn");
+      b.type = "button";
+      b.dataset.k = key;
+      b.title = label;
+      b.setAttribute("aria-label", label);
+      if (pressed !== null) b.setAttribute("aria-pressed", String(pressed));
+      if (icon) b.append(icon(name));
+      b.addEventListener("click", () => { barFocus = key; try { onClick(); } finally { barFocus = null; } });
+      return b;
+    }
+    function toolbar() {
+      const v = viewer.state;
+      const box = el("div", "fp-diffbar");
+      box.setAttribute("role", "toolbar");
+      box.setAttribute("aria-label", t("Diff tools"));
+      const count = v.blocks === 0 ? t("No changes") : t(v.blocks === 1 ? "1 change" : "{n} changes", { n: v.blocks });
+      box.append(el("span", "fp-diffcount", count), el("span", "fp-spacer"));
+      box.append(toolButton("wrap", t("Wrap long lines"), "wrap", Boolean(v.wrap), () => viewer.setWrap(!viewer.state.wrap)));
+      if (v.splitAvailable) {
+        const split = v.layout === "split";
+        box.append(toolButton("layout", t(split ? "Show unified view" : "Show before / after"), split ? "unified" : "split", split, () => viewer.setLayout(split ? "unified" : "split")));
+      }
+      const prev = toolButton("prev", t("Previous change (p)"), "arrowup", null, () => viewer.previous());
+      const next = toolButton("next", t("Next change (n)"), "arrowdown", null, () => viewer.next());
+      if (v.blocks === 0 || v.block <= 0) prev.setAttribute("disabled", "true");
+      if (v.blocks === 0 || v.block >= v.blocks - 1) next.setAttribute("disabled", "true");
+      box.append(prev, el("span", "fp-diffpos", v.block < 0 ? `\u2013 / ${v.blocks}` : `${v.block + 1} / ${v.blocks}`), next);
+      return box;
+    }
+    function syncToolbar() {
+      if (state.status !== "ready" || !bar) return;
+      const next = toolbar();
+      element.replaceChildren(...Array.from(element.children).map((c) => (c === bar ? next : c)));
+      bar = next;
+      if (barFocus) {
+        const target = pick(bar, (n) => n.dataset?.k === barFocus && n.attrs?.disabled !== "true", `[data-k="${barFocus}"]:not([disabled])`);
+        (target || viewer.element).focus?.();
+      }
+    }
     function paint(answer, body) {
       const parts = [head(answer)];
       if (body) parts.push(body);
+      bar = state.status === "ready" ? toolbar() : null;
+      if (bar) parts.push(bar);
       parts.push(viewer.element);
       element.replaceChildren(...parts);
       if (focusKind) { const b = pick(element, (n) => n.dataset?.mode === focusKind, `[data-mode="${focusKind}"]`); b?.focus(); }
@@ -232,10 +277,10 @@
 
   // The panel of a diff tab: a controller mounted in the document body of `entry`. The selector retargets the tab in the store;
   // `hooks` are what only the panel can do: show(id), close(id), tabsChanged(), retitle(tab). Null for a tab without a diff.
-  function mountPanel({ store, tab, entry, client, t = defaultT, el, createViewer, hooks }) {
+  function mountPanel({ store, tab, entry, client, t = defaultT, el, icon = null, createViewer, hooks }) {
     if (!tab?.diff) return null;
     const ctl = createDiffTab({
-      client, t, el, tab, createViewer,
+      client, t, el, icon, tab, createViewer,
       onSelect(kind) {
         const result = store.retarget(tab.id, { kind }, tabName(tab.diff.file, kind, t, nameExtra(tab.diff)));
         if (!result) return;

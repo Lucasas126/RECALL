@@ -420,3 +420,8 @@ button.fp-chopen.fp-chrow-dif { font-family: var(--mono); letter-spacing: normal
 .fp-diff .fp-diffsel button { flex: 1; min-width: 0; }
 .fp-diff .fp-diffsel button[aria-checked="true"] { background: var(--raised); color: var(--text); font-weight: 600; }
 .fp-diff .dv { flex: 1; min-height: 0; }
+.fp-diff .fp-diffbar { display: flex; align-items: center; gap: 2px; padding: 2px 6px 2px 10px; min-height: 38px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
+.fp-diff .fp-diffbar .fp-spacer { flex: 1; }
+.fp-diff .fp-diffcount { font-size: var(--s-2); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.fp-diff .fp-diffpos { min-width: 4.8em; text-align: center; font: 500 var(--s-2) var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+.fp-diff .fp-diffbar button[aria-pressed="true"] { background: var(--raised); color: var(--text); }

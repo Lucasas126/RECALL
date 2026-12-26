@@ -247,7 +247,7 @@
 
   const visible = (text) => text.replace(/\r/g, "\u240d");   // a CR that is part of the line shows as a symbol
 
-  function createDiffViewer({ el, t, schedule, cancel, chunk = DEFAULT_CHUNK, ResizeObserver: RO = globalThis.ResizeObserver, hljs = globalThis.hljs, onNavigate }) {
+  function createDiffViewer({ el, t, schedule, cancel, chunk = DEFAULT_CHUNK, ResizeObserver: RO = globalThis.ResizeObserver, hljs = globalThis.hljs, onNavigate, onChange }) {
     if (typeof el !== "function" || typeof t !== "function") throw new Error("createDiffViewer needs el and t");
     const later = schedule || ((fn) => setTimeout(fn, 0));
     const unlater = cancel || ((id) => clearTimeout(id));
@@ -264,8 +264,10 @@
     state.layout = "unified";
     state.wanted = "unified";
     state.wrap = false;
+    state.splitAvailable = false;   // the panel is wide enough for the before / after view (what the caller may offer)
     let userWrap = null;   // null: follow the layout drawn (split wraps, unified does not); true/false: the caller chose
-    const applyWrap = () => { state.wrap = userWrap ?? state.layout === "split"; mark("dv-wrap", state.wrap); };
+    const announce = () => { if (onChange && state.status !== "destroyed") onChange(state); };
+    const applyWrap = () => { state.wrap = userWrap ?? state.layout === "split"; mark("dv-wrap", state.wrap); announce(); };
     const effective = () => (wanted === "split" && panelWidth != null && panelWidth >= SPLIT_MIN_WIDTH ? "split" : "unified");
     const mark = (cls, on) => {
       const has = rootEl.className.split(" ").includes(cls);
@@ -489,6 +491,7 @@
       }
       posEl.textContent = position();
       if (onNavigate) onNavigate({ block, blocks: state.blocks });
+      announce();
       return true;
     }
     // Only blocks already drawn can be reached; false at the ends and when there is nothing to move to.
@@ -532,8 +535,11 @@
     // Layout: "split" is only effective while the panel is at least SPLIT_MIN_WIDTH wide. A change of the effective layout redraws
     // from the model (no new request); a cancelled render stays as it was.
     function relayout() {
+      const fits = panelWidth != null && panelWidth >= SPLIT_MIN_WIDTH;
+      const changed = fits !== state.splitAvailable;
+      state.splitAvailable = fits;
       const next = effective();
-      if (next === state.layout) return;
+      if (next === state.layout) { if (changed) announce(); return; }
       if (!current || current.state !== "lines") { state.layout = next; mark("dv-split", next === "split"); applyWrap(); return; }   // nothing drawn depends on it
       if (state.status !== "cancelled") start(current, { block: state.block, top: rootEl.scrollTop, left: rootEl.scrollLeft, set: null });   // a cancelled render keeps the layout it was drawn in
     }
