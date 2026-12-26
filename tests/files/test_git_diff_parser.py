@@ -107,5 +107,82 @@ class LineEndingTests(unittest.TestCase):
         self.assertEqual(parse_file_diff(raw).patch, raw)
 
 
+A, B = "1" * 40, "2" * 40
+
+
+def sub(extra: bytes) -> bytes:
+    return b"diff --git a/mod b/mod\n" + extra
+
+
+class MetadataOnlyTests(unittest.TestCase):
+    def assertMeta(self, diff, *, binary=False, submodule=False):
+        self.assertEqual((diff.binary, diff.submodule), (binary, submodule))
+        self.assertEqual((diff.hunks, diff.additions, diff.deletions), ((), 0, 0))
+
+    def test_binary_summary_line(self):
+        raw = b"diff --git a/x.bin b/x.bin\nindex 111..222 100644\nBinary files a/x.bin and b/x.bin differ\n"
+        diff = parse_file_diff(raw)
+        self.assertMeta(diff, binary=True)
+        self.assertEqual(diff.patch, raw)
+
+    def test_binary_added_and_deleted_with_dev_null(self):
+        self.assertMeta(parse_file_diff(
+            b"diff --git a/x b/x\nnew file mode 100644\nindex 000..222\nBinary files /dev/null and b/x differ\n"),
+            binary=True)
+        self.assertMeta(parse_file_diff(
+            b"diff --git a/x b/x\ndeleted file mode 100644\nindex 111..000\nBinary files a/x and /dev/null differ\n"),
+            binary=True)
+
+    def test_git_binary_patch_payload_is_not_parsed_or_kept(self):
+        raw = b"diff --git a/x b/x\nindex 111..222 100644\nGIT binary patch\nliteral 5\nHcmZ?b\n\nliteral 0\nHcmV?d00001\n\n"
+        diff = parse_file_diff(raw)
+        self.assertMeta(diff, binary=True)
+
+    def test_binary_line_must_end_the_patch(self):
+        with self.assertRaises(GitDiffError):
+            parse_file_diff(b"Binary files a/x and b/x differ\n@@ -1 +1 @@\n-a\n+b\n")
+        with self.assertRaises(GitDiffError):
+            parse_file_diff(b"Binary files a/x and b/x differ\nBinary files a/x and b/x differ\n")
+
+    def test_submodule_added_changed_removed(self):
+        added = sub(b"new file mode 160000\nindex 0000000..2222222\n--- /dev/null\n+++ b/mod\n"
+                    b"@@ -0,0 +1 @@\n+Subproject commit " + B.encode() + b"\n")
+        changed = sub(b"index 1111111..2222222 160000\n--- a/mod\n+++ b/mod\n@@ -1 +1 @@\n"
+                      b"-Subproject commit " + A.encode() + b"\n+Subproject commit " + B.encode() + b"\n")
+        removed = sub(b"deleted file mode 160000\nindex 1111111..0000000\n--- a/mod\n+++ /dev/null\n"
+                      b"@@ -1 +0,0 @@\n-Subproject commit " + A.encode() + b"\n")
+        for raw in (added, changed, removed):
+            with self.subTest(raw=raw[:30]):
+                diff = parse_file_diff(raw)
+                self.assertMeta(diff, submodule=True)
+                self.assertEqual(diff.patch, raw)
+
+    def test_submodule_on_either_side_of_a_type_change(self):
+        self.assertMeta(parse_file_diff(sub(b"old mode 160000\nnew mode 100644\n")), submodule=True)
+        self.assertMeta(parse_file_diff(sub(b"old mode 100644\nnew mode 160000\n")), submodule=True)
+
+    def test_text_lookalikes_stay_ordinary_text(self):
+        raw = (b"diff --git a/notes.txt b/notes.txt\nindex 111..222 100644\n--- a/notes.txt\n+++ b/notes.txt\n"
+               b"@@ -1,2 +1,2 @@\n-Subproject commit " + A.encode() + b"\n+Subproject commit " + B.encode() + b"\n"
+               b" Binary files a and b differ\n")
+        diff = parse_file_diff(raw)
+        self.assertEqual((diff.binary, diff.submodule, diff.additions, diff.deletions), (False, False, 1, 1))
+        self.assertEqual(diff.hunks[0].lines[2].text, "Binary files a and b differ")
+        mode_text = b"@@ -0,0 +1 @@\n+new file mode 160000\n"
+        self.assertFalse(parse_file_diff(mode_text).submodule)
+
+    def test_header_paths_are_not_authority(self):
+        raw = b"diff --git a/160000 b/160000\nrename from new file mode 160000\nrename to Binary files x differ\n" \
+              b"--- a/160000\n+++ b/160000\n@@ -1 +1 @@\n-a\n+b\n"
+        diff = parse_file_diff(raw)
+        self.assertEqual((diff.binary, diff.submodule, diff.additions), (False, False, 1))
+
+    def test_unknown_header_line_and_empty_patch_are_rejected(self):
+        for bad in (b"hello\n@@ -1 +1 @@\n-a\n+b\n", b"diff --git a/x b/x\nindex 111..222 100644\n"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(GitDiffError):
+                    parse_file_diff(bad)
+
+
 if __name__ == "__main__":
     unittest.main()

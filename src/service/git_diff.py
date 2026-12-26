@@ -45,10 +45,19 @@ class FileDiff:
     hunks: tuple[DiffHunk, ...]
     additions: int
     deletions: int
+    binary: bool  # metadata only: no hunks, no counts
+    submodule: bool  # a gitlink (mode 160000) on either side: metadata only
     patch: bytes = field(repr=False, compare=False)
 
 
 _HUNK = re.compile(r"@@ -([0-9]{1,10})(?:,([0-9]{1,10}))? \+([0-9]{1,10})(?:,([0-9]{1,10}))? @@(?: (.*))?\Z", re.S)
+_MAX_HEADER_LINES = 64
+_GITLINK = re.compile(r"(?:index [0-9a-f]+\.\.[0-9a-f]+ 160000|(?:old|new|deleted file|new file) mode 160000)\Z")
+_BINARY = re.compile(r"Binary files .* differ\Z")
+_HEADER_PREFIXES = (
+    "diff --git ", "index ", "old mode ", "new mode ", "deleted file mode ", "new file mode ", "similarity index ",
+    "dissimilarity index ", "rename from ", "rename to ", "copy from ", "copy to ",
+)
 _NO_EOL = "\\ No newline at end of file"  # Git's C-locale marker
 _KINDS: dict[str, LineKind] = {" ": "context", "+": "added", "-": "deleted"}
 
@@ -67,11 +76,34 @@ def parse_file_diff(patch: bytes) -> FileDiff:
         raise _fail("missing final newline")
     rows = text.split("\n")[:-1]
     pos = 0
+    binary = submodule = seen_files = False
     while pos < len(rows) and not rows[pos].startswith("@@"):
-        if rows[pos].startswith("\\"):
+        row = rows[pos]
+        if pos >= _MAX_HEADER_LINES:
+            raise _fail("header too long")
+        if row.startswith("\\"):
             raise _fail("misplaced marker")
+        if seen_files:
+            raise _fail("unexpected header line")
+        if row.startswith("--- "):
+            if pos + 1 >= len(rows) or not rows[pos + 1].startswith("+++ "):
+                raise _fail("bad file header")
+            seen_files = True
+            pos += 1
+        elif _BINARY.match(row) or row == "GIT binary patch":
+            if row == "GIT binary patch":  # the payload is neither parsed nor interpreted
+                pos = len(rows)
+            elif pos + 1 != len(rows):
+                raise _fail("content after binary summary")
+            return FileDiff((), 0, 0, True, submodule, patch)
+        elif row.startswith("diff --git ") and pos:
+            raise _fail("several files")
+        elif not row.startswith(_HEADER_PREFIXES):
+            raise _fail("unexpected header line")
+        elif _GITLINK.match(row):
+            submodule = True
         pos += 1
-    if pos == len(rows):
+    if pos == len(rows) and not submodule:
         raise _fail("no hunks")
 
     hunks: list[DiffHunk] = []
@@ -116,4 +148,6 @@ def parse_file_diff(patch: bytes) -> FileDiff:
 
     added = sum(line.kind == "added" for h in hunks for line in h.lines)
     deleted = sum(line.kind == "deleted" for h in hunks for line in h.lines)
-    return FileDiff(tuple(hunks), added, deleted, patch)
+    if submodule:  # hunks only held the commit ids: metadata only
+        return FileDiff((), 0, 0, False, True, patch)
+    return FileDiff(tuple(hunks), added, deleted, False, False, patch)
