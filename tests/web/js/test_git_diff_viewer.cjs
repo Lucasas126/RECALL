@@ -643,3 +643,30 @@ test("a pair that is skipped (too long) is drawn exactly like an unpaired line, 
   assert.equal(v.element.all((n) => n.has("dv-ch")).length, 0);
   assert.equal(v.element.all((n) => n.has("dv-code"))[0].children.length <= 1, true);
 });
+
+test("destroy is terminal: late observer callbacks, setters, watch and pending draws cannot remount or restart anything", () => {
+  const s = sched();
+  let cb = null, disconnected = 0;
+  class RO { constructor(fn) { cb = fn; } observe() {} disconnect() { disconnected++; } }
+  const v = dv.createDiffViewer({ el, t, chunk: 5, ...s, ResizeObserver: RO });
+  const lines = Array.from({ length: 30 }, (_, i) => ln("added", `row${i}`, null, i + 1));
+  v.setLayout("split");
+  v.watch({ clientWidth: 900 });
+  v.show(answer([hunk(0, 0, 1, 30, lines)], { change: "A" }));
+  s.step();
+  v.destroy();
+  assert.equal(disconnected, 1);
+  assert.equal(v.element.children.length, 0);
+  const before = JSON.stringify(v.state);
+  cb([{ target: { clientWidth: 500 } }]);            // a callback that was already queued
+  v.setPanelWidth(500); v.setLayout("unified"); v.setWrap(true); v.cancel();
+  assert.throws(() => v.watch({ clientWidth: 700 }), /destroyed/);
+  assert.throws(() => v.show(two), /destroyed/);
+  assert.equal(s.pending, 0);
+  s.drain();
+  assert.equal(v.element.children.length, 0);
+  assert.equal(JSON.stringify(v.state), before);
+  assert.equal(v.state.status, "destroyed");
+  v.destroy();
+  assert.equal(disconnected, 1);
+});

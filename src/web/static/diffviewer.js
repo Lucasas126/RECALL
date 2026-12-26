@@ -303,6 +303,7 @@
     // true or false overrides the default of the layout; null goes back to it. Only a class changes: nothing is rebuilt.
     function setWrap(on) {
       if (on !== null && typeof on !== "boolean") throw new Error("invalid wrap: use true, false or null");
+      if (state.status === "destroyed") return;
       userWrap = on;
       applyWrap();
     }
@@ -317,17 +318,20 @@
     }
     function setLayout(value) {
       if (value !== "split" && value !== "unified") throw new Error(`invalid layout: ${value}`);
+      if (state.status === "destroyed") return;
       wanted = value;
       state.wanted = value;
       relayout();
     }
     function setPanelWidth(width) {
       if (typeof width !== "number" || !Number.isFinite(width) || width < 0) throw new Error("invalid panel width");
+      if (state.status === "destroyed") return;   // a late observer callback or caller resize
       panelWidth = width;
       relayout();
     }
     function unwatch() { if (observer) { observer.disconnect(); observer = null; } }
     function watch(panel) {
+      if (state.status === "destroyed") throw new Error("the diff viewer is destroyed");
       if (typeof RO !== "function") throw new Error("watch needs a ResizeObserver");
       unwatch();
       setPanelWidth(panel.clientWidth);
@@ -339,6 +343,7 @@
       if (state.status === "destroyed") return;
       unwatch();
       stop();
+      current = null;
       rootEl.replaceChildren();
       state.status = "destroyed";
     }
