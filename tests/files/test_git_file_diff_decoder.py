@@ -18,21 +18,23 @@ PATCH = (b"diff --git a/f b/f\nindex " + B[:7].encode() + b".." + C[:7].encode()
 ADDITION = b"diff --git a/f b/f\nnew file mode 100644\nindex 0000000..ccccccc\n--- /dev/null\n+++ b/f\n@@ -0,0 +1 @@\n+new\n"
 BINARY = b"diff --git a/f b/f\nindex 1111111..2222222 100644\nBinary files a/f and b/f differ\n"
 MODE = b"diff --git a/f b/f\nold mode 100644\nnew mode 100755\n"
+RENAME = (b"diff --git a/old.txt b/new.txt\nsimilarity index 90%\nrename from old.txt\nrename to new.txt\nindex bbbbbbb..ccccccc 100644\n"
+          b"--- a/old.txt\n+++ b/new.txt\n@@ -1,2 +1,2 @@\n keep\n-old\n+new\n")
 
 FIELDS = {
     "staged": ("STAGEDDIFF", ["HEADOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID"]),
     "unstaged": ("UNSTAGEDDIFF", ["HEADOID", "INDEXMODE", "INDEXOID"]),
     "net": ("NETDIFF", ["HEADOID", "OLDMODE", "OLDOID", "INDEXMODE", "INDEXOID"]),
-    "branch": ("BRANCHDIFF", ["REF", "REFOID", "HEADOID", "BASEOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID"]),
-    "commit": ("COMMITFILEDIFF", ["HEADOID", "COMMITOID", "PARENTS", "PARENT", "BASEOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID"]),
+    "branch": ("BRANCHDIFF", ["REF", "REFOID", "HEADOID", "BASEOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID", "OLDPATH"]),
+    "commit": ("COMMITFILEDIFF", ["HEADOID", "COMMITOID", "PARENTS", "PARENT", "BASEOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID", "OLDPATH"]),
 }
 DEFAULTS = {
     "staged": dict(HEADOID=A, OLDMODE="100644", NEWMODE="100644", OLDOID=B, NEWOID=C),
     "unstaged": dict(HEADOID=A, INDEXMODE="100644", INDEXOID=C),
     "net": dict(HEADOID=A, OLDMODE="100644", OLDOID=B, INDEXMODE="100644", INDEXOID=C),
-    "branch": dict(REF="refs/heads/topic", REFOID=D, HEADOID=A, BASEOID=E, OLDMODE="100644", NEWMODE="100644", OLDOID=B, NEWOID=C),
+    "branch": dict(REF="refs/heads/topic", REFOID=D, HEADOID=A, BASEOID=E, OLDMODE="100644", NEWMODE="100644", OLDOID=B, NEWOID=C, OLDPATH=""),
     "commit": dict(HEADOID=A, COMMITOID=D, PARENTS=f"{E} {B}", PARENT="1", BASEOID=E, OLDMODE="100644", NEWMODE="100644",
-                   OLDOID=B, NEWOID=C),
+                   OLDOID=B, NEWOID=C, OLDPATH=""),
 }
 ASKED = {"staged": {}, "unstaged": {}, "net": {}, "branch": dict(ref="topic"), "commit": dict(commit=D)}
 
@@ -176,6 +178,64 @@ class SyntheticFrameTests(unittest.TestCase):
                 self.assertEqual((got.old_mode, got.old_oid, got.new_mode, got.new_oid, got.diff.additions), (None, None, "100644", C, 1))
                 got = decode(kind, frame(kind, deletion, **gone), change="D")
                 self.assertEqual((got.new_mode, got.new_oid, got.old_oid, got.diff.deletions, got.diff.additions), (None, None, B, 1, 0))
+
+    def test_change_r_decodes_a_rename_of_the_requested_pair(self):
+        edit = RENAME
+        pure = (b"diff --git a/old.txt b/new.txt\nsimilarity index 100%\nrename from old.txt\nrename to new.txt\n")
+        for kind in ("branch", "commit"):
+            with self.subTest(kind=kind):
+                got = decode(kind, frame(kind, edit, OLDPATH="old.txt"), change="R", old_path="old.txt", path="new.txt")
+                self.assertEqual((got.change, got.old_path, got.old_mode, got.new_mode, got.diff.additions, got.diff.deletions),
+                                 ("R", "old.txt", "100644", "100644", 1, 1))
+                got = decode(kind, frame(kind, pure, OLDPATH="old.txt", NEWOID=B), change="R", old_path="old.txt", path="new.txt")
+                self.assertEqual((got.diff.hunks, got.diff.binary, got.old_oid, got.new_oid), ((), False, B, B))
+                mode = pure.replace(b"similarity", b"old mode 100644\nnew mode 100755\nsimilarity")
+                got = decode(kind, frame(kind, mode, OLDPATH="old.txt", NEWOID=B, NEWMODE="100755"), change="R", old_path="old.txt", path="new.txt")
+                self.assertEqual((got.old_mode, got.new_mode), ("100644", "100755"))
+                binary = (b"diff --git a/old.txt b/new.txt\nsimilarity index 90%\nrename from old.txt\nrename to new.txt\n"
+                          b"index 1111111..2222222 100644\nBinary files a/old.txt and b/new.txt differ\n")
+                self.assertTrue(decode(kind, frame(kind, binary, OLDPATH="old.txt"), change="R", old_path="old.txt", path="new.txt").diff.binary)
+        got = decode("branch", frame("branch", RENAME.replace(b"rename from old.txt", b'rename from "a\\"b.txt"').replace(b"rename to new.txt", b'rename to "c\\\\d.txt"'),
+                                     OLDPATH='a"b.txt'), change="R", old_path='a"b.txt', path="c\\d.txt")
+        self.assertEqual(got.old_path, 'a"b.txt')
+
+    def test_change_r_rejects_everything_that_is_not_that_rename(self):
+        pure = b"diff --git a/old.txt b/new.txt\nsimilarity index 100%\nrename from old.txt\nrename to new.txt\n"
+        ok = dict(OLDPATH="old.txt")
+        kw = dict(change="R", old_path="old.txt", path="new.txt")
+        for kind in ("branch", "commit"):
+            cases = [
+                (frame(kind, RENAME), kw),  # the frame names no old path
+                (frame(kind, RENAME, OLDPATH="other.txt"), kw),
+                (frame(kind, RENAME, **ok), {**kw, "old_path": "other.txt"}),
+                (frame(kind, RENAME, **ok), {**kw, "path": "other.txt"}),
+                (frame(kind, RENAME.replace(b"rename from old.txt", b"rename from x.txt"), **ok), kw),  # patch names another origin
+                (frame(kind, RENAME.replace(b"rename to new.txt", b"rename to x.txt"), **ok), kw),
+                (frame(kind, PATCH, **ok), kw),  # a plain modification patch
+                (frame(kind, ADDITION, OLDMODE="", OLDOID="", **ok), kw),
+                (frame(kind, RENAME.replace(b"rename from", b"copy from").replace(b"rename to", b"copy to"), **ok), kw),
+                (frame(kind, pure, **ok), kw),  # equal patch, different ids: a pure rename needs equal ids
+                (frame(kind, RENAME, NEWOID=B, **ok), kw),  # equal ids but hunks invented
+                (frame(kind, b"", "0", **ok), kw),
+                (frame(kind, RENAME, OLDMODE="120000", **ok), kw),
+                (frame(kind, RENAME, NEWMODE="", NEWOID="", **ok), kw),
+                (frame(kind, RENAME, OLDMODE="", OLDOID="", **ok), kw),
+                (frame(kind, RENAME, **ok), {**kw, "old_path": "new.txt", "path": "new.txt"}),
+                (frame(kind, RENAME, **ok), {**kw, "old_path": ""}),
+                (frame(kind, RENAME, **ok), {**kw, "old_path": None}),
+                (frame(kind, RENAME + RENAME, **ok), kw),  # two patches
+                (frame(kind, RENAME.replace(b"similarity index 90%\n", b""), **ok), kw),
+            ]
+            for text, args in cases:
+                with self.subTest(kind=kind, text=text[:80], args=args):
+                    refused(self, kind, text, **args)
+            with self.subTest(kind=kind, what="old path without R"):
+                refused(self, kind, frame(kind, RENAME, **ok))
+                refused(self, kind, frame(kind, RENAME, **ok), change="A", old_path="old.txt", path="new.txt")
+        for kind in ("staged", "unstaged", "net"):
+            with self.subTest(kind=kind), self.assertRaises(GitFileDiffError):
+                decode(kind, change="R", old_path="old.txt", path="new.txt")
+        refused(self, "commit", frame("commit", RENAME, PARENTS="", PARENT="", BASEOID=EMPTY_TREES[40], OLDMODE="", OLDOID="", **ok), **kw)  # root
 
     def test_change_a_and_d_reject_malformed_frames(self):
         deletion = b"diff --git a/f b/f\ndeleted file mode 100644\nindex bbbbbbb..0000000\n--- a/f\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n"

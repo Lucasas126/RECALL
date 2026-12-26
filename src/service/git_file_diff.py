@@ -32,8 +32,8 @@ _FRAMES = {
     "staged": ("@STAGEDDIFF 1", ("HEADOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID")),
     "unstaged": ("@UNSTAGEDDIFF 1", ("HEADOID", "INDEXMODE", "INDEXOID")),
     "net": ("@NETDIFF 1", ("HEADOID", "OLDMODE", "OLDOID", "INDEXMODE", "INDEXOID")),
-    "branch": ("@BRANCHDIFF 1", ("REF", "REFOID", "HEADOID", "BASEOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID")),
-    "commit": ("@COMMITFILEDIFF 1", ("HEADOID", "COMMITOID", "PARENTS", "PARENT", "BASEOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID")),
+    "branch": ("@BRANCHDIFF 1", ("REF", "REFOID", "HEADOID", "BASEOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID", "OLDPATH")),
+    "commit": ("@COMMITFILEDIFF 1", ("HEADOID", "COMMITOID", "PARENTS", "PARENT", "BASEOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID", "OLDPATH")),
 }
 _TEXT_MARGIN = 4096 + 130 * MAX_PARENT  # fixed lines, a reference and up to MAX_PARENT parent ids
 
@@ -61,7 +61,8 @@ class GitFileDiff:
     base_oid: str | None = None  # `branch`: the merge base; `commit`: the selected parent, or the empty tree
     commit_oid: str | None = None
     parent: int | None = None  # 1-based index of the parent compared against, None for a root commit
-    change: str | None = None  # "A" or "D" when the caller classified the file as an addition or a deletion, else None
+    change: str | None = None  # "A", "D" or "R" when the caller classified the file as an addition, deletion or rename, else None
+    old_path: str | None = None  # the rename origin the frame and the patch confirmed (`change` "R"), else None
 
 
 def _fail(what: str) -> GitFileDiffError:
@@ -94,18 +95,25 @@ def _payload(data: str, count: int) -> bytes:
 
 
 def decode_file_diff(text: str, kind: str, *, ref: str | None = None, commit: str | None = None, parent: int | None = None,
-                     head_oid: str | None = None, max_bytes: int = MAX_PATCH_BYTES, change: str | None = None) -> GitFileDiff:
+                     head_oid: str | None = None, max_bytes: int = MAX_PATCH_BYTES, change: str | None = None,
+                     old_path: str | None = None, path: str | None = None) -> GitFileDiff:
     """The decoded frame of `kind`. `ref` (branch) and `commit` (commit) are required for their kind and rejected for the
     others; `parent` is the 1-based selector of a commit (None: the default); `head_oid` is the pinned HEAD when the caller
     knows it (`net`, `branch`, `commit`); `max_bytes` bounds the raw patch (at most `MAX_PATCH_BYTES`); `change` (`"A"`, `"D"` or
-    None) is the addition or deletion the caller already classified, for `branch` and `commit` only."""
+    None) is the addition, deletion or (`"R"`, `branch` and non-root `commit` only, with the `old_path` and the new `path` the caller
+    requested) rename the caller already classified."""
     if kind not in _FRAMES:
         raise _fail("kind")
     if type(max_bytes) is not int or not 0 <= max_bytes <= MAX_PATCH_BYTES:
         raise _fail("limit")
     if (ref is not None) != (kind == "branch") or (commit is not None) != (kind == "commit") or (parent is not None and kind != "commit"):
         raise _fail("request")
-    if change not in (None, "A", "D") or (change is not None and kind not in ("staged", "unstaged", "net", "branch", "commit")):
+    if change not in (None, "A", "D", "R") or (change is not None and kind not in ("staged", "unstaged", "net", "branch", "commit")):
+        raise _fail("request")
+    if change == "R":
+        if kind not in ("branch", "commit") or not all(isinstance(v, str) and v for v in (old_path, path)) or old_path == path:
+            raise _fail("request")
+    elif old_path is not None or path is not None:
         raise _fail("request")
     if head_oid is not None and (not isinstance(head_oid, str) or not _OID.fullmatch(head_oid)):
         raise _fail("request")
@@ -139,7 +147,10 @@ def decode_file_diff(text: str, kind: str, *, ref: str | None = None, commit: st
     added = kind == "unstaged" and change == "A"  # a staged addition seen from the index: a modification, or a deletion
     if added:
         change = None
-    result = dataclasses.replace(_fields(kind, values, ref, commit, parent, head_oid, change), change=change)
+    if (values["OLDPATH"] if "OLDPATH" in values else "") != (old_path if change == "R" else ""):
+        raise _fail("old path")
+    result = dataclasses.replace(_fields(kind, values, ref, commit, parent, head_oid, change), change=change,
+                                 old_path=old_path if change == "R" else None)
     raw = _payload(lines[-3], count)
     two_sided = kind in ("staged", "branch", "commit")
     if change is not None and not changed and not (kind == "net" and change == "A"):  # an addition removed from disk is empty
@@ -150,7 +161,8 @@ def decode_file_diff(text: str, kind: str, *, ref: str | None = None, commit: st
         if two_sided and result.old_oid is None:
             raise _fail("unchanged")
         return result
-    if not count or (two_sided and result.old_oid is not None and (result.old_mode, result.old_oid) == (result.new_mode, result.new_oid)):
+    renamed = change == "R"
+    if not count or (two_sided and not renamed and result.old_oid is not None and (result.old_mode, result.old_oid) == (result.new_mode, result.new_oid)):
         raise _fail("changed")
     try:
         diff = parse_file_diff(raw)
@@ -168,7 +180,9 @@ def decode_file_diff(text: str, kind: str, *, ref: str | None = None, commit: st
             result = dataclasses.replace(result, change="D")
         elif line.startswith((b"new file mode ", b"similarity ", b"rename ", b"copy ")):
             raise _fail("patch")
-    if change is not None:
+    if renamed:
+        _renamed(raw, diff, result, old_path, path)
+    elif change is not None:
         _one_sided(raw, diff, change, result)
     elif two_sided and result.old_oid is not None:
         if result.old_oid == result.new_oid:  # mode only: no content in the patch
@@ -177,6 +191,33 @@ def decode_file_diff(text: str, kind: str, *, ref: str | None = None, commit: st
         elif not diff.hunks and not diff.binary:  # the content differs, so the patch must say how
             raise _fail("patch")
     return dataclasses.replace(result, diff=dataclasses.replace(diff, patch=None))
+
+
+def _quoted(name: str) -> str:
+    """The way Git writes a path in a header line: bare, or in double quotes when it holds a quote or a backslash."""
+    return '"' + name.replace("\\", "\\\\").replace('"', '\\"') + '"' if '"' in name or "\\" in name else name
+
+
+_SIMILARITY = re.compile(rb"similarity index ([0-9]{1,3})%\Z")
+
+
+def _renamed(raw: bytes, diff: FileDiff, result: GitFileDiff, old_path: str, path: str) -> None:
+    """A rename patch: exactly the requested origin and destination in its header, a similarity that matches the ids (100 only
+    for identical content, which has no hunks), no copy and no creation or deletion."""
+    rows = raw.split(b"\n")
+    end = next((i for i, r in enumerate(rows) if r.startswith((b"--- ", b"@@", b"Binary files "))), len(rows))
+    head = rows[:end]
+    names = [rows[i] for i in range(len(head)) if rows[i].startswith((b"rename from ", b"rename to "))]
+    sims = [_SIMILARITY.match(r) for r in head if r.startswith(b"similarity index ")]
+    if (not head or not head[0].startswith(b"diff --git ") or len(sims) != 1 or sims[0] is None
+            or names != [f"rename from {_quoted(old_path)}".encode(), f"rename to {_quoted(path)}".encode()]
+            or any(r.startswith((b"copy ", b"new file mode ", b"deleted file mode ")) for r in head)):
+        raise _fail("patch")
+    identical = result.old_oid == result.new_oid
+    if (int(sims[0][1]) == 100) != identical or int(sims[0][1]) > 100 or (identical and (diff.hunks or diff.binary)):
+        raise _fail("patch")
+    if not identical and not diff.hunks and not diff.binary:
+        raise _fail("patch")
 
 
 def _one_sided(raw: bytes, diff: FileDiff, change: str, result: GitFileDiff) -> None:
