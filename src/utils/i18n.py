@@ -1301,6 +1301,7 @@ _SPANISH = {
     "Showing {n} of {total} lines…": "Mostrando {n} de {total} líneas…",
     "Stopped at {n} of {total} lines": "Detenido en {n} de {total} líneas",
     "Change {n} of {total}": "Cambio {n} de {total}",
+    "Partial highlighting to improve performance. All changes are shown.": "Resaltado parcial para mejorar el rendimiento. Se muestran todos los cambios.",
     "No newline at end of file": "Sin salto de línea al final del archivo",
     "Compare with parent": "Comparar con el padre",
     "No more pages can be loaded.": "No se pueden cargar más páginas.",

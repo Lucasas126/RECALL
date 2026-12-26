@@ -11,6 +11,7 @@
   const DEFAULT_CHUNK = 400;
   const INTRALINE_MAX_CHARS = 400;   // a longer line (either side) is not compared
   const INTRALINE_MAX_TOKENS = 200;  // words, symbols and single spaces of one side
+  const EMPHASIS_MAX_SPANS = 30000;  // emphasis spans of a whole file, both sides counted; past it pairs are drawn without emphasis
   const INTRALINE_MAX_CELLS = 6000;  // size of the table of what is left once the common start and end are cut off
   const SPLIT_MIN_WIDTH = 640;   // of the PANEL that holds the viewer, not of the window
 
@@ -254,11 +255,11 @@
     rootEl.setAttribute("role", "region");
     rootEl.setAttribute("tabindex", "0");
     rootEl.setAttribute("aria-label", t("File diff"));
-    const state = { status: "idle", drawn: 0, total: 0, block: -1, blocks: 0, blocksDrawn: 0 };
+    const state = { status: "idle", drawn: 0, total: 0, block: -1, blocks: 0, blocksDrawn: 0, emphasisLimited: false };
     const posEl = el("div", "dv-pos");   // read out by screen readers; the caller can show the same text from onNavigate
     posEl.setAttribute("role", "status");
     posEl.setAttribute("aria-live", "polite");
-    let nav = { cells: new Map() }, keep = null;   // the cells of each block drawn so far; the scroll to put back after a redraw
+    let nav = { cells: new Map(), spans: 0, limited: false }, keep = null;   // the cells of each block drawn so far; the scroll to put back after a redraw
     let token = 0, pending = null, run = null, current = null, panelWidth = null, wanted = "unified", observer = null;
     state.layout = "unified";
     state.wanted = "unified";
@@ -297,8 +298,9 @@
     function start(m, again = null) {
       stop();
       current = m;
-      nav = { cells: new Map() };
+      nav = { cells: new Map(), spans: 0, limited: false };
       keep = again;
+      state.emphasisLimited = false;
       state.block = again && again.block < m.blocks ? again.block : -1;
       state.blocks = m.blocks;
       state.blocksDrawn = 0;
@@ -364,10 +366,11 @@
         r.pair = got ? (deleted ? got.old : got.new) : null;
         r.mate.pair = got ? (deleted ? got.new : got.old) : null;
       }
-      if (!runs && !r.pair) { cell.textContent = visible(r.text); return cell; }
-      if (!r.pair) { appendPieces(cell, runs); return cell; }
+      const segs = r.mate && r.pair ? budgeted(r) : null;
+      if (!runs && !segs) { cell.textContent = visible(r.text); return cell; }
+      if (!segs) { appendPieces(cell, runs); return cell; }
       let at = 0;
-      for (const seg of r.pair) {
+      for (const seg of segs) {
         const end = at + seg.text.length;
         if (!runs) cell.append(seg.changed ? el("span", "dv-ch", visible(seg.text)) : visible(seg.text));
         else if (seg.changed) { const mark = el("span", "dv-ch"); appendPieces(mark, sliceRuns(runs, at, end)); cell.append(mark); }
@@ -379,6 +382,25 @@
 
     const addClass = (node, cls) => { node.className = `${node.className} ${cls}`; };
     const removeClass = (node, cls) => { node.className = node.className.split(" ").filter((c) => c !== cls).join(" "); };
+    // The emphasis budget of this drawing: a pair is decided once, by whichever side is drawn first, and pairs are met in document
+    // order in both layouts. A pair that would pass the cap is left plain, and so is every pair after it.
+    function budgeted(r) {
+      if (r.budget !== nav) {
+        const cost = r.pair.filter((x) => x.changed).length + r.mate.pair.filter((x) => x.changed).length;
+        const fits = !nav.limited && nav.spans + cost <= EMPHASIS_MAX_SPANS;
+        if (fits) nav.spans += cost; else limit();
+        r.budget = r.mate.budget = nav;
+        r.shown = r.mate.shown = fits;
+      }
+      return r.shown ? r.pair : null;
+    }
+    function limit() {
+      if (nav.limited) return;
+      nav.limited = true;
+      state.emphasisLimited = true;
+      rootEl.insertBefore(el("div", "dv-notice", t("Partial highlighting to improve performance. All changes are shown.")), posEl);
+    }
+
     // Remembers the cells of a changed line under its block, and marks them when the block is the current one.
     function register(r, cells) {
       if (r.block === undefined) return;
@@ -543,7 +565,7 @@
       unwatch();
       stop();
       rootEl.removeEventListener("keydown", onKey);
-      nav = { cells: new Map() };
+      nav = { cells: new Map(), spans: 0, limited: false };
       keep = null;
       current = null;
       rootEl.replaceChildren();
@@ -553,7 +575,7 @@
     return { element: rootEl, state, show, next, previous, position, cancel: cancelDrawing, setWrap, setLayout, setPanelWidth, watch, unwatch, destroy };
   }
 
-  const api = { prepare, splitRows, intraline, languageOf, HIGHLIGHT_MAX_CHARS, INTRALINE_MAX_CHARS, INTRALINE_MAX_TOKENS, createDiffViewer, DEFAULT_CHUNK, SPLIT_MIN_WIDTH };
+  const api = { prepare, splitRows, intraline, languageOf, EMPHASIS_MAX_SPANS, HIGHLIGHT_MAX_CHARS, INTRALINE_MAX_CHARS, INTRALINE_MAX_TOKENS, createDiffViewer, DEFAULT_CHUNK, SPLIT_MIN_WIDTH };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.DiffViewer = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);
