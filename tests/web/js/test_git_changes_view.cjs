@@ -215,3 +215,58 @@ test("number tracks fit a five-digit count and the + / \u2212 gap is narrow", ()
   const gap = (css.match(/\.fp-chrow-dif\s*\{[^}]*column-gap:\s*(\d+)px/) || [])[1];
   assert.ok(gap && Number(gap) <= 4, "narrow column gap for comparison rows");
 });
+
+// Local rows that can open as a diff tab: a real button named like the row, keyboard-native, text only.
+const gd = require(path.join(STATIC, "gitdifftab.js"));
+const opener = (calls) => ({ canOpen: (e) => Boolean(gd.plan(e)), openChange: (e, ev) => calls.push(["open", e.path, ev?.detail]), keepChange: (e) => calls.push(["keep", e.path]) });
+
+test("openable local rows are buttons with the row's name; others stay plain groups", async () => {
+  const calls = [];
+  const root = await drawn([
+    entry("a.py", { staged: "modified", unstaged: null }),
+    entry("new.py", { kind: "renamed", orig_path: "old.py", staged: "renamed", unstaged: null }),
+    { path: "u.txt", kind: "untracked", staged: null, unstaged: null, orig_path: null, is_dir: false, conflict: null },
+    entry("c.py", { kind: "conflict", conflict: "UU", staged: null, unstaged: null }),
+    entry("t.py", { unstaged: "typechange" }),
+  ], "list", {}, opener(calls));
+  const rows = root.all((n) => n.className.split(" ").includes("fp-chrow"));
+  const byPath = (p) => rows.find((r) => r.attrs["aria-label"].startsWith(p));
+  assert.equal(byPath("a.py").tag, "button");
+  assert.equal(byPath("a.py").type, "button");
+  assert.match(byPath("a.py").attrs["aria-label"], /^a\.py\. Staged: Modified/);
+  assert.equal(byPath("new.py").tag, "button");
+  for (const p of ["u.txt", "c.py", "t.py"]) { assert.notEqual(byPath(p).tag, "button", p); assert.equal(byPath(p).attrs.role, "group"); assert.equal(byPath(p).handlers.click, undefined); }
+});
+
+test("a click previews the entry, a native double click keeps it", async () => {
+  const calls = [];
+  const root = await drawn([entry("a.py", { staged: "modified", unstaged: "modified" })], "list", {}, opener(calls));
+  const rows = root.all((n) => n.tag === "button" && n.className.includes("fp-chrow"));
+  assert.equal(rows.length, 2);   // an entry changed on both sides is in both groups; both open the same net tab
+  rows[0].handlers.click({ detail: 1 });
+  rows[1].handlers.dblclick({});
+  assert.deepEqual(calls, [["open", "a.py", 1], ["keep", "a.py"]]);
+});
+
+test("without handlers, rows stay plain (the Branch comparison and history never open)", async () => {
+  const root = await drawn([entry("a.py")], "list");
+  assert.equal(root.all((n) => n.tag === "button" && n.className.includes("fp-chrow")).length, 0);
+  const file = gc.diffFields({ path: "a.py", status: "modified", additions: 1, deletions: 0 });
+  assert.equal(gv.diffFiles(helpers, { mode: "list", files: [{ ...file, entry: { path: "a.py" } }] }, {}).all((n) => n.tag === "button").length, 0);
+});
+
+test("tree rows open too and the row text is never markup", async () => {
+  const calls = [];
+  const root = await drawn([entry("src/<b>x.py", { staged: "added", unstaged: null })], "tree", {}, opener(calls));
+  const btn = root.all((n) => n.tag === "button" && n.className.includes("fp-chrow") && !n.className.includes("fp-chfold"))[0];
+  assert.ok(btn);
+  btn.handlers.click({ detail: 1 });
+  assert.deepEqual(calls, [["open", "src/<b>x.py", 1]]);
+  assert.ok(btn.all((n) => n.className === "fp-chbase")[0].textContent.includes("<b>x"));
+});
+
+test("the openable row has a button reset and a hover in the CSS", () => {
+  const css = fs.readFileSync(path.join(STATIC, "filepanel.css"), "utf8");
+  assert.match(css, /button\.fp-chopen[^{]*\{[^}]*background:\s*none/);
+  assert.match(css, /button\.fp-chopen:hover/);
+});

@@ -180,8 +180,14 @@
       return c;
     };
     const fileRow = (entry, name, depth, staged, unstaged, withFolder) => {
-      const row = el("div", "fp-chrow");
-      row.setAttribute("role", "group");
+      // a tracked, textual change opens as a diff tab: a real button (Enter and Space work natively), nothing else is clickable
+      const opens = Boolean(on.canOpen && on.canOpen(entry));
+      const row = el(opens ? "button" : "div", opens ? "fp-chrow fp-chopen" : "fp-chrow");
+      if (opens) {
+        row.type = "button";
+        row.addEventListener("click", (event) => on.openChange(entry, event));
+        row.addEventListener("dblclick", () => on.keepChange(entry));
+      } else row.setAttribute("role", "group");
       row.setAttribute("aria-label", [entry.path, entry.orig_path ? t("renamed from {path}", { path: entry.orig_path }) : "", [staged, unstaged].filter(Boolean).map((m) => m.label).join("; ")].filter(Boolean).join(". "));
       const nm = el("span", "fp-chname");
       if (depth) nm.style.paddingLeft = `${depth * INDENT_PX}px`;

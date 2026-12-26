@@ -820,6 +820,7 @@ function tabDropIndex(centers, x) {
             setView: (id) => { focusKey = `view:${id}`; gitChanges.setView(id); },
             toggleFolder: (path) => { focusKey = `fold:${path}`; gitChanges.toggleFolder(path); },
             foldAll: (paths, folded) => gitChanges.setAllFolders(paths, folded),
+            ...changeOpeners(),
           }));
         } else if (gitView === "history" && gitCommit?.state.place && gitProjects?.state.active) {
           list.setAttribute("aria-busy", String(gitCommit.state.status === "loading"));
@@ -1062,6 +1063,26 @@ function tabDropIndex(centers, x) {
         try { storageLocal?.setItem(SORT_KEY, JSON.stringify({ by, desc })); } catch { /* ignore */ }
         explorer.entries = sortEntries(explorer.rawEntries, by, desc);
         renderExplorer();
+      }
+      // A local change row opens as a diff tab: one click previews, a native second click or a double click keeps it.
+      function changeCard(entry) {
+        const place = gitProjects?.state.active;
+        const plan = root.GitDiffTab?.plan(entry);
+        if (!place || !plan) return null;
+        return root.GitDiffTab.card({ agent: explorer.agent, root: place.root, repo: place.path, plan, t });
+      }
+      function changeOpeners() {
+        if (!root.GitDiffTab || !root.DiffViewer) return {};
+        return {
+          canOpen: (entry) => Boolean(changeCard(entry)),
+          openChange: (entry, event) => {
+            gesture.clear();
+            const card = changeCard(entry);
+            const tab = card && openCard(card, { preview: true });
+            if (tab?.preview) gesture.note(event, tab.id);
+          },
+          keepChange: (entry) => { const card = changeCard(entry); if (card) keepKey(tabKey(card)); },
+        };
       }
       function entryRow(entry) {
         const li = el("li");
