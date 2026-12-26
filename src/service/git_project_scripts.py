@@ -470,9 +470,18 @@ oid "$headoid" || exit 16
 # Exit 0 prints, each line ending with LF:
 #   @STAGEDDIFF 1 / @HEADOID <oid> / @OLDMODE <mode> / @NEWMODE <mode> / @OLDOID <oid> / @NEWOID <oid> / @CHANGED <0|1> / @BYTES <n> / @DATA /
 #   <one base64 line, empty when not changed> / @END
+# Fingerprint of the whole index (stage, mode, id and path of every entry; nothing is written).
+_INDEX_FP = r"""
+indexfp() {
+  git ls-files -s -z 2>/dev/null > "$tmp/all" || exit 11
+  git hash-object --stdin < "$tmp/all" 2>/dev/null || exit 11
+}
+"""
+
 STAGED_FILE_DIFF = _HELPERS + _GIT_READY + _FILE_DIFF_START + r"""
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/recall-staged.XXXXXX") || exit 11
 trap 'rm -rf "$tmp"' EXIT
+""" + _INDEX_FP + r"""
 tab=$(printf '\t')
 entries() {
   git ls-files -s -z -- "$path" 2>/dev/null > "$tmp/idx" || exit 11
@@ -481,21 +490,39 @@ entries() {
   hc=$(tr -cd '\000' < "$tmp/head" | wc -c | tr -d ' ')
 }
 entries
+case "${want:-}" in ''|A|D) ;; *) exit 23;; esac
+if [ -n "${want:-}" ]; then
+  [ "${xhead:-}" = "$headoid" ] && [ -n "${xindex:-}" ] && [ "$(indexfp)" = "$xindex" ] || exit 25
+fi
 [ "$ic" = 0 ] && [ "$hc" = 0 ] && exit 24
-[ "$ic" = 1 ] && [ "$hc" = 1 ] || exit 23
+if [ "${want:-}" = A ] && [ "$ic" = 1 ] && [ "$hc" = 0 ]; then
+  :
+elif [ "${want:-}" = D ] && [ "$ic" = 0 ] && [ "$hc" = 1 ]; then
+  :
+else
+  [ "$ic" = 1 ] && [ "$hc" = 1 ] && [ -z "${want:-}" ] || exit 23
+fi
 # `<mode> <oid> <stage><TAB><path>` and `<mode> <type> <oid><TAB><path>`; control characters are refused above, so one line each
-irec=$(tr '\000' '\n' < "$tmp/idx")
-hrec=$(tr '\000' '\n' < "$tmp/head")
-[ "${irec#*"$tab"}" = "$path" ] && [ "${hrec#*"$tab"}" = "$path" ] || exit 23
-set -- ${irec%%"$tab"*}
-newmode=$1 newoid=$2 stage=$3
-set -- ${hrec%%"$tab"*}
-oldmode=$1 oldtype=$2 oldoid=$3
-[ "$stage" = 0 ] && [ "$oldtype" = blob ] || exit 23
-case "$oldmode" in 100644|100755) ;; *) exit 23;; esac
-case "$newmode" in 100644|100755) ;; *) exit 23;; esac
-oid "$newoid" && oid "$oldoid" || exit 11
-if [ "$newmode" = "$oldmode" ] && [ "$newoid" = "$oldoid" ]; then
+oldmode= oldoid= newmode= newoid=
+if [ "$ic" = 1 ]; then
+  irec=$(tr '\000' '\n' < "$tmp/idx")
+  [ "${irec#*"$tab"}" = "$path" ] || exit 23
+  set -- ${irec%%"$tab"*}
+  newmode=$1 newoid=$2 stage=$3
+  [ "$stage" = 0 ] || exit 23
+  case "$newmode" in 100644|100755) ;; *) exit 23;; esac
+  oid "$newoid" || exit 11
+fi
+if [ "$hc" = 1 ]; then
+  hrec=$(tr '\000' '\n' < "$tmp/head")
+  [ "${hrec#*"$tab"}" = "$path" ] || exit 23
+  set -- ${hrec%%"$tab"*}
+  oldmode=$1 oldtype=$2 oldoid=$3
+  [ "$oldtype" = blob ] || exit 23
+  case "$oldmode" in 100644|100755) ;; *) exit 23;; esac
+  oid "$oldoid" || exit 11
+fi
+if [ "$ic" = 1 ] && [ "$hc" = 1 ] && [ "$newmode" = "$oldmode" ] && [ "$newoid" = "$oldoid" ]; then
   size=0
   enc=
   changed=0
@@ -510,14 +537,44 @@ else
   } | head -c "$((limit + 1))" > "$tmp/out"
   [ "$?" = 0 ] || exit 11
 """ + _FRAME_CHECK + r"""
-  [ "$size" -gt 0 ] || exit 11
+  # an intent-to-add entry has an index record but no patch
+  if [ "$size" -le 0 ]; then [ -n "${want:-}" ] && exit 23; exit 11; fi
 fi
 cp "$tmp/idx" "$tmp/idx0" && cp "$tmp/head" "$tmp/head0" || exit 11
 entries
 cmp -s "$tmp/idx" "$tmp/idx0" && cmp -s "$tmp/head" "$tmp/head0" || exit 11
 [ "$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" = "$headoid" ] || exit 11
+if [ -n "${want:-}" ]; then [ "$(indexfp)" = "$xindex" ] || exit 25; fi
 printf '@STAGEDDIFF 1\n@HEADOID %s\n@OLDMODE %s\n@NEWMODE %s\n@OLDOID %s\n@NEWOID %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
   "$headoid" "$oldmode" "$newmode" "$oldoid" "$newoid" "$changed" "$size" "$enc"
+"""
+
+# needs: base, root, gitdir, common, limit (digits). Metadata of the staged (HEAD to index) comparison of the whole project, used
+# only to classify one file as a genuine addition or deletion: one bounded `git diff-index --cached -z --raw --numstat -M` against
+# the pinned HEAD (the same record format as `COMPARE_DIFF`; intent-to-add entries do not appear, nothing in the working tree or
+# of the untracked files is read, no content is returned, nothing is written). The fingerprint of the whole index is taken before
+# and after and must agree (11 otherwise). Exit codes of `STATUS` (9 to 13), 16 unborn HEAD, 17 shallow. Exit 0 prints:
+#   @STAGEDCOMPARE 1 / @HEADOID <oid> / @INDEXFP <oid> / @BYTES <n> / @DATA / <one base64 line> / @END
+STAGED_COMPARE = _HELPERS + _GIT_READY + r"""
+case "$limit" in ''|*[!0-9]*) exit 9;; esac
+headoid=$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)
+oid "$headoid" || exit 16
+[ -e "$common/shallow" ] && exit 17
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/recall-stagedcmp.XXXXXX") || exit 11
+trap 'rm -rf "$tmp"' EXIT
+""" + _INDEX_FP + r"""
+fp1=$(indexfp)
+oid "$fp1" || exit 11
+{
+  git -c diff.renames=true -c diff.renameLimit=1000 -c diff.ignoreSubmodules=all -c core.quotePath=false -c diff.external= \
+    diff-index --cached -z --raw --numstat -M --no-ext-diff --no-textconv --no-color --no-abbrev "$headoid" -- 2>/dev/null
+  echo $? > "$tmp/rc"
+} | head -c "$((limit + 1))" > "$tmp/out"
+[ "$?" = 0 ] || exit 11
+""" + _FRAME_CHECK + r"""
+[ "$(indexfp)" = "$fp1" ] || exit 11
+[ "$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" = "$headoid" ] || exit 11
+printf '@STAGEDCOMPARE 1\n@HEADOID %s\n@INDEXFP %s\n@BYTES %s\n@DATA\n%s\n@END\n' "$headoid" "$fp1" "$size" "$enc"
 """
 
 # needs: as `STAGED_FILE_DIFF`. Internal contract of the unstaged (index to working tree) diff of ONE already tracked regular

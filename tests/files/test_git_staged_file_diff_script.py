@@ -89,9 +89,19 @@ exit $rc
         git(self.root, "reset", "-q", "--soft", "HEAD~1")
         return new
 
-    def run_script(self, path="a.txt", limit=LIMIT, hostile_env=None, path_env=None):
+    def pins(self):
         text = scripts.assign(base=str(self.base), root=str(self.root), gitdir=str(self.gitdir), common=str(self.common),
-                              path=path, limit=limit) + scripts.STAGED_FILE_DIFF
+                              limit=LIMIT) + scripts.STAGED_COMPARE
+        r = subprocess.run(["bash", "-c", text], cwd=self.base, env={"PATH": os.environ["PATH"], "HOME": str(self.base)},
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        lines = r.stdout.split("\n")
+        return dict(xhead=lines[1].split(" ", 1)[1], xindex=lines[2].split(" ", 1)[1])
+
+    def run_script(self, path="a.txt", limit=LIMIT, hostile_env=None, path_env=None, want=None, pins=None):
+        extra = {} if want is None else dict(want=want, **(pins or self.pins()))
+        text = scripts.assign(base=str(self.base), root=str(self.root), gitdir=str(self.gitdir), common=str(self.common),
+                              path=path, limit=limit, **extra) + scripts.STAGED_FILE_DIFF
         env = {"PATH": path_env or os.environ["PATH"], "HOME": str(self.base), **(hostile_env or {})}
         return subprocess.run(["bash", "-c", text], cwd=self.base, env=env, capture_output=True, text=True, timeout=60)
 
@@ -216,6 +226,54 @@ exit $rc
         git(self.root, "reset", "-q", "--hard")
         git(self.root, "update-index", "--add", "--cacheinfo", f"160000,{git(self.root, 'rev-parse', 'HEAD')},mod")
         self.fails(23, "mod")
+
+    def test_explicit_staged_addition_and_deletion(self):
+        self.stage("new.txt", "x\ny\n")
+        self.stage("empty.txt", "")
+        self.stage("img.bin", b"\0\1")
+        self.stage("sp ace [1].txt", "s\n")
+        git(self.root, "rm", "-q", "-f", "a.txt")
+        for name in ("new.txt", "empty.txt", "a.txt"):
+            self.fails(23, name)
+        got = self.ok("new.txt", want="A")
+        self.assertEqual((got["CHANGED"], got["OLDMODE"], got["OLDOID"], got["NEWMODE"]), ("1", "", "", "100644"))
+        self.assertEqual(got["NEWOID"], git(self.root, "rev-parse", ":new.txt"))
+        self.assertEqual([l.text for h in parse_file_diff(got["RAW"]).hunks for l in h.lines if l.kind == "added"], ["x", "y"])
+        got = self.ok("a.txt", want="D")
+        self.assertEqual((got["OLDMODE"], got["NEWMODE"], got["NEWOID"], parse_file_diff(got["RAW"]).deletions), ("100644", "", "", 20))
+        self.assertEqual(parse_file_diff(self.ok("empty.txt", want="A")["RAW"]).hunks, ())
+        self.assertTrue(parse_file_diff(self.ok("img.bin", want="A")["RAW"]).binary)
+        self.assertEqual(parse_file_diff(self.ok("sp ace [1].txt", want="A")["RAW"]).additions, 1)
+        self.fails(23, "new.txt", want="D")
+        self.fails(23, "a.txt", want="A")
+        self.fails(23, "new.txt", want="X")
+        self.fails(24, "missing.txt", want="A")
+
+    def test_explicit_kind_refuses_a_modified_symlink_or_gitlink_entry(self):
+        self.stage("a.txt", LINES.replace("line 10\n", "ten\n"))
+        self.fails(23, want="A")
+        self.fails(23, want="D")
+        os.symlink("t", self.root / "ln")
+        git(self.root, "add", "ln")
+        self.fails(23, "ln", want="A")
+        git(self.root, "update-index", "--add", "--cacheinfo", f"160000,{git(self.root, 'rev-parse', 'HEAD')},mod")
+        self.fails(23, "mod", want="A")
+
+    def test_stale_head_or_index_pins_are_refused_before_any_patch(self):
+        self.stage("new.txt", "x\n")
+        good = self.pins()
+        self.fails(25, "new.txt", want="A", pins={**good, "xhead": "0" * 40})
+        self.fails(25, "new.txt", want="A", pins={**good, "xindex": "0" * 40})
+        self.fails(25, "new.txt", want="A", pins={"xhead": good["xhead"], "xindex": ""})
+        self.stage("other.txt", "o\n")  # any index change moves the fingerprint, even of another path
+        self.fails(25, "new.txt", want="A", pins=good)
+        self.assertEqual(self.ok("new.txt", want="A")["CHANGED"], "1")
+
+    def test_intent_to_add_is_never_shown_as_an_addition(self):
+        (self.root / "ita.txt").write_text("x\n")
+        git(self.root, "add", "-N", "ita.txt")
+        r = self.run_script("ita.txt", want="A")
+        self.assertEqual((r.returncode, r.stdout), (23, ""))
 
     def test_symlink_unchanged_and_changed_are_refused(self):
         os.symlink("t1", self.root / "ln")

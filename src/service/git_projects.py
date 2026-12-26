@@ -16,14 +16,14 @@ import re
 
 from src.config.settings import FILE_PANEL
 from src.service.files import FileError, clean_path
-from src.service.git_compare import CompareTooLarge, GitCompareError, decode_compare, parse_compare
+from src.service.git_compare import CompareHeader, CompareTooLarge, GitCompareError, decode_compare, parse_compare
 from src.service.git_commit import CommitRequestError, GitCommitError, commit_request, decode_commit
 from src.service.git_history import (GitHistoryError, HistoryRequestError, HistoryTooDeep, decode_history,
                                      history_request, parse_history)
 from src.service.git_diff import MAX_PATCH_BYTES
-from src.service.git_file_diff import FileDiffTooLarge, GitFileDiffError, decode_file_diff
+from src.service.git_file_diff import FileDiffTooLarge, GitFileDiffError, decode_file_diff, decode_staged_compare
 from src.service.git_project_scripts import (BRANCH_FILE_DIFF, COMMIT_DIFF, COMMIT_FILE_DIFF, COMMON, COMPARE_DIFF, HISTORY, NET_FILE_DIFF,
-                                             READ, ROOT, STAGED_FILE_DIFF, STATUS, UNSTAGED_FILE_DIFF, VERIFY, assign)
+                                             READ, ROOT, STAGED_COMPARE, STAGED_FILE_DIFF, STATUS, UNSTAGED_FILE_DIFF, VERIFY, assign)
 from src.service.git_status import GitStatusError, StatusTooLarge, decode_envelope, parse_status
 
 STATUS_MAX_ENTRIES = 5000  # records of one status answer
@@ -560,7 +560,10 @@ def _classify(panel, session, scope: str, common: str, project: str, base: str, 
     metadata was read at are returned so the patch script refuses to run on a different pair.
     """
     hide = _hider(session, project, base)
-    if kind == "branch":
+    if kind == "staged":
+        result = panel._run(session, "file_panel_git_staged_compare", "git staged comparison",
+                            scope + assign(common=common, limit=COMPARE_RAW_LIMIT) + STAGED_COMPARE)
+    elif kind == "branch":
         result = panel._run(session, "file_panel_git_compare", "git branch comparison",
                             scope + assign(common=common, ref=ref, limit=COMPARE_RAW_LIMIT) + COMPARE_DIFF)
     else:
@@ -570,7 +573,12 @@ def _classify(panel, session, scope: str, common: str, project: str, base: str, 
     if result.exit_code != 0 or getattr(result, "truncated", False):
         raise _unsupported_diff()
     try:
-        if kind == "branch":
+        if kind == "staged":
+            head, fp, raw = decode_staged_compare(result.stdout, COMPARE_RAW_LIMIT)
+            parsed = parse_compare(raw, CompareHeader("staged", head, head, head, False), hide, COMPARE_MAX_FILES)
+            files, partial = parsed.files, parsed.partial
+            pins = dict(xhead=head, xindex=fp)
+        elif kind == "branch":
             header, raw = decode_compare(result.stdout, COMPARE_RAW_LIMIT, ref)
             parsed = parse_compare(raw, header, hide, COMPARE_MAX_FILES)
             files, partial = parsed.files, parsed.partial
@@ -612,10 +620,12 @@ def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", 
     commit and parent are validated separately before any backend is contacted, then the protected check runs on the file path
     before the diff script exists in any command: a protected file is `protected_path`, whatever its state. Added, deleted,
     renamed, copied, symlinked, submodule and type-changed files are `file_diff_unsupported` and never name a rename origin, so
-    a visible file cannot disclose a protected path. A regular-file addition or deletion is shown only for `branch` and `commit`:
-    after the script refuses the plain diff, the same comparison's metadata (`_classify`) must call it exactly one added or
-    deleted regular file, and the patch script is run again on the same pinned ids, never on a classification from the caller. All ids come from the repository. Every frame names the HEAD id the script
-    pinned and rechecked (`head`).
+    a visible file cannot disclose a protected path. A regular-file addition or deletion is shown for `staged`, `branch` and non-root
+    `commit`: after the script refuses the plain diff, the metadata of the same comparison (`_classify`; for `staged` HEAD to
+    index, never the working tree or untracked files) must call it exactly one added or deleted regular file, and the patch
+    script is run again on the same pinned ids (for `staged` also the index fingerprint), never on a classification from the
+    caller. In `unstaged` and `net` such files stay unsupported. All ids come from the repository. Every frame names the HEAD id
+    the script pinned and rechecked (`head`).
     """
     file, kind, ref, commit, index = file_diff_request(file, kind, ref, commit, parent)
     path, session, base, project, _, common, _, scope = _scope(panel, root, path)
@@ -628,7 +638,7 @@ def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", 
         values.update(commit=commit, parent="" if index is None else index)
     result = panel._run(session, "file_panel_git_file_diff", "git file diff", scope + assign(**values) + FILE_DIFF_KINDS[kind])
     change = None
-    if result.exit_code == 23 and kind in ("branch", "commit"):
+    if result.exit_code == 23 and kind in ("staged", "branch", "commit"):
         change, pins = _classify(panel, session, scope, common, project, base, kind, ref, commit, index, file)
         result = panel._run(session, "file_panel_git_file_diff", "git file diff",
                             scope + assign(**values, want=change, **pins) + FILE_DIFF_KINDS[kind])

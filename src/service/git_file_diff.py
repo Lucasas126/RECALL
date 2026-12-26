@@ -7,7 +7,7 @@ HEAD), the object ids (one width, never all zeros), the modes (regular files onl
 size, the canonical base64 payload and the patch itself (`parse_file_diff`). It never uses a path from the answer, and the result
 keeps the parsed hunks but not the raw patch. `@CHANGED 0` must have an empty payload and equal sides, `@CHANGED 1` a real
 change; a root commit takes no parent selector, has an empty old side and is compared with the empty tree; an addition is not
-valid anywhere else, except when the caller names it (`change`, `branch` and non-root `commit` only): `"A"` or `"D"` is a plain
+valid anywhere else, except when the caller names it (`change`, `staged`, `branch` and non-root `commit` only): `"A"` or `"D"` is a plain
 addition (empty old side) or deletion (empty new side) of a regular file, always changed, with a patch that carries exactly the
 matching `new file mode`/`deleted file mode` line and only added/deleted lines. Any deviation raises `GitFileDiffError` (over a size limit: `FileDiffTooLarge`), whose message is fixed text
 and never contains input. A request that is itself invalid raises `ValueError` (`CommitRequestError` for the commit arguments).
@@ -104,7 +104,7 @@ def decode_file_diff(text: str, kind: str, *, ref: str | None = None, commit: st
         raise _fail("limit")
     if (ref is not None) != (kind == "branch") or (commit is not None) != (kind == "commit") or (parent is not None and kind != "commit"):
         raise _fail("request")
-    if change not in (None, "A", "D") or (change is not None and kind not in ("branch", "commit")):
+    if change not in (None, "A", "D") or (change is not None and kind not in ("staged", "branch", "commit")):
         raise _fail("request")
     if head_oid is not None and (not isinstance(head_oid, str) or not _OID.fullmatch(head_oid)):
         raise _fail("request")
@@ -193,11 +193,11 @@ def _fields(kind: str, v: dict[str, str], ref: str | None, commit: str | None, p
             head_oid: str | None, change: str | None = None) -> GitFileDiff:
     """The request-bound fields of the frame as a result without a diff."""
     if kind == "staged":
-        _oids(v["HEADOID"], v["OLDOID"], v["NEWOID"])
+        old_mode, new_mode, old_oid, new_oid = _sides(v, change)
+        _oids(v["HEADOID"], *(o for o in (old_oid, new_oid) if o is not None))
         if head_oid is not None and v["HEADOID"] != head_oid:
             raise _fail("head")
-        return GitFileDiff(kind, v["CHANGED"] == "1", None, _mode(v["OLDMODE"]), _mode(v["NEWMODE"]), v["OLDOID"], v["NEWOID"],
-                           v["HEADOID"])
+        return GitFileDiff(kind, v["CHANGED"] == "1", None, old_mode, new_mode, old_oid, new_oid, v["HEADOID"])
     if kind == "unstaged":
         _oids(v["HEADOID"], v["INDEXOID"])
         if head_oid is not None and v["HEADOID"] != head_oid:
@@ -253,3 +253,22 @@ def _fields(kind: str, v: dict[str, str], ref: str | None, commit: str | None, p
         _oids(new_oid, width=width)
     return GitFileDiff(kind, v["CHANGED"] == "1", None, old_mode, new_mode, old_oid, new_oid, v["HEADOID"],
                        None, None, v["BASEOID"], commit, chosen)
+
+
+def decode_staged_compare(text: str, max_bytes: int) -> tuple[str, str, bytes]:
+    """(HEAD id, index fingerprint, raw bytes) of a `@STAGEDCOMPARE 1` envelope (see `STAGED_COMPARE`)."""
+    if not isinstance(text, str) or len(text) > ((max_bytes + 2) // 3) * 4 + 1024:
+        raise _fail("envelope")
+    lines = text.split("\n")
+    if len(lines) != 8 or lines[-1] != "" or lines[0] != "@STAGEDCOMPARE 1" or lines[4] != "@DATA" or lines[6] != "@END":
+        raise _fail("envelope")
+    values = []
+    for line, key in zip(lines[1:4], ("HEADOID", "INDEXFP", "BYTES")):
+        if not line.startswith(f"@{key} "):
+            raise _fail("envelope")
+        values.append(line[len(key) + 2:])
+    head, fingerprint, size = values
+    _oids(head, fingerprint)
+    if not _COUNT.fullmatch(size) or int(size) > max_bytes:
+        raise _fail("length")
+    return head, fingerprint, _payload(lines[5], int(size))

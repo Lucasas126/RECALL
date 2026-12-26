@@ -147,6 +147,8 @@ class FileDiffServiceTests(unittest.TestCase):
         git(self.repo, "add", "new.txt")
         for kind in ("staged", "net", "unstaged"):
             for name in ("secret.txt", "moved.txt", "new.txt"):
+                if (kind, name) == ("staged", "new.txt"):
+                    continue  # a genuine staged addition is shown (see the staged tests)
                 with self.subTest(kind=kind, name=name):
                     self.assertEqual(self.code(kind, name)[1], "file_diff_unsupported")
         self.commit("rename")
@@ -410,6 +412,96 @@ class FileDiffServiceTests(unittest.TestCase):
             for name in ("secret-new.txt", "secret.txt"):
                 self.assertEqual(self.code(kind, name, **extra), (403, "protected_path"))
         self.assertNotIn("FILE_DIFF", calls)
+
+    # ------------------------------------------------------------------ staged additions and deletions (HEAD to index)
+    def test_staged_additions_and_deletions(self) -> None:
+        (self.repo / "new.txt").write_text("x\ny\n")
+        (self.repo / "empty.txt").write_text("")
+        (self.repo / "img.bin").write_bytes(b"\0\1\2")
+        (self.repo / "sp ace [1].txt").write_text("s\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "rm", "-q", "-f", "a.txt")
+        body = self.diff("staged", "new.txt")
+        self.assertEqual((body["changed"], body["old_mode"], body["old_oid"], body["new_mode"]), (True, None, None, "100644"))
+        self.assertEqual((self.added(body), body["head"]), (["x", "y"], git(self.repo, "rev-parse", "HEAD")))
+        self.assertEqual(self.diff("staged", "empty.txt")["diff"]["hunks"], [])
+        self.assertTrue(self.diff("staged", "img.bin")["diff"]["binary"])
+        self.assertEqual(self.added(self.diff("staged", "sp ace [1].txt")), ["s"])
+        gone = self.diff("staged", "a.txt")
+        self.assertEqual((gone["new_mode"], gone["new_oid"], gone["diff"]["deletions"]), (None, None, 20))
+        # unstaged and net keep refusing them
+        self.assertEqual(self.code("net", "new.txt")[1], "file_diff_unsupported")
+        self.assertEqual(self.code("unstaged", "new.txt")[1], "file_diff_unsupported")
+
+    def test_staged_working_tree_and_untracked_files_are_not_read(self) -> None:
+        (self.repo / "new.txt").write_text("staged\n")
+        git(self.repo, "add", "new.txt")
+        (self.repo / "new.txt").write_text("worktree\n")
+        (self.repo / "untracked.txt").write_text("u\n")
+        self.assertEqual(self.added(self.diff("staged", "new.txt")), ["staged"])
+        self.assertEqual(self.code("staged", "untracked.txt")[1], "file_diff_not_found")
+
+    def test_staged_renames_are_unsupported_and_protection_is_path_based(self) -> None:
+        git(self.repo, "mv", "secret.txt", "visible.txt")
+        git(self.repo, "add", "-A")
+        self.session.rules = Mock(reason=lambda path, cwd=".": "protected" if "secret" in path else None)
+        err = self.refused("staged", "visible.txt")
+        self.assertEqual(err.body.get("code"), "file_diff_unsupported")
+        self.assertNotIn("secret", str(err.body).lower())
+        self.assertEqual(self.code("staged", "secret.txt"), (403, "protected_path"))
+
+    def test_staged_independent_copy_of_an_unchanged_protected_file_stays_readable(self) -> None:
+        (self.repo / "copy.txt").write_text(LINES)
+        git(self.repo, "add", "-A")
+        self.session.rules = Mock(reason=lambda path, cwd=".": "protected" if "secret" in path else None)
+        self.assertEqual(self.added(self.diff("staged", "copy.txt")), [f"line {n}" for n in range(1, 21)])
+        self.assertEqual(self.code("staged", "secret.txt"), (403, "protected_path"))
+
+    def test_staged_partial_comparison_refuses_the_reclassification(self) -> None:
+        (self.repo / "new.txt").write_text("x\n")
+        (self.repo / "secret-new.txt").write_text("S\n")
+        git(self.repo, "add", "-A")
+        self.session.rules = Mock(reason=lambda path, cwd=".": "protected" if "secret" in path else None)
+        self.assertEqual(self.code("staged", "new.txt"), (400, "file_diff_unsupported"))
+        self.assertEqual(self.code("staged", "secret-new.txt"), (403, "protected_path"))
+
+    def test_staged_index_or_head_drift_is_stale(self) -> None:
+        (self.repo / "new.txt").write_text("x\n")
+        git(self.repo, "add", "new.txt")
+        real = self.session.backend.run
+        state = {"moved": False}
+
+        def moving(command, *a, **kw):
+            if "want=" in command and not state["moved"]:
+                state["moved"] = True
+                (self.repo / "other.txt").write_text("o\n")
+                git(self.repo, "add", "other.txt")
+            return real(command, *a, **kw)
+
+        self.session.backend.run = moving
+        self.assertEqual(self.code("staged", "new.txt"), (409, "file_diff_stale"))
+        self.assertTrue(state["moved"])
+        self.session.backend.run = real
+        self.assertEqual(self.added(self.diff("staged", "new.txt")), ["x"])
+
+    def test_staged_intent_to_add_symlink_and_gitlink_are_unsupported(self) -> None:
+        (self.repo / "ita.txt").write_text("x\n")
+        git(self.repo, "add", "-N", "ita.txt")
+        os.symlink("a.txt", self.repo / "ln")
+        git(self.repo, "add", "ln")
+        git(self.repo, "update-index", "--add", "--cacheinfo", f"160000,{git(self.repo, 'rev-parse', 'HEAD')},mod")
+        for name in ("ita.txt", "ln", "mod"):
+            with self.subTest(name=name):
+                self.assertEqual(self.code("staged", name)[1], "file_diff_unsupported")
+
+    def test_staged_rename_limit_and_audit_tools(self) -> None:
+        (self.repo / "new.txt").write_text("x\n")
+        git(self.repo, "rm", "-q", "-f", "a.txt")
+        git(self.repo, "add", "new.txt")
+        with patch("src.service.git_projects._RENAME_LIMIT", 0):
+            self.assertEqual(self.code("staged", "new.txt"), (400, "file_diff_unsupported"))
+        self.assertEqual(self.added(self.diff("staged", "new.txt")), ["x"])
+        self.assertIn("file_panel_git_staged_compare", self.audit.read_text(encoding="utf-8"))
 
     def test_protected_project_folder_is_refused_before_the_scope(self) -> None:
         self.session.rules = Mock(reason=lambda path, cwd=".": "protected" if path.startswith("proj") else None)
