@@ -1162,7 +1162,7 @@ function tabDropIndex(centers, x) {
         if (kind === "commit") {
           return {
             canOpenCompare: (file) => Boolean(commitCard(file)),
-            openCompare: (file, event, key) => { gesture.clear(); const card = commitCard(file); const origin = card ? captureOrigin(key) : null; const tab = card && openCard(card, { preview: true }); if (tab) tab.origin = origin; if (tab?.preview) gesture.note(event, tab.id); },
+            openCompare: (file, event, key) => { gesture.clear(); const card = commitCard(file); const origin = card ? captureOrigin(key) : null; const tab = card && openCard(card, { preview: true }); if (tab) tab.origin = origin; if (tab?.preview) gesture.note(event, tab.id); if (tab && store.active === tab.id) panels.get(tab.id)?.focusContent?.(); },
             keepCompare: (file) => { const card = commitCard(file); if (card) keepKey(tabKey(card)); },
           };
         }
@@ -1172,6 +1172,7 @@ function tabDropIndex(centers, x) {
           const tab = card && openCard(card, { preview: true });
           if (tab) tab.origin = origin;
           if (tab?.preview) gesture.note(event, tab.id);
+          if (tab && store.active === tab.id) panels.get(tab.id)?.focusContent?.();   // so Esc works at once
         };
         const keep = (card) => { if (card) keepKey(tabKey(card)); };
         return {

@@ -111,10 +111,21 @@
 
   function createDiffTab({ client, t = defaultT, el, icon = null, tab, createViewer, onSelect = () => {} }) {
     const element = el("div", "fp-diff");
+    element.setAttribute("tabindex", "-1");   // a stable place for the focus while the diff is read or when it fails (no tab stop)
     const state = { status: "idle", error: null };
     const viewer = createViewer({ onChange: () => syncToolbar() });
     viewer.element.hidden = true;
-    let token = 0, abort = null, focusKind = null;
+    let token = 0, abort = null, focusKind = null, wantViewer = false;
+    // Is the focus inside this tab (its own node, the viewer, a button)?
+    const holdsFocus = () => Boolean(element.focused || viewer.element.focused || (typeof document !== "undefined" && document.activeElement && typeof element.contains === "function" && element.contains(document.activeElement)));
+    // After a Git list opened this tab: the viewer when it is drawn, otherwise the tab itself, and the viewer when the answer
+    // comes only if the focus is still here (a late answer never takes focus from somewhere else).
+    function focusContent() {
+      if (state.status === "disposed") return;
+      if (state.status === "ready") { wantViewer = false; viewer.element.focus?.(); return; }
+      wantViewer = true;
+      element.focus?.();
+    }
     const kindNow = () => tab.diff.kind;
 
     function stop() { token++; if (abort) { abort.abort(); abort = null; } viewer.cancel(); }
@@ -231,6 +242,8 @@
       abort = ctl;
       state.status = "loading";
       state.error = null;
+      if (!wantViewer && holdsFocus()) wantViewer = true;   // a refresh: the viewer is hidden while reading, so keep the focus in the tab
+      if (wantViewer) element.focus?.();
       viewer.element.hidden = true;
       paint(null, note(t("Reading the changes…")));
       element.setAttribute("aria-busy", "true");
@@ -251,6 +264,8 @@
         }
         paint(answer, extra);
         viewer.element.hidden = false;
+        if (wantViewer && holdsFocus()) viewer.element.focus?.();
+        wantViewer = false;
       }).catch((error) => fail(error, mine));
     }
     function fail(error, mine) {
@@ -260,6 +275,7 @@
       state.error = error;
       element.removeAttribute("aria-busy");
       viewer.element.hidden = true;
+      wantViewer = false;
       const known = FAILURES[error?.reason] || FAILURES[error?.code];
       const text = error?.code === "declined" ? t("Browsing was not allowed.") : known ? t(known) : t("The diff could not be shown.");
       paint(null, note(text, true));
@@ -276,7 +292,7 @@
       element.replaceChildren();
       element.removeAttribute("aria-busy");
     }
-    return { element, state, load, select, focusSelector, dispose };
+    return { element, state, load, select, focusSelector, focusContent, dispose };
   }
 
   // The panel of a diff tab: a controller mounted in the document body of `entry`. The selector retargets the tab in the store;
@@ -296,6 +312,7 @@
     });
     entry.docBody.replaceChildren(ctl.element);
     entry.render = () => ctl.load();
+    entry.focusContent = () => ctl.focusContent();
     entry.dispose = () => ctl.dispose();
     return ctl;
   }

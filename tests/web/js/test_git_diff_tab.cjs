@@ -1055,3 +1055,55 @@ test("toolbar sync: a progress or resize notice from the viewer steals no focus,
   r.viewer.opts.onChange(r.viewer.state);
   assert.equal(r.ctl.element.all((x) => x.focused).length, 0, "no element took focus");
 });
+
+// ---- focus transfer: opening a diff from a Git list leaves focus inside the diff tab, so Esc (bound on the panel) works
+test("focus: the tab has a stable focus target while loading; focusContent moves there, then to the viewer once ready", async () => {
+  const r = trig();
+  assert.equal(r.ctl.element.attrs.tabindex, "-1", "the tab itself can hold focus");
+  r.ctl.load();
+  r.ctl.focusContent();
+  assert.equal(r.ctl.element.focused, true, "loading: the scoped diff target");
+  assert.equal(r.viewer.element.focused, false);
+  r.requests[0].d.resolve(answer("src/a.py", "net"));
+  await settle();
+  assert.equal(r.viewer.element.focused, true, "the answer arrived while the tab still held focus: the viewer takes it");
+  const w = await loaded();
+  w.viewer.element.focused = false;
+  w.ctl.focusContent();
+  assert.equal(w.viewer.element.focused, true, "already ready: straight to the viewer");
+});
+
+test("focus: a late answer never steals focus that the person moved elsewhere", async () => {
+  const r = trig();
+  r.ctl.load();
+  r.ctl.focusContent();
+  r.ctl.element.focused = false;   // focus went to another place (a tab, the chat, a field)
+  r.requests[0].d.resolve(answer("src/a.py", "net"));
+  await settle();
+  assert.equal(r.viewer.element.focused, false);
+  assert.equal(r.ctl.element.focused, false);
+});
+
+test("focus: an error keeps the focus on the tab; a refresh keeps focus inside instead of dropping it with the hidden viewer", async () => {
+  const bad = trig();
+  bad.ctl.load();
+  bad.ctl.focusContent();
+  bad.requests[0].d.reject(Object.assign(new Error("x"), { reason: "file_diff_not_found" }));
+  await settle();
+  assert.equal(bad.ctl.element.focused, true);
+  assert.equal(bad.viewer.element.focused, false);
+  const r = await loaded();
+  r.viewer.element.focused = true;
+  r.ctl.load();   // Refresh while the viewer has focus: the viewer is hidden while reading
+  assert.equal(r.ctl.element.focused, true);
+  r.requests[1].d.resolve(answer("src/a.py", "net"));
+  await settle();
+  assert.equal(r.viewer.element.focused, true, "and back on the viewer when the new answer is drawn");
+});
+
+test("focus: mountPanel gives the panel a focusContent that the explorer calls after opening", () => {
+  const src = fs.readFileSync(path.join(STATIC, "filepanel.js"), "utf8");
+  assert.match(src, /focusContent/);
+  const mount = fs.readFileSync(path.join(STATIC, "gitdifftab.js"), "utf8");
+  assert.match(mount, /entry\.focusContent\s*=/);
+});
