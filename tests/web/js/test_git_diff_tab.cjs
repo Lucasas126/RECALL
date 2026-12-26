@@ -1006,3 +1006,9 @@ test("toolbar: the module wires nothing global (no keyboard handler of its own, 
   const src = fs.readFileSync(path.join(STATIC, "gitdifftab.js"), "utf8");
   assert.ok(!/localStorage|sessionStorage|keydown/.test(src));
 });
+
+test("the panel hands the controller's viewer options (onChange) to the viewer it creates", () => {
+  const src = fs.readFileSync(path.join(STATIC, "filepanel.js"), "utf8");
+  assert.match(src, /createViewer:\s*\(options\)\s*=>\s*\{\s*const viewer = root\.DiffViewer\.createDiffViewer\(\{ el, t, \.\.\.options \}\)/);
+  assert.match(src, /store, tab, entry, client, t, el, icon,/);
+});

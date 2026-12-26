@@ -1554,8 +1554,8 @@ function tabDropIndex(centers, x) {
         // a diff tab shows the diff controller instead of a document; no download (there is no file to fetch)
         root.GitDiffTab.mountPanel({
           store, tab, entry, client, t, el, icon,
-          createViewer: () => {
-            const viewer = root.DiffViewer.createDiffViewer({ el, t });
+          createViewer: (options) => {
+            const viewer = root.DiffViewer.createDiffViewer({ el, t, ...options });
             if (typeof ResizeObserver === "function") viewer.watch(panel);
             return viewer;
           },
