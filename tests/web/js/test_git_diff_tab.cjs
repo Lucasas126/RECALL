@@ -276,9 +276,13 @@ test("client gitDiff: one GET to git/diff with the scope and the request, an abo
 });
 
 // ---- the tab controller
-function fakeViewer() {
-  const v = { element: el("div", "dv"), shown: [], cancelled: 0, destroyed: 0, fail: null,
-    show(a) { if (v.fail) throw v.fail; v.shown.push(a); }, cancel() { v.cancelled++; }, destroy() { v.destroyed++; }, state: { status: "idle" } };
+function fakeViewer(opts = {}) {
+  const v = { element: el("div", "dv"), shown: [], cancelled: 0, destroyed: 0, fail: null, calls: [], opts,
+    setWrap(x) { v.calls.push(["wrap", x]); v.state.wrap = x === null ? v.state.layout === "split" : x; v.opts.onChange?.(v.state); },
+    setLayout(x) { v.calls.push(["layout", x]); v.state.wanted = x; v.state.layout = v.state.splitAvailable ? x : "unified"; v.opts.onChange?.(v.state); },
+    next() { v.calls.push(["next"]); v.state.block = Math.min(v.state.block + 1, v.state.blocks - 1); v.opts.onChange?.(v.state); return true; },
+    previous() { v.calls.push(["previous"]); v.state.block = Math.max(v.state.block - 1, 0); v.opts.onChange?.(v.state); return true; },
+    show(a) { if (v.fail) throw v.fail; v.shown.push(a); }, cancel() { v.cancelled++; }, destroy() { v.destroyed++; }, state: { status: "idle", layout: "unified", wanted: "unified", wrap: false, splitAvailable: false, block: -1, blocks: 0 } };
   return v;
 }
 function deferred() { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; }
@@ -873,4 +877,132 @@ test("client gitDiff: a commit request carries its commit and parent, only those
   assert.deepEqual(Object.fromEntries(calls[0]), { agent: "example_agent", root: "backend:orion", path: "app", file: "a.py", kind: "commit", commit: C1, parent: "2" });
   assert.equal(calls[1].has("parent"), false);
   assert.equal(calls[1].has("ref"), false);
+});
+
+// ---- the toolbar of a diff tab: wrap, unified / before-after, previous / next change (the viewer does the work)
+const icon = (name) => { const n = new Node("span", "fp-icon"); n.dataset.icon = name; return n; };
+function trig({ tr = t, kind = "net", mixed = false, blocks = 3, available = true } = {}) {
+  const tab = { agent: "example_agent", root: "backend:orion", path: "app", diff: { file: "src/a.py", kind, mixed } };
+  const requests = [];
+  const client = { gitDiff(agent, root, repo, request, init) { const d = deferred(); requests.push({ request, d }); return d.promise; } };
+  const viewer = fakeViewer();
+  viewer.state.splitAvailable = available;
+  viewer.show = (a) => { viewer.shown.push(a); viewer.state.blocks = blocks; viewer.state.block = -1; viewer.opts.onChange?.(viewer.state); };
+  const ctl = gd.createDiffTab({ client, t: tr, el, icon, tab, createViewer: (opts) => { viewer.opts = opts || {}; return viewer; } });
+  return { tab, requests, viewer, ctl };
+}
+const bar = (ctl) => ctl.element.all((n) => n.attrs.role === "toolbar")[0];
+const btn = (ctl, key) => ctl.element.all((n) => n.dataset.k === key)[0];
+async function loaded(opts) { const r = trig(opts); r.ctl.load(); r.requests[0].d.resolve(answer("src/a.py", opts?.kind || "net")); await settle(); return r; }
+
+test("toolbar: absent while loading and on errors; present with the answer, in order wrap, layout, previous, position, next", async () => {
+  const r = trig();
+  r.ctl.load();
+  assert.equal(bar(r.ctl), undefined);
+  r.requests[0].d.resolve(answer("src/a.py", "net"));
+  await settle();
+  const tb = bar(r.ctl);
+  assert.ok(tb);
+  assert.equal(tb.attrs["aria-label"], "Diff tools");
+  assert.deepEqual(tb.all((n) => n.dataset.k).map((n) => n.dataset.k), ["wrap", "layout", "prev", "next"]);
+  assert.match(text(tb), /3 changes/);
+  assert.match(text(tb), /\u2013 \/ 3/);
+  const failed = trig();
+  failed.ctl.load();
+  failed.requests[0].d.reject(Object.assign(new Error("x"), { reason: "file_diff_unsupported" }));
+  await settle();
+  assert.equal(bar(failed.ctl), undefined);
+});
+
+test("toolbar: wrap is a pressed toggle that overrides the layout default and goes through the viewer", async () => {
+  const r = await loaded();
+  const wrap = btn(r.ctl, "wrap");
+  assert.equal(wrap.attrs["aria-pressed"], "false");
+  assert.equal(wrap.attrs["aria-label"], "Wrap long lines");
+  assert.equal(wrap.dataset.icon, undefined);
+  assert.ok(wrap.all((n) => n.dataset.icon === "wrap").length === 1);
+  wrap.click();
+  assert.deepEqual(r.viewer.calls, [["wrap", true]]);
+  assert.equal(btn(r.ctl, "wrap").attrs["aria-pressed"], "true");
+  btn(r.ctl, "wrap").click();
+  assert.deepEqual(r.viewer.calls.at(-1), ["wrap", false]);
+  assert.equal(btn(r.ctl, "wrap").attrs["aria-pressed"], "false");
+});
+
+test("toolbar: the layout button exists only while the panel is wide enough and switches the wish, not the drawn layout directly", async () => {
+  const wide = await loaded();
+  const b = btn(wide.ctl, "layout");
+  assert.equal(b.attrs["aria-pressed"], "false");
+  assert.equal(b.attrs["aria-label"], "Show before / after");
+  b.click();
+  assert.deepEqual(wide.viewer.calls, [["layout", "split"]]);
+  assert.equal(btn(wide.ctl, "layout").attrs["aria-pressed"], "true");
+  assert.equal(btn(wide.ctl, "layout").attrs["aria-label"], "Show unified view");
+  btn(wide.ctl, "layout").click();
+  assert.deepEqual(wide.viewer.calls.at(-1), ["layout", "unified"]);
+  const narrow = await loaded({ available: false });
+  assert.equal(btn(narrow.ctl, "layout"), undefined);
+  assert.ok(btn(narrow.ctl, "wrap") && btn(narrow.ctl, "prev"));
+  // the panel gets narrower while a split was asked for: the button goes, the wish stays for when it fits again
+  wide.viewer.state.splitAvailable = false;
+  wide.viewer.state.layout = "unified";
+  wide.viewer.opts.onChange(wide.viewer.state);
+  assert.equal(btn(wide.ctl, "layout"), undefined);
+  assert.equal(wide.viewer.state.wanted, "unified");
+  wide.viewer.state.splitAvailable = true;
+  wide.viewer.opts.onChange(wide.viewer.state);
+  assert.ok(btn(wide.ctl, "layout"));
+});
+
+test("toolbar: previous and next move through the viewer, the position follows it and the ends are disabled", async () => {
+  const r = await loaded({ blocks: 2 });
+  assert.equal(btn(r.ctl, "prev").attrs["aria-label"], "Previous change (p)");
+  assert.equal(btn(r.ctl, "next").attrs["aria-label"], "Next change (n)");
+  btn(r.ctl, "next").click();
+  assert.deepEqual(r.viewer.calls, [["next"]]);
+  assert.match(text(bar(r.ctl)), /1 \/ 2/);
+  assert.equal(btn(r.ctl, "prev").attrs.disabled, "true");
+  assert.equal(btn(r.ctl, "next").attrs.disabled, undefined);
+  btn(r.ctl, "next").click();
+  assert.match(text(bar(r.ctl)), /2 \/ 2/);
+  assert.equal(btn(r.ctl, "next").attrs.disabled, "true");
+  assert.equal(r.ctl.element.all((n) => n.attrs["aria-live"] && n.dataset.k !== "x" && text(n).includes("/")).length, 0, "the viewer announces the position; the visible one is not read twice");
+  const none = await loaded({ blocks: 0 });
+  assert.match(text(bar(none.ctl)), /No changes/);
+  assert.equal(btn(none.ctl, "prev").attrs.disabled, "true");
+  assert.equal(btn(none.ctl, "next").attrs.disabled, "true");
+});
+
+test("toolbar: a mixed tab keeps its selector above, a plain tab has none; the toolbar belongs to the diff, not to the selector", async () => {
+  const mixed = await loaded({ mixed: true });
+  assert.equal(mixed.ctl.element.all((n) => n.attrs.role === "radiogroup").length, 1);
+  assert.ok(bar(mixed.ctl));
+  const kids = mixed.ctl.element.children;
+  assert.ok(kids.indexOf(kids.find((n) => n.className === "fp-diffinfo")) < kids.indexOf(bar(mixed.ctl)), "info and selector first, then the toolbar, then the viewer");
+  assert.ok(kids.indexOf(bar(mixed.ctl)) < kids.indexOf(mixed.viewer.element));
+  const one = await loaded({ kind: "staged" });
+  assert.equal(one.ctl.element.all((n) => n.attrs.role === "radiogroup").length, 0);
+});
+
+test("toolbar: texts are translated, there is no text from the repository in it, and a reload keeps the same buttons", async () => {
+  const sp = await loaded({ tr: es() });
+  assert.equal(bar(sp.ctl).attrs["aria-label"], "Herramientas del diff");
+  assert.equal(btn(sp.ctl, "wrap").attrs["aria-label"], "Ajustar l\u00edneas largas");
+  assert.equal(btn(sp.ctl, "layout").attrs["aria-label"], "Mostrar antes / despu\u00e9s");
+  assert.equal(btn(sp.ctl, "next").attrs["aria-label"], "Siguiente cambio (n)");
+  assert.match(text(bar(sp.ctl)), /3 cambios/);
+  assert.doesNotMatch(text(bar(sp.ctl)), /MISSING/);
+  const r = await loaded();
+  r.ctl.load();
+  r.requests[1].d.resolve(answer("src/a.py", "net"));
+  await settle();
+  assert.equal(r.ctl.element.all((n) => n.attrs.role === "toolbar").length, 1);
+  r.ctl.dispose();
+  r.viewer.opts.onChange?.(r.viewer.state);
+  assert.equal(r.ctl.element.children.length, 0, "a late viewer change after dispose draws nothing");
+});
+
+test("toolbar: the module wires nothing global (no keyboard handler of its own, no storage)", () => {
+  const src = fs.readFileSync(path.join(STATIC, "gitdifftab.js"), "utf8");
+  assert.ok(!/localStorage|sessionStorage|keydown/.test(src));
 });

@@ -1120,3 +1120,35 @@ test("emphasis budget: a pair skipped by the usual size rules costs nothing; the
   v3.show(pairsAnswer(15001)); s3.drain();
   assert.equal(v3.element.all((n) => n.has("dv-notice"))[0].textContent, LIMIT_TEXT);
 });
+
+test("onChange: the caller hears about wrap, layout, panel width, navigation and a new answer; splitAvailable follows the 640 px rule", () => {
+  const s = sched();
+  const seen = [];
+  const v = dv.createDiffViewer({ el, t, ...s, onChange: (st) => seen.push([st.layout, st.wanted, st.wrap, st.splitAvailable, st.block, st.blocks]) });
+  assert.equal(v.state.splitAvailable, false, "no width known: split is not on offer");
+  v.setPanelWidth(700);
+  assert.equal(v.state.splitAvailable, true);
+  v.setPanelWidth(639);
+  assert.equal(v.state.splitAvailable, false);
+  v.setPanelWidth(700);
+  seen.length = 0;
+  v.setLayout("split");
+  assert.deepEqual(seen.at(-1).slice(0, 4), ["split", "split", true, true], "split wraps by default");
+  v.setWrap(false);
+  assert.equal(seen.at(-1)[2], false);
+  v.setWrap(null);
+  assert.equal(seen.at(-1)[2], true);
+  v.setPanelWidth(500);
+  assert.deepEqual(seen.at(-1).slice(0, 4), ["unified", "split", false, false], "the wish stays, the layout drawn is unified");
+  v.setPanelWidth(900);
+  assert.deepEqual(seen.at(-1).slice(0, 4), ["split", "split", true, true], "back to the wish when it fits again");
+  v.show(answer([hunk(1, 1, 1, 1, [ln("deleted", "a", 1, null), ln("added", "b", null, 1)])]));
+  s.drain();
+  assert.equal(seen.at(-1)[5], 1);
+  v.next();
+  assert.equal(seen.at(-1)[4], 0);
+  v.destroy();
+  const n = seen.length;
+  v.setWrap(true); v.setLayout("unified"); v.setPanelWidth(100);
+  assert.equal(seen.length, n, "nothing is announced after destroy");
+});
