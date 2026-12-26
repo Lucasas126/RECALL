@@ -365,7 +365,10 @@ printf '@HISTORY 1\n@HEADOID %s\n@TIPOID %s\n@SKIP %s\n@DETACHED %s\n@BYTES %s\n
 #   @COMMIT 1 / @HEADOID <oid> / @COMMITOID <oid> / @PARENTS <oids separated by space, empty for a root> /
 #   @PARENT <index, empty for a root> / @BASEOID <oid of the parent, or of the empty tree> / @DETACHED <0|1> /
 #   @META <one base64 line: the five NUL terminated fields of one `HISTORY` record> / @BYTES <n> / @DATA / <base64> / @END
-COMMIT_DIFF = _HELPERS + _GIT_READY + r"""
+# Shared by `COMMIT_DIFF` and `COMMIT_FILE_DIFF`: validates `limit` and `parent`, resolves HEAD, checks that `commit` is a full
+# commit id that HEAD reaches, reads its record (`$tmp/meta`, bounded, verified) and selects the parent. Sets headoid, detached,
+# meta, parents, count, index and baseoid (the selected parent, or the empty tree for a root commit); needs `tmp` unset.
+_COMMIT_RESOLVE = r"""
 case "$limit" in ''|*[!0-9]*) exit 9;; esac
 case "$parent" in *[!0-9]*) exit 22;; esac
 [ "${#parent}" -le 3 ] || exit 22
@@ -415,7 +418,9 @@ else
   shift "$((parent - 1))"
   baseoid=$1
 fi
-{
+"""
+
+COMMIT_DIFF = _HELPERS + _GIT_READY + _COMMIT_RESOLVE + r"""{
   if [ "$count" = 0 ]; then
     git -c diff.renames=true -c diff.renameLimit=1000 -c diff.ignoreSubmodules=all -c core.quotePath=false -c diff.external= \
       diff-tree --root --no-commit-id -r -z --raw --numstat -M --no-ext-diff --no-textconv --no-color --no-abbrev "$commit" -- 2>/dev/null
@@ -431,8 +436,9 @@ printf '@COMMIT 1\n@HEADOID %s\n@COMMITOID %s\n@PARENTS %s\n@PARENT %s\n@BASEOID
   "$headoid" "$commit" "$parents" "$index" "$baseoid" "$detached" "$meta" "$size" "$enc"
 """
 
-# Shared start of the single-file diff scripts: validates `limit` and the literal `path`, pins HEAD (`headoid`), refuses shallow.
-_FILE_DIFF_START = r"""
+# Path and limit validation of the single-file diff scripts, independent of any HEAD lookup: `limit` is digits, `path` is one
+# literal relative path (no control characters, no empty, `.` or `..` component, no `.git` component). Exit 9 or 22.
+_FILE_DIFF_PATH = r"""
 case "$limit" in ''|*[!0-9]*) exit 9;; esac
 bad "$path" && exit 22
 lc=$(printf '%s' "$path" | tr 'A-Z' 'a-z')
@@ -440,6 +446,10 @@ case "$path" in ''|/*|*/|*//*|.|..|./*|*/.|*/./*|../*|*/..|*/../*) exit 22;; esa
 case "$lc" in .git|.git/*|*/.git|*/.git/*) exit 22;; esac
 unset GIT_DIFF_OPTS GIT_ICASE_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS
 export GIT_LITERAL_PATHSPECS=1
+"""
+
+# Shared start of the worktree and index diff scripts: the path rules, then pins HEAD (`headoid`) and refuses shallow.
+_FILE_DIFF_START = _FILE_DIFF_PATH + r"""
 headoid=$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)
 oid "$headoid" || exit 16
 [ -e "$common/shallow" ] && exit 17
@@ -607,29 +617,40 @@ NET_FILE_DIFF = (_TRACKED_FILE_DIFF.replace("@GITDIFF@", "diff-index -p").replac
 # line ending with LF:
 #   @BRANCHDIFF 1 / @REF refs/heads/<ref> / @REFOID <oid> / @HEADOID <oid> / @BASEOID <oid> / @OLDMODE <mode> / @NEWMODE <mode> /
 #   @OLDOID <oid> / @NEWOID <oid> / @CHANGED <0|1> / @BYTES <n> / @DATA / <one base64 line, empty when not changed> / @END
-BRANCH_FILE_DIFF = _COMPARE_RESOLVE + _FILE_DIFF_START.replace("""headoid=$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)
-oid "$headoid" || exit 16
-""", "") + r"""
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/recall-branchdiff.XXXXXX") || exit 11
-trap 'rm -rf "$tmp"' EXIT
+# Shared by `BRANCH_FILE_DIFF` and `COMMIT_FILE_DIFF`. needs: tmp, path and limit (validated), baseoid (the old side: a commit, or
+# the empty tree) and target (the new side, a commit id), both computed by the script and never taken from the caller, and
+# `allow_add` (1 only for a root commit: a regular file missing on the old side is then a plain addition). Reads the entry of
+# `path` on both sides (`ls-tree`, literal pathspec), which must be exactly that path as a blob of mode 100644 or 100755 (23
+# otherwise, 24 when absent on both sides), and renders the patch with one bounded `git diff-tree -p -U3`: no external diff, text
+# conversion, color, prefix or context from config, no rename detection. Sets oldmode, newmode, oldoid, newoid (the old ones are
+# empty for an addition), changed, size and enc.
+_COMMITTED_FILE_DIFF = r"""
 tab=$(printf '\t')
 git ls-tree -z "$baseoid" -- "$path" 2>/dev/null > "$tmp/old" || exit 11
-git ls-tree -z "$headoid" -- "$path" 2>/dev/null > "$tmp/new" || exit 11
+git ls-tree -z "$target" -- "$path" 2>/dev/null > "$tmp/new" || exit 11
 oc=$(tr -cd '\000' < "$tmp/old" | wc -c | tr -d ' ')
 nc=$(tr -cd '\000' < "$tmp/new" | wc -c | tr -d ' ')
 [ "$oc" = 0 ] && [ "$nc" = 0 ] && exit 24
-[ "$oc" = 1 ] && [ "$nc" = 1 ] || exit 23
-orec=$(tr '\000' '\n' < "$tmp/old")
+oldmode= oldoid=
+if [ "$oc" = 0 ] && [ "$nc" = 1 ] && [ "$allow_add" = 1 ]; then
+  :
+else
+  [ "$oc" = 1 ] && [ "$nc" = 1 ] || exit 23
+  orec=$(tr '\000' '\n' < "$tmp/old")
+  [ "${orec#*"$tab"}" = "$path" ] || exit 23
+  set -- ${orec%%"$tab"*}
+  oldmode=$1 oldtype=$2 oldoid=$3
+  [ "$oldtype" = blob ] || exit 23
+  case "$oldmode" in 100644|100755) ;; *) exit 23;; esac
+  oid "$oldoid" || exit 11
+fi
 nrec=$(tr '\000' '\n' < "$tmp/new")
-[ "${orec#*"$tab"}" = "$path" ] && [ "${nrec#*"$tab"}" = "$path" ] || exit 23
-set -- ${orec%%"$tab"*}
-oldmode=$1 oldtype=$2 oldoid=$3
+[ "${nrec#*"$tab"}" = "$path" ] || exit 23
 set -- ${nrec%%"$tab"*}
 newmode=$1 newtype=$2 newoid=$3
-[ "$oldtype" = blob ] && [ "$newtype" = blob ] || exit 23
-case "$oldmode" in 100644|100755) ;; *) exit 23;; esac
+[ "$newtype" = blob ] || exit 23
 case "$newmode" in 100644|100755) ;; *) exit 23;; esac
-oid "$oldoid" && oid "$newoid" || exit 11
+oid "$newoid" || exit 11
 if [ "$newmode" = "$oldmode" ] && [ "$newoid" = "$oldoid" ]; then
   size=0
   enc=
@@ -640,13 +661,37 @@ else
     git -c diff.external= -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.context=3 -c diff.renames=false \
       -c diff.ignoreSubmodules=all -c diff.algorithm=default -c color.ui=false -c core.quotePath=false \
       diff-tree -p --no-ext-diff --no-textconv --no-renames --no-color --no-color-moved --no-abbrev --diff-algorithm=default \
-      --src-prefix=a/ --dst-prefix=b/ -U3 "$baseoid" "$headoid" -- "$path" 2>/dev/null
+      --src-prefix=a/ --dst-prefix=b/ -U3 "$baseoid" "$target" -- "$path" 2>/dev/null
     echo $? > "$tmp/rc"
   } | head -c "$((limit + 1))" > "$tmp/out"
   [ "$?" = 0 ] || exit 11
 """ + _FRAME_CHECK + r"""
   [ "$size" -gt 0 ] || exit 11
 fi
+"""
+
+BRANCH_FILE_DIFF = _COMPARE_RESOLVE + _FILE_DIFF_PATH + r"""
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/recall-branchdiff.XXXXXX") || exit 11
+trap 'rm -rf "$tmp"' EXIT
+target=$headoid allow_add=0
+""" + _COMMITTED_FILE_DIFF + r"""
 printf '@BRANCHDIFF 1\n@REF refs/heads/%s\n@REFOID %s\n@HEADOID %s\n@BASEOID %s\n@OLDMODE %s\n@NEWMODE %s\n@OLDOID %s\n@NEWOID %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
   "$ref" "$refoid" "$headoid" "$baseoid" "$oldmode" "$newmode" "$oldoid" "$newoid" "$changed" "$size" "$enc"
+"""
+
+# needs: as `COMMIT_DIFF` (commit, parent, limit) plus path (as `STAGED_FILE_DIFF`). Internal contract of the diff of ONE regular
+# file in a commit against the selected parent (the first by default, 1-based selector; a root commit takes none and is compared
+# with the empty tree); no service uses it yet. The commit is validated and its parents are read exactly as in `COMMIT_DIFF`
+# (a full commit id that HEAD reaches; the parent id never comes from the caller), then the committed file diff is that of
+# `BRANCH_FILE_DIFF` (same entry rules, 3 lines of context, bounds and exit codes 12, 22, 23, 24) with one difference: in a root
+# commit a regular file is a plain addition (`@OLDMODE` and `@OLDOID` empty). An addition in any other commit, a deletion and
+# a rename are 23. Exit 0 prints, each line ending with LF:
+#   @COMMITFILEDIFF 1 / @HEADOID <oid> / @COMMITOID <oid> / @PARENTS <oids> / @PARENT <index, empty for a root> / @BASEOID <oid> /
+#   @OLDMODE / @NEWMODE / @OLDOID / @NEWOID / @CHANGED <0|1> / @BYTES <n> / @DATA / <one base64 line, empty when not changed> / @END
+COMMIT_FILE_DIFF = _HELPERS + _GIT_READY + _FILE_DIFF_PATH + _COMMIT_RESOLVE + r"""
+target=$commit
+if [ "$count" = 0 ]; then allow_add=1; else allow_add=0; fi
+""" + _COMMITTED_FILE_DIFF + r"""
+printf '@COMMITFILEDIFF 1\n@HEADOID %s\n@COMMITOID %s\n@PARENTS %s\n@PARENT %s\n@BASEOID %s\n@OLDMODE %s\n@NEWMODE %s\n@OLDOID %s\n@NEWOID %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
+  "$headoid" "$commit" "$parents" "$index" "$baseoid" "$oldmode" "$newmode" "$oldoid" "$newoid" "$changed" "$size" "$enc"
 """
