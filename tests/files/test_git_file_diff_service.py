@@ -340,16 +340,64 @@ class FileDiffServiceTests(unittest.TestCase):
                 self.assertEqual(self.code(kind, "secret-moved.txt", **extra), (403, "protected_path"))
                 self.assertEqual(self.code(kind, "a.txt", **extra), (400, "file_diff_unsupported"))
 
-    def test_a_copy_of_an_unchanged_protected_source_is_characterized_not_protected(self) -> None:
-        """-M does not detect copies of an unchanged source: the copy is a plain addition. Documents current behaviour only."""
+    def test_policy_is_path_based_an_independent_readable_copy_stays_readable(self) -> None:
+        """Protection follows paths and detected renames only: no content scan, no copy detection (`-C`)."""
         git(self.repo, "branch", "before")
-        (self.repo / "copy.txt").write_text(LINES)  # same content as the protected, unchanged secret.txt
+        (self.repo / "copy.txt").write_text(LINES)  # identical to the protected, unchanged secret.txt
         self.commit("copy")
         self.session.rules = Mock(reason=lambda path, cwd=".": "protected" if "secret" in path else None)
         for kind, extra in self.kinds_for():
             with self.subTest(kind=kind):
                 body = self.diff(kind, "copy.txt", **extra)
                 self.assertEqual((body["old_oid"], body["changed"]), (None, True))
+                self.assertEqual(self.added(body), [f"line {n}" for n in range(1, 21)])
+                self.assertEqual(self.code(kind, "secret.txt", **extra), (403, "protected_path"))
+
+    def test_partial_comparison_refuses_the_reclassification(self) -> None:
+        git(self.repo, "branch", "before")
+        (self.repo / "new.txt").write_text("x\n")
+        (self.repo / "secret-new.txt").write_text("S\n")  # hidden entry: the comparison is partial
+        self.commit("add")
+        self.session.rules = Mock(reason=lambda path, cwd=".": "protected" if "secret" in path else None)
+        for kind, extra in self.kinds_for():
+            with self.subTest(kind=kind):
+                self.assertEqual(self.code(kind, "new.txt", **extra), (400, "file_diff_unsupported"))
+
+    def test_rename_limit_boundary(self) -> None:
+        git(self.repo, "branch", "before")
+        (self.repo / "new.txt").write_text("x\n")
+        git(self.repo, "rm", "-q", "a.txt")
+        self.commit("one added, one deleted")
+        with patch("src.service.git_projects._RENAME_LIMIT", 1):  # 1 x 1 is within the limit
+            for kind, extra in self.kinds_for():
+                self.assertEqual(self.added(self.diff(kind, "new.txt", **extra)), ["x"])
+        (self.repo / "more.txt").write_text("y\n")
+        self.commit("second addition")
+        with patch("src.service.git_projects._RENAME_LIMIT", 1):  # 2 x 1 is beyond it
+            self.assertEqual(self.code("branch", "new.txt", ref="before"), (400, "file_diff_unsupported"))
+        self.assertEqual(self.added(self.diff("branch", "new.txt", ref="before")), ["x"])
+
+    def test_a_pair_that_moves_between_classification_and_patch_is_stale(self) -> None:
+        git(self.repo, "branch", "before")
+        (self.repo / "new.txt").write_text("x\n")
+        self.commit("add")
+        head = git(self.repo, "rev-parse", "HEAD")
+        real = self.session.backend.run
+        state = {"moved": False}
+
+        def moving(command, *a, **kw):
+            if "want=" in command and not state["moved"]:
+                state["moved"] = True
+                (self.repo / "later.txt").write_text("l\n")
+                self.commit("moves HEAD")
+            return real(command, *a, **kw)
+
+        self.session.backend.run = moving
+        self.assertEqual(self.code("branch", "new.txt", ref="before"), (409, "file_diff_stale"))
+        self.assertTrue(state["moved"])
+        self.session.backend.run = real
+        state["moved"] = False
+        self.assertEqual(self.added(self.diff("commit", "new.txt", commit=head)), ["x"])
 
     def test_a_protected_added_or_deleted_file_runs_no_script(self) -> None:
         git(self.repo, "branch", "before")

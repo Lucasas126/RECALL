@@ -157,6 +157,48 @@ class SyntheticFrameTests(unittest.TestCase):
         refused(self, "staged", frame("staged", ADDITION, OLDMODE="", OLDOID=""))
         refused(self, "commit", frame("commit", ADDITION, OLDMODE="", OLDOID=""))
 
+    def test_change_a_and_d_decode_one_sided_frames(self):
+        deletion = b"diff --git a/f b/f\ndeleted file mode 100644\nindex bbbbbbb..0000000\n--- a/f\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n"
+        gone = dict(NEWMODE="", NEWOID="")
+        new = dict(OLDMODE="", OLDOID="")
+        for kind in ("branch", "commit"):
+            with self.subTest(kind=kind):
+                got = decode(kind, frame(kind, ADDITION, **new), change="A")
+                self.assertEqual((got.old_mode, got.old_oid, got.new_mode, got.new_oid, got.diff.additions), (None, None, "100644", C, 1))
+                got = decode(kind, frame(kind, deletion, **gone), change="D")
+                self.assertEqual((got.new_mode, got.new_oid, got.old_oid, got.diff.deletions, got.diff.additions), (None, None, B, 1, 0))
+
+    def test_change_a_and_d_reject_malformed_frames(self):
+        deletion = b"diff --git a/f b/f\ndeleted file mode 100644\nindex bbbbbbb..0000000\n--- a/f\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n"
+        new, gone = dict(OLDMODE="", OLDOID=""), dict(NEWMODE="", NEWOID="")
+        for kind in ("branch", "commit"):
+            cases = [
+                ("A", frame(kind, ADDITION)),  # the old side is not empty
+                ("A", frame(kind, ADDITION, **gone)),  # the wrong side is empty
+                ("D", frame(kind, deletion, **new)),
+                ("D", frame(kind, deletion)),
+                ("A", frame(kind, PATCH, **new)),  # a modification patch
+                ("A", frame(kind, deletion, **new)),  # the opposite patch
+                ("D", frame(kind, ADDITION, **gone)),
+                ("A", frame(kind, ADDITION.replace(b"100644", b"100755"), **new)),  # patch mode differs from the frame
+                ("A", frame(kind, b"", "0", **new)),  # an addition always changes
+                ("A", frame(kind, ADDITION, **{**new, "NEWMODE": "120000"})),
+                ("A", frame(kind, ADDITION, **{**new, "OLDMODE": "100644"})),
+                ("D", frame(kind, deletion, **{**gone, "NEWOID": C})),
+                ("A", frame(kind, ADDITION + b"-x\n", **new)),  # a deleted line in an addition
+            ]
+            for change, text in cases:
+                with self.subTest(kind=kind, change=change, text=text[:60]):
+                    refused(self, kind, text, change=change)
+        for kind in ("staged", "unstaged", "net"):
+            with self.subTest(kind=kind), self.assertRaises(GitFileDiffError):
+                decode(kind, change="A")
+        for value in ("a", "", "AD", 1):
+            with self.subTest(value=value), self.assertRaises(GitFileDiffError):
+                decode("branch", frame("branch", ADDITION, OLDMODE="", OLDOID=""), change=value)
+        refused(self, "commit", frame("commit", ADDITION, PARENTS="", PARENT="", BASEOID=EMPTY_TREES[40], OLDMODE="", OLDOID=""),
+                change="A")  # a root commit has its own rule
+
     def test_only_regular_file_modes_are_accepted(self):
         pairs = (("staged", "NEWMODE"), ("staged", "OLDMODE"), ("unstaged", "INDEXMODE"), ("net", "INDEXMODE"),
                  ("branch", "NEWMODE"), ("branch", "OLDMODE"), ("commit", "OLDMODE"), ("commit", "NEWMODE"))
