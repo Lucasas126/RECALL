@@ -550,7 +550,7 @@ _RENAME_LIMIT = 1000  # `diff.renameLimit` of COMPARE_DIFF and COMMIT_DIFF
 
 
 def _classify(panel, session, scope: str, common: str, project: str, base: str, kind: str, ref: str, commit: str,
-              index: int | None, file: str) -> tuple[str, dict]:
+              index: int | None, file: str, only: str | None = None) -> tuple[str, dict]:
     """("A" or "D", the pinned ids) when `file` is a genuine regular-file addition or deletion of a committed comparison.
 
     Reads the metadata of the same comparison (`COMPARE_DIFF` or `COMMIT_DIFF`, rename detection on, protected paths dropped
@@ -600,9 +600,9 @@ def _classify(panel, session, scope: str, common: str, project: str, base: str, 
     f = found[0]
     if f.old_path is not None or f.submodule:
         raise _unsupported_diff()
-    if f.status == "added" and f.old_mode is None and f.new_mode in _REGULAR_MODES:
+    if f.status == "added" and f.old_mode is None and f.new_mode in _REGULAR_MODES and only != "D":
         return "A", pins
-    if f.status == "deleted" and f.new_mode is None and f.old_mode in _REGULAR_MODES:
+    if f.status == "deleted" and f.new_mode is None and f.old_mode in _REGULAR_MODES and only != "A":
         return "D", pins
     raise _unsupported_diff()
 
@@ -624,7 +624,7 @@ def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", 
     `commit`: after the script refuses the plain diff, the metadata of the same comparison (`_classify`; for `staged` HEAD to
     index, never the working tree or untracked files) must call it exactly one added or deleted regular file, and the patch
     script is run again on the same pinned ids (for `staged` also the index fingerprint), never on a classification from the
-    caller. For `unstaged` a deletion in the working tree (tracked regular file, path genuinely absent, no symlink or type change) is shown by the script itself against the index; an unstaged addition cannot exist, and `net` shows a deletion the same way (against HEAD, whatever the index holds); one staged away is classified by the staged comparison and run on its pins. All ids come from the repository. Every frame names the HEAD id
+    caller. For `unstaged` a deletion in the working tree (tracked regular file, path genuinely absent, no symlink or type change) is shown by the script itself against the index; a file new in the index (staged addition) is classified by the staged comparison and shown against the index, and `net` shows a deletion the same way (against HEAD, whatever the index holds); one staged away is classified by the staged comparison and run on its pins. All ids come from the repository. Every frame names the HEAD id
     the script pinned and rechecked (`head`).
     """
     file, kind, ref, commit, index = file_diff_request(file, kind, ref, commit, parent)
@@ -640,11 +640,16 @@ def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", 
     change = None
     pins: dict = {}
     if result.exit_code == 23 and kind == "unstaged":
-        # the script itself decides: tracked regular in HEAD and index, the path truly absent below real directories, checked
-        # before and after the patch; it refuses everything else with 23 again (no client classification, no metadata needed)
+        # the script itself decides a deletion: tracked regular in HEAD and index, the path truly absent below real directories,
+        # checked before and after the patch (no client classification, no metadata needed). Otherwise the staged comparison
+        # must call it a genuine addition (new in the index) and the script runs on its pins against the index
         change = "D"
         result = panel._run(session, "file_panel_git_file_diff", "git file diff",
                             scope + assign(**values, want=change) + FILE_DIFF_KINDS[kind])
+        if result.exit_code == 23:
+            change, pins = _classify(panel, session, scope, common, project, base, "staged", ref, commit, index, file, only="A")
+            result = panel._run(session, "file_panel_git_file_diff", "git file diff",
+                                scope + assign(**values, want=change, **pins) + FILE_DIFF_KINDS[kind])
     elif result.exit_code == 23 and kind == "net":
         # a path absent on disk, first the script alone (the index entry is still there); otherwise the staged comparison must
         # call it a genuine regular-file deletion (staged `git rm`) or addition (new in the index, shown against the working

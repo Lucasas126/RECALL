@@ -647,10 +647,10 @@ absent() {
   done
   return 1
 }
-case "${want:-}" in ''|D) ;; A) [ "@STAGEDD@" = 1 ] || exit 23;; *) exit 23;; esac
+case "${want:-}" in ''|D|A) ;; *) exit 23;; esac
 entries
 [ "$ic" = 0 ] && [ "$hc" = 0 ] && exit 24
-# a staged deletion (HEAD entry, no index entry) or a staged addition (index entry, no HEAD entry) is only for the net diff, asked
+# a staged deletion (HEAD entry, no index entry; the net diff only) or a staged addition (index entry, no HEAD entry), asked
 # for with the pins of the staged comparison that called it genuine; the index must still be the one that was classified
 gone=0 fresh=0
 if [ "$ic" = 0 ] && [ "$hc" = 1 ] && [ "${want:-}" = D ] && [ "@STAGEDD@" = 1 ]; then

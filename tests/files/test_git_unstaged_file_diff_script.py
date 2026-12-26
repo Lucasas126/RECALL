@@ -80,10 +80,19 @@ exit $rc
         f.chmod(0o755)
         return f"{d}:{os.environ['PATH']}"
 
-    def run_script(self, path="a.txt", limit=LIMIT, hostile_env=None, path_env=None, want=None):
+    def pins(self):
+        text = scripts.assign(base=str(self.base), root=str(self.root), gitdir=str(self.gitdir), common=str(self.common),
+                              limit=LIMIT) + scripts.STAGED_COMPARE
+        r = subprocess.run(["bash", "-c", text], cwd=self.base, env={"PATH": os.environ["PATH"], "HOME": str(self.base)},
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        lines = r.stdout.split("\n")
+        return dict(xhead=lines[1].split(" ", 1)[1], xindex=lines[2].split(" ", 1)[1])
+
+    def run_script(self, path="a.txt", limit=LIMIT, hostile_env=None, path_env=None, want=None, pins=None):
         extra = {} if want is None else dict(want=want)
         text = scripts.assign(base=str(self.base), root=str(self.root), gitdir=str(self.gitdir), common=str(self.common),
-                              path=path, limit=limit, **extra) + scripts.UNSTAGED_FILE_DIFF
+                              path=path, limit=limit, **extra, **(pins or {})) + scripts.UNSTAGED_FILE_DIFF
         env = {"PATH": path_env or os.environ["PATH"], "HOME": str(self.base), **(hostile_env or {})}
         return subprocess.run(["bash", "-c", text], cwd=self.base, env=env, capture_output=True, text=True, timeout=60)
 
@@ -360,6 +369,131 @@ exit $rc
         git(self.root, "add", "new.txt")
         self.write("new.txt", "y\n")
         self.fails(23, "new.txt")
+
+    # ------------------------------------------------------------------ staged additions (index to working tree)
+    def stage_new(self, name="new.txt", data="n1\nn2\n"):
+        self.write(name, data)
+        git(self.root, "add", "--", name)
+        return self.pins()
+
+    def test_post_add_edits_are_a_modification_against_the_index(self):
+        pins = self.stage_new()
+        got = self.ok("new.txt", want="A", pins=pins)
+        self.assertEqual((got["CHANGED"], got["INDEXMODE"], got["INDEXOID"]), ("0", "100644", git(self.root, "rev-parse", ":new.txt")))
+        self.write("new.txt", "n1\nedited\n")
+        got = self.ok("new.txt", want="A", pins=pins)
+        diff = parse_file_diff(got["RAW"])
+        self.assertEqual((got["CHANGED"], diff.additions, diff.deletions), ("1", 1, 1))
+        self.assertNotIn(b"new file mode", got["RAW"])  # a change against the index, not an addition
+        self.assertEqual(got["HEADOID"], pins["xhead"])
+        self.fails(23, "new.txt")  # without the classification it is still refused
+
+    def test_a_staged_addition_deleted_from_disk_is_a_deletion_against_the_index(self):
+        pins = self.stage_new()
+        (self.root / "new.txt").unlink()
+        got = self.ok("new.txt", want="A", pins=pins)
+        self.assertEqual(got["CHANGED"], "1")
+        self.assertIn(b"deleted file mode 100644\n", got["RAW"])
+        self.assertEqual(parse_file_diff(got["RAW"]).deletions, 2)
+
+    def test_empty_binary_and_special_staged_additions(self):
+        pins = self.stage_new("empty.txt", "")
+        self.write("empty.txt", "now text\n")
+        self.assertEqual(parse_file_diff(self.ok("empty.txt", want="A", pins=pins)["RAW"]).additions, 1)
+        pins = self.stage_new("img.bin", b"\0\1\2")
+        self.write("img.bin", b"\0\1\3")
+        self.assertTrue(parse_file_diff(self.ok("img.bin", want="A", pins=pins)["RAW"]).binary)
+        pins = self.stage_new("sp ace [1].txt", "s\n")
+        self.write("sp ace [1].txt", "t\n")
+        self.assertEqual(parse_file_diff(self.ok("sp ace [1].txt", want="A", pins=pins)["RAW"]).additions, 1)
+
+    def test_an_addition_needs_pins_that_still_match_and_a_real_staged_addition(self):
+        pins = self.stage_new()
+        self.write("new.txt", "changed\n")
+        self.fails(23, "new.txt", want="A", pins={"xhead": pins["xhead"], "xindex": ""})
+        self.fails(25, "new.txt", want="A", pins={**pins, "xhead": "0" * 40})
+        self.fails(25, "new.txt", want="A", pins={**pins, "xindex": "0" * 40})
+        self.write("other.txt", "o\n")
+        git(self.root, "add", "other.txt")
+        self.fails(25, "new.txt", want="A", pins=pins)  # another entry changed since the classification
+        self.fails(23, "a.txt", want="A", pins=self.pins())  # tracked in HEAD: not an addition
+        self.write("untracked.txt", "u\n")
+        self.fails(24, "untracked.txt", want="A", pins=self.pins())
+        git(self.root, "reset", "-q", "new.txt")
+        git(self.root, "add", "-N", "new.txt")
+        self.fails(23, "new.txt", want="A", pins=self.pins())  # intent to add
+        git(self.root, "rm", "-q", "--cached", "new.txt")
+        self.fails(24, "new.txt", want="A", pins=self.pins())  # untracked again: nothing is read
+        for want in ("a", "AA", "X"):
+            self.fails(23, "other.txt", want=want, pins=self.pins())
+
+    def test_symlink_gitlink_conflict_and_replaced_paths_are_not_additions(self):
+        os.symlink("t1", self.root / "ln")
+        git(self.root, "add", "ln")
+        self.fails(23, "ln", want="A", pins=self.pins())
+        git(self.root, "update-index", "--add", "--cacheinfo", f"160000,{git(self.root, 'rev-parse', 'HEAD')},mod")
+        self.fails(23, "mod", want="A", pins=self.pins())
+        git(self.root, "reset", "-q", "--hard")
+        pins = self.stage_new()
+        (self.root / "new.txt").unlink()
+        os.symlink("/nonexistent", self.root / "new.txt")
+        self.fails(23, "new.txt", want="A", pins=pins)
+        (self.root / "new.txt").unlink()
+        (self.root / "new.txt").mkdir()
+        self.fails(23, "new.txt", want="A", pins=pins)
+        (self.root / "new.txt").rmdir()
+        os.mkfifo(self.root / "new.txt")
+        self.fails(23, "new.txt", want="A", pins=pins)
+        (self.root / "new.txt").unlink()
+        pins = self.stage_new("d/f.txt", "x\n")
+        (self.root / "d" / "f.txt").unlink()
+        (self.root / "d").rename(self.root / "e")
+        os.symlink("e", self.root / "d")
+        self.fails(23, "d/f.txt", want="A", pins=pins)
+
+    def test_an_addition_drift_between_the_reads_is_a_failure(self):
+        pins = self.stage_new()
+        self.write("new.txt", "edited\n")
+        self.fails(11, "new.txt", want="A", pins=pins, path_env=self.shim("diff-files", f'printf "other\\n" > "{self.root}/new.txt"'))
+        (self.base / "shim-done").unlink(missing_ok=True)
+        self.fails(11, "new.txt", want="A", pins=pins, path_env=self.shim("diff-files", f'rm -f "{self.root}/new.txt"'))
+        (self.base / "shim-done").unlink(missing_ok=True)
+        (self.base / "shim-done").unlink(missing_ok=True)
+        self.write("new.txt", "edited\n")
+        self.fails(11, "new.txt", want="A", pins=pins, path_env=self.shim("diff-files", '"$realgit" update-index --chmod=+x new.txt'))  # its own entry
+        git(self.root, "update-index", "--chmod=-x", "new.txt")
+        pins = self.pins()
+        (self.base / "shim-done").unlink(missing_ok=True)
+        self.write("other.txt", "o\n")
+        self.fails(25, "new.txt", want="A", pins=pins, path_env=self.shim("diff-files", '"$realgit" add other.txt'))  # another entry
+
+    def test_an_addition_writes_nothing_and_does_not_refresh_the_index(self):
+        pins = self.stage_new()
+        self.write("new.txt", "changed later\n")
+        digest = hashlib.sha256((self.gitdir / "index").read_bytes()).hexdigest()
+        snapshot = {p: p.stat().st_mtime_ns for p in self.gitdir.rglob("*") if p.is_file()}
+        self.ok("new.txt", want="A", pins=pins)
+        self.assertEqual(hashlib.sha256((self.gitdir / "index").read_bytes()).hexdigest(), digest)
+        self.assertEqual(snapshot, {p: p.stat().st_mtime_ns for p in self.gitdir.rglob("*") if p.is_file()})
+        self.assertFalse((self.gitdir / "index.lock").exists())
+
+    def test_an_addition_over_the_limit_is_12_and_sha256_pins_are_wide(self):
+        pins = self.stage_new()
+        self.write("new.txt", "x" * 200 + "\n")
+        self.fails(12, "new.txt", want="A", pins=pins, limit=40)
+        other = self.base / "p256"
+        other.mkdir()
+        git(other, "init", "-q", "--object-format=sha256", "-b", "main")
+        (other / "f.txt").write_text("f\n")
+        git(other, "add", ".")
+        git(other, "commit", "-q", "-m", "init")
+        self.root, self.gitdir = other, other / ".git"
+        self.common = self.gitdir
+        pins = self.stage_new("n.txt", "n\n")
+        self.write("n.txt", "m\n")
+        self.assertEqual((len(pins["xhead"]), len(pins["xindex"])), (64, 64))
+        self.assertEqual(parse_file_diff(self.ok("n.txt", want="A", pins=pins)["RAW"]).additions, 1)
+        self.fails(25, "n.txt", want="A", pins={**pins, "xindex": "0" * 64})
 
     def test_a_staged_rename_is_refused_on_both_paths(self):
         git(self.root, "mv", "a.txt", "b.txt")

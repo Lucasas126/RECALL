@@ -105,8 +105,7 @@ def decode_file_diff(text: str, kind: str, *, ref: str | None = None, commit: st
         raise _fail("limit")
     if (ref is not None) != (kind == "branch") or (commit is not None) != (kind == "commit") or (parent is not None and kind != "commit"):
         raise _fail("request")
-    if change not in (None, "A", "D") or (change is not None and kind not in ("staged", "unstaged", "net", "branch", "commit")) \
-            or (change == "A" and kind == "unstaged"):
+    if change not in (None, "A", "D") or (change is not None and kind not in ("staged", "unstaged", "net", "branch", "commit")):
         raise _fail("request")
     if head_oid is not None and (not isinstance(head_oid, str) or not _OID.fullmatch(head_oid)):
         raise _fail("request")
@@ -137,6 +136,9 @@ def decode_file_diff(text: str, kind: str, *, ref: str | None = None, commit: st
     count = int(values["BYTES"])
     if count > max_bytes:
         raise FileDiffTooLarge("git file diff is too large")
+    added = kind == "unstaged" and change == "A"  # a staged addition seen from the index: a modification, or a deletion
+    if added:
+        change = None
     result = dataclasses.replace(_fields(kind, values, ref, commit, parent, head_oid, change), change=change)
     raw = _payload(lines[-3], count)
     two_sided = kind in ("staged", "branch", "commit")
@@ -158,6 +160,14 @@ def decode_file_diff(text: str, kind: str, *, ref: str | None = None, commit: st
         raise _fail("patch") from None
     if diff.submodule:
         raise _fail("patch")
+    if added:  # gone from the working tree after it was staged: the index entry is deleted; otherwise a plain change
+        head = raw.split(b"\n", 3)
+        line = head[1] if len(head) > 1 else b""
+        if line.startswith(b"deleted file mode "):
+            change = "D"
+            result = dataclasses.replace(result, change="D")
+        elif line.startswith((b"new file mode ", b"similarity ", b"rename ", b"copy ")):
+            raise _fail("patch")
     if change is not None:
         _one_sided(raw, diff, change, result)
     elif two_sided and result.old_oid is not None:

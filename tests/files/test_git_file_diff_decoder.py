@@ -199,9 +199,10 @@ class SyntheticFrameTests(unittest.TestCase):
             for change, text in cases:
                 with self.subTest(kind=kind, change=change, text=text[:60]):
                     refused(self, kind, text, change=change)
-        for kind in ("staged", "unstaged", "net"):
+        for kind in ("staged",):
             with self.subTest(kind=kind), self.assertRaises(GitFileDiffError):
                 decode(kind, change="A")
+        refused(self, "unstaged", frame("unstaged", ADDITION), change="A")  # against the index it is never a new file
         for value in ("a", "", "AD", 1):
             with self.subTest(value=value), self.assertRaises(GitFileDiffError):
                 decode("branch", frame("branch", ADDITION, OLDMODE="", OLDOID=""), change=value)
@@ -257,9 +258,16 @@ class SyntheticFrameTests(unittest.TestCase):
         refused(self, "net", frame("net", addition.replace(b"100644", b"120000"), **none), change="A")
         refused(self, "net", frame("net", b"", "1", **none), change="A")
         refused(self, "net", frame("net", b"", "0"), change="D")  # a deletion is never unchanged
-        for kind in ("staged", "unstaged"):
-            with self.subTest(kind=kind), self.assertRaises(GitFileDiffError):
-                decode(kind, change="A")
+        with self.assertRaises(GitFileDiffError):
+            decode("staged", change="A")
+        gone = b"diff --git a/f b/f\ndeleted file mode 100644\nindex " + C[:7].encode() + b"..0000000\n--- a/f\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n"
+        got = decode("unstaged", frame("unstaged", PATCH), change="A")  # a staged addition edited since: a plain change
+        self.assertEqual((got.change, got.old_oid, got.new_oid, got.diff.additions), (None, C, None, 1))
+        got = decode("unstaged", frame("unstaged", gone), change="A")  # removed since: a deletion against the index
+        self.assertEqual((got.change, got.old_oid, got.new_oid, got.diff.deletions), ("D", C, None, 1))
+        empty = decode("unstaged", frame("unstaged", b"", "0"), change="A")
+        self.assertEqual((empty.changed, empty.change, empty.diff), (False, None, None))
+        refused(self, "unstaged", frame("unstaged", ADDITION), change="A")
 
     def test_the_net_head_blob_is_validated(self):
         for key, value in (("OLDOID", ""), ("OLDOID", "x" * 40), ("OLDOID", "0" * 40), ("OLDOID", B[:39]), ("OLDOID", "b" * 64),

@@ -148,8 +148,8 @@ class FileDiffServiceTests(unittest.TestCase):
         git(self.repo, "add", "new.txt")
         for kind in ("staged", "net", "unstaged"):
             for name in ("secret.txt", "moved.txt", "new.txt"):
-                if (kind, name) in (("staged", "new.txt"), ("net", "new.txt")):
-                    continue  # a genuine staged addition is shown (see the staged and net addition tests)
+                if (kind, name) in (("staged", "new.txt"), ("net", "new.txt"), ("unstaged", "new.txt")):
+                    continue  # a genuine staged addition is shown (see the staged, net and unstaged addition tests)
                 with self.subTest(kind=kind, name=name):
                     self.assertEqual(self.code(kind, name)[1], "file_diff_unsupported")
         self.commit("rename")
@@ -432,7 +432,7 @@ class FileDiffServiceTests(unittest.TestCase):
         self.assertEqual((gone["new_mode"], gone["new_oid"], gone["diff"]["deletions"]), (None, None, 20))
         # unstaged and net keep refusing them
         self.assertEqual(self.diff("net", "new.txt")["change"], "A")  # net shows it against the working tree
-        self.assertEqual(self.code("unstaged", "new.txt")[1], "file_diff_unsupported")
+        self.assertEqual(self.diff("unstaged", "new.txt")["change"], None)  # shown against the index (see the unstaged tests)
 
     def test_staged_working_tree_and_untracked_files_are_not_read(self) -> None:
         (self.repo / "new.txt").write_text("staged\n")
@@ -630,6 +630,91 @@ class FileDiffServiceTests(unittest.TestCase):
         self.diff("net", "new.txt")
         self.assertEqual(before, {p: p.stat().st_mtime_ns for p in (self.repo / ".git").rglob("*") if p.is_file()})
         self.assertFalse((self.repo / ".git" / "index.lock").exists())
+
+    # ------------------------------------------------------------------ staged additions against the index (unstaged)
+    def test_unstaged_of_a_staged_addition_is_a_change_against_the_index(self) -> None:
+        self.stage_new()
+        body = self.diff("unstaged", "new.txt")
+        self.assertEqual((body["changed"], body["diff"], body["change"]), (False, None, None))  # unchanged since it was staged
+        index = git(self.repo, "rev-parse", ":new.txt")
+        (self.repo / "new.txt").write_text("n1\nedited\n")
+        calls = self.spy_runs()
+        body = self.diff("unstaged", "new.txt")
+        self.assertEqual((body["changed"], self.added(body), body["diff"]["deletions"], body["change"]), (True, ["edited"], 1, None))
+        self.assertEqual((body["old_oid"], body["old_mode"], body["new_oid"], body["new_mode"]), (index, "100644", None, None))
+        self.assertGreaterEqual(calls.count("FILE_DIFF"), 2)
+        (self.repo / "new.txt").unlink()  # deleted after it was staged: a deletion against the index, not an addition
+        body = self.diff("unstaged", "new.txt")
+        self.assertEqual((body["changed"], body["change"], body["diff"]["deletions"], body["old_oid"]), (True, "D", 2, index))
+
+    def test_three_views_of_a_staged_addition_edited_and_deleted(self) -> None:
+        self.stage_new()
+        index = git(self.repo, "rev-parse", ":new.txt")
+        (self.repo / "new.txt").write_text("n1\nedited\n")
+        staged, unstaged, net = (self.diff(k, "new.txt") for k in ("staged", "unstaged", "net"))
+        self.assertEqual((self.added(staged), staged["change"], staged["new_oid"]), (["n1", "n2"], "A", index))  # HEAD to index
+        self.assertEqual((self.added(unstaged), unstaged["change"], unstaged["old_oid"]), (["edited"], None, index))  # index to disk
+        self.assertEqual((self.added(net), net["change"], net["old_oid"]), (["n1", "edited"], "A", None))  # HEAD to disk
+        (self.repo / "new.txt").unlink()
+        staged, unstaged, net = (self.diff(k, "new.txt") for k in ("staged", "unstaged", "net"))
+        self.assertEqual((staged["change"], unstaged["change"], unstaged["diff"]["deletions"]), ("A", "D", 2))
+        self.assertEqual((net["changed"], net["change"]), (False, "A"))
+
+    def test_unstaged_addition_protection_renames_and_partial_comparisons(self) -> None:
+        self.stage_new()
+        self.stage_new("secret-new.txt", "S\n")
+        (self.repo / "new.txt").write_text("changed\n")
+        self.session.rules = Mock(reason=lambda path, cwd=".": "protected" if "secret" in path else None)
+        self.assertEqual(self.code("unstaged", "new.txt"), (400, "file_diff_unsupported"))  # a hidden entry: partial comparison
+        calls = self.spy_runs()
+        self.assertEqual(self.code("unstaged", "secret-new.txt"), (403, "protected_path"))
+        self.assertNotIn("FILE_DIFF", calls)
+        git(self.repo, "reset", "-q", "--hard")
+        git(self.repo, "clean", "-qfd")
+        git(self.repo, "mv", "secret.txt", "visible.txt")
+        (self.repo / "visible.txt").write_text("edited\n")
+        err = self.refused("unstaged", "visible.txt")
+        self.assertEqual(err.body.get("code"), "file_diff_unsupported")
+        self.assertNotIn("secret", str(err.body).lower())
+        git(self.repo, "reset", "-q", "--hard")
+        self.session.rules = Mock(reason=lambda path, cwd=".": "protected" if "secret" in path else None)
+        self.stage_new("copy.txt", LINES)  # an independent copy of a protected file is readable
+        (self.repo / "copy.txt").write_text(LINES + "more\n")
+        self.assertEqual(self.added(self.diff("unstaged", "copy.txt")), ["more"])
+
+    def test_unstaged_addition_ignores_untracked_and_intent_to_add_and_special_types(self) -> None:
+        (self.repo / "untracked.txt").write_text("u\n")
+        self.assertEqual(self.code("unstaged", "untracked.txt")[1], "file_diff_not_found")
+        git(self.repo, "add", "-N", "untracked.txt")
+        self.assertEqual(self.code("unstaged", "untracked.txt")[1], "file_diff_unsupported")
+        git(self.repo, "reset", "-q", "untracked.txt")
+        os.symlink("a.txt", self.repo / "ln")
+        git(self.repo, "add", "ln")
+        self.assertEqual(self.code("unstaged", "ln")[1], "file_diff_unsupported")
+        self.stage_new()
+        (self.repo / "new.txt").unlink()
+        os.symlink("/nonexistent", self.repo / "new.txt")
+        self.assertEqual(self.code("unstaged", "new.txt")[1], "file_diff_unsupported")
+
+    def test_unstaged_addition_index_drift_is_stale_and_writes_nothing(self) -> None:
+        self.stage_new()
+        (self.repo / "new.txt").write_text("changed\n")
+        before = {p: p.stat().st_mtime_ns for p in (self.repo / ".git").rglob("*") if p.is_file()}
+        self.diff("unstaged", "new.txt")
+        self.assertEqual(before, {p: p.stat().st_mtime_ns for p in (self.repo / ".git").rglob("*") if p.is_file()})
+        self.assertFalse((self.repo / ".git" / "index.lock").exists())
+        real = self.session.backend.run
+        state = {"n": 0}
+
+        def moving(command, *a, **kw):
+            if "xindex=" in command and not state["n"]:
+                state["n"] = 1
+                self.stage_new("other.txt", "o\n")
+            return real(command, *a, **kw)
+
+        self.session.backend.run = moving
+        self.assertEqual(self.code("unstaged", "new.txt"), (409, "file_diff_stale"))
+        self.assertEqual(state["n"], 1)
 
     # ------------------------------------------------------------------ sides of the working-tree kinds
     def test_worktree_kinds_never_describe_the_index_as_the_working_tree(self) -> None:
