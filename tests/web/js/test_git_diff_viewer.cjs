@@ -305,7 +305,7 @@ test("each chunk gets its own grid inside one shared body; columns of every grid
   assert.equal(grids.reduce((a, g) => a + g.all((n) => n.has("dv-code")).length, 0), 7);
   assert.equal(v.element.all((n) => n.has("dv-gap")).length, 2);
   assert.equal(v.element.all((n) => n.tag === "button").length, 0);
-  assert.ok(v.element.children.every((c) => c.has("dv-body") || c.has("dv-notice") || c.has("dv-status")));
+  assert.ok(v.element.children.every((c) => c.has("dv-body") || c.has("dv-notice") || c.has("dv-status") || c.has("dv-pos")));
 });
 
 test("the progress line sits after the body and wrap does not rebuild any grid", () => {
@@ -835,7 +835,7 @@ const navAnswer = () => answer([hunk(1, 8, 1, 8, [
   ln("context", "k1", 1, 1), ln("deleted", "a", 2, null), ln("added", "b", null, 2), ln("context", "k2", 3, 3),
   ln("added", "c", null, 4), ln("context", "k3", 4, 5), ln("context", "k4", 5, 6), ln("deleted", "d", 6, null), ln("context", "k5", 7, 6)])]);
 const curText = (v) => v.element.all((n) => n.has("dv-cur") && n.has("dv-code")).map((n) => n.textContent);
-const place = (v) => v.element.all((n) => n.has("dv-n") || n.has("dv-code") || n.has("dv-sg")).forEach((n, i) => { n.rowTop = i * 10; });
+const place = (v) => v.element.all((n) => n.has("dv-n") || n.has("dv-code") || n.has("dv-sg")).forEach((n, i) => { n.rowTop = 400 + i * 10; });
 
 test("navigation: blocks are runs of added and deleted lines; context and gaps end a block", () => {
   const m = dv.prepare(navAnswer());
@@ -858,7 +858,7 @@ test("navigation: next and previous move through the drawn blocks, clamp at the 
   assert.equal(v.next(), false); assert.equal(v.state.block, 2);
   assert.equal(v.previous(), true); assert.equal(v.state.block, 1);
   v.previous(); assert.equal(v.previous(), false); assert.equal(v.state.block, 0);
-  assert.equal(v.element.all((n) => n.has("dv-cur") && n.has("dv-n")).length, 2);   // numbers of the block, not of others
+  assert.equal(v.element.all((n) => n.has("dv-cur") && n.has("dv-n")).length, 4);   // both number columns of the two lines, not of others
 });
 
 test("navigation: previous from no position goes to the first change, like next", () => {
@@ -957,6 +957,7 @@ test("navigation: a layout change redraws with the same block current and restor
   v.element.scrollTop = 123; v.element.scrollLeft = 7;
   v.setPanelWidth(500);                                                  // unified now: redrawn from the model
   assert.equal(v.state.block, 1);
+  assert.equal(v.element.all((n) => n.has("dv-pos"))[0].textContent, "Change 2 of 3");   // the announcement survives the redraw
   s.step();
   assert.equal(v.element.scrollTop, 123); assert.equal(v.element.scrollLeft, 7);
   s.drain();
