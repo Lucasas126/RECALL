@@ -432,7 +432,83 @@ test("controller: focus follows the selector after it is redrawn", () => {
   assert.equal(radios().find((r) => r.attrs["aria-checked"] === "true").focused, true);
 });
 
+// ---- the panel of a diff tab (what filepanel.js mounts for a tab with a diff)
+function panelRig({ mixed = true, kind = "net" } = {}) {
+  const store = fp.createTabStore(memory());
+  const tab = store.open(dcard({}, { kind, mixed })).tab;
+  const entry = { docBody: el("div", "fp-docbody"), closed: false, dispose: null, render: null };
+  const calls = { show: [], close: [], tabs: 0, retitle: [] };
+  const requests = [];
+  const client = { gitDiff(a, r, repo, request, init) { const d = deferred(); requests.push({ request, signal: init.signal, d }); return d.promise; } };
+  const viewers = [];
+  const hooks = { show: (id) => calls.show.push(id), close: (id) => calls.close.push(id), tabsChanged: () => { calls.tabs++; }, retitle: (x) => calls.retitle.push(x.name) };
+  const ctl = gd.mountPanel({ store, tab, entry, client, t, el, createViewer: () => { const v = fakeViewer(); viewers.push(v); return v; }, hooks });
+  return { store, tab, entry, calls, requests, viewers, ctl };
+}
+
+test("panel: the entry reads through the controller, mounts its element and disposes it with the panel", async () => {
+  const r = panelRig();
+  assert.equal(r.entry.docBody.children[0], r.ctl.element);
+  assert.equal(r.requests.length, 0, "nothing is read before the tab is shown");
+  r.entry.render();
+  assert.deepEqual(r.requests[0].request, { file: "a.py", kind: "net" });
+  r.entry.dispose();
+  assert.equal(r.requests[0].signal.aborted, true);
+  assert.equal(r.viewers[0].destroyed, 1);
+  r.requests[0].d.resolve(answer("a.py", "net"));
+  await settle();
+  assert.equal(r.viewers[0].shown.length, 0);
+  r.entry.render();
+  assert.equal(r.requests.length, 1, "a disposed panel reads nothing");
+});
+
+test("panel: the selector retargets the same tab: new kind, key and name, one new read, the old one aborted", async () => {
+  const r = panelRig();
+  r.entry.render();
+  const before = r.tab.key;
+  r.ctl.element.all((n) => n.attrs.role === "radio")[1].click();
+  assert.equal(r.tab.diff.kind, "staged");
+  assert.notEqual(r.tab.key, before);
+  assert.equal(r.tab.name, "a.py \u00b7 Staged");
+  assert.deepEqual(r.calls.retitle, ["a.py \u00b7 Staged"]);
+  assert.ok(r.calls.tabs >= 1);
+  assert.equal(r.requests[0].signal.aborted, true);
+  assert.deepEqual(r.requests[1].request, { file: "a.py", kind: "staged" });
+  r.requests[0].d.resolve(answer("a.py", "net"));   // the old kind answers late
+  r.requests[1].d.resolve(answer("a.py", "staged"));
+  await settle();
+  assert.deepEqual(r.viewers[0].shown.map((a) => a.kind), ["staged"]);
+  assert.equal(r.ctl.element.all((n) => n.attrs.role === "radio" && n.attrs["aria-checked"] === "true")[0].focused, true, "focus is back on the chosen mode");
+  assert.deepEqual(r.calls.show, []);
+});
+
+test("panel: retargeting into a kind that is already open shows that tab and closes this one", () => {
+  const r = panelRig();
+  const staged = r.store.open(dcard({}, { kind: "staged" })).tab;
+  r.store.focus(r.tab.id);
+  r.entry.render();
+  r.ctl.element.all((n) => n.attrs.role === "radio")[1].click();
+  assert.deepEqual(r.calls.show, [staged.id]);
+  assert.deepEqual(r.calls.close, [r.tab.id]);
+  assert.equal(r.tab.diff.kind, "net", "this tab is left as it was");
+  assert.equal(r.requests.length, 1, "no read for a tab that goes away");
+});
+
+test("panel: a plain file tab or a missing diff gets no controller", () => {
+  const store = fp.createTabStore(memory());
+  const tab = store.open({ agent: "example_agent", root: "backend:orion", path: "app/a.py" }).tab;
+  assert.equal(gd.mountPanel({ store, tab, entry: {}, client: {}, t, el, createViewer: () => fakeViewer(), hooks: {} }), null);
+});
+
 // ---- shape of the sources
+test("filepanel: a diff tab has no download, closes through dropPanel and the glue stays thin", () => {
+  const src = fs.readFileSync(path.join(STATIC, "filepanel.js"), "utf8");
+  const build = src.slice(src.indexOf("function buildDocPanel"), src.indexOf("function wireOpenGesture"));
+  assert.match(build, /mountPanel/);
+  assert.match(build, /tab\.diff[\s\S]*download|isDiff[\s\S]*download/);
+  assert.ok(!/git|diff.*kind\s*===/i.test(build.replace(/GitDiffTab|tab\.diff|isDiff|git-diff|gitdiff/gi, "")), "no Git logic in the panel glue");
+});
+
 test("no innerHTML and no app globals; every new interface string has a Spanish translation", () => {
   const src = fs.readFileSync(path.join(STATIC, "gitdifftab.js"), "utf8");
   assert.ok(!/innerHTML|insertAdjacentHTML|outerHTML|document\.write|\bapp\.js\b/.test(src));
