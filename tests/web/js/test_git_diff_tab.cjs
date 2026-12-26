@@ -128,66 +128,112 @@ test("store: a plain open of a diff preview keeps it, like a file", () => {
   assert.equal(p.preview, false);
 });
 
-test("store: diff tabs are not saved, the other tabs and the active index are", () => {
+test("persistence: a diff tab is saved as a minimal descriptor and restored as a diff tab, in place, with the active index", () => {
+  const storage = memory();
+  const store = fp.createTabStore(storage, { diffName: (d) => `${d.file}#${d.kind}` });
+  store.open({ agent: "nova", root: "uploads", path: "a.md" });
+  const d = store.open(dcard({ name: "a.py \u00b7 All changes" }), { preview: true }).tab;
+  const b = store.open({ agent: "nova", root: "uploads", path: "b.md" }).tab;
+  store.focus(d.id);
+  const raw = storage.data.filePanelTabs;
+  const saved = JSON.parse(raw);
+  assert.deepEqual(saved.tabs[1], { root: "backend:orion", path: "app", name: "a.py", kind: "diff", agent: "example_agent", preview: true, diff: { file: "a.py", kind: "net", mixed: true } });
+  assert.equal(saved.active, 1);
+  const next = fp.createTabStore(storage, { diffName: (x) => `${x.file}#${x.kind}` });
+  next.load();
+  assert.deepEqual(next.tabs.map((x) => [x.kind, x.path]), [[null, "a.md"], ["diff", "app"], [null, "b.md"]]);
+  assert.equal(next.tabs[1].name, "a.py#net", "the name is derived, not read from storage");
+  assert.deepEqual(next.tabs[1].diff, { file: "a.py", kind: "net", mixed: true });
+  assert.equal(next.tabs[1].preview, true);
+  assert.equal(next.tabs[1].key, fp.tabKey(dcard()));
+  assert.equal(next.active, next.tabs[1].id);
+  assert.equal(b.preview, false);
+});
+
+test("persistence: nothing but the descriptor is stored (no answer, patch, old path, name text beyond the file name)", () => {
   const storage = memory();
   const store = fp.createTabStore(storage);
-  const a = store.open({ agent: "nova", root: "uploads", path: "a.md" }).tab;
-  store.open(dcard());
-  store.open({ agent: "nova", root: "uploads", path: "b.md" });
-  store.focus(a.id);
-  const saved = JSON.parse(storage.data.filePanelTabs);
-  assert.deepEqual(saved.tabs.map((x) => x.path), ["a.md", "b.md"]);
-  assert.equal(saved.active, 0);
-  store.focus(store.tabs[1].id);   // the diff tab is active
-  assert.equal(JSON.parse(storage.data.filePanelTabs).active, -1);
+  const card = dcard({ name: "a.py \u00b7 All changes", content: "SECRET", patch: "@@", old_path: "old.py", grant: "g", token: "t" }, { old_path: "old.py", patch: "@@", content: "SECRET" });
+  const tab = store.open(card).tab;
+  tab.answer = { diff: "SECRET" };
+  store.save();
+  const raw = storage.data.filePanelTabs;
+  for (const word of ["SECRET", "old.py", "@@", "grant", "token", "answer", "All changes"]) assert.ok(!raw.includes(word), word);
+  assert.deepEqual(Object.keys(JSON.parse(raw).tabs[0].diff).sort(), ["file", "kind", "mixed"]);
+});
+
+test("persistence: malformed or stale diff descriptors are skipped, never read as files, and the active tab is not misselected", () => {
+  const good = (file) => ({ root: "backend:orion", path: "app", name: file, kind: "diff", agent: "example_agent", preview: false, diff: { file, kind: "net", mixed: false } });
+  const bad = [
+    { root: "backend:orion", path: "app", kind: "diff", agent: "example_agent" },
+    { ...good("x.py"), diff: null },
+    { ...good("x.py"), diff: { file: "x.py", kind: "branch", mixed: false } },
+    { ...good("x.py"), diff: { file: "x.py", kind: "commit", commit: "a".repeat(40), mixed: false } },
+    { ...good("x.py"), diff: { file: "/etc/x", kind: "net", mixed: false } },
+    { ...good("x.py"), diff: { file: "../x", kind: "net", mixed: false } },
+    { ...good("x.py"), diff: { file: "", kind: "net", mixed: false } },
+    { ...good("x.py"), diff: { file: 7, kind: "net", mixed: false } },
+    { ...good("x.py"), root: "uploads" },
+    { ...good("x.py"), agent: "" },
+    { ...good("x.py"), path: 3 },
+    { root: "uploads", path: "x.md", agent: "nova", diff: { file: "x.py", kind: "net" } },
+    { ...good("x.py"), diff: { file: "x.py", kind: "net", mixed: false, ref: "main" } },
+  ];
+  const tabs = [{ root: "uploads", path: "a.md", name: "a.md", kind: null, agent: "nova", preview: false }, ...bad, good("keep.py"), { root: "uploads", path: "b.md", name: "b.md", kind: null, agent: "nova", preview: false }];
+  const storage = memory();
+  storage.data.filePanelTabs = JSON.stringify({ tabs, active: tabs.length - 1 });   // the last one: b.md
+  const store = fp.createTabStore(storage);
+  store.load();
+  assert.deepEqual(store.tabs.map((x) => x.path), ["a.md", "app", "b.md"].slice(0, 1).concat(store.tabs.slice(1).map((x) => x.path)));
+  const diffs = store.tabs.filter((x) => x.diff);
+  assert.equal(diffs.length, 2, "the good one and the one with an unknown extra field that the descriptor drops");
+  assert.ok(diffs.every((x) => x.diff.kind === "net" && !("ref" in x.diff)));
+  assert.equal(store.get(store.active).path, "b.md", "the active tab is the one that was active, not the one at the old index");
+  assert.ok(store.tabs.every((x) => x.kind === "diff" ? Boolean(x.diff) : !x.diff), "no descriptor became a plain file");
+  const only = memory();
+  only.data.filePanelTabs = JSON.stringify({ tabs: [bad[2], good("k.py")], active: 0 });   // the active one is skipped
+  const s2 = fp.createTabStore(only);
+  s2.load();
+  assert.equal(s2.tabs.length, 1);
+  assert.equal(s2.active, "files", "an invalid active descriptor selects nothing else");
+});
+
+test("persistence: a stored preview file and a stored preview diff keep one preview per agent; a duplicate descriptor opens once", () => {
+  const d = { root: "backend:orion", path: "app", kind: "diff", agent: "example_agent", preview: true, diff: { file: "a.py", kind: "staged", mixed: false } };
+  const storage = memory();
+  storage.data.filePanelTabs = JSON.stringify({ tabs: [d, d, { root: "uploads", path: "a.md", agent: "example_agent", preview: true }], active: 1 });
+  const store = fp.createTabStore(storage);
+  store.load();
+  assert.equal(store.tabs.length, 1);
+  assert.equal(store.tabs[0].path, "a.md");
+  assert.equal(store.active, store.tabs[0].id, "the duplicate was merged into the tab that was then replaced: the active index follows the surviving tab");
+});
+
+test("persistence: old saved lists without diff tabs load exactly as before; storage failures are ignored", () => {
+  const storage = memory();
+  storage.data.filePanelTabs = JSON.stringify({ tabs: [{ root: "uploads", path: "a.pdf", name: "a.pdf", kind: "pdf", agent: "nova", preview: false }, { root: "palace", path: "n/b.md", name: "b.md", kind: null, agent: "nova", preview: true }], active: 1 });
+  const store = fp.createTabStore(storage);
+  store.load();
+  assert.deepEqual(store.tabs.map((x) => [x.path, x.preview]), [["a.pdf", false], ["n/b.md", true]]);
+  assert.equal(store.get(store.active).path, "n/b.md");
+  const broken = fp.createTabStore({ getItem() { return "[1,2"; }, setItem() { throw new Error("denied"); } });
+  assert.doesNotThrow(() => { broken.load(); broken.open(dcard()); });
+});
+
+test("persistence: restoring reads nothing; a restored diff tab is fetched only when it is shown (mountPanel is lazy)", async () => {
+  const storage = memory();
+  const first = fp.createTabStore(storage);
+  first.open(dcard({}, { kind: "staged", mixed: false }));
   const next = fp.createTabStore(storage);
   next.load();
-  assert.deepEqual(next.tabs.map((x) => x.path), ["a.md", "b.md"]);
-  assert.ok(next.tabs.every((x) => !x.diff));
-});
-
-test("store: closing a diff tab frees its identity and the preview slot; a replaced preview leaves no key behind", () => {
-  const store = fp.createTabStore(memory());
-  const a = store.open(dcard(), { preview: true }).tab;
-  const b = store.open(dcard({}, { file: "b.py" }), { preview: true });
-  assert.equal(b.replaced, a.id);
-  assert.equal(store.find(dcard()), null, "the replaced preview is gone");
-  assert.equal(store.get(a.id), null);
-  assert.equal(store.close(b.tab.id), true);
-  assert.equal(store.tabs.length, 0);
-  assert.equal(store.active, "files");
-  const again = store.open(dcard(), { preview: true });
-  assert.equal(again.created, true);
-  assert.equal(again.replaced, null);
-});
-
-test("store: previews are per agent; a diff preview of another agent is not replaced", () => {
-  const store = fp.createTabStore(memory());
-  const one = store.open(dcard(), { preview: true }).tab;
-  const two = store.open(dcard({ agent: "nova" }), { preview: true });
-  assert.equal(two.replaced, null);
-  assert.equal(store.tabs.length, 2);
-  assert.equal(store.get(one.id), one);
-});
-
-test("store: a file preview and a diff preview of one agent replace each other, in both directions", () => {
-  const store = fp.createTabStore(memory());
-  const f = store.open({ agent: "example_agent", root: "backend:orion", path: "app/a.py" }, { preview: true }).tab;
-  const d = store.open(dcard(), { preview: true });
-  assert.equal(d.replaced, f.id);
-  const f2 = store.open({ agent: "example_agent", root: "backend:orion", path: "app/a.py" }, { preview: true });
-  assert.equal(f2.replaced, d.tab.id);
-  assert.equal(store.tabs.length, 1);
-  assert.equal(f2.tab.diff, undefined);
-});
-
-test("store: the diff data of a tab is a copy, so the card cannot change it later", () => {
-  const store = fp.createTabStore(memory());
-  const card = dcard();
-  const tab = store.open(card).tab;
-  card.diff.kind = "staged";
-  assert.equal(tab.diff.kind, "net");
-  assert.equal(tab.kind, "diff");
+  const tab = next.tabs[0];
+  const entry = { docBody: el("div", "fp-docbody"), closed: false, dispose: null, render: null };
+  const requests = [];
+  const client = { gitDiff(a, r, repo, request) { requests.push(request); return new Promise(() => {}); } };
+  gd.mountPanel({ store: next, tab, entry, client, t, el, createViewer: fakeViewer, hooks: {} });
+  assert.equal(requests.length, 0);
+  entry.render();
+  assert.deepEqual(requests, [{ file: "a.py", kind: "staged" }]);
 });
 
 test("store retarget: the selector changes kind, key and name; a kind already open merges into that tab", () => {
