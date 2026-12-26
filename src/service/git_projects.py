@@ -677,7 +677,7 @@ def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", 
                                 scope + assign(**values, want=change, **pins) + FILE_DIFF_KINDS[kind])
     elif result.exit_code == 23 and kind in ("staged", "branch", "commit"):
         change, pins = _classify(panel, session, scope, common, project, base, kind, ref, commit, index, file,
-                                 rename=kind != "staged")
+                                 rename=True)
         if change == "R":
             # both sides were checked against the protected paths when they were classified; check them again immediately
             # before the patch exists in any command, and say nothing about which one failed

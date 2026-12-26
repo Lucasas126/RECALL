@@ -494,20 +494,36 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/recall-staged.XXXXXX") || exit 11
 trap 'rm -rf "$tmp"' EXIT
 """ + _INDEX_FP + r"""
 tab=$(printf '\t')
+rn=0
 entries() {
   git ls-files -s -z -- "$path" 2>/dev/null > "$tmp/idx" || exit 11
   git ls-tree -z "$headoid" -- "$path" 2>/dev/null > "$tmp/head" || exit 11
   ic=$(tr -cd '\000' < "$tmp/idx" | wc -c | tr -d ' ')
   hc=$(tr -cd '\000' < "$tmp/head" | wc -c | tr -d ' ')
+  if [ "$rn" = 1 ]; then
+    git ls-files -s -z -- "$oldpath" 2>/dev/null > "$tmp/oidx" || exit 11
+    git ls-tree -z "$headoid" -- "$oldpath" 2>/dev/null > "$tmp/ohead" || exit 11
+  fi
 }
+case "${want:-}" in ''|A|D) [ -z "${oldpath:-}" ] || exit 23;; R) rn=1;; *) exit 23;; esac
+if [ "$rn" = 1 ]; then
+  # a rename: the destination only in the index, the literal `oldpath` (never a client value) only in HEAD
+  [ -n "${oldpath:-}" ] || exit 23
+  bad "$oldpath" && exit 22
+  case "$oldpath" in /*|*/|*//*|.|..|./*|*/.|*/./*|../*|*/..|*/../*) exit 22;; esac
+  case "$(printf '%s' "$oldpath" | tr 'A-Z' 'a-z')" in .git|.git/*|*/.git|*/.git/*) exit 22;; esac
+  [ "$oldpath" != "$path" ] || exit 23
+fi
 entries
-case "${want:-}" in ''|A|D) ;; *) exit 23;; esac
 if [ -n "${want:-}" ]; then
   indexfp
   [ "${xhead:-}" = "$headoid" ] && [ -n "${xindex:-}" ] && [ "$fp" = "$xindex" ] || exit 25
 fi
 [ "$ic" = 0 ] && [ "$hc" = 0 ] && exit 24
-if [ "${want:-}" = A ] && [ "$ic" = 1 ] && [ "$hc" = 0 ]; then
+if [ "$rn" = 1 ]; then
+  [ "$ic" = 1 ] && [ "$hc" = 0 ] || exit 23
+  [ "$(tr -cd '\000' < "$tmp/oidx" | wc -c | tr -d ' ')" = 0 ] && [ "$(tr -cd '\000' < "$tmp/ohead" | wc -c | tr -d ' ')" = 1 ] || exit 23
+elif [ "${want:-}" = A ] && [ "$ic" = 1 ] && [ "$hc" = 0 ]; then
   :
 elif [ "${want:-}" = D ] && [ "$ic" = 0 ] && [ "$hc" = 1 ]; then
   :
@@ -525,26 +541,42 @@ if [ "$ic" = 1 ]; then
   case "$newmode" in 100644|100755) ;; *) exit 23;; esac
   oid "$newoid" || exit 11
 fi
-if [ "$hc" = 1 ]; then
-  hrec=$(tr '\000' '\n' < "$tmp/head")
-  [ "${hrec#*"$tab"}" = "$path" ] || exit 23
+if [ "$hc" = 1 ] || [ "$rn" = 1 ]; then
+  if [ "$rn" = 1 ]; then hrec=$(tr '\000' '\n' < "$tmp/ohead"); hpath=$oldpath; else hrec=$(tr '\000' '\n' < "$tmp/head"); hpath=$path; fi
+  [ "${hrec#*"$tab"}" = "$hpath" ] || exit 23
   set -- ${hrec%%"$tab"*}
   oldmode=$1 oldtype=$2 oldoid=$3
   [ "$oldtype" = blob ] || exit 23
   case "$oldmode" in 100644|100755) ;; *) exit 23;; esac
   oid "$oldoid" || exit 11
 fi
-if [ "$ic" = 1 ] && [ "$hc" = 1 ] && [ "$newmode" = "$oldmode" ] && [ "$newoid" = "$oldoid" ]; then
+if [ "$rn" = 0 ] && [ "$ic" = 1 ] && [ "$hc" = 1 ] && [ "$newmode" = "$oldmode" ] && [ "$newoid" = "$oldoid" ]; then
   size=0
   enc=
   changed=0
 else
   changed=1
+  if [ "$rn" = 1 ]; then
+    # Git itself must pair exactly these two literal paths (one record, status R, the ids and modes read above)
+    git -c diff.renames=true -c diff.renameLimit=1000 -c diff.ignoreSubmodules=all -c core.quotePath=false -c diff.external= \
+      diff-index --cached -r -z --raw -M --no-ext-diff --no-textconv --no-color --no-abbrev "$headoid" -- "$oldpath" "$path" \
+      2>/dev/null | head -c 8192 | tr '\000' '\n' > "$tmp/raw"
+    [ "$(wc -l < "$tmp/raw" | tr -d ' ')" = 3 ] || exit 23
+    [ "$(sed -n 2p "$tmp/raw")" = "$oldpath" ] && [ "$(sed -n 3p "$tmp/raw")" = "$path" ] || exit 23
+    case "$(sed -n 1p "$tmp/raw")" in ":$oldmode $newmode $oldoid $newoid R"[0-9][0-9][0-9]) ;; *) exit 23;; esac
+  fi
   {
-    git -c diff.external= -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.context=3 -c diff.renames=false \
-      -c diff.ignoreSubmodules=all -c diff.algorithm=default -c color.ui=false -c core.quotePath=false \
-      diff --cached --no-ext-diff --no-textconv --no-renames --no-color --no-color-moved --no-abbrev --diff-algorithm=default \
-      --src-prefix=a/ --dst-prefix=b/ -U3 "$headoid" -- "$path" 2>/dev/null
+    if [ "$rn" = 1 ]; then
+      git -c diff.external= -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.context=3 -c diff.renames=true \
+        -c diff.renameLimit=1000 -c diff.ignoreSubmodules=all -c diff.algorithm=default -c color.ui=false -c core.quotePath=false \
+        diff --cached --no-ext-diff --no-textconv -M --no-color --no-color-moved --no-abbrev --diff-algorithm=default \
+        --src-prefix=a/ --dst-prefix=b/ -U3 "$headoid" -- "$oldpath" "$path" 2>/dev/null
+    else
+      git -c diff.external= -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.context=3 -c diff.renames=false \
+        -c diff.ignoreSubmodules=all -c diff.algorithm=default -c color.ui=false -c core.quotePath=false \
+        diff --cached --no-ext-diff --no-textconv --no-renames --no-color --no-color-moved --no-abbrev --diff-algorithm=default \
+        --src-prefix=a/ --dst-prefix=b/ -U3 "$headoid" -- "$path" 2>/dev/null
+    fi
     echo $? > "$tmp/rc"
   } | head -c "$((limit + 1))" > "$tmp/out"
   [ "$?" = 0 ] || exit 11
@@ -553,12 +585,14 @@ else
   if [ "$size" -le 0 ]; then [ -n "${want:-}" ] && exit 23; exit 11; fi
 fi
 cp "$tmp/idx" "$tmp/idx0" && cp "$tmp/head" "$tmp/head0" || exit 11
+if [ "$rn" = 1 ]; then cp "$tmp/oidx" "$tmp/oidx0" && cp "$tmp/ohead" "$tmp/ohead0" || exit 11; fi
 entries
 cmp -s "$tmp/idx" "$tmp/idx0" && cmp -s "$tmp/head" "$tmp/head0" || exit 11
+if [ "$rn" = 1 ]; then cmp -s "$tmp/oidx" "$tmp/oidx0" && cmp -s "$tmp/ohead" "$tmp/ohead0" || exit 11; fi
 [ "$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" = "$headoid" ] || exit 11
 if [ -n "${want:-}" ]; then indexfp; [ "$fp" = "$xindex" ] || exit 25; fi
-printf '@STAGEDDIFF 1\n@HEADOID %s\n@OLDMODE %s\n@NEWMODE %s\n@OLDOID %s\n@NEWOID %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
-  "$headoid" "$oldmode" "$newmode" "$oldoid" "$newoid" "$changed" "$size" "$enc"
+printf '@STAGEDDIFF 1\n@HEADOID %s\n@OLDMODE %s\n@NEWMODE %s\n@OLDOID %s\n@NEWOID %s\n@OLDPATH %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
+  "$headoid" "$oldmode" "$newmode" "$oldoid" "$newoid" "$([ "$rn" = 1 ] && printf '%s' "$oldpath")" "$changed" "$size" "$enc"
 """
 
 # needs: base, root, gitdir, common, limit (digits). Metadata of the staged (HEAD to index) comparison of the whole project, used

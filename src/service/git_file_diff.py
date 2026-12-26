@@ -29,7 +29,7 @@ _REGULAR = ("100644", "100755")
 _HEADS = "refs/heads/"
 # kind -> (first line, the fields before @CHANGED in order)
 _FRAMES = {
-    "staged": ("@STAGEDDIFF 1", ("HEADOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID")),
+    "staged": ("@STAGEDDIFF 1", ("HEADOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID", "OLDPATH")),
     "unstaged": ("@UNSTAGEDDIFF 1", ("HEADOID", "INDEXMODE", "INDEXOID")),
     "net": ("@NETDIFF 1", ("HEADOID", "OLDMODE", "OLDOID", "INDEXMODE", "INDEXOID")),
     "branch": ("@BRANCHDIFF 1", ("REF", "REFOID", "HEADOID", "BASEOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID", "OLDPATH")),
@@ -100,7 +100,7 @@ def decode_file_diff(text: str, kind: str, *, ref: str | None = None, commit: st
     """The decoded frame of `kind`. `ref` (branch) and `commit` (commit) are required for their kind and rejected for the
     others; `parent` is the 1-based selector of a commit (None: the default); `head_oid` is the pinned HEAD when the caller
     knows it (`net`, `branch`, `commit`); `max_bytes` bounds the raw patch (at most `MAX_PATCH_BYTES`); `change` (`"A"`, `"D"` or
-    None) is the addition, deletion or (`"R"`, `branch` and non-root `commit` only, with the `old_path` and the new `path` the caller
+    None) is the addition, deletion or (`"R"`, `staged`, `branch` and non-root `commit` only, with the `old_path` and the new `path` the caller
     requested) rename the caller already classified."""
     if kind not in _FRAMES:
         raise _fail("kind")
@@ -111,7 +111,7 @@ def decode_file_diff(text: str, kind: str, *, ref: str | None = None, commit: st
     if change not in (None, "A", "D", "R") or (change is not None and kind not in ("staged", "unstaged", "net", "branch", "commit")):
         raise _fail("request")
     if change == "R":
-        if kind not in ("branch", "commit") or not all(isinstance(v, str) and v for v in (old_path, path)) or old_path == path:
+        if kind not in ("staged", "branch", "commit") or not all(isinstance(v, str) and v for v in (old_path, path)) or old_path == path:
             raise _fail("request")
     elif old_path is not None or path is not None:
         raise _fail("request")

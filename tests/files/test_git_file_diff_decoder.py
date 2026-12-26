@@ -22,14 +22,14 @@ RENAME = (b"diff --git a/old.txt b/new.txt\nsimilarity index 90%\nrename from ol
           b"--- a/old.txt\n+++ b/new.txt\n@@ -1,2 +1,2 @@\n keep\n-old\n+new\n")
 
 FIELDS = {
-    "staged": ("STAGEDDIFF", ["HEADOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID"]),
+    "staged": ("STAGEDDIFF", ["HEADOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID", "OLDPATH"]),
     "unstaged": ("UNSTAGEDDIFF", ["HEADOID", "INDEXMODE", "INDEXOID"]),
     "net": ("NETDIFF", ["HEADOID", "OLDMODE", "OLDOID", "INDEXMODE", "INDEXOID"]),
     "branch": ("BRANCHDIFF", ["REF", "REFOID", "HEADOID", "BASEOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID", "OLDPATH"]),
     "commit": ("COMMITFILEDIFF", ["HEADOID", "COMMITOID", "PARENTS", "PARENT", "BASEOID", "OLDMODE", "NEWMODE", "OLDOID", "NEWOID", "OLDPATH"]),
 }
 DEFAULTS = {
-    "staged": dict(HEADOID=A, OLDMODE="100644", NEWMODE="100644", OLDOID=B, NEWOID=C),
+    "staged": dict(HEADOID=A, OLDMODE="100644", NEWMODE="100644", OLDOID=B, NEWOID=C, OLDPATH=""),
     "unstaged": dict(HEADOID=A, INDEXMODE="100644", INDEXOID=C),
     "net": dict(HEADOID=A, OLDMODE="100644", OLDOID=B, INDEXMODE="100644", INDEXOID=C),
     "branch": dict(REF="refs/heads/topic", REFOID=D, HEADOID=A, BASEOID=E, OLDMODE="100644", NEWMODE="100644", OLDOID=B, NEWOID=C, OLDPATH=""),
@@ -182,7 +182,7 @@ class SyntheticFrameTests(unittest.TestCase):
     def test_change_r_decodes_a_rename_of_the_requested_pair(self):
         edit = RENAME
         pure = (b"diff --git a/old.txt b/new.txt\nsimilarity index 100%\nrename from old.txt\nrename to new.txt\n")
-        for kind in ("branch", "commit"):
+        for kind in ("staged", "branch", "commit"):
             with self.subTest(kind=kind):
                 got = decode(kind, frame(kind, edit, OLDPATH="old.txt"), change="R", old_path="old.txt", path="new.txt")
                 self.assertEqual((got.change, got.old_path, got.old_mode, got.new_mode, got.diff.additions, got.diff.deletions),
@@ -203,7 +203,7 @@ class SyntheticFrameTests(unittest.TestCase):
         pure = b"diff --git a/old.txt b/new.txt\nsimilarity index 100%\nrename from old.txt\nrename to new.txt\n"
         ok = dict(OLDPATH="old.txt")
         kw = dict(change="R", old_path="old.txt", path="new.txt")
-        for kind in ("branch", "commit"):
+        for kind in ("staged", "branch", "commit"):
             cases = [
                 (frame(kind, RENAME), kw),  # the frame names no old path
                 (frame(kind, RENAME, OLDPATH="other.txt"), kw),
@@ -232,7 +232,7 @@ class SyntheticFrameTests(unittest.TestCase):
             with self.subTest(kind=kind, what="old path without R"):
                 refused(self, kind, frame(kind, RENAME, **ok))
                 refused(self, kind, frame(kind, RENAME, **ok), change="A", old_path="old.txt", path="new.txt")
-        for kind in ("staged", "unstaged", "net"):
+        for kind in ("unstaged", "net"):
             with self.subTest(kind=kind), self.assertRaises(GitFileDiffError):
                 decode(kind, change="R", old_path="old.txt", path="new.txt")
         refused(self, "commit", frame("commit", RENAME, PARENTS="", PARENT="", BASEOID=EMPTY_TREES[40], OLDMODE="", OLDOID="", **ok), **kw)  # root
