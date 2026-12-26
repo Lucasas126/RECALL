@@ -9,6 +9,7 @@
   const KINDS = { context: "ctx", added: "add", deleted: "del" };
   const SIGN = { context: "", added: "+", deleted: "\u2212" };
   const DEFAULT_CHUNK = 400;
+  const SPLIT_MIN_WIDTH = 640;   // of the PANEL that holds the viewer, not of the window
 
   const bad = (what) => { throw new Error(`invalid diff: ${what}`); };
   const isNo = (v) => v === null || (Number.isInteger(v) && v >= 0);
@@ -56,9 +57,30 @@
     return model;
   }
 
+  // Split rows: a run of deletions followed by a run of additions is paired line by line, the longer run leaves blanks on the other
+  // side; a context line sits on both sides. Never pairs across a context line, a gap or a hunk (gaps and hunks end a run).
+  function splitRows(rows) {
+    const out = [];
+    let dels = [], adds = [];
+    const side = (r) => (r ? { kind: r.kind, text: r.text, no: r.kind === "added" ? r.newNo : r.oldNo, noEol: r.noEol } : null);
+    const flush = () => {
+      for (let i = 0; i < Math.max(dels.length, adds.length); i++) out.push({ type: "pair", left: side(dels[i]), right: side(adds[i]) });
+      dels = []; adds = [];
+    };
+    for (const r of rows) {
+      if (r.type === "gap") { flush(); out.push(r); continue; }
+      if (r.kind === "deleted") { if (adds.length) flush(); dels.push(r); continue; }
+      if (r.kind === "added") { adds.push(r); continue; }
+      flush();
+      out.push({ type: "pair", left: side(r), right: { ...side(r), no: r.newNo } });
+    }
+    flush();
+    return out;
+  }
+
   const visible = (text) => text.replace(/\r/g, "\u240d");   // a CR that is part of the line shows as a symbol
 
-  function createDiffViewer({ el, t, schedule, cancel, chunk = DEFAULT_CHUNK }) {
+  function createDiffViewer({ el, t, schedule, cancel, chunk = DEFAULT_CHUNK, ResizeObserver: RO = globalThis.ResizeObserver }) {
     if (typeof el !== "function" || typeof t !== "function") throw new Error("createDiffViewer needs el and t");
     const later = schedule || ((fn) => setTimeout(fn, 0));
     const unlater = cancel || ((id) => clearTimeout(id));
@@ -67,7 +89,15 @@
     rootEl.setAttribute("tabindex", "0");
     rootEl.setAttribute("aria-label", t("File diff"));
     const state = { status: "idle", drawn: 0, total: 0 };
-    let token = 0, pending = null, run = null;
+    let token = 0, pending = null, run = null, current = null, panelWidth = null, wanted = "unified", observer = null;
+    state.layout = "unified";
+    state.wanted = "unified";
+    const effective = () => (wanted === "split" && panelWidth != null && panelWidth >= SPLIT_MIN_WIDTH ? "split" : "unified");
+    const mark = (cls, on) => {
+      const has = rootEl.className.split(" ").includes(cls);
+      if (on && !has) rootEl.className = `${rootEl.className} ${cls}`;
+      else if (!on && has) rootEl.className = rootEl.className.split(" ").filter((c) => c !== cls).join(" ");
+    };
 
     const stop = () => { token++; if (pending != null) { unlater(pending); pending = null; } run = null; };
     const gapText = (r) => {
@@ -88,7 +118,14 @@
     function show(answer) {
       if (state.status === "destroyed") throw new Error("the diff viewer is destroyed");
       const m = prepare(answer);   // before stopping: an invalid answer must not interrupt the render in progress
+      return start(m);
+    }
+
+    function start(m) {
       stop();
+      current = m;
+      state.layout = effective();
+      mark("dv-split", state.layout === "split");
       const kids = m.notices.map((n) => el("div", "dv-notice", noticeText(n)));
       rootEl.style.setProperty("--dv-digits", String(m.digits));
       if (m.state !== "lines") {
@@ -103,11 +140,32 @@
       status.setAttribute("role", "status");
       rootEl.replaceChildren(...kids, body, status);
       const mine = ++token;
-      run = { mine, m, body, status, at: 0 };
+      run = { mine, m, body, status, at: 0, rows: state.layout === "split" ? splitRows(m.rows) : m.rows };
       Object.assign(state, { status: "drawing", drawn: 0, total: m.lines });
       status.textContent = t("Showing {n} of {total} lines…", { n: 0, total: m.lines });
       pending = later(() => step(mine));
       return m;
+    }
+
+    function drawLine(grid, r) {
+      const c = KINDS[r.kind];
+      grid.append(el("span", `dv-n dv-n1 dv-${c}`, r.oldNo == null ? "" : String(r.oldNo)), el("span", `dv-n dv-n2 dv-${c}`, r.newNo == null ? "" : String(r.newNo)),
+        el("span", `dv-sg dv-${c}`, SIGN[r.kind]), el("span", `dv-code dv-${c}`, visible(r.text)));
+      if (r.noEol) grid.append(el("div", "dv-eol", t("No newline at end of file")));
+      return 1;
+    }
+
+    // One row of the split view: number, sign and text of the old side, then of the new side; an empty side is blank and marked none.
+    function drawPair(grid, r) {
+      const cells = (s, right) => {
+        const c = s ? KINDS[s.kind] : "none";
+        return [el("span", `dv-n ${right ? "dv-nr" : "dv-nl"} dv-${c}`, s && s.no != null ? String(s.no) : ""), el("span", `dv-sg dv-${c}`, s ? SIGN[s.kind] : ""),
+          el("span", `dv-code dv-${c}`, s ? visible(s.text) : "")];
+      };
+      grid.append(...cells(r.left, false), ...cells(r.right, true));
+      if (r.left && r.left.noEol) grid.append(el("div", "dv-eol dv-eol-l", t("No newline at end of file")));
+      if (r.right && r.right.noEol) grid.append(el("div", "dv-eol dv-eol-r", t("No newline at end of file")));
+      return (r.left ? 1 : 0) + (r.right && r.right.kind !== "context" ? 1 : 0) || 1;
     }
 
     function step(mine) {
@@ -117,17 +175,15 @@
       const grid = el("div", "dv-grid");
       body.append(grid);
       let lines = 0;
-      while (run.at < m.rows.length && lines < chunk) {
-        const r = m.rows[run.at++];
+      const rows = run.rows, split = state.layout === "split";
+      while (run.at < rows.length && lines < chunk) {
+        const r = rows[run.at++];
         if (r.type === "gap") { grid.append(el("div", "dv-gap", gapText(r))); continue; }
-        const c = KINDS[r.kind];
-        grid.append(el("span", `dv-n dv-n1 dv-${c}`, r.oldNo == null ? "" : String(r.oldNo)), el("span", `dv-n dv-n2 dv-${c}`, r.newNo == null ? "" : String(r.newNo)),
-          el("span", `dv-sg dv-${c}`, SIGN[r.kind]), el("span", `dv-code dv-${c}`, visible(r.text)));
-        if (r.noEol) grid.append(el("div", "dv-eol", t("No newline at end of file")));
-        lines++;
-        state.drawn++;
+        const n = split ? drawPair(grid, r) : drawLine(grid, r);
+        lines += n;
+        state.drawn += n;
       }
-      if (run.at < m.rows.length) {
+      if (run.at < rows.length) {
         status.textContent = t("Showing {n} of {total} lines…", { n: state.drawn, total: state.total });
         pending = later(() => step(mine));
         return;
@@ -151,17 +207,46 @@
       else rootEl.className = rootEl.className.split(" ").filter((c) => c !== "dv-wrap").join(" ");
     }
 
+    // Layout: "split" is only effective while the panel is at least SPLIT_MIN_WIDTH wide. A change of the effective layout redraws
+    // from the model (no new request); a cancelled render stays as it was.
+    function relayout() {
+      const next = effective();
+      if (next === state.layout) return;
+      if (!current || current.state !== "lines") { state.layout = next; mark("dv-split", next === "split"); return; }   // nothing drawn depends on it
+      if (state.status !== "cancelled") start(current);   // a cancelled render keeps the layout it was drawn in
+    }
+    function setLayout(value) {
+      if (value !== "split" && value !== "unified") throw new Error(`invalid layout: ${value}`);
+      wanted = value;
+      state.wanted = value;
+      relayout();
+    }
+    function setPanelWidth(width) {
+      if (typeof width !== "number" || !Number.isFinite(width) || width < 0) throw new Error("invalid panel width");
+      panelWidth = width;
+      relayout();
+    }
+    function unwatch() { if (observer) { observer.disconnect(); observer = null; } }
+    function watch(panel) {
+      if (typeof RO !== "function") throw new Error("watch needs a ResizeObserver");
+      unwatch();
+      setPanelWidth(panel.clientWidth);
+      observer = new RO((entries) => { for (const e of entries) setPanelWidth(e.target.clientWidth); });
+      observer.observe(panel);
+    }
+
     function destroy() {
       if (state.status === "destroyed") return;
+      unwatch();
       stop();
       rootEl.replaceChildren();
       state.status = "destroyed";
     }
 
-    return { element: rootEl, state, show, cancel: cancelDrawing, setWrap, destroy };
+    return { element: rootEl, state, show, cancel: cancelDrawing, setWrap, setLayout, setPanelWidth, watch, unwatch, destroy };
   }
 
-  const api = { prepare, createDiffViewer, DEFAULT_CHUNK };
+  const api = { prepare, splitRows, createDiffViewer, DEFAULT_CHUNK, SPLIT_MIN_WIDTH };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.DiffViewer = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

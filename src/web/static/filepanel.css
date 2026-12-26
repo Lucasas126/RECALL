@@ -375,6 +375,13 @@ button.fp-chfold:hover:not(:disabled) { background: var(--raised); }
 .dv.dv-wrap .dv-grid { grid-template-columns: var(--dv-nw) var(--dv-nw) 2ch minmax(0, 1fr); }
 .dv-grid > * { min-height: 1.6em; }
 .dv-n { text-align: right; padding: 0 6px; color: var(--muted); font-size: .68rem; user-select: none; font-variant-numeric: tabular-nums; background: var(--code-bg); position: sticky; z-index: 1; }
+.dv-split .dv-grid { grid-template-columns: var(--dv-nw) 2ch minmax(max-content, 1fr) var(--dv-nw) 2ch minmax(max-content, 1fr); }
+.dv-split.dv-wrap .dv-grid { grid-template-columns: var(--dv-nw) 2ch minmax(0, 1fr) var(--dv-nw) 2ch minmax(0, 1fr); }
+.dv-nl { left: 0; }
+.dv-nr { border-left: 1px solid var(--line); }
+.dv-none { background: color-mix(in srgb, var(--muted) 5%, var(--code-bg)); }
+.dv-split .dv-eol-l { grid-column: 1 / 4; }
+.dv-split .dv-eol-r { grid-column: 4 / -1; }
 .dv-n1 { left: 0; }
 .dv-n2 { left: var(--dv-nw); border-right: 1px solid var(--line); }
 .dv-sg { text-align: center; color: var(--muted); user-select: none; }

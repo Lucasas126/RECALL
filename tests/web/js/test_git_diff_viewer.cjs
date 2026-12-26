@@ -320,7 +320,7 @@ test("the progress line sits after the body and wrap does not rebuild any grid",
 
 // ---- split (old / new) view ----
 const mixed = answer([
-  hunk(1, 5, 1, 6, [ln("context", "keep", 1, 1), ln("deleted", "a1", 2, null), ln("deleted", "a2", 3, null), ln("deleted", "a3", 4, null), ln("added", "b1", null, 2), ln("added", "b2", null, 3),
+  hunk(1, 6, 1, 6, [ln("context", "keep", 1, 1), ln("deleted", "a1", 2, null), ln("deleted", "a2", 3, null), ln("deleted", "a3", 4, null), ln("added", "b1", null, 2), ln("added", "b2", null, 3),
     ln("context", "mid", 5, 4), ln("added", "only-new", null, 5), ln("context", "end", 6, 6)]),
   hunk(30, 1, 31, 0, [ln("deleted", "gone\r", 30, null, "none")]),
 ]);
@@ -419,7 +419,7 @@ test("changing layout or panel width redraws from the model (no new request); a 
   assert.equal(s.pending, 1);
   s.drain();
   assert.equal(v.state.drawn, 25);
-  assert.equal(v.element.all((n) => n.has("dv-code")).length, 25);
+  assert.equal(v.element.all((n) => n.has("dv-code") && !n.has("dv-none")).length, 25);
   assert.ok(v.element.has("dv-split"));
   v.setPanelWidth(710);                                    // same effective layout: nothing to redraw
   assert.equal(s.pending, 0);
@@ -432,6 +432,7 @@ test("changing layout or panel width redraws from the model (no new request); a 
   v.setLayout("split"); v.setPanelWidth(900);
   assert.equal(s.pending, 0);
   assert.equal(v.state.status, "cancelled");
+  assert.ok(!v.element.has("dv-split"));                  // what is on screen was drawn unified
 });
 
 test("layout set before any show applies to the first show; states without lines ignore it", () => {
