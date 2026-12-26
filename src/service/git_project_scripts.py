@@ -431,6 +431,20 @@ printf '@COMMIT 1\n@HEADOID %s\n@COMMITOID %s\n@PARENTS %s\n@PARENT %s\n@BASEOID
   "$headoid" "$commit" "$parents" "$index" "$baseoid" "$detached" "$meta" "$size" "$enc"
 """
 
+# Shared start of the single-file diff scripts: validates `limit` and the literal `path`, pins HEAD (`headoid`), refuses shallow.
+_FILE_DIFF_START = r"""
+case "$limit" in ''|*[!0-9]*) exit 9;; esac
+bad "$path" && exit 22
+lc=$(printf '%s' "$path" | tr 'A-Z' 'a-z')
+case "$path" in ''|/*|*/|*//*|.|..|./*|*/.|*/./*|../*|*/..|*/../*) exit 22;; esac
+case "$lc" in .git|.git/*|*/.git|*/.git/*) exit 22;; esac
+unset GIT_DIFF_OPTS GIT_ICASE_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS
+export GIT_LITERAL_PATHSPECS=1
+headoid=$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)
+oid "$headoid" || exit 16
+[ -e "$common/shallow" ] && exit 17
+"""
+
 # needs: base, root, gitdir, common, path (one tracked file, relative to the root, no control characters, no empty, `.` or `..`
 # component, no `.git` component) and limit (digits: maximum raw bytes of the patch). Same preflight, pinned Git and partial
 # clone refusal as STATUS. Internal contract of the staged (HEAD to index) diff of ONE regular file; no service uses it yet.
@@ -446,17 +460,7 @@ printf '@COMMIT 1\n@HEADOID %s\n@COMMITOID %s\n@PARENTS %s\n@PARENT %s\n@BASEOID
 # Exit 0 prints, each line ending with LF:
 #   @STAGEDDIFF 1 / @OLDMODE <mode> / @NEWMODE <mode> / @OLDOID <oid> / @NEWOID <oid> / @CHANGED <0|1> / @BYTES <n> / @DATA /
 #   <one base64 line, empty when not changed> / @END
-STAGED_FILE_DIFF = _HELPERS + _GIT_READY + r"""
-case "$limit" in ''|*[!0-9]*) exit 9;; esac
-bad "$path" && exit 22
-lc=$(printf '%s' "$path" | tr 'A-Z' 'a-z')
-case "$path" in ''|/*|*/|*//*|.|..|./*|*/.|*/./*|../*|*/..|*/../*) exit 22;; esac
-case "$lc" in .git|.git/*|*/.git|*/.git/*) exit 22;; esac
-unset GIT_DIFF_OPTS GIT_ICASE_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS
-export GIT_LITERAL_PATHSPECS=1
-headoid=$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)
-oid "$headoid" || exit 16
-[ -e "$common/shallow" ] && exit 17
+STAGED_FILE_DIFF = _HELPERS + _GIT_READY + _FILE_DIFF_START + r"""
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/recall-staged.XXXXXX") || exit 11
 trap 'rm -rf "$tmp"' EXIT
 tab=$(printf '\t')
@@ -517,17 +521,7 @@ printf '@STAGEDDIFF 1\n@OLDMODE %s\n@NEWMODE %s\n@OLDOID %s\n@NEWOID %s\n@CHANGE
 # Identical content is the distinct success `@CHANGED 0`. Before and after Git runs, the index entry, the HEAD id and the file's identity (device, inode, size, mtime, type) are read and any
 # difference is 11 (the identity needs GNU `stat`). Exit 0 prints, each line ending with LF:
 #   @UNSTAGEDDIFF 1 / @INDEXMODE <mode> / @INDEXOID <oid> / @CHANGED <0|1> / @BYTES <n> / @DATA / <one base64 line> / @END
-UNSTAGED_FILE_DIFF = _HELPERS + _GIT_READY + r"""
-case "$limit" in ''|*[!0-9]*) exit 9;; esac
-bad "$path" && exit 22
-lc=$(printf '%s' "$path" | tr 'A-Z' 'a-z')
-case "$path" in ''|/*|*/|*//*|.|..|./*|*/.|*/./*|../*|*/..|*/../*) exit 22;; esac
-case "$lc" in .git|.git/*|*/.git|*/.git/*) exit 22;; esac
-unset GIT_DIFF_OPTS GIT_ICASE_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS
-export GIT_LITERAL_PATHSPECS=1
-headoid=$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)
-oid "$headoid" || exit 16
-[ -e "$common/shallow" ] && exit 17
+_TRACKED_FILE_DIFF = _HELPERS + _GIT_READY + _FILE_DIFF_START + r"""
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/recall-unstaged.XXXXXX") || exit 11
 trap 'rm -rf "$tmp"' EXIT
 tab=$(printf '\t')
@@ -571,8 +565,8 @@ worktree || exit 23
 {
   git -c diff.external= -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.context=3 -c diff.renames=false \
     -c diff.ignoreSubmodules=all -c diff.algorithm=default -c color.ui=false -c core.quotePath=false \
-    diff-files -p --no-ext-diff --no-textconv --no-renames --no-color --no-color-moved --no-abbrev --diff-algorithm=default \
-    --src-prefix=a/ --dst-prefix=b/ -U3 -- "$path" 2>/dev/null
+    @GITDIFF@ --no-ext-diff --no-textconv --no-renames --no-color --no-color-moved --no-abbrev --diff-algorithm=default \
+    --src-prefix=a/ --dst-prefix=b/ -U3 @PIN@-- "$path" 2>/dev/null
   echo $? > "$tmp/rc"
 } | head -c "$((limit + 1))" > "$tmp/out"
 [ "$?" = 0 ] || exit 11
@@ -583,6 +577,19 @@ entries
 worktree || exit 11
 cmp -s "$tmp/idx" "$tmp/idx0" && cmp -s "$tmp/head" "$tmp/head0" && cmp -s "$tmp/wt" "$tmp/wt0" || exit 11
 [ "$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" = "$headoid" ] || exit 11
-printf '@UNSTAGEDDIFF 1\n@INDEXMODE %s\n@INDEXOID %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
-  "$indexmode" "$indexoid" "$changed" "$size" "$enc"
+printf '@@@TAG@@ 1\n@@HEADLINE@@@INDEXMODE %s\n@INDEXOID %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
+  @@HEADARG@@"$indexmode" "$indexoid" "$changed" "$size" "$enc"
 """
+
+UNSTAGED_FILE_DIFF = (_TRACKED_FILE_DIFF.replace("@GITDIFF@", "diff-files -p").replace("@PIN@", "").replace("@@@TAG@@", "@UNSTAGEDDIFF")
+                      .replace("@@HEADLINE@@", "").replace("@@HEADARG@@", ""))
+
+# needs: as `STAGED_FILE_DIFF`. Internal contract of the net (HEAD to working tree) diff of ONE already tracked regular file,
+# staged and unstaged changes together; no service uses it yet. It shares everything with `UNSTAGED_FILE_DIFF` (path rules,
+# entry and working tree validation, bounds, drift guards, exit codes) except the Git call: `git diff-index -p` against the
+# pinned HEAD id, plumbing that compares a commit with the working tree and never rewrites the index. A change staged and then
+# undone in the working tree, or the other way round, nets out to the distinct success `@CHANGED 0`. Exit 0 prints, each line
+# ending with LF:
+#   @NETDIFF 1 / @HEADOID <oid> / @INDEXMODE <mode> / @INDEXOID <oid> / @CHANGED <0|1> / @BYTES <n> / @DATA / <base64> / @END
+NET_FILE_DIFF = (_TRACKED_FILE_DIFF.replace("@GITDIFF@", "diff-index -p").replace("@PIN@", '"$headoid" ').replace("@@@TAG@@", "@NETDIFF")
+                 .replace("@@HEADLINE@@", "@HEADOID %s\\n").replace("@@HEADARG@@", '"$headoid" '))

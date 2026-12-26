@@ -26,7 +26,7 @@ def git(cwd, *args):
 
 def unframe(stdout: str) -> dict:
     lines = stdout.split("\n")
-    assert lines[0] == "@UNSTAGEDDIFF 1" and lines[-1] == "" and lines[-2] == "@END" and lines[-4] == "@DATA", lines
+    assert lines[0] in ("@UNSTAGEDDIFF 1", "@NETDIFF 1") and lines[-1] == "" and lines[-2] == "@END" and lines[-4] == "@DATA", lines
     head = {}
     for line in lines[1:-4]:
         key, _, value = line[1:].partition(" ")

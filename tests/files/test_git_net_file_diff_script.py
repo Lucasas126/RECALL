@@ -1,0 +1,237 @@
+"""Net single-file diff script (HEAD to working tree, staged and unstaged together): synthetic repositories only."""
+import hashlib
+import os
+import subprocess
+import unittest
+
+from src.service import git_project_scripts as scripts
+from src.service.git_diff import GitDiffError, parse_file_diff
+from tests.files import test_git_unstaged_file_diff_script as base
+from tests.files.test_git_unstaged_file_diff_script import ENV, GIT, LIMIT, LINES, git, unframe
+
+
+def added(raw):
+    return [line.text for h in parse_file_diff(raw).hunks for line in h.lines if line.kind == "added"]
+
+
+def deleted(raw):
+    return [line.text for h in parse_file_diff(raw).hunks for line in h.lines if line.kind == "deleted"]
+
+
+@unittest.skipUnless(GIT, "git not installed")
+class NetFileDiffScriptTests(unittest.TestCase):
+    setUp = base.UnstagedFileDiffScriptTests.setUp
+    write = base.UnstagedFileDiffScriptTests.write
+    track = base.UnstagedFileDiffScriptTests.track
+    shim = base.UnstagedFileDiffScriptTests.shim
+    ok = base.UnstagedFileDiffScriptTests.ok
+    fails = base.UnstagedFileDiffScriptTests.fails
+
+    def run_script(self, path="a.txt", limit=LIMIT, hostile_env=None, path_env=None):
+        text = scripts.assign(base=str(self.base), root=str(self.root), gitdir=str(self.gitdir), common=str(self.common),
+                              path=path, limit=limit) + scripts.NET_FILE_DIFF
+        env = {"PATH": path_env or os.environ["PATH"], "HOME": str(self.base), **(hostile_env or {})}
+        return subprocess.run(["bash", "-c", text], cwd=self.base, env=env, capture_output=True, text=True, timeout=60)
+
+    def version(self, n):
+        return LINES.replace("line 10\n", f"version {n}\n")
+
+    def test_the_wire_header_names_the_pinned_head_and_the_index_entry(self):
+        self.write("a.txt", self.version(1))
+        got = self.ok()
+        self.assertEqual((got["HEADOID"], got["INDEXMODE"], got["CHANGED"]), (git(self.root, "rev-parse", "HEAD"), "100644", "1"))
+        self.assertEqual(got["INDEXOID"], git(self.root, "rev-parse", ":a.txt"))
+
+    def test_staged_only_unstaged_only_and_mixed_are_each_the_head_to_worktree_change(self):
+        self.write("a.txt", self.version(1))
+        self.assertEqual((added(self.ok()["RAW"]), deleted(self.ok()["RAW"])), (["version 1"], ["line 10"]))  # unstaged only
+        git(self.root, "add", "a.txt")
+        self.assertEqual(added(self.ok()["RAW"]), ["version 1"])  # staged only
+        self.write("a.txt", self.version(1).replace("line 2\n", "later\n"))
+        got = self.ok()["RAW"]  # mixed: both changes in one patch
+        self.assertEqual((sorted(added(got)), sorted(deleted(got))), (["later", "version 1"], ["line 10", "line 2"]))
+        self.assertEqual(len(parse_file_diff(got).hunks), 2)
+
+    def test_three_lines_of_context(self):
+        self.write("a.txt", self.version(1))
+        git(self.root, "add", "a.txt")
+        lines = parse_file_diff(self.ok()["RAW"]).hunks[0].lines
+        self.assertEqual([line.kind for line in lines], ["context"] * 3 + ["deleted", "added"] + ["context"] * 3)
+
+    def test_a_staged_change_undone_in_the_worktree_nets_out_to_unchanged(self):
+        self.write("a.txt", self.version(1))
+        git(self.root, "add", "a.txt")
+        self.write("a.txt", LINES)
+        got = self.ok()
+        self.assertEqual((got["CHANGED"], got["RAW"]), ("0", b""))
+        self.assertNotEqual(got["INDEXOID"], git(self.root, "rev-parse", "HEAD:a.txt"))  # the index really differs
+        with self.assertRaises(GitDiffError):
+            parse_file_diff(got["RAW"])
+
+    def test_an_unstaged_edit_matching_a_different_index_nets_out_only_against_head(self):
+        self.write("a.txt", self.version(1))
+        git(self.root, "add", "a.txt")
+        self.write("a.txt", self.version(2))
+        self.assertEqual(added(self.ok()["RAW"]), ["version 2"])  # never the staged text
+
+    def test_unchanged_with_stale_stat_data_is_a_distinct_success(self):
+        os.utime(self.root / "a.txt", (1, 1))
+        got = self.ok()
+        self.assertEqual((got["CHANGED"], got["RAW"]), ("0", b""))
+
+    def test_mode_only_change_in_the_worktree_is_reported_through_git_not_hidden(self):
+        git(self.root, "update-index", "--chmod=+x", "a.txt")
+        self.assertEqual(self.ok()["INDEXMODE"], "100755")
+
+    def test_binary_is_a_summary_without_payload(self):
+        self.track("img.bin", b"\0\1\2old")
+        self.write("img.bin", b"\0\1\2new")
+        diff = parse_file_diff(self.ok("img.bin")["RAW"])
+        self.assertEqual((diff.binary, diff.patch, diff.additions, diff.hunks), (True, None, None, ()))
+
+    def test_literal_special_character_paths(self):
+        names = ["sp ace.txt", "caf\u00e9.txt", "-dash.txt", "[br]*?.txt", ":(top)x.txt", "a*.txt", "d i r/in ner.txt", ".hidden"]
+        for name in names:
+            self.track(name, "one\n")
+        self.track("ab.txt", "one\n")
+        for name in names:
+            self.write(name, "two\n")
+        for name in names:
+            with self.subTest(name=name):
+                self.assertEqual(added(self.ok(name)["RAW"]), ["two"])
+
+    def test_invalid_paths_and_untracked(self):
+        for path in ("", "/a.txt", "../a.txt", "./a.txt", "a/", "a\nb", ".git/config", "x/.git/y"):
+            with self.subTest(path=path):
+                self.fails(22, path)
+        self.write("untracked.txt", "x\n")
+        self.fails(24, "untracked.txt")
+        self.fails(24, "*.txt")
+
+    def test_unsupported_entries_are_refused(self):
+        self.write("new.txt", "x\n")
+        git(self.root, "add", "new.txt")  # added
+        self.fails(23, "new.txt")
+        git(self.root, "mv", "a.txt", "b.txt")  # rename: both paths
+        self.fails(23, "a.txt")
+        self.fails(23, "b.txt")
+        git(self.root, "reset", "-q", "--hard")
+        git(self.root, "rm", "-q", "a.txt")  # staged deletion
+        self.fails(23)
+        git(self.root, "reset", "-q", "--hard")
+        (self.root / "a.txt").unlink()  # unstaged deletion
+        self.fails(23)
+        outside = self.base / "outside.txt"
+        outside.write_text("secret-marker\n")
+        os.symlink(outside, self.root / "a.txt")  # type change, never followed
+        r = self.run_script()
+        self.assertEqual((r.returncode, r.stdout), (23, ""))
+        (self.root / "a.txt").unlink()
+        (self.root / "a.txt").mkdir()
+        self.fails(23)
+        (self.root / "a.txt").rmdir()
+        os.mkfifo(self.root / "a.txt")
+        self.fails(23)
+
+    def test_symlinked_parent_gitlink_and_conflict_are_refused(self):
+        self.track("d/f.txt", "x\n")
+        (self.root / "d").rename(self.root / "e")
+        os.symlink("e", self.root / "d")
+        self.fails(23, "d/f.txt")
+        (self.root / "d").unlink()
+        (self.root / "e").rename(self.root / "d")
+        git(self.root, "reset", "-q", "--hard")
+        git(self.root, "update-index", "--add", "--cacheinfo", f"160000,{git(self.root, 'rev-parse', 'HEAD')},mod")
+        self.fails(23, "mod")
+        git(self.root, "reset", "-q", "--hard")
+        git(self.root, "switch", "-q", "-c", "side")
+        self.write("a.txt", "side\n")
+        git(self.root, "commit", "-qam", "side")
+        git(self.root, "switch", "-q", "main")
+        self.write("a.txt", "main\n")
+        git(self.root, "commit", "-qam", "main")
+        subprocess.run([GIT, "merge", "side"], cwd=self.root, env={**os.environ, **ENV}, capture_output=True)
+        self.fails(23)
+
+    def test_no_writes_and_no_index_refresh(self):
+        self.write("a.txt", self.version(1))
+        os.utime(self.root / "a.txt", (1, 1))
+        digest = hashlib.sha256((self.gitdir / "index").read_bytes()).hexdigest()
+        snapshot = {p: p.stat().st_mtime_ns for p in self.gitdir.rglob("*") if p.is_file()}
+        objects = sorted(str(p) for p in (self.gitdir / "objects").rglob("*"))
+        self.ok()
+        self.write("a.txt", LINES)
+        os.utime(self.root / "a.txt", (1, 1))
+        self.assertEqual(self.ok()["CHANGED"], "0")
+        self.assertEqual(hashlib.sha256((self.gitdir / "index").read_bytes()).hexdigest(), digest)
+        self.assertEqual(snapshot, {p: p.stat().st_mtime_ns for p in self.gitdir.rglob("*") if p.is_file()})
+        self.assertEqual(objects, sorted(str(p) for p in (self.gitdir / "objects").rglob("*")))
+        self.assertFalse((self.gitdir / "index.lock").exists())
+
+    def test_unsafe_config_hostile_environment_and_hooks_run_nothing(self):
+        marker = self.base / "marker"
+        self.write("a.txt", self.version(1))
+        (self.root / ".gitattributes").write_text("*.txt filter=probe diff=probe\n")
+        cfg = self.gitdir / "config"
+        original = cfg.read_text()
+        for extra in (f"[filter \"probe\"]\n\tclean = touch {marker}\n", f"[diff \"probe\"]\n\ttextconv = touch {marker}\n",
+                      f"[diff]\n\texternal = touch {marker}\n", "[extensions]\n\tpartialclone = origin\n"):
+            cfg.write_text(original + extra)
+            self.fails(13 if "partial" in extra else 9)
+            self.assertFalse(marker.exists())
+        cfg.write_text(original)
+        hook = self.gitdir / "hooks" / "post-index-change"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text(f"#!/bin/sh\ntouch {marker}\n")
+        hook.chmod(0o755)
+        got = self.ok(hostile_env={"GIT_EXTERNAL_DIFF": f"touch {marker}", "GIT_DIR": str(self.base / "no"), "GIT_DIFF_OPTS": "--unified=9"})
+        self.assertEqual(len(parse_file_diff(got["RAW"]).hunks[0].lines), 8)
+        self.assertFalse(marker.exists())
+
+    def test_overflow_bad_limit_and_shallow(self):
+        self.write("a.txt", self.version(1))
+        self.fails(12, limit=40)
+        self.assertEqual(self.ok(limit=len(self.ok()["RAW"]))["CHANGED"], "1")
+        for limit in ("", "1;x", "-1"):
+            self.fails(9, limit=limit)
+        (self.gitdir / "shallow").write_text(git(self.root, "rev-parse", "HEAD") + "\n")
+        self.fails(17)
+
+    def test_the_diff_runs_against_the_pinned_head_and_a_moved_head_is_a_failure(self):
+        self.assertIn("diff-index -p", scripts.NET_FILE_DIFF)
+        self.assertIn('-U3 "$headoid" -- "$path"', scripts.NET_FILE_DIFF)
+        self.assertNotIn("--cached", scripts.NET_FILE_DIFF)
+        git(self.root, "commit", "-q", "--allow-empty", "-m", "same tree")
+        new = git(self.root, "rev-parse", "HEAD")
+        orig = git(self.root, "rev-parse", "HEAD~1")
+        for edited, after in ((True, "ls-tree"), (True, "diff-index"), (False, "ls-tree")):
+            with self.subTest(edited=edited, after=after):
+                git(self.root, "reset", "-q", "--hard", orig)
+                (self.base / "shim-done").unlink(missing_ok=True)
+                self.write("a.txt", self.version(1) if edited else LINES)
+                self.fails(11, path_env=self.shim(after, f'"$realgit" update-ref refs/heads/main {new}'))
+                self.assertTrue((self.base / "shim-done").exists())
+
+    def test_worktree_index_and_type_drift_between_reads_is_a_failure(self):
+        for edited in (True, False):
+            with self.subTest(kind="worktree", edited=edited):
+                self.write("a.txt", self.version(1) if edited else LINES)
+                (self.base / "shim-done").unlink(missing_ok=True)
+                self.fails(11, path_env=self.shim("diff-index", f'printf "other\\n" > "{self.root}/a.txt"'))
+            with self.subTest(kind="index", edited=edited):
+                git(self.root, "reset", "-q", "--hard")
+                self.write("a.txt", self.version(1) if edited else LINES)
+                (self.base / "shim-done").unlink(missing_ok=True)
+                self.fails(11, path_env=self.shim("ls-files", '"$realgit" update-index --chmod=+x a.txt'))
+        git(self.root, "reset", "-q", "--hard")
+        self.write("a.txt", self.version(1))
+        (self.base / "shim-done").unlink(missing_ok=True)
+        self.fails(11, path_env=self.shim("diff-index", f'rm -f "{self.root}/a.txt"; ln -s /nonexistent "{self.root}/a.txt"'))
+
+    def test_a_stable_run_with_a_noop_shim_succeeds(self):
+        self.write("a.txt", self.version(1))
+        self.assertEqual(self.ok(path_env=self.shim("ls-files", ":"))["CHANGED"], "1")
+
+
+if __name__ == "__main__":
+    unittest.main()
