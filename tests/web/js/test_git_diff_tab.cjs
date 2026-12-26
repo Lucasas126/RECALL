@@ -146,6 +146,50 @@ test("store: diff tabs are not saved, the other tabs and the active index are", 
   assert.ok(next.tabs.every((x) => !x.diff));
 });
 
+test("store: closing a diff tab frees its identity and the preview slot; a replaced preview leaves no key behind", () => {
+  const store = fp.createTabStore(memory());
+  const a = store.open(dcard(), { preview: true }).tab;
+  const b = store.open(dcard({}, { file: "b.py" }), { preview: true });
+  assert.equal(b.replaced, a.id);
+  assert.equal(store.find(dcard()), null, "the replaced preview is gone");
+  assert.equal(store.get(a.id), null);
+  assert.equal(store.close(b.tab.id), true);
+  assert.equal(store.tabs.length, 0);
+  assert.equal(store.active, "files");
+  const again = store.open(dcard(), { preview: true });
+  assert.equal(again.created, true);
+  assert.equal(again.replaced, null);
+});
+
+test("store: previews are per agent; a diff preview of another agent is not replaced", () => {
+  const store = fp.createTabStore(memory());
+  const one = store.open(dcard(), { preview: true }).tab;
+  const two = store.open(dcard({ agent: "nova" }), { preview: true });
+  assert.equal(two.replaced, null);
+  assert.equal(store.tabs.length, 2);
+  assert.equal(store.get(one.id), one);
+});
+
+test("store: a file preview and a diff preview of one agent replace each other, in both directions", () => {
+  const store = fp.createTabStore(memory());
+  const f = store.open({ agent: "example_agent", root: "backend:orion", path: "app/a.py" }, { preview: true }).tab;
+  const d = store.open(dcard(), { preview: true });
+  assert.equal(d.replaced, f.id);
+  const f2 = store.open({ agent: "example_agent", root: "backend:orion", path: "app/a.py" }, { preview: true });
+  assert.equal(f2.replaced, d.tab.id);
+  assert.equal(store.tabs.length, 1);
+  assert.equal(f2.tab.diff, undefined);
+});
+
+test("store: the diff data of a tab is a copy, so the card cannot change it later", () => {
+  const store = fp.createTabStore(memory());
+  const card = dcard();
+  const tab = store.open(card).tab;
+  card.diff.kind = "staged";
+  assert.equal(tab.diff.kind, "net");
+  assert.equal(tab.kind, "diff");
+});
+
 test("store retarget: the selector changes kind, key and name; a kind already open merges into that tab", () => {
   const store = fp.createTabStore(memory());
   const net = store.open(dcard({ name: "a.py \u00b7 All changes" })).tab;
