@@ -19,6 +19,7 @@ const SHELL = [
   "/static/githistoryview.js",
   "/static/gitcommit.js",
   "/static/gitcommitview.js",
+  "/static/diffviewer.js",
   "/static/filepanel.js",
   "/static/attachments.js",
   "/static/splitview.js",
