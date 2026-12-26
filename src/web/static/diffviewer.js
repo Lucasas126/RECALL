@@ -98,12 +98,12 @@
         Object.assign(state, { status: "done", drawn: 0, total: 0 });
         return m;
       }
-      const grid = el("div", "dv-grid");
+      const body = el("div", "dv-body");   // one grid per chunk inside it: the body gives every grid the same width
       const status = el("div", "dv-status");
       status.setAttribute("role", "status");
-      rootEl.replaceChildren(...kids, grid, status);
+      rootEl.replaceChildren(...kids, body, status);
       const mine = ++token;
-      run = { mine, m, grid, status, at: 0 };
+      run = { mine, m, body, status, at: 0 };
       Object.assign(state, { status: "drawing", drawn: 0, total: m.lines });
       status.textContent = t("Showing {n} of {total} lines…", { n: 0, total: m.lines });
       pending = later(() => step(mine));
@@ -113,7 +113,9 @@
     function step(mine) {
       if (mine !== token || !run) return;   // a stale callback of a cancelled or replaced run draws nothing
       pending = null;
-      const { m, grid, status } = run;
+      const { m, body, status } = run;
+      const grid = el("div", "dv-grid");
+      body.append(grid);
       let lines = 0;
       while (run.at < m.rows.length && lines < chunk) {
         const r = m.rows[run.at++];

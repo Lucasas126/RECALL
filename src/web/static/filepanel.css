@@ -369,8 +369,10 @@ button.fp-chfold:hover:not(:disabled) { background: var(--raised); }
 /* Diff viewer (diffviewer.js): unified view, number columns fixed to the widest number, scoped under .dv */
 .dv { --dv-nw: calc(var(--dv-digits, 3) * 1ch + 12px); display: block; position: relative; overflow: auto; background: var(--code-bg); color: var(--text); outline: none; font: 400 .75rem/1.6 var(--mono); letter-spacing: normal; font-variant-ligatures: none; font-feature-settings: normal; }
 .dv:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
-.dv-grid { display: grid; grid-template-columns: var(--dv-nw) var(--dv-nw) 2ch minmax(max-content, 1fr); min-width: 100%; width: max-content; }
-.dv.dv-wrap .dv-grid { width: 100%; grid-template-columns: var(--dv-nw) var(--dv-nw) 2ch minmax(0, 1fr); }
+.dv-body { width: max-content; min-width: 100%; }
+.dv.dv-wrap .dv-body { width: 100%; }
+.dv-grid { display: grid; grid-template-columns: var(--dv-nw) var(--dv-nw) 2ch minmax(max-content, 1fr); contain: layout style; }
+.dv.dv-wrap .dv-grid { grid-template-columns: var(--dv-nw) var(--dv-nw) 2ch minmax(0, 1fr); }
 .dv-grid > * { min-height: 1.6em; }
 .dv-n { text-align: right; padding: 0 6px; color: var(--muted); font-size: .68rem; user-select: none; font-variant-numeric: tabular-nums; background: var(--code-bg); position: sticky; z-index: 1; }
 .dv-n1 { left: 0; }
