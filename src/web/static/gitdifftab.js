@@ -6,9 +6,16 @@
 (function (root) {
   const defaultT = (text, values) => String(text).replace(/\{(\w+)\}/g, (_, key) => values?.[key] ?? "");
   const KINDS = ["staged", "unstaged", "net"];
-  const BRANCH = "branch";
-  const LABEL = { net: "All changes", staged: "Staged", unstaged: "Not staged", branch: "Branch {ref}" };
-  const FROMTO = { net: "HEAD to working tree", staged: "HEAD to index", unstaged: "Index to working tree", branch: "Merge base with {ref} to HEAD" };
+  const BRANCH = "branch", COMMIT = "commit";
+  const FULL_OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+  const MAX_PARENT = 999;
+  const validCommit = (commit) => typeof commit === "string" && FULL_OID.test(commit);
+  // 1-based index of a parent of the commit, or null for a root commit (compared with the empty tree). Nothing else is a parent.
+  const validParent = (parent) => parent === null || (Number.isInteger(parent) && parent >= 1 && parent <= MAX_PARENT);
+  const LABEL = { net: "All changes", staged: "Staged", unstaged: "Not staged", branch: "Branch {ref}", commit: "Commit {id}" };
+  const FROMTO = { net: "HEAD to working tree", staged: "HEAD to index", unstaged: "Index to working tree", branch: "Merge base with {ref} to HEAD", commit: "Parent {n} to commit {id}" };
+  const COMMIT_ROOT = "Empty tree to commit {id}", COMMIT_PARENT_NAME = "Commit {id}, parent {n}";
+  const shortId = (commit) => String(commit).slice(0, 7);
   const NEEDS_SELECTOR = ["net", "staged", "unstaged"];
   // What the person reads for a failure: a fixed, translated text chosen by the server's error code, never the raw message.
   const FAILURES = {
@@ -18,6 +25,9 @@
     file_diff_too_large: "This diff is too large to show.",
     protected_path: "This file is protected.",
     unborn_head: "The repository has no commits yet.",
+    invalid_commit: "This commit id is not valid.",
+    invalid_parent: "This parent is not valid.",
+    commit_not_found: "This commit can no longer be found.",
     invalid_reference: "This branch name is not valid.",
     reference_not_found: "The branch to compare with no longer exists.",
     no_common_history: "This branch shares no history with the one to compare with.",
@@ -42,6 +52,13 @@
     return { kind: BRANCH, mixed: false, modes: [BRANCH], file: file.path, ref };
   }
 
+  // A file of one commit of the History against the parent that was chosen (null: a root commit). The commit is the exact full id.
+  function commitPlan(file, selected) {
+    const { commit, parent } = selected || {};
+    if (!file || typeof file.path !== "string" || !file.path || file.submodule || !openState(file.status) || !validCommit(commit) || parent === undefined || !validParent(parent)) return null;
+    return { kind: COMMIT, mixed: false, modes: [COMMIT], file: file.path, commit, parent };
+  }
+
   // What opening a status entry means: null when it cannot open. A rename opens at its destination; the origin is never sent.
   function plan(entry) {
     if (!entry || entry.is_dir || (entry.kind !== "changed" && entry.kind !== "renamed")) return null;
@@ -55,9 +72,14 @@
 
   // The only fields the server reads for a local diff.
   function requestOf(diff) {
-    if (!diff || (!KINDS.includes(diff.kind) && diff.kind !== BRANCH)) throw new Error("invalid diff kind");
+    if (!diff || (!KINDS.includes(diff.kind) && diff.kind !== BRANCH && diff.kind !== COMMIT)) throw new Error("invalid diff kind");
     const file = diff.file;
     if (typeof file !== "string" || !file || file.startsWith("/") || file.split("/").some((p) => p === ".." || p === "")) throw new Error("invalid diff file");
+    if (diff.kind === COMMIT) {
+      if (!validCommit(diff.commit)) throw new Error("invalid diff commit");
+      if (diff.parent === undefined || !validParent(diff.parent)) throw new Error("invalid diff parent");
+      return diff.parent === null ? { file, kind: COMMIT, commit: diff.commit } : { file, kind: COMMIT, commit: diff.commit, parent: diff.parent };
+    }
     if (diff.kind === BRANCH) {
       if (!validRef(diff.ref)) throw new Error("invalid diff ref");
       return { file, kind: BRANCH, ref: diff.ref };
@@ -65,10 +87,23 @@
     return { file, kind: diff.kind };
   }
 
-  const tabName = (file, kind, t = defaultT, ref = "") => `${baseName(file)} \u00b7 ${t(LABEL[kind], { ref })}`;
+  // `extra`: the branch name of a branch tab, or `{ commit, parent }` of a commit tab (the parent is named only past the first).
+  function tabName(file, kind, t = defaultT, extra = "") {
+    if (kind === COMMIT) {
+      const id = shortId(extra?.commit ?? "");
+      return `${baseName(file)} \u00b7 ${extra?.parent > 1 ? t(COMMIT_PARENT_NAME, { id, n: extra.parent }) : t(LABEL.commit, { id })}`;
+    }
+    return `${baseName(file)} \u00b7 ${t(LABEL[kind], { ref: extra })}`;
+  }
+  const nameExtra = (d) => (d.kind === COMMIT ? { commit: d.commit, parent: d.parent } : d.ref || "");
   const title = (tab) => `${tab.root}:${[tab.path, tab.diff.file].filter(Boolean).join("/")}`;
+  function cardDiff(p) {
+    if (p.kind === BRANCH) return { file: p.file, kind: p.kind, mixed: false, ref: p.ref };
+    if (p.kind === COMMIT) return { file: p.file, kind: p.kind, mixed: false, commit: p.commit, parent: p.parent };
+    return { file: p.file, kind: p.kind, mixed: p.mixed };
+  }
   function card({ agent, root: rootId, repo, plan: p, t = defaultT }) {
-    return { agent, root: rootId, path: repo, name: tabName(p.file, p.kind, t, p.ref), kind: "diff", diff: p.kind === BRANCH ? { file: p.file, kind: p.kind, mixed: false, ref: p.ref } : { file: p.file, kind: p.kind, mixed: p.mixed } };
+    return { agent, root: rootId, path: repo, name: tabName(p.file, p.kind, t, p.kind === COMMIT ? p : p.ref), kind: "diff", diff: cardDiff(p) };
   }
 
   // One descendant: a DOM selector in the browser, a predicate on the tiny fake DOM of the tests.
@@ -103,11 +138,16 @@
       }
       return group;
     }
+    function fromTo() {
+      const d = tab.diff;
+      if (kindNow() !== COMMIT) return t(FROMTO[kindNow()], { ref: d.ref || "" });
+      return d.parent === null ? t(COMMIT_ROOT, { id: shortId(d.commit) }) : t(FROMTO.commit, { n: d.parent, id: shortId(d.commit) });
+    }
     function head(answer) {
       const box = el("div", "fp-diffinfo");
       if (tab.diff.mixed) box.append(selector());
       const line = el("div", "fp-chline");
-      line.append(el("span", "fp-mono", t(FROMTO[kindNow()], { ref: tab.diff.ref || "" })));
+      line.append(el("span", "fp-mono", fromTo()));
       if (answer?.diff) line.append(el("span", "fp-chadd", `+${answer.diff.additions}`), el("span", "fp-chdel", `\u2212${answer.diff.deletions}`));
       box.append(line);
       return box;
@@ -124,7 +164,15 @@
     }
 
     // A branch answer must name the branch that was asked for and the merge base it was computed from.
+    // A commit answer must name that commit, the chosen parent (none for a root commit) and the base it was compared with.
+    const answeredCommit = (answer, request) => answer.commit === request.commit && (answer.parent ?? null) === (request.parent ?? null) && typeof answer.base === "string" && answer.base !== "";
     const answeredRef = (answer, ref) => answer.reference?.name === ref && typeof answer.reference.commit === "string" && typeof answer.merge_base === "string" && answer.merge_base !== "";
+    function invalidReason(want) {
+      const d = tab.diff;
+      if (want === BRANCH && !validRef(d.ref)) return { reason: "invalid_reference" };
+      if (want === COMMIT) return { reason: validCommit(d.commit) ? "invalid_parent" : "invalid_commit" };
+      return {};
+    }
     function load() {
       if (state.status === "disposed") return;
       stop();
@@ -138,12 +186,12 @@
       paint(null, note(t("Reading the changes…")));
       element.setAttribute("aria-busy", "true");
       let request;
-      try { request = requestOf({ file: tab.diff.file, kind: want, ref: tab.diff.ref }); } catch (error) { fail(Object.assign(error, want === BRANCH && !validRef(tab.diff.ref) ? { reason: "invalid_reference" } : {}), mine); return; }
+      try { request = requestOf({ file: tab.diff.file, kind: want, ref: tab.diff.ref, commit: tab.diff.commit, parent: tab.diff.parent }); } catch (error) { fail(Object.assign(error, invalidReason(want)), mine); return; }
       let pending;
       try { pending = Promise.resolve(client.gitDiff(tab.agent, tab.root, tab.path, request, { signal: ctl.signal })); } catch (error) { fail(error, mine); return; }
       pending.then((answer) => {
         if (token !== mine) return;
-        if (!answer || answer.kind !== want || answer.file !== tab.diff.file || (want === BRANCH && !answeredRef(answer, request.ref))) throw Object.assign(new Error("unexpected answer"), { reason: "unexpected_answer" });
+        if (!answer || answer.kind !== want || answer.file !== tab.diff.file || (want === BRANCH && !answeredRef(answer, request.ref)) || (want === COMMIT && !answeredCommit(answer, request))) throw Object.assign(new Error("unexpected answer"), { reason: "unexpected_answer" });
         viewer.show(answer);
         state.status = "ready";
         element.removeAttribute("aria-busy");
@@ -189,7 +237,7 @@
     const ctl = createDiffTab({
       client, t, el, tab, createViewer,
       onSelect(kind) {
-        const result = store.retarget(tab.id, { kind }, tabName(tab.diff.file, kind, t, tab.diff.ref));
+        const result = store.retarget(tab.id, { kind }, tabName(tab.diff.file, kind, t, nameExtra(tab.diff)));
         if (!result) return;
         if (result.merged) { hooks.show(result.merged); hooks.close(tab.id); return; }
         hooks.retitle(tab);
@@ -203,7 +251,7 @@
     return ctl;
   }
 
-  const api = { mountPanel, plan, branchPlan, validRef, requestOf, card, tabName, title, createDiffTab, KINDS };
+  const api = { mountPanel, plan, branchPlan, commitPlan, nameExtra, validRef, requestOf, card, tabName, title, createDiffTab, KINDS };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.GitDiffTab = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

@@ -229,7 +229,9 @@ function tabDropIndex(centers, x) {
   const TABS_KEY = "filePanelTabs";
   // A stored diff descriptor is checked field by field and rebuilt from scratch: only these local kinds, a relative file path,
   // a terminal backend root and plain strings; anything else is null (skipped, never read as a file). Extra fields are dropped.
-  const DIFF_KINDS = ["staged", "unstaged", "net", "branch"];
+  const DIFF_KINDS = ["staged", "unstaged", "net", "branch", "commit"];
+  const FULL_OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+  const validCommitParent = (d) => typeof d.commit === "string" && FULL_OID.test(d.commit) && (d.parent === null || (Number.isInteger(d.parent) && d.parent >= 1 && d.parent <= 999));
   // A branch name as the server accepts it (strict text, no control characters, no leading dash or slash, at most 255 bytes).
   const validRef = (ref) => typeof ref === "string" && ref !== "" && !/^[-/]/.test(ref) && !/[\u0000-\u001f\u007f]/.test(ref)
     && !/[\ud800-\udfff]/.test(ref.replace(/[\ud800-\udbff][\udc00-\udfff]/g, "")) && new TextEncoder().encode(ref).length <= 255;
@@ -240,6 +242,7 @@ function tabDropIndex(centers, x) {
     if (typeof d.file !== "string" || !d.file || d.file.startsWith("/") || d.file.split("/").some((part) => part === "" || part === "..")) return null;
     if (!DIFF_KINDS.includes(d.kind)) return null;
     const base = { root: item.root, path: item.path, agent: item.agent, preview: item.preview === true };
+    if (d.kind === "commit") return validCommitParent(d) ? { ...base, diff: { file: d.file, kind: "commit", mixed: false, commit: d.commit, parent: d.parent } } : null;
     if (d.kind === "branch") return validRef(d.ref) ? { ...base, diff: { file: d.file, kind: "branch", mixed: false, ref: d.ref } } : null;
     return { ...base, diff: { file: d.file, kind: d.kind, mixed: d.mixed === true } };
   }
@@ -343,7 +346,7 @@ function tabDropIndex(centers, x) {
           storage?.setItem(TABS_KEY, JSON.stringify({
             // a diff tab stores its descriptor only (never the answer, patch, old path or a translated name)
             tabs: store.tabs.map(({ root, path, name, kind, agent, preview, diff }) => (diff
-              ? { root, path, name: baseName(diff.file), kind: "diff", agent, preview: Boolean(preview), diff: diff.kind === "branch" ? { file: diff.file, kind: "branch", mixed: false, ref: diff.ref } : { file: diff.file, kind: diff.kind, mixed: Boolean(diff.mixed) } }
+              ? { root, path, name: baseName(diff.file), kind: "diff", agent, preview: Boolean(preview), diff: diff.kind === "commit" ? { file: diff.file, kind: "commit", mixed: false, commit: diff.commit, parent: diff.parent } : diff.kind === "branch" ? { file: diff.file, kind: "branch", mixed: false, ref: diff.ref } : { file: diff.file, kind: diff.kind, mixed: Boolean(diff.mixed) } }
               : { root, path, name, kind, agent, preview: Boolean(preview) })),
             active: store.active === "files" ? -1 : store.tabs.findIndex((tab) => tab.id === store.active),
           }));
@@ -470,7 +473,7 @@ function tabDropIndex(centers, x) {
       gitCommit: (agent, rootId, path, commit, parent) => request("git/commit", { agent, root: rootId, path, commit, parent }).then((r) => r.json()),
       gitCompare: (agent, rootId, path, ref) => request("git/compare", { agent, root: rootId, path, ref }).then((r) => r.json()),
       // the diff of ONE tracked file (GET only); `signal` aborts it
-      gitDiff: (agent, rootId, path, { file, kind, ref }, { signal } = {}) => request("git/diff", { agent, root: rootId, path, file, kind, ...(kind === "branch" ? { ref } : {}) }, { signal }).then((r) => r.json()),
+      gitDiff: (agent, rootId, path, { file, kind, ref, commit, parent }, { signal } = {}) => request("git/diff", { agent, root: rootId, path, file, kind, ...(kind === "branch" ? { ref } : {}), ...(kind === "commit" ? { commit, ...(parent == null ? {} : { parent }) } : {}) }, { signal }).then((r) => r.json()),
       gitStatus: (agent, rootId, path) => request("git/status", { agent, root: rootId, path }).then((r) => r.json()),
       removeGitPin: (agent, rootId, path) => request("git/pins", { agent, root: rootId, path }, { method: "DELETE" }).then((r) => r.json()),
     };
@@ -557,7 +560,7 @@ function tabDropIndex(centers, x) {
     let storageSession = null;
     try { storageLocal = window.localStorage; storageSession = window.sessionStorage; } catch { /* blocked */ }
 
-    const store = createTabStore(storageSession, { diffName: (d) => (root.GitDiffTab ? root.GitDiffTab.tabName(d.file, d.kind, t, d.ref) : baseName(d.file)) });
+    const store = createTabStore(storageSession, { diffName: (d) => (root.GitDiffTab ? root.GitDiffTab.tabName(d.file, d.kind, t, root.GitDiffTab.nameExtra(d)) : baseName(d.file)) });
     const client = createFilesClient({
       fetchFn: (...args) => fetch(...args),
       confirm: (options) => (typeof confirmDialog === "function" ? confirmDialog(options) : Promise.resolve(window.confirm(options.message))),

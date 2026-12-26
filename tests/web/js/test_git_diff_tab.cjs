@@ -66,7 +66,7 @@ test("request: only local kinds, only what the server reads; nothing from the ca
   assert.deepEqual(gd.requestOf({ file: "a/b.py", kind: "net", mixed: true }), { file: "a/b.py", kind: "net" });
   assert.deepEqual(gd.requestOf({ file: "a.py", kind: "staged", ref: "", commit: "", parent: "" }), { file: "a.py", kind: "staged" });
   assert.throws(() => gd.requestOf({ file: "a.py", kind: "branch" }), /ref/);
-  assert.throws(() => gd.requestOf({ file: "a.py", kind: "commit" }), /kind/);
+  assert.throws(() => gd.requestOf({ file: "a.py", kind: "commit" }), /commit/);
   assert.throws(() => gd.requestOf({ file: "", kind: "net" }), /file/);
   assert.throws(() => gd.requestOf({ file: "/etc/passwd", kind: "net" }), /file/);
   assert.throws(() => gd.requestOf({ file: "../x", kind: "net" }), /file/);
@@ -606,7 +606,7 @@ test("branch plan: supported statuses open at the destination with the exact ref
 test("branch request: file, kind and the exact ref; an invalid ref throws, nothing defaults to main", () => {
   assert.deepEqual(gd.requestOf({ file: "a.py", kind: "branch", ref: "feat/x" }), { file: "a.py", kind: "branch", ref: "feat/x" });
   for (const ref of ["", undefined, null, "-x", "/x", "a\nb", "x".repeat(256)]) assert.throws(() => gd.requestOf({ file: "a.py", kind: "branch", ref }), /ref/);
-  assert.throws(() => gd.requestOf({ file: "a.py", kind: "commit", commit: "a".repeat(40) }), /kind/);
+  assert.throws(() => gd.requestOf({ file: "a.py", kind: "commit", commit: "a".repeat(40) }), /parent/);
   assert.deepEqual(gd.requestOf({ file: "a.py", kind: "net", ref: "main" }), { file: "a.py", kind: "net" }, "a local kind never sends a ref");
 });
 
@@ -829,6 +829,7 @@ test("commit controller: another commit, another parent, a defaulted parent or n
 test("commit controller: an invalid stored commit or parent makes no request; late answers of another commit are dropped", async () => {
   for (const [commit, parent] of [["abc", 1], [C1, 0], [C1, "1"], [C1, undefined]]) {
     const r = crig(commit, parent);
+    if (parent === undefined) delete r.tab.diff.parent;
     r.ctl.load();
     assert.equal(r.requests.length, 0, `${commit} ${parent}`);
     assert.match(text(r.ctl.element.all((n) => n.attrs.role === "alert")[0]), /not valid/);
