@@ -199,13 +199,12 @@ a.attachment-name.file-card:hover { border-color: var(--accent); }
 .message-attachments > .attachment-audio.file-card > .audio-player { box-sizing: border-box; flex: 1 1 0; min-width: 0; padding: 4px 10px 4px 6px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised); }
 .message-attachments > .attachment-audio.file-card:hover > .audio-player { border-color: var(--accent); }
 .message-attachments > .attachment-audio.file-card > .attachment-open { margin-left: 0; flex: none; }
-/* Phones: a sent voice note or audio file takes the full row, one per row even when alone, and the bubble spans the whole
-   column (card about 340px at 390px). The open button stays a separate sibling right of the player (after the speed button).
-   Pictures, videos and documents keep their layout. The edit pencil normally hangs outside the bubble on the right, where a
-   full-width bubble leaves no room: it sits on the top right corner instead. */
+/* Phones: a sent voice note or audio file takes the full row, one per row even when alone, and the bubble is as wide as the
+   column allows (card about 320px at 390px). The open button stays a separate sibling right of the player (after the speed
+   button). Pictures, videos and documents keep their layout. The bubble stops 40px short of the column (the generic phone rule
+   of .msg.user), so the edit pencil hangs outside on the right like on every other user message. */
 @media (max-width: 800px) {
-  .msg.user:has(> .message-attachments > .attachment-audio) { width: 100%; max-width: 100%; box-sizing: border-box; margin-top: 32px; }   /* margin: room for the pencil above the bubble, on top of the gap between messages */
-  .msg.user:has(> .message-attachments > .attachment-audio) > .msg-edit { right: 0; top: -30px; transform: none; }   /* its 28px box spans -30..-2: wholly above the bubble, clear of the card and the open button */
+  .msg.user:has(> .message-attachments > .attachment-audio) { width: calc(100% - 40px); box-sizing: border-box; }
   .msg.user > .message-attachments > .attachment-audio.file-card { flex: 1 1 100%; width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; }
   .msg.user > .message-attachments > .attachment-audio.file-card > .audio-player { flex: 1 1 0; width: auto; min-width: 0; }   /* the open button keeps its 6.5px gap and 22px, the player takes the rest */
 }
