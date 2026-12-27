@@ -385,6 +385,38 @@ class StatusApiTests(PanelFixture):
                 git(self.repo, "reset", "-q", "--hard")
                 git(self.repo, "clean", "-fdq")
 
+    def test_descendants_with_control_characters_never_look_like_the_directory(self) -> None:
+        self._tree()
+        oid = git(self.repo, "rev-parse", "HEAD:d/x.txt").strip()
+        forged = f"z\n100644 {oid} 0\td"  # a legal name whose tail reads like a record of `d`
+        names = ["s\td", "t\tu\td", forged, "n\nm"]
+        for kind in ("staged", "unstaged", "net"):
+            with self.subTest(kind=kind):
+                before = self.state(file="d", kind=kind)
+                for i, n in enumerate(names):
+                    (self.repo / "d" / n).write_text(str(i))
+                git(self.repo, "add", "-A")
+                self.assertEqual(self.state(file="d", kind=kind), before)
+                git(self.repo, "commit", "-q", "-m", "ctl")
+                for n in names:
+                    (self.repo / "d" / n).write_text("changed")
+                git(self.repo, "add", "-A")
+                self.assertEqual(self.state(file="d", kind=kind), before)
+                git(self.repo, "reset", "-q", "--hard", "HEAD~1")
+                git(self.repo, "clean", "-fdq")
+
+    def test_a_file_named_like_a_record_tail_keeps_its_own_state(self) -> None:
+        (self.repo / "f").write_text("1")
+        (self.repo / "q\tf").write_text("1")  # its record ends with `<TAB>f`
+        git(self.repo, "add", ".")
+        before = self.state(file="f", kind="staged")
+        (self.repo / "q\tf").write_text("22")
+        git(self.repo, "add", ".")
+        self.assertEqual(self.state(file="f", kind="staged"), before)
+        (self.repo / "f").write_text("22")
+        git(self.repo, "add", ".")
+        self.assertNotEqual(self.state(file="f", kind="staged"), before)
+
     def test_an_indexed_directory_absent_on_disk_ignores_its_children(self) -> None:
         self._tree()
         import shutil
