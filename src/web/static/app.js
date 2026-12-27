@@ -2275,26 +2275,33 @@ function agentListItem(agent) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = agent.id === state.agentForm.originalId ? "active" : "";
+  const avatar = document.createElement("span");
+  avatar.className = agent.avatar ? "agent-list-avatar" : "agent-list-avatar agent-list-initial";   // the initial only shows in a narrow panel
+  avatar.setAttribute("aria-hidden", "true");
+  renderAvatar(avatar, agent.avatar, agent.name);
+  const text = document.createElement("span");
+  text.className = "agent-text";
   const name = document.createElement("span");
   name.className = "title";
   name.textContent = agent.name;
   if (agent.hidden) name.prepend(hiddenIcon(), " ");
   if (agent.shared) name.append(" ", sharedTag());
   if (agent.level) name.append(" ", levelBadge(agent.level));
-  button.append(name);
+  text.append(name);
+  button.append(avatar, text);
   if (agent.description) {
     const description = document.createElement("span");
     description.className = "agent-description";
     description.textContent = agent.description;
     button.title = agent.description;
-    button.append(description);
+    text.append(description);
   }
   if (agent.broken) {
     const warning = document.createElement("span");
     warning.className = "agent-description";
     warning.textContent = `⚠ ${tr("Invalid configuration")}`;
     button.title = agent.error || "";
-    button.append(warning);
+    text.append(warning);
     button.disabled = true;
   } else {
     button.addEventListener("click", () => openAgent(agent.id));
@@ -2327,23 +2334,56 @@ function hiddenIcon() {
   return icon;
 }
 
-// Two sections, both always shown: the agents, then the hidden agents (with a hint while there are none).
+// The sections of the list (agents, shared, hidden): each heading is a button that folds its group, remembered per browser.
+const AGENT_GROUPS_KEY = "collapsedAgentGroups";
+function readCollapsedGroups(storage) {
+  try { const v = JSON.parse(storage.getItem(AGENT_GROUPS_KEY) ?? "[]"); return Array.isArray(v) ? v.filter((x) => typeof x === "string") : []; } catch { return []; }
+}
+function writeCollapsedGroups(storage, groups) {
+  try { storage.setItem(AGENT_GROUPS_KEY, JSON.stringify(groups)); } catch { /* private mode: keep it for this page only */ }
+}
 function renderAgentList() {
   const { shown, shared, hidden } = splitHiddenAgents(state.agentConfigs);
-  const heading = (text) => {
+  const collapsed = new Set(state.collapsedAgentGroups ??= readCollapsedGroups(localStorage));
+  const section = (key, text, items, emptyText) => {
+    const open = !collapsed.has(key);
     const li = document.createElement("li");
-    li.className = "agent-section";
+    li.className = `agent-section agent-section-${key}`;
     li.setAttribute("role", "presentation");
-    li.textContent = tr(text);
-    return li;
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "agent-section-toggle";
+    toggle.setAttribute("aria-expanded", String(open));
+    const chevron = document.createElement("span");
+    chevron.className = "agent-section-chevron";
+    chevron.setAttribute("aria-hidden", "true");
+    chevron.innerHTML = '<svg class="icon" viewBox="0 0 24 24" focusable="false"><path d="m6 9 6 6 6-6"/></svg>';
+    const label = document.createElement("span");
+    label.className = "agent-section-label";
+    label.textContent = tr(text);
+    const count = document.createElement("span");
+    count.className = "agent-section-count";
+    count.textContent = String(items.length);
+    toggle.append(chevron, label, count);
+    toggle.addEventListener("click", () => {
+      if (open) collapsed.add(key); else collapsed.delete(key);
+      state.collapsedAgentGroups = [...collapsed];
+      writeCollapsedGroups(localStorage, state.collapsedAgentGroups);
+      renderAgentList();
+    });
+    li.append(toggle);
+    if (!open) return [li];
+    if (items.length) return [li, ...items.map(agentListItem)];
+    if (!emptyText) return [li];
+    const empty = document.createElement("li");
+    empty.className = "agent-section-empty";
+    empty.textContent = tr(emptyText);
+    return [li, empty];
   };
-  const empty = document.createElement("li");
-  empty.className = "agent-section-empty";
-  empty.textContent = tr("No hidden agents. Hide an agent in its editor to list it here.");
   $("agent-list").replaceChildren(
-    heading("Agents"), ...shown.map(agentListItem),
-    ...(shared.length ? [heading("Shared agents"), ...shared.map(agentListItem)] : []),
-    ...(state.showHiddenAgents ? [heading("Hidden agents"), ...(hidden.length ? hidden.map(agentListItem) : [empty])] : []),
+    ...section("agents", "Agents", shown),
+    ...(shared.length ? section("shared", "Shared agents", shared) : []),
+    ...(state.showHiddenAgents ? section("hidden", "Hidden agents", hidden, "No hidden agents. Hide an agent in its editor to list it here.") : []),
   );
 }
 
