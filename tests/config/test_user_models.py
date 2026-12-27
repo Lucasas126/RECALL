@@ -38,6 +38,10 @@ class UserModelDefaultsTests(models_tests.ModelFixture):
                             "reasoning": True, "supported": False,
                         },
                         "approval_mode": {"override": None, "default": "normal", "effective": "normal"},
+                        "compaction": {
+                            "available": True, "agent_enabled": True, "auto": True, "mode": "percent",
+                            "trigger": 50, "trigger_source": "agent", "keep_recent": 20,
+                        },
                     })
                     get.assert_called_with("user-one")  # the model default and the approval mode default read it
             self.assertEqual(client.post(
