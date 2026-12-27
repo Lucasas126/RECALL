@@ -1472,11 +1472,16 @@ html.resizing-sidebar #app { transition: none; }
 #context-usage-body { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 30; display: flex; flex-direction: column; gap: 8px; width: 260px; max-width: calc(100vw - 2 * var(--gutter)); padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--raised); box-shadow: 0 6px 24px rgba(0, 0, 0, .35); overflow: visible; color: var(--muted); }
 #context-usage-body[hidden] { display: none; }
 #context-usage-body { max-height: min(70vh, 520px); overflow-y: auto; overscroll-behavior: contain; }
-.compaction-controls { gap: 9px; border-top: 1px solid var(--line-strong); padding-top: 10px; }
-.compaction-auto { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--text); }
-.compaction-auto small { display: block; color: var(--muted); font-size: 12px; }
-.compaction-switch { flex: none; width: 32px; height: 18px; padding: 3px; border: 0; border-radius: 20px; background: #626262; cursor: pointer; display: flex; }
-.compaction-switch::after { content: ""; width: 12px; height: 12px; border-radius: 100%; background: #fff; }
+.context-section.compaction-controls { gap: 12px; border-top: 1px solid var(--line-strong); padding-top: 10px; }
+.compaction-auto { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; color: var(--text); }
+.compaction-auto > div { display: contents; }
+.compaction-auto > div > span { font-weight: 600; }
+.compaction-auto small { display: block; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.compaction-auto .compaction-trigger { grid-column: 1 / -1; }
+.compaction-auto > #compaction-auto { grid-column: 2; grid-row: 1 / 3; align-self: center; }
+.compaction-switch { flex: none; border: 0; border-radius: 20px; background: #626262; cursor: pointer; display: flex; }
+#compaction-auto.compaction-switch { min-height: 0; padding: 3px; align-items: center; width: 38px; height: 22px; }   /* the id beats the global button padding and minimum height */
+.compaction-switch::after { content: ""; flex: none; width: 16px; height: 16px; border-radius: 100%; background: #fff; }
 .compaction-switch[aria-checked="true"] { background: var(--accent); }
 .compaction-switch[aria-checked="true"]::after { margin-left: auto; background: #181818; }
 .compaction-switch:disabled { opacity: .5; cursor: default; }
@@ -2193,6 +2198,7 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
   #claude-usage { position: static; }   /* the usage panel too: anchored to the strip, so it always sits inside the chat box whatever the width of its button */
   #claude-usage-body { left: 0; right: 0; width: auto; max-width: none; min-width: 0; }
 }
+@media (max-width: 520px) { #context-usage-body { right: 0; width: auto; max-width: none; padding: 14px; } }   /* small phones: the panel spans the strip */
 /* Phones: the dream, approval and context buttons sit close together on the left so the provider button (label and dots) gets the room; wider screens keep the ring next to the provider button */
 @media (max-width: 520px) {
   #under-composer { gap: 0; }
