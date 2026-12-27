@@ -5403,12 +5403,12 @@ let dreamsRevSeen = null;
 let dreamsFlight = null;
 let dreamsWanted = null;
 function refreshDreams(rev) {
-  if (rev === dreamsRevSeen) { renderRunningDreams(dreamItems); return Promise.resolve(); }  // same data: only the "in 3 h" texts may age
   const session = state.session;
   if (dreamsFlight?.session === session) {
-    dreamsWanted = rev;
+    dreamsWanted = rev;   // also when it equals the last digest drawn: the flight may be fetching a different one
     return dreamsFlight.promise;
   }
+  if (rev === dreamsRevSeen) { renderRunningDreams(dreamItems); return Promise.resolve(); }  // same data: only the "in 3 h" texts may age
   dreamsWanted = null;
   const flight = { session, promise: null };
   flight.promise = fetchDreams(session, rev).finally(() => { if (dreamsFlight === flight) dreamsFlight = null; });
@@ -7096,6 +7096,9 @@ function resetStreams() {
   state.modelTarget = "chat-llm";
   state.modelCatalogKind = "llm";
   state.chatModelRevision++;
+  dreamsRevSeen = null;   // the indicator of the previous login is not reused
+  dreamsWanted = null;
+  renderRunningDreams([]);
   $("settings-dialog").close();
   $("settings-save").disabled = false;
   $("messages").classList.toggle("hide-thinking", false);
