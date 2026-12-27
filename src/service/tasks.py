@@ -1624,7 +1624,7 @@ class TaskManager:
     def _wake_due(record: dict) -> bool:
         """A finished task whose result still has to reach the parent: pending, or claimed so long ago the claimant is gone."""
         wake = record.get("wake") or {}
-        if wake.get("state") in ("pending", "held"):  # `held`: left by an older version, delivered like pending
+        if wake.get("state") == "pending":
             return True
         return wake.get("state") == "claimed" and (_seconds_between(wake.get("claimed_at"), _now()) or 0) > CLAIM_STALE_SECONDS
 
@@ -1641,7 +1641,7 @@ class TaskManager:
         removed = 0
         with self.store.lock(user_id):
             for record in self.store.list(user_id):
-                if record["status"] not in FINAL_STATES or (record.get("wake") or {}).get("state") in ("pending", "held", "claimed"):
+                if record["status"] not in FINAL_STATES or (record.get("wake") or {}).get("state") in ("pending", "claimed"):
                     continue
                 if (record.get("report") or {}).get("state") in ("pending", "claimed"):
                     continue
@@ -1854,7 +1854,7 @@ class TaskManager:
             state = record.get("wake", {}).get("state")
             if state == "delivered":  # the wake may still be queued behind the reply that is reading the result
                 queued.append(record)
-            if state not in ("pending", "held", "none"):
+            if state not in ("pending", "none"):
                 return False
             record["wake"] = {"state": "consumed"}
         self.store.update(user_id, task_id, change, final_ok=True)
@@ -2094,7 +2094,6 @@ class TaskManager:
         """Atomically take the chat's unread results (pending, or claimed so long ago that the claimant is gone).
 
         A result a wake turn of the chat already lists (`seen`) is marked delivered, never delivered twice.
-        A record left `held` by an older version (the removed `max_auto_wakes` cap) counts as pending.
         """
         claimed = []
         with self.store.lock(user_id):
@@ -2106,7 +2105,7 @@ class TaskManager:
                 wake = record.get("wake", {})
                 state = wake.get("state")
                 stale = state == "claimed" and (_seconds_between(wake.get("claimed_at"), _now()) or 0) > CLAIM_STALE_SECONDS
-                if not (state in ("pending", "held") or stale):  # `held`: legacy, delivered like pending
+                if not (state == "pending" or stale):
                     continue
                 if _run_id(record) in seen:
                     record["wake"] = {"state": "delivered", "at": _now()}
@@ -2126,7 +2125,7 @@ class TaskManager:
         except (FileNotFoundError, ValueError):
             turns = None
         if turns is None:  # the parent chat is gone: nobody to tell, the results stay readable in the task store
-            if ids := self._set_wake(user_id, agent_id, chat_id, ("pending", "held", "claimed"), "orphaned"):
+            if ids := self._set_wake(user_id, agent_id, chat_id, ("pending", "claimed"), "orphaned"):
                 self._emit("task_orphaned", user_id, agent_id=agent_id, chat_id=chat_id, task_ids=ids)
             return
         seen = {run_id for turn in turns for run_id in (turn.get("task_runs") or [])}
@@ -2162,7 +2161,7 @@ class TaskManager:
             for record in records:
                 state = record.get("wake", {}).get("state")
                 parent = record["parent"]
-                if record["status"] in FINAL_STATES and state in ("pending", "held", "claimed") and self.serves(user_id, parent["agent_id"], parent["chat_id"]):
+                if record["status"] in FINAL_STATES and state in ("pending", "claimed") and self.serves(user_id, parent["agent_id"], parent["chat_id"]):
                     self._schedule_wake(user_id, parent["agent_id"], parent["chat_id"])
 
     def summary(self, record: dict) -> dict:
@@ -2279,7 +2278,7 @@ class TaskManager:
                 continue
             if record["status"] not in FINAL_STATES:
                 key = "running"
-            elif (record.get("wake") or {}).get("state") in ("pending", "held", "claimed"):  # `held`: legacy
+            elif (record.get("wake") or {}).get("state") in ("pending", "claimed"):
                 key = "arriving"
             else:
                 continue
@@ -2293,7 +2292,7 @@ class TaskManager:
             records = self.store.list(user_id)
         return any(
             (r["parent"]["agent_id"], r["parent"]["chat_id"]) == (agent_id, chat_id)
-            and r["status"] in FINAL_STATES and r.get("wake", {}).get("state") in ("pending", "held", "claimed")
+            and r["status"] in FINAL_STATES and r.get("wake", {}).get("state") in ("pending", "claimed")
             for r in records
         )
 
