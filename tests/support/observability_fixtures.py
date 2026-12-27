@@ -160,7 +160,6 @@ class SyntheticSource:
         return {"kpis": [{"id": "uptime", "label": "Uptime", "value": 98.7, "unit": "percent"}], "tables": [], "charts": [
             make_chart("process_rss", "Process memory", "line", "time", "bytes", [{"key": "rss", "label": "RSS", "points": mem}],
                        markers=restart, bucket=filters.bucket),
-            make_chart("disk_io", "Disk throughput", "line", "time", "bytes", [], empty_reason="not available on this platform"),
         ]}
 
     def deployments(self, filters: MetricsFilter) -> dict:
