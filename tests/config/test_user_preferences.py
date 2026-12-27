@@ -614,29 +614,6 @@ class UserPreferencesWebTests(unittest.TestCase):
         slot.agent.assert_not_called()
         self.factory.assert_not_called()
 
-
-if __name__ == "__main__":
-    unittest.main()
-
-    def test_usage_route_uses_the_users_key_and_caches_only_successes(self) -> None:
-        answers = [{"available": False, "reason": "unreachable"}, {"available": True, "provider": "openrouter"}]
-        with patch("src.service.chat.openrouter_fetch_usage", side_effect=answers + [{"available": True}]) as fetch, \
-                patch("src.service.chat.get_secret", return_value="placeholder-key") as secret:
-            self.assertEqual(self.client.get("/api/openrouter/usage").json()["reason"], "unreachable")
-            self.assertTrue(self.client.get("/api/openrouter/usage").json()["available"])
-            self.assertTrue(self.client.get("/api/openrouter/usage").json()["available"])  # cached
-        self.assertEqual(fetch.call_count, 2)
-        fetch.assert_called_with("placeholder-key")
-        secret.assert_called_with("OPENROUTER_API_KEY")
-
-    def test_usage_route_without_a_key_reports_no_key(self) -> None:
-        with patch("src.service.chat.get_secret", return_value=""):
-            self.assertEqual(self.client.get("/api/openrouter/usage").json(), {"available": False, "reason": "no_key"})
-
-    def test_usage_route_needs_a_login(self) -> None:
-        self.client.cookies.clear()
-        self.assertEqual(self.client.get("/api/openrouter/usage").status_code, 401)
-
     def test_api_reads_a_legacy_background_file_without_rewriting_it(self) -> None:
         legacy = '{"background_color": "#1a2b3c", "background_mode": "dark", "theme": "light", "background_light": "#fafafa"}\n'
         self.path.write_text(legacy, encoding="utf-8")
@@ -686,3 +663,26 @@ if __name__ == "__main__":
         self.addCleanup(other.__exit__, None, None, None)
         login(other, "user-two")
         self.assertEqual((other.get(self.url).json()["background_light"]), None)  # another user does not inherit it
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+    def test_usage_route_uses_the_users_key_and_caches_only_successes(self) -> None:
+        answers = [{"available": False, "reason": "unreachable"}, {"available": True, "provider": "openrouter"}]
+        with patch("src.service.chat.openrouter_fetch_usage", side_effect=answers + [{"available": True}]) as fetch, \
+                patch("src.service.chat.get_secret", return_value="placeholder-key") as secret:
+            self.assertEqual(self.client.get("/api/openrouter/usage").json()["reason"], "unreachable")
+            self.assertTrue(self.client.get("/api/openrouter/usage").json()["available"])
+            self.assertTrue(self.client.get("/api/openrouter/usage").json()["available"])  # cached
+        self.assertEqual(fetch.call_count, 2)
+        fetch.assert_called_with("placeholder-key")
+        secret.assert_called_with("OPENROUTER_API_KEY")
+
+    def test_usage_route_without_a_key_reports_no_key(self) -> None:
+        with patch("src.service.chat.get_secret", return_value=""):
+            self.assertEqual(self.client.get("/api/openrouter/usage").json(), {"available": False, "reason": "no_key"})
+
+    def test_usage_route_needs_a_login(self) -> None:
+        self.client.cookies.clear()
+        self.assertEqual(self.client.get("/api/openrouter/usage").status_code, 401)
