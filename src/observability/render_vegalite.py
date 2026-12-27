@@ -1,0 +1,124 @@
+"""ChartSpec to SVG through Vega-Lite; the only module that builds Vega-Lite for the dashboard."""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+from collections import OrderedDict
+from typing import Callable
+
+from src.observability.charts import validate_chart
+from src.utils.charts_render import render_vegalite_svg
+from src.utils.charts_theme import get_theme, themed_spec
+
+WIDTH = 640
+HEIGHT = 260
+CACHE_SIZE = 64
+_MARK = {"line": "line", "stacked_area": "area", "stacked_bar": "bar", "bar": "bar"}
+_AXIS_FORMAT = {"percent": ".0f", "tokens": "~s", "bytes": "~s", "count": "~s", "ms": "~s"}
+
+
+def _rows(spec: dict) -> list[dict]:
+    return [
+        {"x": x, "y": y, "series": s["label"]}
+        for s in spec["series"] for x, y in s["points"]
+    ]
+
+
+def _y_axis(spec: dict) -> dict:
+    stack = spec["y"].get("stack", "none")
+    unit = spec["y"]["unit"]
+    title = spec["y"].get("label") or unit
+    if stack == "normalized":
+        return {"title": f"{title} (%)", "format": ".0%"}
+    return {"title": title, "format": _AXIS_FORMAT[unit]}
+
+
+def _empty_vl(spec: dict) -> dict:
+    return {
+        "width": WIDTH, "height": 120, "data": {"values": [{"t": spec["empty_reason"]}]},
+        "mark": {"type": "text", "fontSize": 15, "opacity": 0.8}, "encoding": {"text": {"field": "t"}},
+        "title": spec["title"],
+    }
+
+
+def to_vegalite(spec: dict) -> dict:
+    """The Vega-Lite spec (no theme) that draws a validated, non-kpi ChartSpec."""
+    validate_chart(spec)
+    if spec["kind"] == "kpi":
+        raise ValueError("kpi charts are shown as cards and have no drawing")
+    if not spec["series"]:
+        return _empty_vl(spec)
+    time = spec["x"]["type"] == "time"
+    x_enc = {"field": "x", "type": "temporal" if time else "nominal", "axis": {"title": spec["x"].get("label"), "labelAngle": 0 if time else -30}}
+    stack = spec["y"].get("stack", "none")
+    y_enc = {"field": "y", "type": "quantitative", "axis": _y_axis(spec)}
+    if spec["kind"] in ("stacked_area", "stacked_bar") and stack != "none":
+        y_enc["stack"] = "normalize" if stack == "normalized" else "zero"
+    elif spec["kind"] in ("stacked_area", "stacked_bar"):
+        y_enc["stack"] = "zero"
+    else:
+        y_enc["stack"] = None
+    color = {"field": "series", "type": "nominal", "legend": {"title": None, "orient": "bottom"},
+             "sort": [s["label"] for s in spec["series"]], "scale": {"domain": [s["label"] for s in spec["series"]]}}
+    mark_type = _MARK[spec["kind"]]
+    mark = {"type": mark_type, "tooltip": False}
+    if mark_type == "line":
+        mark["point"] = {"size": 30}
+    elif mark_type == "area":
+        mark["opacity"] = 0.85
+    layers: list[dict] = [{"mark": mark, "encoding": {"x": x_enc, "y": y_enc, "color": color}}]
+    markers = spec.get("markers") or []
+    if markers and time:
+        data = [{"at": m["at"], "label": m["label"], "kind": m["kind"]} for m in markers]
+        rule_enc = {"x": {"field": "at", "type": "temporal"}, "strokeDash": {"field": "kind", "type": "nominal", "legend": None}}
+        layers.append({
+            "data": {"values": data},
+            "mark": {"type": "rule", "strokeWidth": 1.5, "opacity": 0.8},
+            "encoding": {**rule_enc, "color": {"value": "#E76F51"}},
+        })
+        layers.append({
+            "data": {"values": data},
+            "mark": {"type": "text", "align": "left", "baseline": "top", "dx": 3, "dy": 2, "fontSize": 11, "angle": 0},
+            "encoding": {"x": {"field": "at", "type": "temporal"}, "y": {"value": 0}, "text": {"field": "label"},
+                         "color": {"value": "#E76F51"}},
+        })
+    title = {"text": spec["title"], "fontSize": 16}
+    if spec.get("subtitle"):
+        title["subtitle"] = spec["subtitle"]
+    return {
+        "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+        "width": WIDTH, "height": HEIGHT, "title": title,
+        "data": {"values": _rows(spec)}, "layer": layers,
+    }
+
+
+_cache: "OrderedDict[tuple[str, str], str]" = OrderedDict()
+
+
+def render_svg(spec: dict, theme: str = "") -> str:
+    """SVG text of a ChartSpec in the theme (cached by spec hash and theme)."""
+    palette = get_theme(theme)
+    digest = hashlib.sha256(json.dumps(spec, sort_keys=True, default=str).encode()).hexdigest()
+    key = (digest, theme or "")
+    if key in _cache:
+        _cache.move_to_end(key)
+        return _cache[key]
+    final = themed_spec(to_vegalite(copy.deepcopy(spec)), palette)
+    final["config"]["axis"]["labelFontSize"] = 11
+    final["config"]["legend"]["labelFontSize"] = 11
+    svg = render_vegalite_svg(final)
+    _cache[key] = svg
+    while len(_cache) > CACHE_SIZE:
+        _cache.popitem(last=False)
+    return svg
+
+
+RENDERERS: dict[str, Callable[[dict, str], str]] = {"vegalite_svg": render_svg}
+DEFAULT_RENDERER = "vegalite_svg"
+
+
+def render(spec: dict, theme: str = "", renderer: str = DEFAULT_RENDERER) -> str:
+    if renderer not in RENDERERS:
+        raise ValueError(f"unknown renderer {renderer!r}: use one of {', '.join(RENDERERS)}")
+    return RENDERERS[renderer](spec, theme)
