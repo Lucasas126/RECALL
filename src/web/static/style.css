@@ -1217,11 +1217,12 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 #messages-wrap.has-rail > #messages { padding-right: max(var(--gutter), 20px); }
 .turn-rail { position: absolute; z-index: 5; top: 24px; bottom: 70px; right: var(--rail-right, 0px); width: 16px; display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch; overflow: hidden; touch-action: none; }
 .turn-rail[hidden] { display: none; }
-.turn-mark { flex: none; display: flex; align-items: center; justify-content: flex-end; width: 16px; min-height: 0; margin: 0; padding: 0 3px 0 0; border: 0; background: none; cursor: pointer; }
-.turn-mark > span { display: block; height: 2px; max-width: 8px; border-radius: 1px; background: var(--line-strong); transition: background var(--ease); }
+#messages-wrap > .turn-rail > .turn-mark { box-sizing: border-box; flex: none; display: flex; align-items: center; justify-content: flex-end; width: 16px; min-height: 0; margin: 0; padding: 0 3px 0 0; border: 0; border-radius: 0; background: none; cursor: pointer; }
+#messages-wrap > .turn-rail > .turn-mark:hover:not(:disabled) { background: none; border: 0; }
+.turn-mark > span { display: block; flex: none; height: 2px; max-width: 8px; border-radius: 1px; background: var(--line-strong); transition: background var(--ease); }
 .turn-mark:hover > span { background: var(--muted); }
 .turn-mark.current > span { height: 3px; background: var(--accent); }
-.turn-mark:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 3px; }
+#messages-wrap > .turn-rail > .turn-mark:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 3px; }
 .turn-tip { position: absolute; z-index: 6; right: calc(var(--rail-right, 0px) + 22px); top: 0; box-sizing: border-box; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--raised); color: var(--text); font: 12px/1.35 var(--mono); box-shadow: 0 6px 24px rgba(0, 0, 0, .35); overflow-wrap: anywhere; pointer-events: none; opacity: 0; visibility: hidden; transition: opacity .12s; }
 .turn-tip[data-show] { opacity: 1; visibility: visible; }
 .turn-tip small { display: block; margin-bottom: 2px; color: var(--muted); font-size: 10.5px; }
