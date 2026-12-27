@@ -1,0 +1,13 @@
+id: nova
+name: Nova
+description: General assistant
+chat_config:
+  tool_groups: [web, terminal]
+# a nightly reflection that the owner had switched off
+dream:
+  enabled: false
+  every_hours: 6
+  max_minutes: 8
+terminal:
+  backends:
+    sandbox: {workdir: "~/work"}

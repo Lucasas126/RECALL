@@ -1,0 +1,8 @@
+{
+  "id": "task-0001",
+  "status": "done",
+  "agent_id": "nova",
+  "title": "Summarise the notes",
+  "result": "Done.",
+  "wake": {"state": "held"}
+}

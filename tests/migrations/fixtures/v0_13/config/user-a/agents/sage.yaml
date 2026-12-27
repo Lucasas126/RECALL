@@ -1,0 +1,6 @@
+id: sage
+name: Sage
+dream:
+  enabled: true
+  daily_at: "22:30"
+  tools: [folders]

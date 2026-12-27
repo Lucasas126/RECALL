@@ -1,0 +1,5 @@
+id: user-b
+name: User B
+max_level: assistant
+provider: {name: ollama}
+agents: [sage]

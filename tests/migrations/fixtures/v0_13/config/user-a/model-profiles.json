@@ -1,0 +1,8 @@
+{
+  "active": "default",
+  "profiles": [{"id": "default", "name": "Default", "models": {}, "agents": {}}],
+  "follow": [],
+  "follow_agents": [],
+  "fixed": {},
+  "fixed_agents": {}
+}
