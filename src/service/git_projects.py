@@ -360,8 +360,22 @@ def status_validator(answer: dict) -> str:
     Only the filtered answer is hashed (never raw Git output or anything protected). It says nothing about file contents: the
     same entries can hide new edits.
     """
+    return _validator(STATUS_VALIDATOR_VERSION, answer)
+
+
+def _validator(version: str, answer: dict) -> str:
     canonical = json.dumps(answer, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
-    return f"{STATUS_VALIDATOR_VERSION}-{hashlib.sha256(canonical.encode('ascii')).hexdigest()[:32]}"
+    return f"{version}-{hashlib.sha256(canonical.encode('ascii')).hexdigest()[:32]}"
+
+
+COMMIT_VALIDATOR_VERSION = "gc1"
+
+
+def commit_validator(answer: dict) -> str:
+    """Opaque validator of one commit detail answer: a digest of the whole filtered public answer (the HEAD it was read at, the
+    parent chosen, the files left after protected paths were dropped, the totals), never of the commit id alone. It changes
+    exactly when the answer does; the same route runs the full authorized pipeline before it is compared."""
+    return _validator(COMMIT_VALIDATOR_VERSION, answer)
 
 
 COMPARE_DEFAULT_REF = "main"

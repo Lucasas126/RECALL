@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict
 
 from src.config.git_pins import GitPinsFull, validate_pin
 from src.service.files import BACKEND_PREFIX, FileError, FileGrants, FilePanel
-from src.service.git_projects import FILE_STATE_KINDS, file_diff_request, status_validator
+from src.service.git_projects import FILE_STATE_KINDS, commit_validator, file_diff_request, status_validator
 from src.utils.file_kinds import file_kind
 
 SID_KEY = "files_sid"
@@ -155,7 +155,22 @@ def build_router(service, current_user: Callable, grants: FileGrants) -> APIRout
     @router.get("/api/files/git/commit")
     async def git_commit(request: Request, root: str = "", path: str = "", commit: str = "", parent: str = "",
                          agent: str = Depends(agent_param), owner: str = Depends(owner_of)):
-        return await run_in_threadpool(lambda: respond(lambda: panel(request, agent, owner).git_commit(root, path, commit, parent)))
+        """One commit's changed files; with `If-None-Match` of an earlier answer, 304 when the answer is unchanged.
+
+        The whole request runs first (grant, scope, protected paths, audit, bounded read), so an error is never a 304, and the
+        validator covers the full filtered answer, which includes the HEAD it was read at.
+        """
+        def run():
+            try:
+                answer = panel(request, agent, owner).git_commit(root, path, commit, parent)
+            except FileError as exc:
+                return JSONResponse(exc.body, status_code=exc.status)
+            tag = f'W/"{commit_validator(answer)}"'
+            headers = {"ETag": tag, "Cache-Control": "private, no-store"}
+            if matches_validator(request.headers.get("if-none-match"), tag):
+                return Response(status_code=304, headers=headers)
+            return JSONResponse(answer, headers=headers)
+        return await run_in_threadpool(run)
 
     @router.get("/api/files/git/diff")
     async def git_diff(request: Request, root: str = "", path: str = "", file: str = "", kind: str = "", ref: str = "",
