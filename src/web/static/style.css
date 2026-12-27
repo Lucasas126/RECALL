@@ -1869,8 +1869,8 @@ select option { background: var(--panel); color: var(--text); }
 .mention-call-context pre { margin: 6px 0 0; white-space: pre-wrap; word-break: break-word; max-height: 240px; overflow: auto; font: 12px/1.4 var(--mono); }
 .mention-call-body { margin-top: 6px; white-space: pre-wrap; word-break: break-word; }
 
-#chat-list li.chat-limit-bar { cursor: default; margin: 8px 0; padding: 8px 8px; flex-wrap: nowrap; gap: 6px; white-space: nowrap; }
-#chat-list li.chat-limit-bar button { padding: 3px 8px; }
+#chat-list li.chat-limit-bar { cursor: default; margin: 8px 0; padding: 8px 8px; gap: 4px 6px; }   /* wraps (from .history-bar) so nothing is clipped in a narrow sidebar */
+#chat-list li.chat-limit-bar button { padding: 3px 8px; white-space: nowrap; }
 #chat-list li.chat-limit-bar:hover { background: none; }
 
 /* settings search box (settings dialog and agent editor) */
