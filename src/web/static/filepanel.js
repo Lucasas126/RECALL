@@ -497,8 +497,17 @@ function tabDropIndex(centers, x) {
     };
   }
 
+  // Reader hover: the box (top, height, inside the scrolled content) of the rendered line under the pointer, or null outside the text.
+  // `y` is the pointer's offset from the top of the scrolled content; the layout comes from the rendered line height, so no node per line.
+  function hoverLineBox(y, { padTop = 0, lineHeight, contentHeight }) {
+    if (!Number.isFinite(y) || !(lineHeight > 0) || !(contentHeight > 0)) return null;
+    const at = y - padTop;
+    if (at < 0 || at >= contentHeight) return null;
+    return { top: padTop + Math.floor(at / lineHeight) * lineHeight, height: lineHeight };
+  }
+
   const api = {
-    parseCsv, normalizePath, joinPath, parentPath, breadcrumbs, collapseCrumbs, SORT_CHOICES, sameSort, fileIconName, pickAgent, baseName, formatSize, formatDate, sortEntries, guessKind, orderRoots, isLockedRoot,
+    hoverLineBox, parseCsv, normalizePath, joinPath, parentPath, breadcrumbs, collapseCrumbs, SORT_CHOICES, sameSort, fileIconName, pickAgent, baseName, formatSize, formatDate, sortEntries, guessKind, orderRoots, isLockedRoot,
     isPlainEscape, originMatches, nextOpenRow, tabDropIndex, createOpenGesture, GESTURE_SLOP_PX, codeLanguageFor, extension, tabKey, HISTORY_CAP, historyNew, historyPush, historyStep, historyCan, sameStop, createTabStore, createFilesClient, FilesError, CSV_MAX_ROWS, TEXT_MAX_CHARS,
   };
 
@@ -1731,6 +1740,35 @@ function tabDropIndex(centers, x) {
         default: return binaryView(tab, info);
       }
     }
+    // One tint box under the pointer, moved by the rendered line height (a wrapped line tints the row of text the pointer is on).
+    // The box takes no pointer events and sits over the text, so selection, copy and scrolling are the browser's own.
+    function attachLineHover(pre, code, make) {
+      const box = make("div", "fp-linehover");
+      box.setAttribute("aria-hidden", "true");
+      box.hidden = true;
+      pre.append(box);
+      let frame = 0, last = null;
+      const hide = () => { box.hidden = true; };
+      const move = () => {
+        frame = 0;
+        if (!last) return hide();
+        const style = window.getComputedStyle(pre);
+        const rect = pre.getBoundingClientRect();
+        const hit = hoverLineBox(last.y - rect.top + pre.scrollTop, { padTop: parseFloat(style.paddingTop) || 0, lineHeight: parseFloat(style.lineHeight), contentHeight: code.offsetHeight });
+        if (!hit) return hide();
+        box.style.top = `${hit.top}px`;
+        box.style.height = `${hit.height}px`;
+        box.style.width = `${Math.max(pre.scrollWidth, pre.clientWidth)}px`;
+        box.hidden = false;
+      };
+      pre.addEventListener("pointermove", (event) => {
+        if (event.buttons) { last = null; hide(); return; }   // dragging a selection: no tint
+        last = { y: event.clientY };
+        if (!frame) frame = requestAnimationFrame(move);
+      });
+      pre.addEventListener("pointerleave", () => { last = null; hide(); });
+      pre.addEventListener("scroll", () => { last = null; hide(); });
+    }
     function textView(tab, text, entry) {
       const wrap = el("div", "fp-textwrap");
       const clipped = text.length > TEXT_MAX_CHARS;
@@ -1752,6 +1790,7 @@ function tabDropIndex(centers, x) {
       if (html) code.innerHTML = html;  // hljs output, sanitised by codeToHtml with DOMPurify
       else code.textContent = shown;
       pre.append(code);
+      attachLineHover(pre, code, el);
       wrapButton.addEventListener("click", () => {
         const on = wrapButton.getAttribute("aria-pressed") !== "true";
         wrapButton.setAttribute("aria-pressed", String(on));

@@ -434,3 +434,14 @@ test("open gesture: a synthetic or non-first opening click arms nothing", () => 
   g.note(press({ detail: 2 }), "fp1");
   assert.equal(g.take(press({ detail: 2 }), activePreview("fp1")), null);
 });
+
+test("reader hover: the line box under the pointer from the rendered line height, nothing outside the text", () => {
+  const box = (y) => fp.hoverLineBox(y, { padTop: 8, lineHeight: 20, contentHeight: 60 });
+  assert.equal(box(7), null, "above the text");
+  assert.deepEqual(box(8), { top: 8, height: 20 });
+  assert.deepEqual(box(47), { top: 28, height: 20 });
+  assert.deepEqual(box(67), { top: 48, height: 20 });
+  assert.equal(box(68), null, "below the last line");
+  assert.equal(fp.hoverLineBox(10, { padTop: 0, lineHeight: 0, contentHeight: 50 }), null, "no usable line height");
+  assert.equal(fp.hoverLineBox(NaN, { padTop: 0, lineHeight: 20, contentHeight: 50 }), null);
+});

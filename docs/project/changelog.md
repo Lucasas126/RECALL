@@ -5,6 +5,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Web: a subtle hover tint marks the line under the pointer in the text reader and in the code of unified and split diffs. Selection, copy, wrapping and the added and deleted colours are unchanged; touch screens get no hover.
 - Web: the local Changes list of a Git project shows every mark of a file in one centred column on the right (the staged mark keeps its outline). Group headers (Staged, Not staged...) are full-width buttons with a count; folding a group lasts until the project or agent changes, and survives a Git refresh. The folder of a file is shown beside its name when there is room.
 
 ## 0.13.0 (27 December 2026)

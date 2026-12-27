@@ -126,6 +126,10 @@ button.fp-tabclose:not(.icon-btn):not(.link):not(.primary) { min-height: 0; padd
 .fp-toolbar .icon-btn { width: 30px; height: 30px; }
 .fp-toolbar .icon-btn[aria-pressed="true"] { color: var(--accent); }
 .fp-text { margin: 0; padding: 8px 14px 24px; font: 400 var(--s-1)/1.55 var(--mono); tab-size: 4; white-space: pre; overflow: auto; background: var(--code-bg); flex: 1; }
+.fp-text { position: relative; }
+.fp-linehover { position: absolute; left: 0; pointer-events: none; background: color-mix(in srgb, var(--text) 6%, transparent); }
+.fp-linehover[hidden] { display: none; }
+@media (hover: none) { .fp-linehover { display: none; } }
 .fp-text.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .fp-textwrap { display: flex; flex-direction: column; flex: 1; min-height: 100%; background: var(--code-bg); }
 .fp-image { flex: 1; display: grid; place-items: center; padding: 12px; overflow: auto; cursor: zoom-in; }
@@ -398,6 +402,8 @@ button.fp-chopen.fp-chrow-dif { font-family: var(--mono); letter-spacing: normal
 .dv-sg { text-align: center; color: var(--muted); user-select: none; }
 .dv-code { white-space: pre; padding-right: 12px; }
 .dv.dv-wrap .dv-code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.dv-code:not(.dv-none):hover { background-image: linear-gradient(color-mix(in srgb, var(--text) 6%, transparent), color-mix(in srgb, var(--text) 6%, transparent)); }
+@media (hover: none) { .dv-code:not(.dv-none):hover { background-image: none; } }
 .dv-code.dv-add, .dv-sg.dv-add { background: color-mix(in srgb, var(--tok-add) 10%, var(--code-bg)); }
 .dv-code.dv-del, .dv-sg.dv-del { background: color-mix(in srgb, var(--tok-del) 10%, var(--code-bg)); }
 .dv-n.dv-add { background: color-mix(in srgb, var(--tok-add) 17%, var(--code-bg)); }
