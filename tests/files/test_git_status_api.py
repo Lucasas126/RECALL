@@ -548,6 +548,45 @@ class StatusApiTests(PanelFixture):
         self.assertEqual(d.status_code, 403)
         self.assertNotIn("file_panel_git_file_state", self.audit.read_text())
 
+    def _diff(self, file="a.txt", kind="net"):
+        return self.client.get(self.DIFF, params={"agent": AGENT, "root": "backend:atlas", "path": "proj", "file": file, "kind": kind})
+
+    def _runs(self, call) -> list[str]:
+        before = self.audit.read_text().splitlines() if self.audit.exists() else []
+        call()
+        return [line for line in self.audit.read_text().splitlines()[len(before):]]
+
+    def test_a_local_diff_read_is_three_runs_with_the_baseline_in_the_diff_script(self) -> None:
+        self.edit("one\nx\n")
+        git(self.repo, "add", "a.txt")
+        self.edit("one\nx\ny\n")
+        for kind in ("staged", "unstaged", "net"):
+            with self.subTest(kind=kind):
+                lines = self._runs(lambda: self.assertEqual(self._diff(kind=kind).status_code, 200))
+                self.assertEqual(len(lines), 3, lines)  # project root, common dir, the diff: as before any baseline
+                self.assertEqual(sum("file_panel_git_file_diff" in line for line in lines), 1)
+                self.assertFalse(any("file_panel_git_file_state" in line for line in lines))
+
+    def test_a_refused_local_diff_has_no_state_and_no_extra_runs(self) -> None:
+        (self.repo / "new.txt").write_text("1")  # untracked: nothing to diff
+        for kind in ("staged", "unstaged", "net"):
+            with self.subTest(kind=kind):
+                holder = []
+                lines = self._runs(lambda: holder.append(self._diff(file="new.txt", kind=kind)))
+                self.assertNotEqual(holder[0].status_code, 200)
+                self.assertNotIn(self.HEADER, holder[0].headers)
+                self.assertLessEqual(len(lines), 3, lines)
+
+    def test_baselines_of_deletions_and_additions_equal_the_poll(self) -> None:
+        git(self.repo, "rm", "-q", "b.txt")
+        (self.repo / "c.txt").write_text("c")
+        git(self.repo, "add", "c.txt")
+        for name, kind in (("b.txt", "staged"), ("b.txt", "net"), ("c.txt", "staged"), ("c.txt", "net"), ("c.txt", "unstaged")):
+            with self.subTest(file=name, kind=kind):
+                d = self._diff(file=name, kind=kind)
+                if d.status_code == 200:
+                    self.assertEqual(d.headers[self.HEADER], self.state(file=name, kind=kind))
+
     def test_a_poll_is_the_same_three_audited_runs_as_a_plain_status(self) -> None:
         self.get()
         plain = self.audit.read_text().count("\n")

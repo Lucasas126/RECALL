@@ -25,7 +25,7 @@ from src.service.git_history import (GitHistoryError, HistoryRequestError, Histo
 from src.service.git_diff import MAX_PATCH_BYTES
 from src.service.git_file_diff import FileDiffTooLarge, GitFileDiffError, decode_file_diff, decode_staged_compare
 from src.service.git_project_scripts import (BRANCH_FILE_DIFF, COMMIT_DIFF, COMMIT_FILE_DIFF, COMMON, COMPARE_DIFF, HISTORY, NET_FILE_DIFF,
-                                             FILE_STATE, READ, ROOT, STAGED_COMPARE, STAGED_FILE_DIFF, STATUS, STATUS_FILE, UNSTAGED_FILE_DIFF, VERIFY, assign)
+                                             READ, ROOT, STAGED_COMPARE, STAGED_FILE_DIFF, STATUS, STATUS_FILE, UNSTAGED_FILE_DIFF, VERIFY, assign)
 from src.service.git_status import GitStatusError, StatusTooLarge, decode_envelope, parse_status
 
 STATUS_MAX_ENTRIES = 5000  # records of one status answer
@@ -296,17 +296,6 @@ def _split_file_state(stdout: str, file: str, kind: str) -> tuple[str, str]:
     if match is None:
         raise FileError(502, "cannot read the status", code="status_unreadable")
     return _file_state(match.group(1), file, kind), stdout[match.end():]
-
-
-def file_state(panel, root: str, path: str, file: str, kind: str) -> str:
-    """The file state validator read on its own, as the baseline of a diff read (same scope, protected paths and audit)."""
-    path, session, base, project, _, common, _, scope = _scope(panel, root, path)
-    if _hider(session, project, base)(file):
-        raise FileError(403, "protected path", code="protected_path")
-    result = panel._run(session, "file_panel_git_file_state", "git file state",
-                        scope + assign(common=common, limit=STATUS_RAW_LIMIT, path=file, statekind=kind) + FILE_STATE)
-    _checked(result)
-    return _split_file_state(result.stdout, file, kind)[0]
 
 
 def _checked(result) -> None:
@@ -707,7 +696,8 @@ def _unsupported_diff() -> FileError:
     return FileError(400, "this file cannot be shown as a diff", code="file_diff_unsupported")
 
 
-def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", commit: str = "", parent: str = "") -> dict:
+def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", commit: str = "", parent: str = "",
+              baseline: bool = False) -> dict | tuple[dict, str | None]:
     """The diff of ONE regular tracked file of the project folder `path`, of one `kind` (behind `GET /api/files/git/diff`).
 
     `staged` (HEAD to index), `unstaged` (index to working tree), `net` (HEAD to working tree), `branch` (unique merge base with
@@ -722,6 +712,10 @@ def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", 
     script is run again on the same pinned ids (for `staged` also the index fingerprint), never on a classification from the
     caller. For `unstaged` a deletion in the working tree (tracked regular file, path genuinely absent, no symlink or type change) is shown by the script itself against the index; a file new in the index (staged addition) is classified by the staged comparison and shown against the index, and `net` shows a deletion the same way (against HEAD, whatever the index holds); one staged away is classified by the staged comparison and run on its pins. All ids come from the repository. Every frame names the HEAD id
     the script pinned and rechecked (`head`).
+
+    With `baseline` (only `staged`, `unstaged` and `net` have one) the answer is `(diff, file state)`: the diff script itself takes the
+    file state (see `_FILE_STATE`) after every guard and before it reads the diff, in the SAME backend run, so a local diff costs no
+    extra run. An edit after that point shows as a change at the next poll, never as a miss; a refused request has no state.
     """
     file, kind, ref, commit, index = file_diff_request(file, kind, ref, commit, parent)
     path, session, base, project, _, common, _, scope = _scope(panel, root, path)
@@ -732,6 +726,9 @@ def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", 
         values["ref"] = ref
     if kind == "commit":
         values.update(commit=commit, parent="" if index is None else index)
+    base_kind = kind if baseline and kind in FILE_STATE_KINDS else None
+    if base_kind:
+        values["statekind"] = base_kind
     result = panel._run(session, "file_panel_git_file_diff", "git file diff", scope + assign(**values) + FILE_DIFF_KINDS[kind])
     change = None
     pins: dict = {}
@@ -776,15 +773,19 @@ def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", 
         raise FileError(status_code, message, code=code)
     if getattr(result, "truncated", False):
         raise _unsupported()
+    state = None
+    stdout = result.stdout
+    if base_kind:
+        state, stdout = _split_file_state(stdout, file, base_kind)
     try:
-        got = decode_file_diff(result.stdout, kind, ref=ref or None, commit=commit or None, parent=index, max_bytes=FILE_DIFF_RAW_LIMIT,
+        got = decode_file_diff(stdout, kind, ref=ref or None, commit=commit or None, parent=index, max_bytes=FILE_DIFF_RAW_LIMIT,
                                head_oid=pins.get("xhead"), change=change,
                                old_path=pins.get("oldpath"), path=file if change == "R" else None)
     except FileDiffTooLarge:
         raise FileError(*_FILE_DIFF_ERRORS[12][:2], code=_FILE_DIFF_ERRORS[12][2]) from None
     except GitFileDiffError:
         raise FileError(502, "cannot read the file diff", code="file_diff_unreadable") from None
-    return {
+    answer = {
         "root": root, "path": path, "file": file, "kind": kind, "changed": got.changed, "diff": _diff_dto(got.diff),
         "old_mode": got.old_mode, "new_mode": got.new_mode, "old_oid": got.old_oid, "new_oid": got.new_oid,
         "head": got.head_oid, "reference": {"name": got.ref, "commit": got.ref_oid} if kind == "branch" else None,
@@ -792,3 +793,4 @@ def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", 
         "parent": got.parent, "base": got.base_oid if kind == "commit" else None, "change": got.change,
         "old_path": got.old_path,
     }
+    return (answer, state) if baseline else answer

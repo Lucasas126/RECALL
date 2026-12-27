@@ -165,9 +165,11 @@ def build_router(service, current_user: Callable, grants: FileGrants) -> APIRout
             def read():
                 file_diff_request(file, kind, ref, commit, parent)  # invalid requests are refused before any backend is contacted
                 active = panel(request, agent, owner)
-                # the baseline is taken before the diff: an edit in between shows as a change at the next poll, never as a miss
-                state = active.git_file_state(root, path, file, kind) if kind in FILE_STATE_KINDS else None
-                return active.git_file_diff(root, path, file, kind, ref, commit, parent), state
+                # the baseline comes from the diff script itself, taken before it reads the diff: an edit in between shows as a
+                # change at the next poll, never as a miss
+                if kind in FILE_STATE_KINDS:
+                    return active.git_file_diff(root, path, file, kind, ref, commit, parent, baseline=True)
+                return active.git_file_diff(root, path, file, kind, ref, commit, parent), None
             answer = respond(read)
             if isinstance(answer, tuple):
                 answer, state = answer
