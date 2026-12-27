@@ -1261,3 +1261,13 @@ test("watch ignores zero-width observations (a hidden panel) and follows real re
   z.watch({ clientWidth: 0 });
   assert.equal(z.state.splitAvailable, false);
 });
+
+test("hover tints only the text of ordinary lines, as a layer over the add / delete colours; no new nodes, nothing sticky", () => {
+  const css = fs.readFileSync(path.join(STATIC, "filepanel.css"), "utf8");
+  const hover = css.match(/\.dv-code:not\(\.dv-none\):hover\s*\{([^}]*)\}/);
+  assert.ok(hover, "a hover rule for the code cells of real lines");
+  assert.match(hover[1], /background-image:\s*linear-gradient/, "a layer, so the +/- background colours and .dv-ch stay");
+  assert.doesNotMatch(hover[1], /(^|[;\s])(background|background-color|position|user-select|pointer-events)\s*:/);
+  assert.doesNotMatch(css, /\.dv-(gap|eol|notice|state|status|n|sg)(?![\w-])[^{,]*:hover/, "gaps, notes, numbers and signs get no hover");
+  assert.doesNotMatch(css, /\.dv[^{]*:hover[^{]*\{[^}]*(border|outline|box-shadow)/, "no separators or stripes");
+});

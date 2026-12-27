@@ -41,11 +41,11 @@ test("the list/tree toggle is a labelled group of pressed buttons and calls back
   assert.deepEqual(calls, ["tree"]);
 });
 
-test("every file row has the same three tracks at any depth; only the name cell is indented", async () => {
+test("every file row has the same two tracks at any depth; only the name cell is indented", async () => {
   const root = await drawn([entry("a/b/c/deep.py", { staged: "added", unstaged: null }), entry("top.py")], "tree");
   const rows = root.all((n) => n.className === "fp-chrow");
   assert.equal(rows.length, 2);
-  for (const row of rows) assert.deepEqual(row.children.map((c) => c.className.split(" ")[0]), ["fp-chname", "fp-chcell", "fp-chcell"]);
+  for (const row of rows) assert.deepEqual(row.children.map((c) => c.className.split(" ")[0]), ["fp-chname", "fp-chcell"]);
   const deep = rows.find((r) => r.attrs["aria-label"].startsWith("a/b/c/deep.py"));
   assert.equal(deep.children[0].style.paddingLeft, `${gv.INDENT_PX * 2}px`);
   assert.equal(deep.children[1].style.paddingLeft, undefined);
@@ -58,7 +58,7 @@ test("folders are buttons with expanded state and a count; list mode groups with
   assert.equal(fold.attrs["aria-expanded"], "true");
   assert.equal(fold.children[1].textContent, "2");
   const list = await drawn([entry("src/a.py", { staged: "modified" })], "list");
-  assert.deepEqual(list.all((n) => n.tag === "h3").map((n) => n.textContent), ["Staged (1)", "Not staged (1)"]);
+  assert.deepEqual(list.all((n) => n.tag === "h3").map((n) => n.attrs["aria-label"] || n.children[0].attrs["aria-label"]), ["Staged (1)", "Not staged (1)"]);
 });
 
 test("hostile names stay text: nothing is parsed as markup", async () => {
@@ -93,11 +93,11 @@ test("every new interface string has a Spanish translation", () => {
   for (const key of keys) assert.ok(i18n.includes(`"${key}": "`), `missing Spanish for: ${key}`);
 });
 
-test("an untracked or conflicting row draws one glyph with one label; the staged cell is empty", async () => {
+test("an untracked or conflicting row draws one glyph with one label in the single badge cell", async () => {
   const root = await drawn([entry("n.txt", { kind: "untracked", unstaged: null }), entry("c.py", { kind: "conflict", unstaged: null, conflict: "UU" })], "tree");
   for (const row of root.all((n) => n.className === "fp-chrow")) {
-    assert.equal(row.children[1].children.length, 0, "staged cell empty");
-    assert.equal(row.children[2].children.length, 1, "one glyph on the right");
+    assert.equal(row.children.length, 2);
+    assert.equal(row.children[1].children.length, 1, "one glyph in the badge cell");
     assert.equal((row.attrs["aria-label"].match(/Untracked|In conflict/g) || []).length, 1, row.attrs["aria-label"]);
   }
 });
@@ -308,4 +308,81 @@ test("branch rows in the tree open too, with the fixed tracks; without handlers 
   assert.deepEqual(calls, [["open", "src/a.py", 1]]);
   const plain = await compared([cmpFile("src/a.py")], "list", {});
   assert.equal(plain.all((n) => n.tag === "button" && n.className.includes("fp-chrow")).length, 0);
+});
+
+// ---------------------------------------------------------------- polish: one badge column, collapsible groups, inline folder
+const glyphs = (row) => row.children[1].children.map((g) => [g.textContent, g.className.includes("fp-glyph-staged")]);
+
+test("a file changed on both sides keeps both marks in the one badge cell of the tree; the staged one stays outlined", async () => {
+  const root = await drawn([entry("a.py", { staged: "modified", unstaged: "modified" })], "tree");
+  const row = root.all((n) => n.className === "fp-chrow")[0];
+  assert.equal(row.children[1].className, "fp-chcell fp-chcell-badges");
+  assert.deepEqual(glyphs(row), [["M", true], ["M", false]]);
+});
+
+test("list rows draw the mark of their own group in the badge cell", async () => {
+  const root = await drawn([entry("a.py", { staged: "added", unstaged: "modified" })], "list");
+  const rows = root.all((n) => n.className === "fp-chrow");
+  assert.deepEqual(rows.map(glyphs), [[["A", true]], [["M", false]]]);
+});
+
+test("group headers are full-width buttons: chevron, translated title, count pill, aria-expanded", async () => {
+  const calls = [];
+  const root = await drawn([entry("a.py", { staged: "modified" })], "list", {}, { toggleGroup: (id) => calls.push(id) });
+  const heads = root.all((n) => n.tag === "h3");
+  assert.equal(heads.length, 2);
+  const b = heads[0].children[0];
+  assert.equal(b.tag, "button");
+  assert.equal(b.type, "button");
+  assert.equal(b.attrs["aria-expanded"], "true");
+  assert.equal(b.dataset.gp, "group:staged");
+  assert.equal(b.attrs["aria-label"], "Staged (1)");
+  assert.deepEqual(b.children.map((c) => c.className), ["fp-icon", "fp-chgtitle", "fp-chgcount"]);
+  assert.equal(b.children[1].textContent, "Staged");
+  assert.equal(b.children[2].textContent, "1");
+  b.handlers.click();
+  assert.deepEqual(calls, ["staged"]);
+});
+
+test("a folded group draws its header only and says so; the other groups stay open", async () => {
+  const ctl = gc.createGitChanges({ client: { gitStatus: async () => data([entry("a.py", { staged: "modified" })]) } });
+  ctl.reset("example_agent");
+  await ctl.load("backend:orion", "app");
+  ctl.toggleGroup("staged");
+  const root = gv.draw(helpers, gc.view(ctl.state), { setView() {}, toggleFolder() {}, foldAll() {}, toggleGroup() {} });
+  const heads = root.all((n) => n.tag === "h3").map((h) => h.children[0].attrs["aria-expanded"]);
+  assert.deepEqual(heads, ["false", "true"]);
+  assert.equal(root.all((n) => n.className === "fp-chrow").length, 1, "only the unstaged row is drawn");
+  assert.equal(root.all((n) => n.tag === "ul" && n.attrs["aria-label"] === "Staged").length, 0);
+});
+
+test("the folder sits next to the file name in the top line; conflicts keep their own line", async () => {
+  const root = await drawn([entry("src/lib/a.py"), entry("c.py", { kind: "conflict", unstaged: null, conflict: "UU" })], "list");
+  const a = root.all((n) => n.className === "fp-chrow").find((r) => r.attrs["aria-label"].startsWith("src/lib/a.py"));
+  const top = a.children[0].children[0];
+  assert.equal(top.className, "fp-chtop");
+  assert.deepEqual(top.children.map((c) => c.className), ["fp-chbase", "fp-chdir"]);
+  assert.equal(top.children[1].textContent, "src/lib");
+  const conflict = root.all((n) => n.className === "fp-chdir fp-chconf")[0];
+  assert.ok(!conflict.textContent.includes("/") && conflict.textContent === "UU");
+});
+
+test("the badge column is one fixed track and the folder wraps to its own narrow line only when there is no room", () => {
+  const css = fs.readFileSync(path.join(STATIC, "filepanel.css"), "utf8");
+  assert.match(css, /\.fp-chrow\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+var\(--ch-b\)/);
+  assert.match(css, /\.fp-chcell-badges\s*\{[^}]*justify-content:\s*center/);
+  assert.match(css, /\.fp-chtop\s*\{[^}]*flex-wrap:\s*wrap/);
+  assert.match(css, /\.fp-chgroup\s+\.fp-chghead[^{]*\{[^}]*width:\s*100%/);
+  assert.match(css, /\.fp-chghead:focus-visible/);
+});
+
+test("button rows keep the padding of plain rows, so badges of buttons and divs share one x position", () => {
+  const css = fs.readFileSync(path.join(STATIC, "filepanel.css"), "utf8");
+  const pad = (css.match(/\.fp-chrow\s*\{[^}]*padding:\s*([^;]+);/) || [])[1];
+  assert.ok(pad, "the row padding");
+  for (const sel of ["fp-chopen", "fp-chfold"]) {
+    const rule = css.match(new RegExp(`button\\.${sel}:not\\(\\.icon-btn\\)[^{]*\\{([^}]*)\\}`));
+    assert.ok(rule, sel);
+    assert.ok(rule[1].includes(`padding: ${pad}`), `${sel} sets the same padding as .fp-chrow, beating the global button rule`);
+  }
 });

@@ -85,7 +85,7 @@
 
   function createGitChanges({ client, onChange = () => {}, t = defaultT }) {
     const token = { load: 0, cmp: 0 };
-    const fresh = () => ({ mode: "work", ref: DEFAULT_REF, compare: { status: "idle", data: null, error: null }, foldedCompare: new Set(), place: null });
+    const fresh = () => ({ mode: "work", ref: DEFAULT_REF, compare: { status: "idle", data: null, error: null }, foldedCompare: new Set(), foldedGroups: new Set(), place: null });
     const state = { agent: "", key: "", status: "idle", data: null, error: null, view: "list", folded: new Set(), ...fresh() };
     const emit = () => onChange(state);
     const keyOf = (rootId, path) => `${rootId}|${GitProjects.cleanPath(path)}`;
@@ -166,8 +166,10 @@
     function setView(view) { if (view !== "list" && view !== "tree") return; state.view = view; emit(); }
     const foldKey = () => (state.mode === "compare" ? "foldedCompare" : "folded");
     function toggleFolder(path) { const set = state[foldKey()]; if (set.has(path)) set.delete(path); else set.add(path); emit(); }
+    // A group of the grouped list (staged, not staged...): open until the person folds it. Kept in memory with the project, never stored.
+    function toggleGroup(id) { if (state.foldedGroups.has(id)) state.foldedGroups.delete(id); else state.foldedGroups.add(id); emit(); }
     function setAllFolders(paths, folded) { state[foldKey()] = folded ? new Set(paths) : new Set(); emit(); }
-    return { state, reset, load, loadCompare, forget, setMode, setRef, refresh, setView, toggleFolder, setAllFolders };
+    return { state, reset, load, loadCompare, forget, setMode, setRef, refresh, setView, toggleFolder, toggleGroup, setAllFolders };
   }
 
   // One file of a comparison: the status mark (centred, never staged-styled), the + and − texts from the answer, a word in place of
@@ -234,7 +236,7 @@
     if (state.view === "tree") {
       const tree = treeRows(entries, state.folded, t);
       Object.assign(out, { rows: tree.rows, dirPaths: tree.dirPaths, allFolded: tree.dirPaths.length > 0 && tree.dirPaths.every((p) => state.folded.has(p)) });
-    } else out.groups = groups(entries, t);
+    } else out.groups = groups(entries, t).map((g) => ({ ...g, open: !state.foldedGroups.has(g.id) }));
     out.note = t("Submodules are not included. Line counts are not shown for local changes.");
     return out;
   }
