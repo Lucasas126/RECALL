@@ -22,6 +22,11 @@ def _steps(filters: MetricsFilter) -> list:
     return out
 
 
+def _stacked_kind(filters: MetricsFilter) -> str:
+    """Bars read well for a week of days; longer windows would be thin slivers, so they stack as areas."""
+    return "stacked_bar" if (filters.end - filters.start).days <= 14 else "stacked_area"
+
+
 class SyntheticSource:
     def __init__(self, seed: int = 7) -> None:
         self.seed = seed
@@ -57,9 +62,9 @@ class SyntheticSource:
                 {"id": "latency", "label": "Median reply time", "value": 2400, "unit": "ms"},
             ],
             "charts": [
-                make_chart("tokens_by_function", "Tokens by function", "stacked_bar", "time", "tokens", tokens, stack="absolute",
+                make_chart("tokens_by_function", "Tokens by function", _stacked_kind(filters), "time", "tokens", tokens, stack="absolute",
                            markers=self._markers(filters), bucket=filters.bucket),
-                make_chart("errors_by_type", "Errors by type", "stacked_bar", "time", "count", errors, stack="absolute",
+                make_chart("errors_by_type", "Errors by type", _stacked_kind(filters), "time", "count", errors, stack="absolute",
                            markers=self._markers(filters), bucket=filters.bucket),
             ],
             "tables": [],
@@ -73,7 +78,7 @@ class SyntheticSource:
             make_chart("tokens_area", "Tokens by function", "stacked_area", "time", "tokens", fn, stack="absolute", bucket=filters.bucket,
                        markers=self._markers(filters)),
             make_chart("tokens_provider", "Tokens by provider", "line", "time", "tokens", prov, bucket=filters.bucket),
-            make_chart("tokens_io", "Input, output and cache", "stacked_bar", "time", "tokens", io, stack="absolute", bucket=filters.bucket),
+            make_chart("tokens_io", "Input, output and cache", _stacked_kind(filters), "time", "tokens", io, stack="absolute", bucket=filters.bucket),
             make_chart("tokens_share", "Share by function", "stacked_area", "time", "percent", fn, stack="normalized",
                        subtitle="Normalized to 100%", bucket=filters.bucket),
         ]}

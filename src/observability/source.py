@@ -34,7 +34,8 @@ class MetricsFilter:
 
 
 class MetricsSource(Protocol):
-    """Each method returns `{"kpis": [{id, label, value, unit}], "charts": [ChartSpec], "tables": [{id, title, columns, rows}]}`."""
+    """The source owns how dense a chart is: it picks `bucket` handling and `kind` (bars for a week of days, stacked areas
+    for longer windows); the renderer draws what the spec says. Each method returns `{"kpis": [{id, label, value, unit}], "charts": [ChartSpec], "tables": [{id, title, columns, rows}]}`."""
 
     def overview(self, filters: MetricsFilter) -> dict: ...
     def tokens(self, filters: MetricsFilter) -> dict: ...
