@@ -6554,6 +6554,7 @@ function updateApprovalModeControls() {
   $("approval-mode").dataset.mode = mode?.effective ?? "";
   toggle.disabled = !mode || approvalModeBusy;
   toggle.title = mode ? `${tr("Approval mode")}: ${label} (${source})` : tr("Approval mode");
+  toggle.setAttribute("aria-label", mode ? `${tr("Approval mode")}: ${label}` : tr("Approval mode"));   // on phones only the icon shows
   toggle.setAttribute("aria-label", mode ? `${tr("Approval mode")}: ${label}, ${source}` : tr("Approval mode"));
   if (!mode) setApprovalModeOpen(false);
   drawApprovalModeMenu();
