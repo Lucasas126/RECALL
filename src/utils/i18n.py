@@ -88,6 +88,7 @@ _SPANISH = {
     "Search models": "Buscar modelos",
     "Refresh": "Actualizar",
     "Keep tab": "Mantener pestaña",
+    "The file changed. Reload to see the new diff.": "El archivo cambió. Recarga para ver el diff nuevo.",
     "Close model selector": "Cerrar selector de modelos",
     "Information": "Información",
     "Show all models": "Mostrar todos los modelos",

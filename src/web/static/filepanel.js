@@ -493,7 +493,8 @@ function tabDropIndex(centers, x) {
       gitCommit: (agent, rootId, path, commit, parent) => request("git/commit", { agent, root: rootId, path, commit, parent }).then((r) => r.json()),
       gitCompare: (agent, rootId, path, ref) => request("git/compare", { agent, root: rootId, path, ref }).then((r) => r.json()),
       // the diff of ONE tracked file (GET only); `signal` aborts it
-      gitDiff: (agent, rootId, path, { file, kind, ref, commit, parent }, { signal } = {}) => request("git/diff", { agent, root: rootId, path, file, kind, ...(kind === "branch" ? { ref } : {}), ...(kind === "commit" ? { commit, ...(parent == null ? {} : { parent }) } : {}) }, { signal }).then((r) => r.json()),
+      // `onFileState(value)` is called with the X-Git-File-State header of a local kind's answer (the baseline of the background check)
+      gitDiff: (agent, rootId, path, { file, kind, ref, commit, parent }, { signal, onFileState } = {}) => request("git/diff", { agent, root: rootId, path, file, kind, ...(kind === "branch" ? { ref } : {}), ...(kind === "commit" ? { commit, ...(parent == null ? {} : { parent }) } : {}) }, { signal }).then((r) => { const state = r.headers?.get?.("X-Git-File-State"); if (state && onFileState) onFileState(state); return r.json(); }),
       gitStatus: (agent, rootId, path) => request("git/status", { agent, root: rootId, path }).then((r) => r.json()),
       // The conditional status read of the background refresh: `validator` (the ETag of an earlier answer) makes an unchanged status
       // a 304 without a body; `file` and `kind` ask for the state of one file's diff inputs, sent on a 200 and on a 304. Never asks for
@@ -1666,6 +1667,19 @@ function tabDropIndex(centers, x) {
       const dl = tab.diff ? null : iconButton("download", t("Download"), () => download(tab.root, tab.path, tab.agent));
       const refresh = iconButton("refresh", t("Refresh"), () => entry.render());
       entry.actions = actions;
+      // A diff tab whose file changed after it was drawn: the same Refresh button turns accent-coloured and says "Reload" (a status
+      // line announces it); it is never reloaded by itself.
+      const stale = el("span", "fp-sronly");
+      stale.setAttribute("role", "status");
+      const staleWord = el("span", "fp-reloadword", t("Reload"));
+      entry.setStale = (on) => {
+        refresh.classList.toggle("fp-stale", on);
+        if (on) { refresh.append(staleWord); } else staleWord.remove();
+        refresh.title = on ? t("The file changed. Reload to see the new diff.") : t("Refresh");
+        refresh.setAttribute("aria-label", on ? t("The file changed. Reload to see the new diff.") : t("Refresh"));
+        stale.textContent = on ? t("The file changed. Reload to see the new diff.") : "";
+      };
+      if (tab.diff) actions.append(stale);
       const keep = iconButton("check", t("Keep tab"), () => keepTab(tab.id));
       entry.syncKeep = () => { keep.hidden = !tab.preview; panel.classList.toggle("fp-doc-preview", Boolean(tab.preview)); };
       entry.syncKeep();
@@ -1685,6 +1699,7 @@ function tabDropIndex(centers, x) {
           hooks: {
             show: (id) => activate(id), close: (id) => closeTab(id), tabsChanged: () => renderTabs(),
             retitle: (changed) => { docName.textContent = changed.name; },
+            stale: (on) => entry.setStale(on),
           },
         });
       }

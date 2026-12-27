@@ -109,13 +109,24 @@
   // One descendant: a DOM selector in the browser, a predicate on the tiny fake DOM of the tests.
   const pick = (node, test, selector) => (typeof node.querySelector === "function" ? node.querySelector(selector) : node.all(test)[0]);
 
-  function createDiffTab({ client, t = defaultT, el, icon = null, tab, createViewer, onSelect = () => {} }) {
+  function createDiffTab({ client, t = defaultT, el, icon = null, tab, createViewer, onSelect = () => {}, onStale = () => {} }) {
     const element = el("div", "fp-diff");
     element.setAttribute("tabindex", "-1");   // a stable place for the focus while the diff is read or when it fails (no tab stop)
-    const state = { status: "idle", error: null };
+    // `baseline`: the X-Git-File-State of the answer on screen ({ file, kind, value }), only for a local kind; `stale`: the file
+    // changed after it was drawn. The person decides when to reload: nothing replaces the diff by itself.
+    const state = { status: "idle", error: null, baseline: null, stale: false };
     const viewer = createViewer({ onChange: () => syncToolbar() });
     viewer.element.hidden = true;
-    let token = 0, abort = null, focusKind = null, wantViewer = false;
+    let token = 0, abort = null, focusKind = null, wantViewer = false, shown = null, pendingKeep = null, wasStale = false;
+    const LOCAL = (kind) => KINDS.includes(kind);
+    function setStale(on) { if (state.stale === on) return; state.stale = on; onStale(on); }
+    // The file changed since the drawn answer was read (only against the baseline it was asked for).
+    function markStale(from) {
+      if (state.status !== "ready" || !state.baseline || !from || from.file !== state.baseline.file || from.kind !== state.baseline.kind) return false;
+      if (from.file !== tab.diff.file || from.kind !== kindNow()) return false;
+      setStale(true);
+      return true;
+    }
     // Is the focus inside this tab (its own node, the viewer, a button)?
     const holdsFocus = () => Boolean(element.focused || viewer.element.focused || (typeof document !== "undefined" && document.activeElement && typeof element.contains === "function" && element.contains(document.activeElement)));
     // After a Git list opened this tab: the viewer when it is drawn, otherwise the tab itself, and the viewer when the answer
@@ -240,6 +251,12 @@
       const want = kindNow();
       const ctl = new AbortController();
       abort = ctl;
+      // a reload of the diff on screen keeps the reader's place; another file or kind starts at the top
+      if (state.status === "ready") pendingKeep = shown && shown.file === tab.diff.file && shown.kind === want ? { block: viewer.state.block, top: viewer.element.scrollTop || 0, left: viewer.element.scrollLeft || 0 } : null;
+      else if (!(shown && shown.file === tab.diff.file && shown.kind === want)) pendingKeep = null;
+      wasStale = wasStale || state.stale;
+      state.baseline = null;
+      setStale(false);
       state.status = "loading";
       state.error = null;
       if (!wantViewer && holdsFocus()) wantViewer = true;   // a refresh: the viewer is hidden while reading, so keep the focus in the tab
@@ -250,11 +267,15 @@
       let request;
       try { request = requestOf({ file: tab.diff.file, kind: want, ref: tab.diff.ref, commit: tab.diff.commit, parent: tab.diff.parent }); } catch (error) { fail(Object.assign(error, invalidReason(want)), mine); return; }
       let pending;
-      try { pending = Promise.resolve(client.gitDiff(tab.agent, tab.root, tab.path, request, { signal: ctl.signal })); } catch (error) { fail(error, mine); return; }
+      const onFileState = LOCAL(want) ? (value) => { if (value && token === mine) state.baseline = { file: request.file, kind: want, value }; } : undefined;
+      try { pending = Promise.resolve(client.gitDiff(tab.agent, tab.root, tab.path, request, { signal: ctl.signal, onFileState })); } catch (error) { fail(error, mine); return; }
       pending.then((answer) => {
         if (token !== mine) return;
         if (!answer || answer.kind !== want || answer.file !== tab.diff.file || (want === BRANCH && !answeredRef(answer, request.ref)) || (want === COMMIT && !answeredCommit(answer, request))) throw Object.assign(new Error("unexpected answer"), { reason: "unexpected_answer" });
-        viewer.show(answer);
+        viewer.show(answer, pendingKeep);
+        pendingKeep = null;
+        wasStale = false;
+        shown = { file: tab.diff.file, kind: want };
         state.status = "ready";
         element.removeAttribute("aria-busy");
         let extra = null;
@@ -273,6 +294,9 @@
       if (error?.name === "AbortError") return;
       state.status = "error";
       state.error = error;
+      state.baseline = null;
+      pendingKeep = null;
+      shown = null;
       element.removeAttribute("aria-busy");
       viewer.element.hidden = true;
       wantViewer = false;
@@ -297,7 +321,7 @@
       element.replaceChildren();
       element.removeAttribute("aria-busy");
     }
-    return { element, state, load, select, focusSelector, focusContent, setActive, dispose };
+    return { element, state, load, markStale, select, focusSelector, focusContent, setActive, dispose };
   }
 
   // The panel of a diff tab: a controller mounted in the document body of `entry`. The selector retargets the tab in the store;
@@ -306,6 +330,7 @@
     if (!tab?.diff) return null;
     const ctl = createDiffTab({
       client, t, el, icon, tab, createViewer,
+      onStale: (on) => hooks.stale?.(on),
       onSelect(kind) {
         const result = store.retarget(tab.id, { kind }, tabName(tab.diff.file, kind, t, nameExtra(tab.diff)));
         if (!result) return;

@@ -1133,3 +1133,109 @@ test("focus: only a real click on a tab button moves focus into its diff content
   assert.doesNotMatch(src.match(/function activate\([\s\S]*?\n    \}\n/)[0], /focusContent/);   // activate itself (restore, history, keys) never takes focus
   assert.doesNotMatch(src.match(/function closeTab\([\s\S]*?\n    \}\n/)[0], /focusContent/);
 });
+
+// ---- G05.3: the baseline of the answer on screen, the stale state and the explicit reload
+function staleRig(kind = "unstaged") {
+  const tab = { agent: "example_agent", root: "backend:orion", path: "app", diff: { file: "src/a.py", kind, mixed: false } };
+  const requests = [], flags = [];
+  const client = { gitDiff(agent, root, repo, request, init) { const d = deferred(); const rec = { request, init, d }; requests.push(rec); init.signal.addEventListener?.("abort", () => d.reject(Object.assign(new Error("aborted"), { name: "AbortError" }))); return d.promise; } };
+  const viewer = fakeViewer();
+  const shownWith = [];
+  viewer.show = (a, again) => { shownWith.push(again); viewer.shown.push(a); };
+  const ctl = gd.createDiffTab({ client, t, el, tab, createViewer: () => viewer, onStale: (on) => flags.push(on) });
+  return { tab, requests, viewer, ctl, flags, shownWith };
+}
+const readWith = async (r, i, value, kind = "unstaged") => { r.requests[i].init.onFileState?.(value); r.requests[i].d.resolve(answer("src/a.py", kind)); await settle(); };
+
+test("client gitDiff reports the file state header of the answer and ignores a missing one", async () => {
+  const seen = [];
+  const reply = (h) => ({ ok: true, status: 200, headers: { get: (k) => h[k] ?? null }, json: async () => ({ ok: 1 }) });
+  const replies = [reply({ "X-Git-File-State": "fs1-abc" }), reply({})];
+  const client = fp.createFilesClient({ fetchFn: async () => replies.shift(), confirm: async () => true });
+  await client.gitDiff("example_agent", "backend:orion", "app", { file: "a.py", kind: "net" }, { onFileState: (v) => seen.push(v) });
+  await client.gitDiff("example_agent", "backend:orion", "app", { file: "a.py", kind: "net" }, { onFileState: (v) => seen.push(v) });
+  assert.deepEqual(seen, ["fs1-abc"]);
+});
+
+test("stale: the baseline comes from the answer on screen; a local kind asks for it, a branch or commit never does", async () => {
+  const r = staleRig();
+  r.ctl.load();
+  assert.equal(typeof r.requests[0].init.onFileState, "function");
+  await readWith(r, 0, "fs1-one");
+  assert.deepEqual(r.ctl.state.baseline, { file: "src/a.py", kind: "unstaged", value: "fs1-one" });
+  const b = staleRig("branch");
+  b.tab.diff.ref = "main";
+  b.ctl.load();
+  assert.equal(b.requests[0].init.onFileState, undefined);
+});
+
+test("stale: markStale only for the file and kind on screen; the diff itself is never replaced", async () => {
+  const r = staleRig();
+  r.ctl.load();
+  await readWith(r, 0, "fs1-one");
+  assert.equal(r.ctl.markStale({ file: "src/other.py", kind: "unstaged" }), false);
+  assert.equal(r.ctl.markStale({ file: "src/a.py", kind: "net" }), false);
+  assert.equal(r.ctl.state.stale, false);
+  assert.equal(r.ctl.markStale({ file: "src/a.py", kind: "unstaged" }), true);
+  assert.deepEqual(r.flags, [true]);
+  assert.equal(r.requests.length, 1, "no request");
+  assert.equal(r.viewer.shown.length, 1, "no redraw");
+  assert.equal(r.viewer.element.hidden, false);
+});
+
+test("stale: no baseline (loading, error, or no header) cannot become stale", async () => {
+  const r = staleRig();
+  r.ctl.load();
+  assert.equal(r.ctl.markStale({ file: "src/a.py", kind: "unstaged" }), false);
+  await readWith(r, 0, undefined);
+  assert.equal(r.ctl.state.baseline, null);
+  assert.equal(r.ctl.markStale({ file: "src/a.py", kind: "unstaged" }), false);
+});
+
+test("reload: clears stale at once, keeps the reading position, takes a new baseline; a failure keeps nothing stale", async () => {
+  const r = staleRig();
+  r.ctl.load();
+  await readWith(r, 0, "fs1-one");
+  r.viewer.element.scrollTop = 420; r.viewer.state.block = 2;
+  r.ctl.markStale({ file: "src/a.py", kind: "unstaged" });
+  r.ctl.load();
+  assert.equal(r.ctl.state.stale, false);
+  assert.deepEqual(r.flags, [true, false]);
+  await readWith(r, 1, "fs1-two");
+  assert.deepEqual(r.shownWith[1], { block: 2, top: 420, left: 0 }, "the viewer is asked to keep the place");
+  assert.equal(r.ctl.state.baseline.value, "fs1-two");
+  assert.equal(r.shownWith[0], null, "the first read starts at the top");
+  r.ctl.load();
+  r.requests[2].d.reject(Object.assign(new Error("x"), { reason: "file_diff_not_found" }));
+  await settle();
+  assert.equal(r.ctl.state.status, "error");
+  assert.equal(r.ctl.state.baseline, null);
+  assert.equal(r.ctl.state.stale, false);
+});
+
+test("reload: a late answer of an older read never sets the baseline or the position", async () => {
+  const r = staleRig();
+  r.ctl.load();
+  await readWith(r, 0, "fs1-one");
+  r.ctl.load();
+  r.ctl.load();
+  r.requests[1].init.onFileState?.("fs1-old");
+  r.requests[1].d.resolve(answer("src/a.py", "unstaged"));
+  await settle();
+  assert.equal(r.ctl.state.status, "loading");
+  assert.equal(r.ctl.state.baseline, null);
+  await readWith(r, 2, "fs1-new");
+  assert.equal(r.ctl.state.baseline.value, "fs1-new");
+});
+
+test("reload: another kind of the same file starts at the top", async () => {
+  const r = staleRig("net");
+  r.tab.diff.mixed = true;
+  r.ctl.load();
+  await readWith(r, 0, "fs1-net", "net");
+  r.viewer.element.scrollTop = 300;
+  r.tab.diff.kind = "staged";
+  r.ctl.load();
+  await readWith(r, 1, "fs1-staged", "staged");
+  assert.equal(r.shownWith[1], null);
+});
