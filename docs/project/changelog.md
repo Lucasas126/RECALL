@@ -5,6 +5,8 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Fixed: the popovers under the message box (usage, context, approval mode, chat options, notifications, running dreams) now close when you click in another split-view pane or on the page around the panes, not only inside the same pane.
+
 ## 0.13.2 (27 December 2026)
 
 - Web: the *Automatic compaction* switch in the context panel keeps its size (the global button padding squeezed it), the switch sits beside its title and trigger lines, and on small phones the panel spans the strip with even padding.
