@@ -22,6 +22,8 @@ const answer = (commit, parents, parent, files = [file("src/a.js"), file("docs/b
   partial: false, exclusions: ["submodule_contents", "patches"], ...extra,
 });
 function make(client, t) {
+  // plain reads of the tests are answers without a validator: always a full answer, never a 304
+  if (client.gitCommit && !client.gitCommitConditional) client = { ...client, gitCommitConditional: async (...a) => ({ notModified: false, data: await client.gitCommit(...a.slice(0, 5)), validator: null }) };
   const ctl = gc.createGitCommit({ client, ...(t ? { t } : {}) });
   ctl.reset("example_agent");
   return ctl;
@@ -498,4 +500,113 @@ test("commit file rows: supported files are buttons (list and tree), others plai
 test("without handlers the commit file rows stay plain", async () => {
   const out = await drawn(std);
   assert.equal(out.all((n) => n.tag === "button" && n.className.includes("fp-chopen")).length, 0);
+});
+
+// ---- revalidation: a kept answer is shown only after the server said 304 to its validator
+function conditional(script) {
+  const calls = [];
+  const client = { gitCommitConditional: async (agent, rootId, p, commit, parent, opts = {}) => { calls.push({ commit, parent, validator: opts.validator || null }); return script(calls.length, calls[calls.length - 1]); } };
+  return { client, calls };
+}
+const full = (data, validator) => ({ notModified: false, data, validator });
+const same = (validator) => ({ notModified: true, data: null, validator });
+const hist = (c, parents) => ({ commit: c, parents });
+
+test("a repeat open sends the validator and shows the kept answer only after a 304", async () => {
+  const d = deferred();
+  const { client, calls } = conditional((n) => (n === 1 ? full(answer(single, [hex(9)], 1), 'W/"gc1-a"') : d.promise));
+  const ctl = make(client);
+  await ctl.open("backend:orion", "app", hist(single, [hex(9)]));
+  assert.equal(ctl.state.status, "ready");
+  const pending = ctl.open("backend:orion", "app", hist(single, [hex(9)]));
+  assert.equal(ctl.state.status, "loading");
+  assert.equal(ctl.state.data, null, "nothing stale is shown while the read runs");
+  d.resolve(same('W/"gc1-a"'));
+  await pending;
+  assert.equal(ctl.state.status, "ready");
+  assert.equal(ctl.state.data.commit.commit, single);
+  assert.deepEqual(calls.map((c) => c.validator), [null, 'W/"gc1-a"']);
+});
+
+test("a changed answer replaces the kept one and its validator", async () => {
+  const { client, calls } = conditional((n) => (n === 1 ? full(answer(single, [hex(9)], 1), 'W/"gc1-a"') : n === 2 ? full(answer(single, [hex(9)], 1, [file("new.txt")]), 'W/"gc1-b"') : same('W/"gc1-b"')));
+  const ctl = make(client);
+  for (let i = 0; i < 3; i++) await ctl.open("backend:orion", "app", hist(single, [hex(9)]));
+  assert.deepEqual(calls.map((c) => c.validator), [null, 'W/"gc1-a"', 'W/"gc1-b"']);
+  assert.deepEqual(ctl.state.data.files.map((f) => f.path), ["new.txt"]);
+});
+
+test("the validator is scoped to the parent, the commit and the project", async () => {
+  const parents = [hex(11), hex(12)];
+  const { client, calls } = conditional((n, c) => full(answer(c.commit, c.commit === merge ? parents : [hex(9)], c.parent), `W/"gc1-${n}"`));
+  const ctl = make(client);
+  await ctl.open("backend:orion", "app", hist(merge, parents));
+  await ctl.setParent(2);
+  await ctl.open("backend:orion", "app", hist(single, [hex(9)]));
+  await ctl.open("backend:orion", "other", hist(single, [hex(9)]));
+  assert.deepEqual(calls.map((c) => c.validator), [null, null, null, null]);
+  await ctl.open("backend:orion", "other", hist(single, [hex(9)]));
+  assert.equal(calls[4].validator, 'W/"gc1-4"');
+});
+
+test("an error drops every kept answer, a 304 without a sent validator is refused", async () => {
+  const { client, calls } = conditional((n) => (n === 1 ? full(answer(single, [hex(9)], 1), 'W/"gc1-a"') : n === 2 ? Promise.reject(fail(403, "approval_required", "approval_required")) : n === 3 ? same("x") : full(answer(single, [hex(9)], 1), 'W/"gc1-c"')));
+  const ctl = make(client);
+  await ctl.open("backend:orion", "app", hist(single, [hex(9)]));
+  await ctl.open("backend:orion", "app", hist(single, [hex(9)]));
+  assert.equal(ctl.state.status, "error");
+  assert.equal(ctl.state.data, null);
+  await ctl.open("backend:orion", "app", hist(single, [hex(9)]));
+  assert.equal(calls[2].validator, null, "nothing kept after the error");
+  assert.equal(ctl.state.status, "error", "a 304 nobody asked for is not an answer");
+});
+
+test("another agent, a move to another project and dispose forget the kept answers", async () => {
+  const { client, calls } = conditional((n) => full(answer(single, [hex(9)], 1), `W/"gc1-${n}"`));
+  const ctl = make(client);
+  await ctl.open("backend:orion", "app", hist(single, [hex(9)]));
+  ctl.reset("another_agent");
+  await ctl.open("backend:orion", "app", hist(single, [hex(9)]));
+  assert.equal(calls[1].validator, null);
+  ctl.dispose();
+  await ctl.open("backend:orion", "app", hist(single, [hex(9)]));
+  assert.equal(calls[2].validator, null);
+  await ctl.open("backend:orion", "app2", hist(single, [hex(9)]));
+  await ctl.open("backend:orion", "app", hist(single, [hex(9)]));
+  assert.equal(calls[4].validator, null, "the other project cleared the first");
+});
+
+test("the kept answers are bounded and the oldest goes first", async () => {
+  const { client, calls } = conditional((n, c) => full(answer(c.commit, [hex(9)], 1), `W/"gc1-${n}"`));
+  const ctl = make(client);
+  for (let i = 100; i < 110; i++) await ctl.open("backend:orion", "app", hist(hex(i), [hex(9)]));
+  await ctl.open("backend:orion", "app", hist(hex(100), [hex(9)]));
+  await ctl.open("backend:orion", "app", hist(hex(109), [hex(9)]));
+  assert.equal(calls[10].validator, null, "the oldest was dropped");
+  assert.notEqual(calls[11].validator, null, "the newest is still kept");
+});
+
+test("a late 304 of a read the person left is dropped", async () => {
+  const d = deferred();
+  const { client } = conditional((n) => (n === 1 ? full(answer(single, [hex(9)], 1), 'W/"gc1-a"') : d.promise));
+  const ctl = make(client);
+  await ctl.open("backend:orion", "app", hist(single, [hex(9)]));
+  const pending = ctl.open("backend:orion", "app", hist(single, [hex(9)]));
+  ctl.close();
+  d.resolve(same('W/"gc1-a"'));
+  await pending;
+  assert.equal(ctl.state.status, "idle");
+  assert.equal(ctl.state.data, null);
+});
+
+test("the files client sends If-None-Match and reads a 304 without a body", async () => {
+  const fp = require(path.join(STATIC, "filepanel.js"));
+  const seen = [];
+  const fetchFn = async (url, init) => { seen.push({ url, headers: init.headers || {} }); return init.headers?.["If-None-Match"] ? { ok: false, status: 304, headers: new Map([["ETag", 'W/"gc1-a"']]), json: async () => { throw new Error("no body"); } } : { ok: true, status: 200, headers: new Map([["ETag", 'W/"gc1-a"']]), json: async () => ({ ok: 1 }) }; };
+  const client = (fp.createFilesClient || fp.createClient)({ fetchFn });
+  const first = await client.gitCommitConditional("example_agent", "backend:orion", "app", single, 1);
+  assert.deepEqual([first.notModified, first.validator, first.data], [false, 'W/"gc1-a"', { ok: 1 }]);
+  const again = await client.gitCommitConditional("example_agent", "backend:orion", "app", single, 1, { validator: 'W/"gc1-a"' });
+  assert.deepEqual([again.notModified, again.validator, again.data], [true, 'W/"gc1-a"', null]);
+  assert.ok(seen[1].url.includes("git/commit") && !("If-None-Match" in seen[0].headers));
 });

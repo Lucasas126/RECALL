@@ -491,6 +491,15 @@ function tabDropIndex(centers, x) {
       }).then((r) => r.json()),
       gitHistory: (agent, rootId, path, { skip, tip } = {}) => request("git/history", { agent, root: rootId, path, skip, tip }).then((r) => r.json()),
       gitCommit: (agent, rootId, path, commit, parent) => request("git/commit", { agent, root: rootId, path, commit, parent }).then((r) => r.json()),
+      // The conditional commit read: `validator` (the ETag of an earlier answer of the same commit and parent) makes an unchanged
+      // answer a 304 without a body. Never asks for the approval. Resolves {notModified, data, validator}.
+      async gitCommitConditional(agent, rootId, path, commit, parent, { validator, signal } = {}) {
+        const response = await request("git/commit", { agent, root: rootId, path, commit, parent }, {
+          signal, notModified: true, ask: false, ...(validator ? { headers: { "If-None-Match": validator } } : {}),
+        });
+        const notModified = response.status === 304;
+        return { notModified, data: notModified ? null : await response.json(), validator: response.headers.get("ETag") || null };
+      },
       gitCompare: (agent, rootId, path, ref) => request("git/compare", { agent, root: rootId, path, ref }).then((r) => r.json()),
       // the diff of ONE tracked file (GET only); `signal` aborts it
       // `onFileState(value)` is called with the X-Git-File-State header of a local kind's answer (the baseline of the background check)
@@ -1259,7 +1268,7 @@ function tabDropIndex(centers, x) {
       // a step of the history: back to a folder (no new stop is recorded) or to a tab
       const go = (stop) => loadList(stop.root, stop.path, { remember: false });
       return {
-        state: explorer, ensure, render: renderExplorer, syncRefresh, dispose: () => statusRefresh?.dispose(), record, here, syncNav, go, validStop, restoreOrigin, originHolds,
+        state: explorer, ensure, render: renderExplorer, syncRefresh, dispose: () => { statusRefresh?.dispose(); gitCommit?.dispose(); }, record, here, syncNav, go, validStop, restoreOrigin, originHolds,
         history: () => explorer.hist, setHistory: (h) => { explorer.hist = h; syncNav(); },
       };
     }
