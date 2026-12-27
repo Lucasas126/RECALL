@@ -131,3 +131,17 @@ test("the three floating panels use the shared outside-press helper", () => {
     assert.match(source, new RegExp(`closeOnOutsidePress\\(\\$\\("${id}"\\)`));
   }
 });
+
+test("the compaction switch and its row keep their size and layout against the global button rules", () => {
+  const css = readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", "style.css"), "utf8");
+  const rule = (sel) => (css.match(new RegExp(`(?:^|\\n)${sel.replace(/[.#>\[\]"=*]/g, "\\$&")}\\s*\\{([^}]*)\\}`)) || [])[1] || "";
+  const sw = rule("#compaction-auto.compaction-switch");
+  for (const re of [/min-height:\s*0/, /padding:\s*3px/, /align-items:\s*center/, /width:\s*38px/, /height:\s*22px/]) assert.match(sw, re);
+  assert.match(rule(".compaction-switch::after"), /flex:\s*none;[^}]*width:\s*16px;\s*height:\s*16px/);
+  assert.match(rule(".context-section.compaction-controls"), /gap:\s*12px/);
+  assert.match(rule(".compaction-auto"), /display:\s*grid;\s*grid-template-columns:\s*1fr auto;\s*gap:\s*4px 10px/);
+  assert.match(rule(".compaction-auto > div"), /display:\s*contents/);
+  assert.match(rule(".compaction-auto .compaction-trigger"), /grid-column:\s*1 \/ -1/);
+  assert.match(rule(".compaction-auto > #compaction-auto"), /grid-column:\s*2;\s*grid-row:\s*1 \/ 3;\s*align-self:\s*center/);
+  assert.match(css, /@media \(max-width: 520px\) \{ #context-usage-body \{ right: 0; width: auto; max-width: none; padding: 14px; \} \}/);
+});
