@@ -1052,26 +1052,38 @@ test("emphasis budget: once a pair does not fit, later pairs stay omitted even i
 });
 
 test("emphasis budget: the same result however it is drawn: chunk size, split layout, cancel and redraw", () => {
+  // One 30k-line DOM at a time: each case is summarised, then its viewer is destroyed and released, so the
+  // peak memory is a single view and not five.
   const shape = (v) => v.element.all((n) => n.has("dv-code")).map((c) => c.all((n) => n.has("dv-ch")).length).join(",");
-  const a = budgetView(); a.v.show(pairsAnswer(15001)); a.s.drain();
-  const b = budgetView({ chunk: 37 }); b.v.show(pairsAnswer(15001)); b.s.drain();
-  assert.equal(spans(b.v), 30000); assert.equal(limitNotices(b.v), 1);
-  assert.equal(shape(b.v), shape(a.v));
+  const summary = (v) => ({ spans: spans(v), notices: limitNotices(v), shape: shape(v),
+    coded: v.element.all((n) => n.has("dv-code") && n.all((x) => x.has("dv-ch")).length).length });
+  const run = (opts, setup, draw) => {
+    const { s, v } = budgetView(opts);
+    if (setup) setup(v);
+    v.show(pairsAnswer(15001)); draw(s, v);
+    const out = summary(v);
+    v.destroy();
+    return out;
+  };
+  const a = run({}, null, (s) => s.drain());
+  const b = run({ chunk: 37 }, null, (s) => s.drain());
+  assert.equal(b.spans, 30000); assert.equal(b.notices, 1);
+  assert.equal(b.shape, a.shape);
   // split draws the lines in pairs: the same pairs are emphasised
-  const c = budgetView({ chunk: 500 }); c.v.setLayout("split"); c.v.setPanelWidth(900); c.v.show(pairsAnswer(15001)); c.s.drain();
-  assert.equal(spans(c.v), 30000); assert.equal(limitNotices(c.v), 1);
-  assert.equal(c.v.element.all((n) => n.has("dv-code") && n.all((x) => x.has("dv-ch")).length).length, 30000);
+  const split = (v) => { v.setLayout("split"); v.setPanelWidth(900); };
+  const c = run({ chunk: 500 }, split, (s) => s.drain());
+  assert.equal(c.spans, 30000); assert.equal(c.notices, 1);
+  assert.equal(c.coded, 30000);
   // layout switch in the middle of the draw: redraw from the model gives the same budget and still one notice
-  const d = budgetView({ chunk: 500 }); d.v.setLayout("split"); d.v.setPanelWidth(900); d.v.show(pairsAnswer(15001));
-  for (let i = 0; i < 20; i++) d.s.step();
-  d.v.setPanelWidth(500); d.s.drain();
-  assert.equal(spans(d.v), 30000); assert.equal(limitNotices(d.v), 1);
+  const d = run({ chunk: 500 }, split, (s, v) => { for (let i = 0; i < 20; i++) s.step(); v.setPanelWidth(500); s.drain(); });
+  assert.equal(d.spans, 30000); assert.equal(d.notices, 1);
   // cancelled in the middle, then shown again: fresh budget, same result
-  const e = budgetView({ chunk: 500 }); e.v.show(pairsAnswer(15001));
-  for (let i = 0; i < 40; i++) e.s.step();
-  e.v.cancel();
-  e.v.show(pairsAnswer(15001)); e.s.drain();
-  assert.equal(spans(e.v), 30000); assert.equal(limitNotices(e.v), 1);
+  const { s, v } = budgetView({ chunk: 500 }); v.show(pairsAnswer(15001));
+  for (let i = 0; i < 40; i++) s.step();
+  v.cancel();
+  v.show(pairsAnswer(15001)); s.drain();
+  const e = summary(v); v.destroy();
+  assert.equal(e.spans, 30000); assert.equal(e.notices, 1);
 });
 
 test("emphasis budget: the notice appears when the limit is reached, not before, and stays through a relayout", () => {
