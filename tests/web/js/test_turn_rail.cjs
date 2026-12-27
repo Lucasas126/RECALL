@@ -1,0 +1,116 @@
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { test } = require("node:test");
+
+const R = require(path.join(__dirname, "..", "..", "..", "src", "web", "static", "turnrail.js"));
+
+test("the rail shows only from three turns", () => {
+  assert.equal(R.shouldShow(0), false);
+  assert.equal(R.shouldShow(2), false);
+  assert.equal(R.shouldShow(3), true);
+  assert.deepEqual(R.layout(2, 500).groups, []);
+});
+
+test("mark length starts at the minimum, grows with size and never passes the cap", () => {
+  assert.equal(R.markLength(0), R.MIN_MARK_PX);
+  assert.equal(R.markLength(-5), R.MIN_MARK_PX);
+  assert.equal(R.markLength(NaN), R.MIN_MARK_PX);
+  let last = 0;
+  for (const size of [0, 10, 50, 100, 300, 800, 2000, 10000, 1e6, 1e12, Infinity]) {
+    const len = R.markLength(size);
+    assert.ok(len >= last, `monotonic at ${size}`);
+    assert.ok(len <= R.MAX_MARK_PX, `capped at ${size}`);
+    last = len;
+  }
+  assert.equal(R.markLength(1e9), R.MAX_MARK_PX);
+  assert.ok(R.markLength(400) > R.markLength(100));
+});
+
+test("turn sizes run from one start to the next and the last to the end", () => {
+  assert.deepEqual(R.turnSizes([0, 100, 350], 400), [100, 250, 50]);
+  assert.deepEqual(R.turnSizes([], 400), []);
+});
+
+test("each turn gets its own mark while they fit", () => {
+  const { groups, pitch, track } = R.layout(10, 400);
+  assert.equal(groups.length, 10);
+  assert.deepEqual(groups[3], { from: 3, to: 3 });
+  assert.equal(pitch, R.MAX_PITCH_PX);
+  assert.equal(track, 100);
+});
+
+test("too many turns are grouped: marks keep the minimum pitch, cover every turn once, in order", () => {
+  for (const [count, height] of [[100, 200], [1000, 333], [37, 120], [7, 12], [500, 320]]) {
+    const { groups, pitch, track } = R.layout(count, height);
+    assert.ok(pitch >= R.MIN_PITCH_PX, `${count}/${height} pitch`);
+    assert.ok(track <= height + 1e-9, `${count}/${height} track fits`);
+    assert.equal(groups.length, Math.min(count, Math.floor(height / R.MIN_PITCH_PX)));
+    assert.equal(groups[0].from, 0);
+    assert.equal(groups.at(-1).to, count - 1);
+    for (let i = 1; i < groups.length; i++) assert.equal(groups[i].from, groups[i - 1].to + 1);
+    const sizes = groups.map((g) => g.to - g.from + 1);
+    assert.ok(Math.max(...sizes) - Math.min(...sizes) <= 1, "even groups");
+    assert.ok(sizes.every((s) => s >= 1));
+  }
+  assert.deepEqual(R.layout(100, 200).groups[0], { from: 0, to: 1 });
+});
+
+test("a rail with no height draws nothing", () => {
+  assert.deepEqual(R.layout(50, 3), { groups: [], pitch: 0, track: 0 });
+  assert.deepEqual(R.layout(50, 0).groups, []);
+});
+
+test("a grouped mark takes the largest turn of its group", () => {
+  const groups = [{ from: 0, to: 1 }, { from: 2, to: 2 }];
+  assert.deepEqual(R.groupSizes([5, 90, 7], groups), [90, 7]);
+  assert.equal(R.groupOfTurn(groups, 1), 0);
+  assert.equal(R.groupOfTurn(groups, 2), 1);
+  assert.equal(R.groupOfTurn(groups, 9), -1);
+});
+
+test("a point of the rail maps to a turn, clamped to the ends", () => {
+  assert.equal(R.turnAtY(0, 100, 10), 0);
+  assert.equal(R.turnAtY(55, 100, 10), 5);
+  assert.equal(R.turnAtY(-20, 100, 10), 0);
+  assert.equal(R.turnAtY(500, 100, 10), 9);
+  assert.equal(R.turnAtY(5, 0, 10), -1);
+  const { groups, track } = R.layout(10, 400);
+  for (let g = 0; g < groups.length; g++) assert.equal(R.turnAtY((g + 0.5) * (track / groups.length), track, 10), g);
+});
+
+test("the current turn is the last one started above the reference line, the last at the end", () => {
+  const tops = [0, 300, 700, 1200];
+  assert.equal(R.currentTurn(tops, 0, false), 0);
+  assert.equal(R.currentTurn(tops, 288, false), 1);   // 12 px reference line
+  assert.equal(R.currentTurn(tops, 200, false), 0);
+  assert.equal(R.currentTurn(tops, 5000, false), 3);
+  assert.equal(R.currentTurn(tops, 100, true), 3);
+  assert.equal(R.currentTurn([], 0, false), -1);
+  assert.equal(R.currentTurn([50], 0, false), 0);     // before the first turn: still the first
+});
+
+test("[ and ] step to the neighbour and stop at the ends", () => {
+  assert.equal(R.stepTurn(3, -1, 10), 2);
+  assert.equal(R.stepTurn(3, 1, 10), 4);
+  assert.equal(R.stepTurn(0, -1, 10), 0);
+  assert.equal(R.stepTurn(9, 1, 10), 9);
+  assert.equal(R.stepTurn(-1, 1, 10), 0);
+  assert.equal(R.stepTurn(-1, -1, 10), 9);
+  assert.equal(R.stepTurn(0, 1, 0), -1);
+});
+
+test("the card text is one line of at most 80 characters", () => {
+  assert.equal(R.tipText("  hello\n\n  world  "), "hello world");
+  assert.equal(R.tipText(null), "");
+  const long = R.tipText("x".repeat(500));
+  assert.equal(long, `${"x".repeat(80)}...`);
+  assert.equal(R.tipText("y".repeat(80)), "y".repeat(80));
+});
+
+test("shortcut keys are ignored while typing", () => {
+  assert.equal(R.isTypingTarget({ tagName: "TEXTAREA" }), true);
+  assert.equal(R.isTypingTarget({ tagName: "input" }), true);
+  assert.equal(R.isTypingTarget({ tagName: "DIV", isContentEditable: true }), true);
+  assert.equal(R.isTypingTarget({ tagName: "BUTTON" }), false);
+  assert.equal(R.isTypingTarget(null), false);
+});
