@@ -1188,6 +1188,10 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
     def admin_list_users(user_id: str = Depends(current_user)):
         return service.list_users(user_id)
 
+    @app.get("/api/admin/dashboard/{section}")
+    def admin_dashboard(section: str, user: str = "", range: str = "30d", theme: str = "", user_id: str = Depends(current_user)):
+        return service.admin_dashboard(user_id, section, user=user or None, range_key=range, theme=theme)
+
     @app.get("/api/admin/platform-models")
     def admin_platform_models(user_id: str = Depends(current_user)):
         return service.platform_models(user_id)

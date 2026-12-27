@@ -27,6 +27,8 @@ from src.agent.agent import Agent, embeddings_provider, main_provider, model_pro
 from src.agent.tools import chat_folder_options
 from src.agent.dream import DEFAULT_DREAM_PROMPT
 from src.agent.default_soul import default_soul
+from src.observability.dashboard import build_section
+from src.observability.source import MetricsFilter, MetricsSource, NullSource
 from src.config.agents import AgentConfigError, AgentStore
 from src.config.levels_help import levels_catalog
 from src.config.errors import describe_config_error
@@ -655,7 +657,7 @@ class ChatService:
     def __init__(
         self, agent_factory: AgentFactory | None = None, mcp: McpManager | None = None,
         dream: DreamManager | None = None, index_factory: IndexFactory | None = None,
-        origins: Iterable[str] = (),
+        origins: Iterable[str] = (), metrics_source: MetricsSource | None = None,
     ):
         """`origins`: the chat origins this process drives (`web`, `telegram`); it delivers the wake of a subagent task
         for chats of those origins, whichever process ran the task. Empty (tests, CLI) = no cross-process role."""
@@ -664,6 +666,7 @@ class ChatService:
         self._agent_factory = agent_factory or (
             lambda user_id, agent_id, chat_id: Agent.from_config(user_id, agent_id, chat_id, self._mcp)
         )
+        self.metrics_source: MetricsSource = metrics_source or NullSource()  # what the admin dashboard shows
         self._slots: dict[tuple[str, str], _AgentSlot] = {}
         self._slots_guard = threading.Lock()
         # (user, origin agent, origin chat) -> (mentioned agent, its chat) while a mention reply runs or is being copied
@@ -3970,6 +3973,15 @@ class ChatService:
                 "agents": agents, "min_max_level": highest.label,  # no lower ceiling is possible than the highest agent
             })
         return rows
+
+    def admin_dashboard(self, admin_id: str, section: str, *, user: str | None = None, range_key: str = "30d", theme: str = "") -> dict:
+        """One section of the admin dashboard (data and drawn charts); administrators only."""
+        self._require_administrator(admin_id)
+        try:
+            filters = MetricsFilter.for_range(range_key, user)
+            return build_section(self.metrics_source, section, filters, theme)
+        except ValueError as exc:
+            raise InputError("Invalid dashboard request: {detail}", detail=str(exc)) from exc
 
     def platform_models(self, admin_id: str) -> dict:
         """The inventory of platform-level model settings (variable names only); administrators only."""

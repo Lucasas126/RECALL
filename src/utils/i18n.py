@@ -273,6 +273,7 @@ _SPANISH = {
     "invalid PDF data for '{name}'": "Datos de PDF no válidos para '{name}'.",
     "invalid video data for '{name}'": "Datos de vídeo no válidos para '{name}'.",
     "Model profile agent rows must refer to your own agents.": "Los perfiles de modelos solo pueden incluir tus propios agentes.",
+    "Invalid dashboard request: {detail}": "Solicitud de panel no válida: {detail}",
     "No model profile with ID {profile_id} exists.": "No existe ningún perfil de modelos con el ID {profile_id}.",
     "Model profiles and their configuration directory must not be symbolic links.": "Los perfiles de modelos y su directorio de configuración no pueden ser enlaces simbólicos.",
     "Could not read model profiles; check the user's model-profiles.json.": "No se han podido leer los perfiles de modelos; comprueba el archivo model-profiles.json del usuario.",
