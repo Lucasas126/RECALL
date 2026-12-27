@@ -274,3 +274,20 @@ test("repeating the same view does not read again; becoming visible while an exp
   assert.equal(s2.log.cond.length, 0, "no read right after the explicit answer");
   assert.equal(s2.timers.live(), 1, "3 s wait");
 });
+
+test("only a background refresh is announced as one; explicit reads and resets are not", async () => {
+  const infos = [];
+  const client = { gitStatus: async () => status("a.py") };
+  const ctl = gc.createGitChanges({ client, onChange: (s, info) => infos.push(info?.background === true) });
+  ctl.reset("example_agent");
+  await ctl.load("backend:orion", "app");
+  const from = { agent: ctl.state.agent, key: ctl.state.key, data: ctl.state.data };
+  infos.length = 0;
+  assert.equal(ctl.applyRefresh(status("a.py"), from), false);
+  assert.deepEqual(infos, [], "identical answer: nothing is emitted");
+  assert.equal(ctl.applyRefresh(status("a.py", "b.py"), from), true);
+  assert.deepEqual(infos, [true]);
+  infos.length = 0;
+  ctl.toggleGroup("staged");
+  assert.deepEqual(infos, [false]);
+});

@@ -705,7 +705,7 @@ function tabDropIndex(centers, x) {
       let navButtons = null;
       const gitProjects = root.GitProjects ? root.GitProjects.createGitProjects({ client, t, onChange: () => renderExplorer() }) : null;
       let statusRefresh = null;
-      const gitChanges = root.GitChanges ? root.GitChanges.createGitChanges({ client, t, onChange: () => { renderExplorer(); syncRefresh(); statusRefresh?.notify(); } }) : null;
+      const gitChanges = root.GitChanges ? root.GitChanges.createGitChanges({ client, t, onChange: (_state, info) => { renderExplorer({ background: Boolean(info?.background) }); syncRefresh(); statusRefresh?.notify(); } }) : null;
       statusRefresh = gitChanges && root.GitStatusRefresh ? root.GitStatusRefresh.createStatusRefresh({ client, changes: gitChanges }) : null;
       // The background refresh of the local status runs only while this explorer's Changes section (local mode, an opened project) is on
       // screen: the page visible, the panel open on its Files tab, and this explorer the one shown. Called after every redraw and when
@@ -797,9 +797,13 @@ function tabDropIndex(centers, x) {
       }
       const ROOT_ICONS = { mind_palace: "palace", conversations: "chat", agent: "robot", uploads: "upload", recall_docs: "book" };
       const rootIcon = (r) => (isLocked(r) ? "lock" : (r.kind === "source" && ROOT_ICONS[r.id]) || "server");
-      function renderExplorer() {
+      // `background`: the data was refreshed in place. The scrolled box keeps its position (the browser clamps it when the list got
+      // shorter) and the focus stays only where it already was: nothing is focused or scrolled into view for the person.
+      function renderExplorer({ background = false } = {}) {
         const filesBody = opts.mount();
         if (!filesBody) return;
+        const box = background ? scroller(filesBody) : null;
+        const kept = box ? box.scrollTop : 0;
         // a redraw replaces every control: keep the focus on the Git control that had it (data-gp), also across the redraws of a slow read
         const held = document.activeElement;
         if (!focusKey && held && filesBody.contains?.(held) && held.dataset?.gp) focusKey = held.dataset.gp;
@@ -933,7 +937,8 @@ function tabDropIndex(centers, x) {
         filesBody.replaceChildren(...nodes);
         if (keepScroll !== null) { scroller(filesBody).scrollTop = keepScroll; keepScroll = null; }
         markSelected();
-        if (gitProjects) restoreGitFocus(filesBody);
+        if (gitProjects) restoreGitFocus(filesBody, background);
+        if (box) box.scrollTop = kept;
         if (!filesBody.dataset.openRowKeys) { filesBody.dataset.openRowKeys = "1"; filesBody.addEventListener("keydown", openRowKeys); }
         if (gitCommit && !filesBody.dataset.commitKeys) { filesBody.dataset.commitKeys = "1"; filesBody.addEventListener("keydown", commitKeys); }
       }
@@ -1154,11 +1159,11 @@ function tabDropIndex(centers, x) {
         }
         return section;
       }
-      function restoreGitFocus(filesBody) {
+      function restoreGitFocus(filesBody, quiet = false) {
         if (!focusKey) return;
         const key = focusKey;
         focusKey = "";
-        for (const node of filesBody.querySelectorAll?.("[data-gp]") || []) if (node.dataset.gp === key) { node.focus?.(); return; }
+        for (const node of filesBody.querySelectorAll?.("[data-gp]") || []) if (node.dataset.gp === key) { node.focus?.(quiet ? { preventScroll: true } : undefined); return; }
       }
       function setSort(by, desc) {
         explorer.sortBy = by;

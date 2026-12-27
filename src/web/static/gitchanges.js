@@ -87,7 +87,7 @@
     const token = { load: 0, cmp: 0 };
     const fresh = () => ({ mode: "work", ref: DEFAULT_REF, compare: { status: "idle", data: null, error: null }, foldedCompare: new Set(), foldedGroups: new Set(), place: null });
     const state = { agent: "", key: "", status: "idle", data: null, error: null, view: "list", folded: new Set(), ...fresh() };
-    const emit = () => onChange(state);
+    const emit = (info) => onChange(state, info);   // `info.background`: a refresh of the data in place, nothing the person did
     const keyOf = (rootId, path) => `${rootId}|${GitProjects.cleanPath(path)}`;
 
     // Forget everything (another agent or project): a late answer of the old one is dropped.
@@ -125,7 +125,7 @@
       if (state.agent !== from.agent || state.key !== from.key || state.data !== from.data || state.status !== "ready") return false;
       if (JSON.stringify(state.data) === JSON.stringify(data)) return false;
       state.data = data;
-      emit();
+      emit({ background: true });
       return true;
     }
     // The person left the project: an unfinished read is dropped.
