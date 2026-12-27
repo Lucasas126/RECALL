@@ -69,6 +69,7 @@ test("single flight: a tick while a read runs does nothing; the next one is sche
 
 test("a 304 is not touched: no redraw, the validator is sent next, the file state is reported even then", async () => {
   const s = setup();
+  s.refresh.setTarget({ file: "a.py", kind: "unstaged" });
   await open(s);
   await answer(s, 0, changed(status("a.py"), 'W/"v1"', "s1"));
   const draws = s.draws.length;
@@ -205,4 +206,56 @@ test("the client: If-None-Match, 304 without JSON, ETag and file state headers, 
   await assert.rejects(client.gitStatusConditional("example_agent", "backend:orion", "app"), (e) => e.status === 403);
   assert.equal(asked, 0);
   assert.equal(calls.length, 3, "no retry");
+});
+
+test("the answer of a read asked for file A is never assigned to B, also after A then B then A", async () => {
+  const s = setup();
+  s.refresh.setTarget({ file: "a.py", kind: "unstaged" });
+  await open(s);
+  s.refresh.setTarget({ file: "b.py", kind: "unstaged" });
+  assert.equal(s.log.cond[0].opts.signal.aborted, true, "the read for A is dropped");
+  assert.equal(s.log.cond[1].opts.file, "b.py", "B is asked at once");
+  s.refresh.setTarget({ file: "a.py", kind: "unstaged" });
+  assert.equal(s.log.cond[2].opts.file, "a.py");
+  s.log.pending[0].resolve(changed(status("a.py"), 'W/"v1"', "state-of-first-A"));
+  s.log.pending[1].resolve(changed(status("a.py"), 'W/"v1"', "state-of-B"));
+  await flush();
+  assert.deepEqual(s.fileStates, []);
+  await answer(s, 2, changed(status("a.py"), 'W/"v1"', "state-of-A"));
+  assert.deepEqual(s.fileStates, ["state-of-A"]);
+});
+
+test("a target change clears the old file state; the same target again changes nothing", async () => {
+  const s = setup();
+  s.refresh.setTarget({ file: "a.py", kind: "net" });
+  await open(s);
+  await answer(s, 0, changed(status("a.py"), 'W/"v1"', "s1"));
+  assert.equal(s.refresh.state.fileState, "s1");
+  s.refresh.setTarget({ file: "a.py", kind: "net" });
+  assert.equal(s.refresh.state.fileState, "s1");
+  assert.equal(s.timers.live(), 1);
+  assert.equal(s.log.cond.length, 1);
+  s.refresh.setTarget({ file: "a.py", kind: "staged" });
+  assert.equal(s.refresh.state.fileState, null);
+  assert.equal(s.log.cond.length, 2);
+});
+
+test("a failed read drops the validator and the snapshot", async () => {
+  const s = setup();
+  await open(s);
+  await answer(s, 0, changed(status("a.py"), 'W/"v1"'));
+  s.timers.fire();
+  s.log.pending[1].reject(new TypeError("network"));
+  await flush();
+  assert.equal(s.refresh.state.validator, null);
+  s.timers.fire();
+  assert.equal(s.log.cond[2].opts.validator, null);
+});
+
+test("the real helper leaves a missing file and kind out of the URL", async () => {
+  const urls = [];
+  const fetchFn = async (url) => { urls.push(url); return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({}) }; };
+  const client = fp.createFilesClient({ fetchFn, confirm: async () => true });
+  await client.gitStatusConditional("example_agent", "backend:orion", "app", { file: undefined, kind: undefined });
+  assert.equal(urls[0], "/api/files/git/status?agent=example_agent&root=backend%3Aorion&path=app");
 });

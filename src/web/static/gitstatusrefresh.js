@@ -17,7 +17,7 @@
   function createStatusRefresh({ client, changes, onFileState = () => {}, intervalMs = INTERVAL_MS, timers = defaultTimers }) {
     const view = { visible: false, open: false };
     const state = { phase: "idle", error: null, fileState: null, validator: null };   // phase: idle | waiting | reading | stopped
-    let timer = null, flight = null, snapshot = null, target = null, generation = 0;
+    let timer = null, flight = null, snapshot = null, target = null, generation = 0, targetGen = 0;
 
     const ctl = () => changes.state;
     const active = () => view.visible && view.open && ctl().status === "ready" && Boolean(ctl().place) && state.phase !== "stopped";
@@ -46,9 +46,10 @@
       flight = { abort, from };
       state.phase = "reading";
       const place = ctl().place;
+      const asked = target, askedGen = targetGen;   // the target is read once: a switch while the read runs must not take its answer
       let result = null, failure = null;
       try {
-        result = await client.gitStatusConditional(from.agent, place.root, place.path, { validator: validatorNow(), signal: abort.signal, ...(target || {}) });
+        result = await client.gitStatusConditional(from.agent, place.root, place.path, { validator: validatorNow(), signal: abort.signal, ...(asked || {}) });
       } catch (error) { failure = error; }
       if (generation !== mine) return;   // cancelled: whoever cancelled has already moved on
       flight = null;
@@ -56,12 +57,13 @@
       if (failure) {
         if (failure.name === "AbortError") return schedule();
         state.error = failure;
+        snapshot = null; state.validator = null;   // no validator after an error
         if (typeof failure.status === "number" && failure.status >= 400 && failure.status < 500) { state.phase = "stopped"; return; }
         return schedule();   // a transient failure (network, server): keep the data, ask again later
       }
       state.error = null;
       if (!same(from) || ctl().status !== "ready") return schedule();
-      if (result.fileState != null) { state.fileState = result.fileState; onFileState(result.fileState, target); }
+      if (targetGen === askedGen && asked && result.fileState != null) { state.fileState = result.fileState; onFileState(result.fileState, asked); }
       if (!result.notModified) {
         if (changes.applyRefresh(result.data, from)) snapshot = stamp();
         else if (same(from)) snapshot = from;
@@ -78,7 +80,18 @@
       if (!was) { clearTimer(); tick(); }
     }
     // The file whose diff inputs the same read reports (`file`, `kind`), or null for none.
-    function setTarget(next) { target = next && next.file && next.kind ? { file: next.file, kind: next.kind } : null; }
+    // A real change (not the same file and kind again) forgets the state learned for the old one, drops a read asked for it and,
+    // when the refresh is running, asks again at once for the new one. The same target again does nothing.
+    function setTarget(next) {
+      const wanted = next && next.file && next.kind ? { file: next.file, kind: next.kind } : null;
+      if ((wanted?.file ?? null) === (target?.file ?? null) && (wanted?.kind ?? null) === (target?.kind ?? null)) return;
+      target = wanted;
+      targetGen++;
+      state.fileState = null;
+      if (!flight && timer === null) return;
+      cancel(); clearTimer();
+      if (active() && wanted) tick(); else schedule();
+    }
     // The section controller changed (call it from its change callback): an explicit read cancels the refresh, a change of agent,
     // project or snapshot drops what is running and what was learned, a finished explicit read starts the wait again.
     function notify() {
