@@ -34,7 +34,7 @@ class QuietThirdPartyLoggersTest(unittest.TestCase):
         logging.getLogger("httpx").warning("kept warning")
         for handler in logging.getLogger().handlers:
             handler.flush()
-        text = (run_dir / "recall.log").read_text(encoding="utf-8")
+        text = (run_dir / "test.jsonl").read_text(encoding="utf-8")
         self.assertNotIn("SECRET", text)
         self.assertIn("kept warning", text)
 
