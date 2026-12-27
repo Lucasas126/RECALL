@@ -27,10 +27,11 @@ def _load_yaml(path: Path) -> dict:
     return load_yaml_file(path)
 
 
-def load_user(user_id: str) -> UserConfig:
-    """Load a user's config; raises FileNotFoundError if the user does not exist and AgentConfigError if its id differs from the folder."""
-    user = check_user_folder(UserConfig(**_load_yaml(CONFIG_DIR / user_id / "user.yaml")), user_id)
-    return resolve_space(user, CONFIG_DIR)  # a space gets its derived max_level; raises SpaceError if a member is gone
+def load_user(user_id: str, config_dir: Path | None = None) -> UserConfig:
+    """Load a user's config (from `config_dir`, default the configured one); raises FileNotFoundError if the user does not exist and AgentConfigError if its id differs from the folder."""
+    config_dir = CONFIG_DIR if config_dir is None else config_dir
+    user = check_user_folder(UserConfig(**_load_yaml(config_dir / user_id / "user.yaml")), user_id)
+    return resolve_space(user, config_dir)  # a space gets its derived max_level; raises SpaceError if a member is gone
 
 
 def load_agent_config(user_id: str, agent_id: str) -> AgentConfig:

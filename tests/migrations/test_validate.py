@@ -39,7 +39,7 @@ class ValidateConfigTests(unittest.TestCase):
         config, data = self.make()
         (config / "user-a" / "agents" / "bot.yaml").unlink()
         problems = validate_config(config, data)
-        self.assertTrue(any("user-a/bot" in p for p in problems), problems)
+        self.assertTrue(any("lists agent 'bot'" in p for p in problems), problems)
 
 
 if __name__ == "__main__":

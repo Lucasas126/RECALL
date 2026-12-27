@@ -399,19 +399,24 @@ def _user_ids() -> list[str]:
     return [d.name for d in sorted(CONFIG_DIR.iterdir()) if _ID_RE.match(d.name) and (d / "user.yaml").is_file()]
 
 
-def check_user(user_id: str, levels: list[str] | None = None) -> tuple[list[str], list[str], int]:
+def check_user(
+    user_id: str, levels: list[str] | None = None, *, config_dir: Path | None = None, data_dir: Path | None = None,
+) -> tuple[list[str], list[str], int]:
     """(errors, warnings, agent count) for one user, loading everything through the real loader.
 
+    Reads the given `config_dir`/`data_dir` (default: the configured ones), so a staged copy can be checked.
     When `levels` is given, one line per agent with its effective level is appended to it."""
+    config_dir = CONFIG_DIR if config_dir is None else config_dir
+    data_dir = DATA_DIR if data_dir is None else data_dir
     errors: list[str] = []
     warnings: list[str] = []
     try:
-        user = load_user(user_id)
+        user = load_user(user_id, config_dir)
     except Exception as exc:
         return [f"{user_id}/user.yaml: {describe_config_error(exc)}"], warnings, 0
-    store = _store()
+    store = AgentStore(config_dir, data_dir)
     max_level = user.max_level
-    agents_dir = CONFIG_DIR / user_id / "agents"
+    agents_dir = config_dir / user_id / "agents"
     listed = set(user.agents)
     if len(listed) != len(user.agents):
         errors.append(f"{user_id}/user.yaml: the agents list repeats an id")
@@ -433,7 +438,7 @@ def check_user(user_id: str, levels: list[str] | None = None) -> tuple[list[str]
             errors.append(f"{user_id}/user.yaml: lists agent '{agent_id}' but no file in agents/ defines it")
             continue
         try:
-            config = load_agent_config(user_id, agent_id)
+            config = store.load(user_id, agent_id)
         except Exception:
             continue  # already reported above with its file name
         needed, service = required_level_reason(config, user.terminal_backends)
