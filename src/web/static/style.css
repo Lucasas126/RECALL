@@ -2222,6 +2222,9 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 
 /* ---- admin dashboard ---- */
 #dashboard-view { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding: 16px max(12px, calc((100% - 1100px) / 2)) 28px; display: flex; flex-direction: column; gap: 12px; }
+#dashboard-error:empty, #dashboard-status:empty { display: none; }
+#dashboard-error, #dashboard-status { margin: 0; }
+#dashboard-body { display: flex; flex-direction: column; gap: 12px; }
 .dash-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
 .dash-head h2 { margin: 0; font-size: var(--s1); font-family: var(--serif); }
 .dash-nav { display: flex; flex-wrap: wrap; gap: 4px; }
