@@ -10283,6 +10283,15 @@ function addMessage(role, parent = state.view ?? $("messages"), author = null) {
     } else anchor.before(node);
   }
   // Attachments of a message: images, audio and video play right there; anything else shows its name.
+  function addStoredButtons(items, attachments, uploads) {
+    const seen = {};
+    items.forEach((item, i) => {
+      const modality = attachments[i].modality || "";
+      const stored = (uploads || []).filter((u) => u.modality === modality)[seen[modality] = (seen[modality] ?? -1) + 1];
+      const open = stored && !item.querySelector(":scope > .attachment-open") && globalThis.FilePanel?.attachmentButton({ name: stored.name, file: stored.file }, state.chatId);
+      if (open) item.append(open);  // opens the upload in the file panel
+    });
+  }
   function renderAttachmentNames(attachments, replace = false, uploads = null) {
     if (!attachments?.length) return;
     if (!attachmentBox) {
@@ -10291,15 +10300,11 @@ function addMessage(role, parent = state.view ?? $("messages"), author = null) {
       el.insertBefore(attachmentBox, body);
     }
     const items = attachments.map((attachment) => attachmentView(attachment));
+    items.forEach((item, i) => { item._order = (attachmentBox._count ?? 0) + i; });
+    attachmentBox._count = (attachmentBox._count ?? 0) + items.length;
     // The server stores each upload as `<timestamp>-<name>` and keeps that on the turn (`uploads`, in send order): the n-th
-    // file of a kind here is the n-th stored file of that kind. Without it (a message just sent) there is no button.
-    const seen = {};
-    items.forEach((item, i) => {
-      const modality = attachments[i].modality || "";
-      const stored = (uploads || []).filter((u) => u.modality === modality)[seen[modality] = (seen[modality] ?? -1) + 1];
-      const open = stored && globalThis.FilePanel?.attachmentButton({ name: stored.name, file: stored.file }, state.chatId);
-      if (open) item.append(open);  // opens the upload in the file panel
-    });
+    // file of a kind here is the n-th stored file of that kind. A message just sent gets them from the `uploads` event.
+    addStoredButtons(items, attachments, uploads);
     // shown by kind, then size (the stored order is untouched; the buttons above were matched to it first)
     const shown = globalThis.AttachmentCards.displayOrder(attachments).map((i) => items[i]);
     if (replace) attachmentBox.replaceChildren(...shown);
@@ -10365,6 +10370,13 @@ function addMessage(role, parent = state.view ?? $("messages"), author = null) {
       renderBody();
     },
     attachments: (items, uploads) => renderAttachmentNames(items, false, uploads),
+    // the stored copies of a message just sent: add the buttons to the items already drawn (players are not redrawn)
+    storedUploads(uploads) {
+      const items = attachmentBox ? [...attachmentBox.querySelectorAll(":scope > .attachment-name")] : [];
+      // the box is shown by kind and size: put the items back in send order before matching, as the server stored them
+      const sent = items.filter((item) => item._attachment).sort((a, b) => (a._order ?? 0) - (b._order ?? 0));
+      addStoredButtons(sent, sent.map((item) => item._attachment), uploads);
+    },
     // what speech-to-text heard, one text per recording of the message in order (the reply's first event)
     // A turn drawn from the queue ("send now") has no players (the queue never carries the audio data back), so its
     // recordings are the audio chips: the heard text is added to the message either way.
@@ -11627,7 +11639,7 @@ async function dispatchMessage(content, attachments, edit = null) {
   const request = {
     userId: state.user.id, agentId: state.agentId, chatId: state.chatId,
     session: state.session, controller: new AbortController(), reply,
-    generationId: null, done: false, userMessage,
+    generationId: null, done: false, userMessage, edited: !!edit,
   };
   state.requests.add(request);
   state.latest = request;
@@ -12173,7 +12185,7 @@ function handleEvent(raw, request) {
     }
   }
   const payload = data ? JSON.parse(data) : "";
-  if (event !== "delivered" && event !== "transcript" && event !== "done") reply.reveal?.();
+  if (event !== "delivered" && event !== "transcript" && event !== "uploads" && event !== "done") reply.reveal?.();
   if (event === "turn_metadata") reply.turnMetadata?.(payload);
   else if (event === "text") reply.text(payload);
   else if (event === "reasoning") reply.thinking(payload);
@@ -12187,6 +12199,7 @@ function handleEvent(raw, request) {
   else if (event === "speaker") reply.speaker(payload);
   else if (event === "delivered") reply.discard?.();  // a message to a person: the agent does not reply
   else if (event === "transcript") request.userMessage?.transcripts(payload.transcripts || []);
+  else if (event === "uploads" && !request.edited) request.userMessage?.storedUploads(payload.uploads || []);
   else if (event === "queue_injected") injectQueuedTurn(request, payload);
   else if (event === "working") reply.working(payload);
   else if (event === "chat_replaced") adoptReplacedChat(request, payload);

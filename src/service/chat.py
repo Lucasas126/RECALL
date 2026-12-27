@@ -470,7 +470,7 @@ class ChatEvent:
     carry a generation id so adapters can distinguish overlapping deliveries.
     """
 
-    kind: Literal["reasoning", "text", "tool_start", "tool", "usage", "interrupted", "memory", "notice", "approval", "approval_resolved", "approval_explanation", "task_started", "transcript", "speaker", "delivered", "queue_injected"]
+    kind: Literal["reasoning", "text", "tool_start", "tool", "usage", "interrupted", "memory", "notice", "approval", "approval_resolved", "approval_explanation", "task_started", "transcript", "uploads", "speaker", "delivered", "queue_injected"]
     text: str = ""
     data: Optional[dict] = None
     generation_id: str = ""
@@ -3463,7 +3463,8 @@ class ChatService:
         *, run: _MessageRun | None = None, drop_attachments: list[dict] | None = None,
     ) -> _MessageRun:
         """Prepare user input, saving and converting attachments only when a turn is sent."""
-        saved_lines = self._save_uploads(user_id, conversations, chat_id, attachments)  # the originals, before any conversion
+        stored_uploads: list[dict] = []
+        saved_lines = self._save_uploads(user_id, conversations, chat_id, attachments, stored_uploads)  # the originals, before any conversion
         def kept_media(a: dict) -> dict:  # the original, so the person can play or open it back
             entry = {k: a[k] for k in ("name", "modality", "mime_type", "data_url")}
             if a["modality"] == "audio" and a.get("duration_seconds"):
@@ -3527,6 +3528,8 @@ class ChatService:
             run.events.put(ChatEvent("notice", text=notice, generation_id=run.generation_id))
         if transcripts:
             run.events.put(ChatEvent("transcript", data={"transcripts": transcripts}, generation_id=run.generation_id))
+        if stored_uploads:  # the page adds the "open in the file panel" button to the message it already drew
+            run.events.put(ChatEvent("uploads", data={"uploads": stored_uploads}, generation_id=run.generation_id))
         return run
 
 
@@ -4327,8 +4330,11 @@ class ChatService:
 
     def _save_uploads(
         self, user_id: str, conversations: ConversationsSource, chat_id: str, attachments: list[dict],
+        stored: list[dict] | None = None,
     ) -> list[str]:
         """Keep the original bytes of each new attachment on disk; one line per file tells the model where.
+
+        `stored`, when given, receives `{name, file, modality}` of each file in send order (what the page needs to open it).
 
         Copies live under the user's uploads folder (`uploads:<chat_id>/<file>` for the file tools, plus the absolute
         path for a local terminal). A chat that does not exist is skipped: the send fails right after.
@@ -4348,6 +4354,8 @@ class ChatService:
             else:
                 path = self._uploads.save(user_id, chat_id, attachment["name"], self._attachment_bytes(attachment))
                 address = f"{chat_id}/{path.name}"
+            if stored is not None:
+                stored.append({"name": attachment["name"], "file": path.name, "modality": attachment["modality"]})
             lines.append(
                 f"[FILE] Original of '{attachment['name']}' saved at {path.resolve()} "
                 f"(read-only source address: uploads:{address})"
