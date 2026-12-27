@@ -458,12 +458,14 @@ function tabDropIndex(centers, x) {
       return asking.get(backend);
     }
     // Returns the Response of a successful request.
-    async function request(endpoint, params, init = {}) {
+    // `notModified`: a 304 is returned as it is (never read as JSON). `ask: false`: a missing approval is an error, no dialog
+    // (a background read must not open one).
+    async function request(endpoint, params, { notModified = false, ask = true, ...init } = {}) {
       for (let attempt = 0; ; attempt++) {
         const response = await fetchFn(url(endpoint, params), { credentials: "same-origin", ...init });
-        if (response.ok) return response;
+        if (response.ok || (notModified && response.status === 304)) return response;
         const error = await failure(response);
-        if (error.status === 403 && error.code === "approval_required" && error.backend && attempt < 1) {
+        if (ask && error.status === 403 && error.code === "approval_required" && error.backend && attempt < 1) {
           await grant(error.backend, params && params.agent);
           continue;
         }
@@ -493,6 +495,19 @@ function tabDropIndex(centers, x) {
       // the diff of ONE tracked file (GET only); `signal` aborts it
       gitDiff: (agent, rootId, path, { file, kind, ref, commit, parent }, { signal } = {}) => request("git/diff", { agent, root: rootId, path, file, kind, ...(kind === "branch" ? { ref } : {}), ...(kind === "commit" ? { commit, ...(parent == null ? {} : { parent }) } : {}) }, { signal }).then((r) => r.json()),
       gitStatus: (agent, rootId, path) => request("git/status", { agent, root: rootId, path }).then((r) => r.json()),
+      // The conditional status read of the background refresh: `validator` (the ETag of an earlier answer) makes an unchanged status
+      // a 304 without a body; `file` and `kind` ask for the state of one file's diff inputs, sent on a 200 and on a 304. Never asks for
+      // the approval. Resolves {notModified, data, validator, fileState}.
+      async gitStatusConditional(agent, rootId, path, { validator, file, kind, signal } = {}) {
+        const response = await request("git/status", { agent, root: rootId, path, file, kind }, {
+          signal, notModified: true, ask: false, ...(validator ? { headers: { "If-None-Match": validator } } : {}),
+        });
+        const notModified = response.status === 304;
+        return {
+          notModified, data: notModified ? null : await response.json(),
+          validator: response.headers.get("ETag") || (notModified ? validator || null : null), fileState: response.headers.get("X-Git-File-State"),
+        };
+      },
       removeGitPin: (agent, rootId, path) => request("git/pins", { agent, root: rootId, path }, { method: "DELETE" }).then((r) => r.json()),
     };
   }
