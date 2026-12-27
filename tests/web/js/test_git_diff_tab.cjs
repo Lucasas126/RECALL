@@ -1444,3 +1444,16 @@ test("the files client: conditional diff sends If-None-Match, reads a 304, retri
   await assert.rejects(c2.gitDiffConditional("example_agent", "backend:orion", "app", req, { ask: false }), (e) => e.status === 403);
   assert.equal(prompts, 0);
 });
+
+test("commit diff: the byte budget counts UTF-8 bytes, not UTF-16 code units", async () => {
+  // 400k CJK characters: 400k code units (under the 1 MiB cap) but 1.2 MB in UTF-8 (over it): never kept
+  const wide = commitRig((n) => okReply(commitAnswer({ pad: "\u6f22".repeat(400000) }), `W/"gd1-${n}"`));
+  wide.ctl.load(); await settle();
+  wide.ctl.load(); await settle();
+  assert.deepEqual(wide.calls.map((c) => c.validator), [null, null], "an answer over the byte cap is not kept");
+  // the same count of ASCII characters is 400 KB: kept
+  const narrow = commitRig((n) => okReply(commitAnswer({ pad: "a".repeat(400000) }), `W/"gd1-${n}"`));
+  narrow.ctl.load(); await settle();
+  narrow.ctl.load(); await settle();
+  assert.equal(narrow.calls[1].validator, 'W/"gd1-1"');
+});

@@ -7,7 +7,10 @@
   const defaultT = (text, values) => String(text).replace(/\{(\w+)\}/g, (_, key) => values?.[key] ?? "");
   const KINDS = ["staged", "unstaged", "net"];
   const BRANCH = "branch", COMMIT = "commit";
-  const KEEP_MAX = 4, KEEP_BYTES = 1024 * 1024;
+  const KEEP_MAX = 4, KEEP_BYTES = 1024 * 1024;   // per tab; the budget is serialized UTF-8 bytes, not heap
+  const encoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
+  // UTF-8 length of a string: `.length` counts UTF-16 code units, which undercounts every non-ASCII character
+  const utf8Bytes = (text) => (encoder ? encoder.encode(text).length : unescape(encodeURIComponent(text)).length);
   const FULL_OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
   const MAX_PARENT = 999;
   const validCommit = (commit) => typeof commit === "string" && FULL_OID.test(commit);
@@ -129,7 +132,7 @@
       const old = kept.get(key);
       if (old) { keptBytes -= old.size; kept.delete(key); }
       if (!validator) return;
-      const size = JSON.stringify(answer).length;
+      const size = utf8Bytes(JSON.stringify(answer));
       if (size > KEEP_BYTES) return;
       kept.set(key, { answer, validator, size });
       keptBytes += size;
