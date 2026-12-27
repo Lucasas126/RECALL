@@ -25,6 +25,10 @@ _run_dir: Optional[Path] = None
 _components: set[str] = set()
 _level: int = logging.DEBUG
 
+# Third-party loggers that log full request URLs or payloads at INFO/DEBUG. The Telegram Bot API puts
+# the bot token in every URL, so these stay at WARNING whatever the app level is.
+QUIET_LOGGERS = ("httpx", "httpcore", "telegram", "hpack", "urllib3")
+
 
 def setup_logging(run: str = "cli", level: int = logging.DEBUG) -> Path:
     """Configure per-execution logging: one folder per run, one file per component.
@@ -42,6 +46,8 @@ def setup_logging(run: str = "cli", level: int = logging.DEBUG) -> Path:
     root.setLevel(level)
     root.handlers.clear()
     root.addHandler(_make_handler(_run_dir / "recall.log"))
+    for name in QUIET_LOGGERS:
+        logging.getLogger(name).setLevel(max(level, logging.WARNING))
 
     # (re)attach a file handler for every component already requested
     for comp in _components:
