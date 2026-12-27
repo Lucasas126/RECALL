@@ -1471,6 +1471,20 @@ html.resizing-sidebar #app { transition: none; }
 @media (prefers-reduced-motion: reduce) { .context-ring-arc { transition: none; } }
 #context-usage-body { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 30; display: flex; flex-direction: column; gap: 8px; width: 260px; max-width: calc(100vw - 2 * var(--gutter)); padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--raised); box-shadow: 0 6px 24px rgba(0, 0, 0, .35); overflow: visible; color: var(--muted); }
 #context-usage-body[hidden] { display: none; }
+#context-usage-body { max-height: min(70vh, 520px); overflow-y: auto; overscroll-behavior: contain; }
+.compaction-controls { gap: 9px; border-top: 1px solid var(--line-strong); padding-top: 10px; }
+.compaction-auto { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--text); }
+.compaction-auto small { display: block; color: var(--muted); font-size: 12px; }
+.compaction-switch { flex: none; width: 32px; height: 18px; padding: 3px; border: 0; border-radius: 20px; background: #626262; cursor: pointer; display: flex; }
+.compaction-switch::after { content: ""; width: 12px; height: 12px; border-radius: 100%; background: #fff; }
+.compaction-switch[aria-checked="true"] { background: var(--accent); }
+.compaction-switch[aria-checked="true"]::after { margin-left: auto; background: #181818; }
+.compaction-switch:disabled { opacity: .5; cursor: default; }
+.compaction-warning { color: #f5ca79; background: rgba(224, 179, 65, .09); padding: 9px; border-radius: 6px; font-size: 12px; line-height: 1.4; }
+.compaction-note { font-size: 12px; }
+.compaction-now { display: flex; align-items: center; justify-content: center; gap: 7px; padding: 8px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--shade); color: var(--text); font: 500 13px var(--sans); cursor: pointer; }
+.compaction-now:disabled { opacity: .5; cursor: default; }
+.compaction-now .icon { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 #context-usage-body p { margin: 0; }
 .context-section { display: grid; gap: 3px; }
 .context-section h4 { margin: 0; color: var(--text); font: inherit; font-weight: 600; }

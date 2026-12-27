@@ -31,7 +31,7 @@ from src.terminal.context import current_run
 from src.agent.toolsets.mcp import build_mcp_tools
 from src.config.ceiling import refusal as level_refusal, restrict_config, tool_allowed
 from src.config.loader import load_agent, load_user
-from src.config.models import ModelsConfig, ResolvedAgent
+from src.config.models import CompactionConfig, ModelsConfig, ResolvedAgent
 from src.config.settings import AGENT_MAX_TOOL_HOPS, TAVILY
 from src.config.zdr import chat_zdr
 from src.core.index import VectorIndex
@@ -400,15 +400,18 @@ class Agent:
         # the user's own cap on associative fragments per turn (None = application default)
         self.associative_max_matches: int | None = None
         self.associative_palace_slots: int | None = None
+        # the user's compaction trigger (percent of the window) for agents that keep the default compaction
+        self.compaction_trigger_percent: int | None = None
         self._load_recent_context()
         self._reconstruct_context()
         return chat_id
 
     def refresh_user_models(
         self, models: ModelsConfig, associative_max_matches: int | None = None,
-        associative_palace_slots: int | None = None,
+        associative_palace_slots: int | None = None, compaction_trigger_percent: int | None = None,
     ) -> None:
-        """Refresh inherited inference defaults and the user's associative settings without rebuilding the index."""
+        """Refresh inherited inference defaults and the user's associative and compaction settings without rebuilding the index."""
+        self.compaction_trigger_percent = compaction_trigger_percent
         self.associative_max_matches = associative_max_matches
         self.associative_palace_slots = associative_palace_slots
         self._default_chat_model = models.chat
@@ -1480,12 +1483,18 @@ class Agent:
         zdr = self.zdr_required and not is_subscription(model)
         return self.provider_named(provider_of(model, self.config.provider_name), "compaction.model"), model, zdr
 
+    def _compaction_config(self) -> CompactionConfig:
+        """The agent's compaction settings with the user's trigger preference applied where it is allowed."""
+        return compaction.effective_config(self.config.compaction, self.compaction_trigger_percent)[0]
+
     def compaction_due(self) -> bool:
-        """Whether the context passed this agent's compaction trigger."""
+        """Whether automatic compaction applies to this chat and the context passed its trigger."""
         if not self.config.has_memory or not self.config.compaction.enabled or len(self.messages) < 3:
             return False
+        if not self.sources.conversations().compaction_auto(self.chat_id):
+            return False
         self._ensure_max_context()
-        trigger, _ = compaction.thresholds(self.config.compaction, self._max_context or 0)
+        trigger, _ = compaction.thresholds(self._compaction_config(), self._max_context or 0)
         return trigger is not None and self._context_tokens() >= trigger
 
     def compact(
@@ -1502,7 +1511,7 @@ class Agent:
             return None
         self.messages = [m for m in self.messages if not self._is_tool_images(m)]  # not in the chat file: they would shift the cut
         self._ensure_max_context()
-        _, keep = compaction.thresholds(self.config.compaction, self._max_context or 0)
+        _, keep = compaction.thresholds(self._compaction_config(), self._max_context or 0)
         total = self._context_tokens()
         extra = len(compaction.summary_message(self._summary)["content"]) if self._summary else 0
         extra += len(json.dumps(self._tool_specs)) if self._tool_specs else 0
@@ -1556,7 +1565,7 @@ class Agent:
         window = self._max_context or 0
         if not window or self._context_tokens() < window * compaction.HARD_LIMIT_PERCENT // 100:
             return
-        _, keep = compaction.thresholds(self.config.compaction, window)
+        _, keep = compaction.thresholds(self._compaction_config(), window)
         cut = compaction.split(self.messages, self._context_tokens(), keep or window // 5, force=True)
         if cut is not None:
             self.messages = [self.messages[0], *self.messages[cut.start:]]

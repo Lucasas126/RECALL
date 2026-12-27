@@ -55,7 +55,7 @@ Basic holds Identity and Model and reasoning (`model`, `reasoning_effort`, `reas
 | `model` | default chat model, `provider:model` or a bare id; empty follows the user's |
 | `recall_knowledge` | gives you this built-in skill (true) |
 
-`chat_config.compaction`: when the context passes `trigger`, a small model writes my own notes (first person) on the older part, merged with the previous ones; they replace it as a system message right after the system prompt, which is never touched. The recent tail is kept verbatim and always opens on a user message. The full history stays in the chat: I look details up with `session_search`. Runs after a reply is delivered (or before a turn that finds it due); `/compact [percent] [instructions]` (web, Telegram) runs it by hand, answered by RECALL itself: it keeps the latest 20 % of the conversation's tokens (`/compact 10` keeps 10 %, 1 to 90) whatever the window or the trigger, and a leading whole number is always the share, never part of the focus; the web shows each as a divider (tokens before and after, share kept). If the summary model fails, the oldest messages are cut once the context reaches 90 % of the window (`[CUTOFF CONVERSATION]`).
+`chat_config.compaction`: when the context passes `trigger`, a small model writes my own notes (first person) on the older part, merged with the previous ones; they replace it as a system message right after the system prompt, which is never touched. The recent tail is kept verbatim and opens on a user message; details are found with `session_search`. Runs after a reply is delivered (or before a turn that finds it due); `/compact [percent] [instructions]` runs it by hand, answered by RECALL itself: it keeps the latest 20 % of the conversation's tokens (`/compact 10` keeps 10 %, 1 to 90) whatever the window or the trigger; the web shows each as a divider. If compaction fails or is off for the chat, the oldest messages are cut once the context reaches 90 % of the window (`[CUTOFF CONVERSATION]`).
 
 | Field | Meaning (default) |
 | --- | --- |
@@ -64,6 +64,8 @@ Basic holds Identity and Model and reasoning (`model`, `reasoning_effort`, `reas
 | `compaction.trigger` | compact when the context reaches this (50 %; in percent mode at most 100) |
 | `compaction.keep_recent` | recent tail kept verbatim (20 %), smaller than `trigger` |
 | `compaction.model` | summary model, `provider:model` (`claude_subscription:haiku`); empty = the chat's own model; ZDR never applies to a Claude subscription model |
+
+Preference `compaction_trigger_percent` (21-90) replaces `trigger` only for default-compaction agents; a chat can turn automatic compaction off in its context panel.
 
 MCP entry fields: `tools` (list; omitted means all of the server's tools), `read_only`, `instructions`.
 

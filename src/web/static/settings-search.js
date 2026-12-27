@@ -239,6 +239,7 @@ const KIND_FACTOR = { field: 1, group: 1.25, tab: 0.7 };
     "settings-profiles-select": "profile edit choose model roles perfil editar elegir modelo roles",
     "settings-profile-name": "rename profile nombre perfil renombrar",
     // chats and memory
+    "settings-compaction-trigger": "automatic compaction trigger percent context window summarise long chat compactacion automatica umbral porcentaje ventana contexto resumir",
     "settings-assoc-max": "associative memory matches limit fragments recall maximum memoria asociativa limite coincidencias fragmentos recuerdos maximo",
     "settings-assoc-palace": "mind palace notes slots reserved memory notas palacio mental reservados hueco memoria",
     "settings-disposable-days": "temporary chats delete retention cleanup expire days desechables temporales borrar retencion caducar dias",

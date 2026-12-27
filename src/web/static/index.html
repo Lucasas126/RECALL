@@ -1237,6 +1237,18 @@
               <div class="settings-group-body">
                           <div class="setting-row">
                             <div class="setting-main">
+                              <label for="settings-compaction-trigger" id="settings-compaction-trigger-label">Automatic compaction trigger</label>
+                              <p id="settings-compaction-trigger-hint" class="model-note">Percent of the context window at which long chats are compacted automatically. It applies to agents that keep the default compaction settings; an agent with its own trigger or units keeps it. Each chat can turn automatic compaction off from its context panel.</p>
+                            </div>
+                            <div class="setting-control">
+                              <input id="settings-compaction-trigger" type="text" inputmode="numeric" autocomplete="off" data-number data-unit="percent">
+                              <button type="button" class="icon-btn setting-reset">↺</button>
+                            </div>
+                            <p class="setting-default model-note"></p>
+                            <p class="setting-error error" role="alert"></p>
+                          </div>
+                          <div class="setting-row">
+                            <div class="setting-main">
                               <label for="settings-assoc-max" id="settings-assoc-max-label">Maximum associative memory matches</label>
                               <p id="settings-assoc-max-hint" class="model-note">Most memory fragments suggested to the agent per message. The minimum similarity is set by the application, not by you.</p>
                             </div>

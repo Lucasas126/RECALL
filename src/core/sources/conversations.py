@@ -79,6 +79,14 @@ class ChatApprovalMode(BaseModel):
     mode: ApprovalMode
 
 
+class ChatCompactionAuto(BaseModel):
+    """A chat-owned switch for automatic compaction; the file exists only while the chat has it turned off."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    auto: Literal[False]
+
+
 # A chat that is only whitespace is a few bytes long; `prune_empty` reads only the files this small
 _BLANK_MAX_BYTES = 4096
 
@@ -387,6 +395,30 @@ class ConversationsSource(Source):
                 atomic_write_text(path, ChatApprovalMode(mode=mode).model_dump_json() + "\n")
         except OSError as exc:
             raise ChatMetadataError("Could not save approval mode for chat {chat_id}.", chat_id=chat_id) from exc
+
+    def compaction_auto(self, chat_id: str) -> bool:
+        """Whether automatic compaction is on for a chat (the default); False only when the chat turned it off."""
+        self._model_path(chat_id)
+        path = self.resolve(f"{chat_id}.compaction.json")
+        try:
+            ChatCompactionAuto.model_validate_json(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return True
+        except (OSError, UnicodeError, ValidationError) as exc:
+            raise ChatMetadataError("Could not read automatic compaction for chat {chat_id}.", chat_id=chat_id) from exc
+        return False
+
+    def set_compaction_auto(self, chat_id: str, auto: bool) -> None:
+        """Turn automatic compaction on or off for one chat; manual compaction is never affected."""
+        self._model_path(chat_id)
+        path = self.resolve(f"{chat_id}.compaction.json")
+        try:
+            if auto:
+                path.unlink(missing_ok=True)
+            else:
+                atomic_write_text(path, ChatCompactionAuto(auto=False).model_dump_json() + "\n")
+        except OSError as exc:
+            raise ChatMetadataError("Could not save automatic compaction for chat {chat_id}.", chat_id=chat_id) from exc
 
     def generated_title(self, chat_id: str) -> str | None:
         """Read a chat's stored title; None means the first user message is used."""
@@ -787,6 +819,7 @@ class ConversationsSource(Source):
         metadata = self._model_path(chat_id)
         effort = self.resolve(f"{chat_id}.effort.json")
         approval = self.resolve(f"{chat_id}.approval.json")
+        compaction = self.resolve(f"{chat_id}.compaction.json")
         title = self.resolve(f"{chat_id}.title.json")
         disposable = self._disposable_path(chat_id)
         origin = self._origin_path(chat_id)
@@ -802,6 +835,7 @@ class ConversationsSource(Source):
         metadata.unlink(missing_ok=True)
         effort.unlink(missing_ok=True)
         approval.unlink(missing_ok=True)
+        compaction.unlink(missing_ok=True)
         title.unlink(missing_ok=True)
         disposable.unlink(missing_ok=True)
         origin.unlink(missing_ok=True)

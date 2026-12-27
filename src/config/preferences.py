@@ -6,7 +6,7 @@ from typing import Annotated, Callable, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from src.config.models import APPROVAL_REVIEW_PROMPT_MAX, STT_PROMPT_MAX, ApprovalMode
+from src.config.models import APPROVAL_REVIEW_PROMPT_MAX, STT_PROMPT_MAX, ApprovalMode, CompactionConfig
 from src.utils.files import atomic_write_text, exclusive_file_lock
 from src.utils.i18n import UserMessageError
 
@@ -15,6 +15,9 @@ from src.utils.i18n import UserMessageError
 ASSOCIATIVE_MAX_MATCHES_BOUNDS = (1, None)
 ASSOCIATIVE_PALACE_SLOTS_BOUNDS = (0, None)
 DISPOSABLE_RETENTION_DAYS_BOUNDS = (1, None)
+# trigger of automatic compaction in percent of the context window, for agents that keep the default compaction: above the
+# default `keep_recent` (a trigger must be larger) and no later than the 90 % safety cutoff of the context guard
+COMPACTION_TRIGGER_PERCENT_BOUNDS = (CompactionConfig.model_fields["keep_recent"].default + 1, 90)
 # minutes an approval card waits before it is denied; 0 means it never expires
 APPROVAL_TIMEOUT_MINUTES_BOUNDS = (0, None)
 
@@ -91,6 +94,9 @@ class UserPreferences(BaseModel):
     associative_max_matches: Annotated[int, Field(strict=True, ge=ASSOCIATIVE_MAX_MATCHES_BOUNDS[0], le=ASSOCIATIVE_MAX_MATCHES_BOUNDS[1])] | None = None
     # of those, how many are reserved for the agent's mind palace; None follows settings.yaml `associative_memory.palace_slots`
     associative_palace_slots: Annotated[int, Field(strict=True, ge=ASSOCIATIVE_PALACE_SLOTS_BOUNDS[0], le=ASSOCIATIVE_PALACE_SLOTS_BOUNDS[1])] | None = None
+    # percent of the context window at which automatic compaction starts, for agents that keep the default compaction
+    # settings; None follows the default (50). Agents with their own trigger, units or keep_recent are not affected
+    compaction_trigger_percent: Annotated[int, Field(strict=True, ge=COMPACTION_TRIGGER_PERCENT_BOUNDS[0], le=COMPACTION_TRIGGER_PERCENT_BOUNDS[1])] | None = None
     # days of inactivity after which a disposable chat is deleted; None means the default (30)
     disposable_retention_days: Annotated[int, Field(strict=True, ge=DISPOSABLE_RETENTION_DAYS_BOUNDS[0], le=DISPOSABLE_RETENTION_DAYS_BOUNDS[1])] | None = None
     # Telegram orchestrator for this user; None follows settings.yaml `orchestrator.enabled`

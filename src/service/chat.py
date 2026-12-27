@@ -41,12 +41,12 @@ from src.config.model_refs import (
     is_claude_subscription, is_subscription, model_name, split_reference, provider_of,
 )
 from src.config.models import (
-    APPROVAL_REVIEW_PROMPT_MAX, STT_PROMPT_MAX, AgentConfig, ApprovalMode, DreamConfig, FolderConfig, ModelsConfig, ReasoningEffort, ResolvedAgent, UserConfig,
+    APPROVAL_REVIEW_PROMPT_MAX, STT_PROMPT_MAX, AgentConfig, ApprovalMode, ChatConfig, CompactionConfig, DreamConfig, FolderConfig, ModelsConfig, ReasoningEffort, ResolvedAgent, UserConfig,
 )
 from src.agent.tool_groups import DEFAULT_TOOL_GROUPS, TOOL_GROUP_CATALOG
 from src.config.preferences import (
     APPROVAL_TIMEOUT_MINUTES_BOUNDS, ASSOCIATIVE_MAX_MATCHES_BOUNDS, ASSOCIATIVE_PALACE_SLOTS_BOUNDS, DISPOSABLE_RETENTION_DAYS_BOUNDS, DEFAULT_PASTE_AS_FILE_CHARS,
-    DEFAULT_PASTE_AS_FILE_LINES, PASTE_AS_FILE_CHARS_BOUNDS, PASTE_AS_FILE_LINES_BOUNDS, PreferencesError, UserPreferences,
+    COMPACTION_TRIGGER_PERCENT_BOUNDS, DEFAULT_PASTE_AS_FILE_LINES, PASTE_AS_FILE_CHARS_BOUNDS, PASTE_AS_FILE_LINES_BOUNDS, PreferencesError, UserPreferences,
     UserPreferencesStore,
 )
 from src.config.field_defaults import agent_defaults
@@ -146,6 +146,7 @@ _REASONING_SUPPORT_TTL_SECONDS = 600
 _TASK_CHAT_NO_RENAME = "this is an internal task chat: it cannot be renamed (use an @mention for a chat that stays)"
 _TASK_CHAT_NO_MODE = "this is an internal task chat: it follows the approval mode of the chat that launched it"
 _TASK_CHAT_NO_DELETE = "this is an internal task chat: it cannot be deleted (it goes away with its task; use an @mention for a chat that stays)"
+_TASK_CHAT_NO_COMPACTION = "this is an internal task chat: its automatic compaction is not configurable"
 _NEW_CHAT_ATTEMPTS = 3  # chats `send_in_new_chat` creates at most before giving up
 _EMPTY_CHAT_GRACE_SECONDS = 0  # no grace: an empty chat is pruned at once; a page that loses its empty chat keeps the draft and sends in a new one
 _MAINTENANCE_SECONDS = 30  # least time between two runs of the chat list's housekeeping (expiry, process recovery)
@@ -1707,6 +1708,10 @@ class ChatService:
                     "default": ASSOC.palace_slots,
                     "min": ASSOCIATIVE_PALACE_SLOTS_BOUNDS[0], "max": ASSOCIATIVE_PALACE_SLOTS_BOUNDS[1],
                 },
+                "compaction_trigger_percent": {
+                    "default": CompactionConfig().trigger,
+                    "min": COMPACTION_TRIGGER_PERCENT_BOUNDS[0], "max": COMPACTION_TRIGGER_PERCENT_BOUNDS[1],
+                },
                 "avatar_style": "circle",
                 "disposable_retention_days": {
                     "default": DEFAULT_DISPOSABLE_RETENTION_DAYS,
@@ -2827,7 +2832,35 @@ class ChatService:
                 "supported": self._reasoning_effort_supported(user, model["id"]),
             },
             "approval_mode": self._approval_mode_body(user, conversations, chat_id),
+            "compaction": self._compaction_body(user, agent_full.chat_config, conversations, chat_id),
         }
+
+    def _compaction_body(self, user: UserConfig, config: ChatConfig, conversations: ConversationsSource, chat_id: str) -> dict:
+        """What the chat reads about compaction: whether the agent allows it, this chat's switch and the trigger in force."""
+        settings, source = compaction.effective_config(config.compaction, self._preferences.get(user.id).compaction_trigger_percent)
+        return {
+            "available": config.has_memory,
+            "agent_enabled": config.compaction.enabled,
+            "auto": conversations.compaction_auto(chat_id),
+            "mode": settings.mode,
+            "trigger": settings.trigger,
+            "trigger_source": source,
+            "keep_recent": settings.keep_recent,
+        }
+
+    def set_chat_compaction_auto(self, user_id: str, agent_id: str, chat_id: str, auto: bool) -> dict:
+        """Turn automatic compaction on or off for one chat; other chats and manual compaction are untouched.
+
+        Allowed while the chat replies: the run reads the switch again at its next compaction check.
+        """
+        conversations = self._conversations(user_id, agent_id)
+        self._require_chat(conversations, chat_id)
+        self._refuse_task_chat(conversations, chat_id, _TASK_CHAT_NO_COMPACTION)
+        try:
+            conversations.set_compaction_auto(chat_id, auto)
+        except FileNotFoundError as exc:
+            raise UnknownChat("unknown chat: {chat_id}", chat_id=chat_id) from exc
+        return self._compaction_body(self._user(user_id), self._agent_config(user_id, agent_id).chat_config, conversations, chat_id)
 
     def _approval_mode_body(self, user: UserConfig, conversations: ConversationsSource, chat_id: str) -> dict:
         """What the chat reads about its approval mode: its own choice, the user's default and the one in force."""
@@ -4819,6 +4852,7 @@ class ChatService:
         agent.refresh_user_models(
             self._chat_defaults(user, self._agent_config(user_id, agent_id), profiles),
             preferences.associative_max_matches, preferences.associative_palace_slots,
+            preferences.compaction_trigger_percent,
         )
         agent.config.profile_associative_model = profiles.model_for("associative_query")
         agent.config.profile_compaction_model = profiles.model_for("compaction")

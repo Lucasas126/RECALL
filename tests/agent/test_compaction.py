@@ -425,3 +425,134 @@ class CompactionServiceTests(steering.SteeringFixture):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AutoCompactionSwitchTests(CompactionServiceTests):
+    """Automatic compaction can be turned off per chat; manual compaction and the hard safety cutoff stay."""
+
+    def test_a_later_trigger_preference_applies_live_to_a_default_agent(self) -> None:
+        from src.config.preferences import UserPreferences
+
+        self.service.update_preferences("user-one", UserPreferences(compaction_trigger_percent=90))
+        body = self.service.get_chat_models("user-one", "agent-one", self.chat)["compaction"]
+        self.assertEqual((body["trigger"], body["trigger_source"]), (90, "preference"))
+        for i in range(4):
+            self._say(f"m{i}")
+        self.assertEqual(self.summaries, [])  # 90 % of the window is far away
+        self.service.update_preferences("user-one", UserPreferences(compaction_trigger_percent=None))
+        for i in range(4, 8):
+            self._say(f"m{i}")
+        self.assertTrue(self.summaries)
+
+    def test_a_chat_with_automatic_compaction_off_is_not_compacted_after_or_before_a_reply(self) -> None:
+        self.service.set_chat_compaction_auto("user-one", "agent-one", self.chat, False)
+        for i in range(8):
+            self._say(f"m{i}")
+        self.assertEqual(self.summaries, [])
+        self.assertFalse([t for t in self._stored() if t["role"] == "compaction"])
+        agent = self.agents[("user-one", "agent-one")]
+        self.assertFalse(agent.compaction_due())
+        self.assertTrue(agent._context_tokens() > self.window * 50 // 100)
+
+    def test_turning_it_back_on_resumes_and_a_reloaded_agent_reads_the_stored_choice(self) -> None:
+        self.service.set_chat_compaction_auto("user-one", "agent-one", self.chat, False)
+        for i in range(8):
+            self._say(f"m{i}")
+        self.assertEqual(self.summaries, [])
+        self.assertFalse(self._factory("user-one", "agent-one", self.chat).compaction_due())
+        self.service.set_chat_compaction_auto("user-one", "agent-one", self.chat, True)
+        self._say("again")
+        self.assertTrue(self.summaries)
+
+    def test_other_chats_keep_compacting(self) -> None:
+        self.service.set_chat_compaction_auto("user-one", "agent-one", self.chat, False)
+        other = self.sources[("user-one", "agent-one")].create()
+        self.assertTrue(self.sources[("user-one", "agent-one")].compaction_auto(other))
+        self.assertFalse(self.sources[("user-one", "agent-one")].compaction_auto(self.chat))
+
+    def test_manual_compact_works_with_automatic_compaction_off(self) -> None:
+        for provider in self.providers.values():
+            provider.context_window.return_value = 1_000_000
+        self.service.set_chat_compaction_auto("user-one", "agent-one", self.chat, False)
+        for i in range(10):
+            self._say(f"m{i}")
+        result = self.agents[("user-one", "agent-one")].compact(manual=True)
+        self.assertIsNotNone(result)
+        self.assertEqual(len(self.summaries), 1)
+
+    def test_the_hard_cutoff_still_applies_when_automatic_compaction_is_off(self) -> None:
+        self.service.set_chat_compaction_auto("user-one", "agent-one", self.chat, False)
+        agent = self.agents.get(("user-one", "agent-one")) or self._factory("user-one", "agent-one", self.chat)
+        agent.messages = _conversation(12, 4_000)
+        agent._max_context = 12_000
+        agent._ctx_input_tokens = None
+        agent._guard_context()
+        self.assertTrue(agent._truncated)
+        self.assertEqual(self.summaries, [])
+
+    def test_chat_models_reports_the_switch_and_the_trigger_in_force(self) -> None:
+        body = self.service.get_chat_models("user-one", "agent-one", self.chat)["compaction"]
+        self.assertEqual(
+            body, {"available": True, "agent_enabled": True, "auto": True, "mode": "percent", "trigger": 50,
+                   "trigger_source": "agent", "keep_recent": 20},
+        )
+        self.assertFalse(self.service.set_chat_compaction_auto("user-one", "agent-one", self.chat, False)["auto"])
+        self.assertFalse(self.service.get_chat_models("user-one", "agent-one", self.chat)["compaction"]["auto"])
+
+    def test_a_task_chat_cannot_be_switched(self) -> None:
+        from src.core.sources.conversations import ChatTask
+
+        child = self.sources[("user-one", "agent-one")].create(
+            task=ChatTask(task_id="abc123abc123", parent_agent_id="agent-one", parent_chat_id=self.chat), origin="task",
+        )
+        with self.assertRaises(InputError):
+            self.service.set_chat_compaction_auto("user-one", "agent-one", child, False)
+
+
+class TriggerPreferenceTests(unittest.TestCase):
+    def test_the_preference_replaces_only_a_default_trigger(self) -> None:
+        default = CompactionConfig()
+        config, source = compaction.effective_config(default, 70)
+        self.assertEqual((config.trigger, source), (70, "preference"))
+        self.assertEqual(compaction.effective_config(default, None), (default, "agent"))
+        self.assertEqual(compaction.effective_config(default, 50), (default, "agent"))
+        own = CompactionConfig(trigger=60, keep_recent=10)
+        self.assertEqual(compaction.effective_config(own, 80), (own, "agent"))
+        tokens = CompactionConfig(mode="tokens", trigger=100_000, keep_recent=20_000)
+        self.assertEqual(compaction.effective_config(tokens, 80), (tokens, "agent"))
+        self.assertEqual(compaction.effective_config(CompactionConfig(trigger=50, keep_recent=20, enabled=False), 70)[0].enabled, False)
+
+    def test_bounds_sit_above_keep_recent_and_below_the_safety_cutoff(self) -> None:
+        from src.config.preferences import COMPACTION_TRIGGER_PERCENT_BOUNDS, UserPreferences
+
+        low, high = COMPACTION_TRIGGER_PERCENT_BOUNDS
+        self.assertEqual((low, high), (CompactionConfig().keep_recent + 1, compaction.HARD_LIMIT_PERCENT))
+        self.assertEqual(UserPreferences(compaction_trigger_percent=low).compaction_trigger_percent, low)
+        self.assertEqual(UserPreferences(compaction_trigger_percent=high).compaction_trigger_percent, high)
+        for bad in (0, low - 1, high + 1, 50.5, "60", True):
+            with self.assertRaises(ValidationError):
+                UserPreferences.model_validate({"compaction_trigger_percent": bad})
+
+    def test_a_storage_roundtrip_and_a_damaged_file(self) -> None:
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        from src.core.sources.conversations import ChatMetadataError, ConversationsSource
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = ConversationsSource(root)
+            chat = source.create()
+            self.assertTrue(source.compaction_auto(chat))
+            source.set_compaction_auto(chat, False)
+            self.assertFalse(ConversationsSource(root).compaction_auto(chat))
+            source.set_compaction_auto(chat, True)
+            self.assertEqual(list(root.glob("*.compaction.json")), [])
+            (root / f"{chat}.compaction.json").write_text('{"auto": true}', encoding="utf-8")
+            with self.assertRaises(ChatMetadataError):
+                source.compaction_auto(chat)
+            source.set_compaction_auto(chat, False)
+            source.delete_chat(chat)
+            self.assertEqual(list(root.iterdir()), [])
+            with self.assertRaises(FileNotFoundError):
+                source.set_compaction_auto("missing", False)
