@@ -2175,6 +2175,9 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
   #under-composer { position: relative; }
   #context-usage { position: static; }
   #context-usage-body { left: 0; right: auto; }
+  #composer-row, #under-composer { margin-left: 8px; margin-right: 8px; }   /* phones: a wider writing box (the messages keep their own gutter) */
+  #claude-usage { position: static; }   /* the usage panel too: anchored to the strip, so it always sits inside the chat box whatever the width of its button */
+  #claude-usage-body { left: 0; right: 0; width: auto; max-width: none; min-width: 0; }
 }
 /* Phones: the dream, approval and context buttons sit close together on the left so the provider button (label and dots) gets the room; wider screens keep the ring next to the provider button */
 @media (max-width: 520px) {
