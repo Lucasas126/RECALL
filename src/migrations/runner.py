@@ -139,7 +139,7 @@ def _remove_stale_staging(config_dir: Path) -> None:
 def run_pending(
     config_dir: Path, data_dir: Path, *,
     migrations: list[Migration] | None = None,
-    validate: Callable[[Path, Path], list[str]] = validate_config,
+    validate: Callable[[Path, Path], list[str]] | None = None,
     dry_run: bool = False,
 ) -> RunResult:
     """Apply the migrations the state file has not seen yet; raises MigrationError and changes nothing on failure.
@@ -148,6 +148,7 @@ def run_pending(
     works on a temporary copy and writes nothing in either tree.
     """
     migrations = discover() if migrations is None else migrations
+    validate = validate or validate_config
     latest = len(migrations)
     if not config_dir.is_dir():
         if dry_run:
