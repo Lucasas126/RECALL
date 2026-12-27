@@ -55,6 +55,13 @@
 - Keep examples consistent with the implemented behavior; label planned configuration features as planned rather than implying they work today.
 - When changing a setting, update its model, loader/runtime use, and the configuration reference together. Validate loading with the project environment when practical.
 
+### Persisted state and migrations
+
+- Renaming or removing a key of a persisted file (user, agent, preferences, model profiles, favorites, git pins, task records...) needs a numbered migration in `src/migrations/`, an update of the upgrade fixture in `tests/migrations/fixtures/`, and a regenerated schema snapshot (`uv run python -m tests.migrations.snapshot --update`). See [state migrations](docs/architecture/migrations.md).
+- Adding an optional key with a default needs no migration (only the snapshot regeneration).
+- No read-time shims for files: models do not accept old formats; the migration fixes the file once.
+- Tolerance for old browser clients in a request body may stay for at most one release, with a "remove in X" comment and a line in `docs/project/backlog.md`.
+
 ### Documentation
 
 - Write concise, practical English, matching the existing project documentation. Use lowercase headings where that is already the convention in the surrounding document.

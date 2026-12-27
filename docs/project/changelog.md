@@ -5,6 +5,9 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- State migrations: RECALL now keeps a version of its saved configuration and data and upgrades them at startup (web and Telegram). Before changing anything it works on a copy, checks that every user and agent still loads, keeps a backup of the previous configuration in `.backups/` (the last 3) and only then swaps it in; if anything fails it refuses to start and leaves your files as they were, and starting the previous version is the rollback. New admin commands: `python -m src.admin migrate status`, `migrate run` and `migrate run --dry-run` (rehearse on a copy with `--config-dir` / `--data-dir`). See [state migrations](../architecture/migrations.md).
+- First migrations: old `preferences.json` keys (`background_color`, `background_mode`, accent `gold`), the old `dream.enabled` switch in agent files (`enabled: false` now clears the agent's dream triggers; comments in an agent file are kept unless its `dream` block is written in flow style, where the file is rewritten without comments) and task results left as `held` are converted once on the first start of this version. The web UI still accepts the old appearance keys from a browser that has not reloaded yet; that tolerance goes in 0.15.
+
 ## 0.13.2 (27 December 2026)
 
 - Web: the *Automatic compaction* switch in the context panel keeps its size (the global button padding squeezed it), the switch sits beside its title and trigger lines, and on small phones the panel spans the strip with even padding.
