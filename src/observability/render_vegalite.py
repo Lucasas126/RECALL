@@ -13,8 +13,8 @@ from src.utils.charts_render import render_vegalite_svg
 from src.utils.charts_theme import get_theme, themed_spec
 
 # Logical size close to the card width on a phone, so the SVG is shown near 1:1 and its text stays readable.
-WIDTH = 360
-HEIGHT = 240
+WIDTH = 420
+HEIGHT = 320
 LABEL_SIZE = 13
 TITLE_SIZE = 15
 CACHE_SIZE = 64
@@ -83,7 +83,7 @@ def to_vegalite(spec: dict) -> dict:
         y_enc["stack"] = "zero"
     else:
         y_enc["stack"] = None
-    color = {"field": "series", "type": "nominal", "legend": {"title": None, "orient": "bottom", "columns": 3, "symbolSize": 90, "padding": 6},
+    color = {"field": "series", "type": "nominal", "legend": {"title": None, "orient": "bottom", "columns": 2, "symbolSize": 90, "padding": 6},
              "sort": [s["label"] for s in spec["series"]], "scale": {"domain": [s["label"] for s in spec["series"]]}}
     mark_type = _MARK[spec["kind"]]
     mark = {"type": mark_type, "tooltip": False}
@@ -116,8 +116,10 @@ def to_vegalite(spec: dict) -> dict:
         title["subtitle"] = spec["subtitle"]
     return {
         "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
-        "width": WIDTH, "height": HEIGHT, "title": title,
-        "data": {"values": _rows(spec)}, "layer": layers,
+        # fixed outer size: every card gets the same SVG box whatever the subtitle or legend rows, so the
+        # dashboard grid scales all charts alike (the plot area gives up the room instead)
+        "width": WIDTH, "height": HEIGHT, "autosize": {"type": "fit", "contains": "padding"},
+        "title": title, "data": {"values": _rows(spec)}, "layer": layers,
     }
 
 
@@ -154,7 +156,7 @@ def render_svg(spec: dict, theme: str = "") -> str:
     config["background"] = "transparent"  # transparent: the card behind it shows the app theme
     config["font"] = FONT
     config["axis"].update({"labelFont": FONT, "titleFont": FONT, "labelFontSize": LABEL_SIZE, "titleFontSize": LABEL_SIZE, "labelColor": palette["muted"], "titleColor": palette["muted"]})
-    config["legend"].update({"labelFont": FONT, "titleFont": FONT, "labelFontSize": LABEL_SIZE, "labelLimit": 120})
+    config["legend"].update({"labelFont": FONT, "titleFont": FONT, "labelFontSize": LABEL_SIZE, "labelLimit": 180})
     config["title"].update({"anchor": "middle", "fontWeight": 600, "subtitleFontWeight": 400, "font": FONT, "subtitleFont": FONT, "fontSize": TITLE_SIZE, "subtitleFontSize": LABEL_SIZE, "subtitleColor": palette["muted"]})
     svg = render_vegalite_svg(final)
     _cache[key] = svg

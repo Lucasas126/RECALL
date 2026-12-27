@@ -40,7 +40,7 @@ class DashboardStaticTests(unittest.TestCase):
         catalog = messages("es")
         labels = [label for _id, label in re.findall(r'\["([a-z-]+)", "([^"]+)"\]', DASH_JS[:400])]
         labels += [lab for lab in re.findall(r'\["[a-z-]+", "([^"]+)"\]', DASH_JS[:600])]
-        for label in set(labels) | {"Dashboard", "Period", "All users", "Dashboard sections", "Data", "Loading…", "Refresh", "Performance"}:
+        for label in set(labels) | {"Dashboard", "Period", "All users", "Dashboard sections", "Loading…", "Refresh", "Performance"}:
             self.assertIn(label, catalog, label)
 
 

@@ -86,7 +86,7 @@ class SyntheticSource:
         tool_keys = {"tool_execution": "Tool execution"}
         return {"kpis": [], "tables": [], "charts": [
             make_chart("perf_response", "Response time", "line", "time", "ms", self._response_time(filters), markers=marks, bucket=bucket,
-                       subtitle="Median and 95th percentile; the percentile is blank where a bucket has fewer than 5 samples"),
+                       subtitle="Median and p95 (p95 hidden under 5 samples)"),
             make_chart("perf_ttft", "Time to first token", "line", "time", "ms",
                        self._timing("ttft", tuple(LLM_PROVIDERS), filters, 900, LLM_PROVIDERS), subtitle="Median per provider",
                        markers=marks, bucket=bucket),

@@ -14,23 +14,12 @@
     return `/api/admin/dashboard/${encodeURIComponent(section)}?${query}`;
   }
 
-  // The exact values of a chart as a table: one row per x, one column per series; null shows as an en dash.
-  function chartTable(spec) {
-    const xs = [];
-    const seen = new Set();
-    for (const series of spec.series) for (const [x] of series.points) if (!seen.has(x)) { seen.add(x); xs.push(x); }
-    const lookup = spec.series.map((series) => new Map(series.points));
-    const rows = xs.map((x) => [spec.x.type === "time" ? x.slice(0, 16).replace("T", " ") : x,
-      ...lookup.map((map) => (map.get(x) ?? null))]);
-    return { columns: ["", ...spec.series.map((series) => series.label)], rows };
-  }
-
   function formatCell(value) {
     if (value === null || value === undefined) return "\u2013";
     return typeof value === "number" ? value.toLocaleString("en") : String(value);
   }
 
-  const api = { SECTIONS, RANGES, dashboardUrl, chartTable, formatCell };
+  const api = { SECTIONS, RANGES, dashboardUrl, formatCell };
 
   api.mount = function mount({ $, tr, api: request, sanitizeSvg, theme, users }) {
     const view = $("dashboard-view");
@@ -107,13 +96,6 @@
       const image = figure.querySelector("svg");
       if (image) { image.setAttribute("role", "img"); image.setAttribute("aria-label", spec.title); }
       card.append(figure);
-      if (spec.series.length) {
-        const details = el("details", "dash-data");
-        details.append(el("summary", "", tr("Data")));
-        const { columns, rows } = chartTable(spec);
-        details.append(dataTable(columns, rows));
-        card.append(details);
-      }
       return card;
     }
 

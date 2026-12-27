@@ -2236,12 +2236,10 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 .dash-kpi { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
 .dash-kpi-label { font-size: var(--s-1); color: var(--muted); }
 .dash-kpi-value { font-size: var(--s2); font-weight: 600; }
-.dash-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 12px; }
-.dash-card { padding: 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); min-width: 0; margin-top: 0; }
-.dash-card + .dash-card { margin-top: 12px; }
+.dash-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 12px; align-items: stretch; }
+.dash-card { display: flex; flex-direction: column; justify-content: center; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); min-width: 0; margin-top: 0; }
 .dash-card-title { margin: 0 0 8px; font-size: var(--s0); }
 .dash-chart svg { display: block; width: 100%; height: auto; max-width: 100%; }
-.dash-data summary { cursor: pointer; color: var(--muted); font-size: var(--s-1); padding: 6px 0; }
 .dash-table-wrap { overflow-x: auto; max-height: 320px; overflow-y: auto; }
 .dash-table { border-collapse: collapse; width: 100%; font-size: var(--s-1); }
 .dash-table th, .dash-table td { padding: 4px 8px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }

@@ -392,7 +392,6 @@ _SPANISH = {
     "{name}: only image, video, audio, PDF and data files are supported": "{name}: solo se admiten archivos de imagen, vídeo, audio, PDF y datos.",
     "{name}: maximum size of a data file is 100 MB": "{name}: el tamaño máximo de un archivo de datos es de 100 MB.",
     "Could not upload {name}": "No se pudo subir {name}.",
-    "Data": "Datos",
     "Data file, not processed directly": "Archivo de datos, no se procesa directamente",
     "Data file: saved on the server and passed to the agent as a path, not processed directly": "Archivo de datos: se guarda en el servidor y se pasa al agente como ruta, no se procesa directamente.",
     "{name}: maximum size is 10 MB": "{name}: el tamaño máximo es de 10 MB.",
