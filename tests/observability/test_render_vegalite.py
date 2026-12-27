@@ -62,3 +62,18 @@ class RenderVegaLiteTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TypographyTests(unittest.TestCase):
+    def test_font_is_inter_everywhere(self):
+        svg = render_svg(spec(), "dark")
+        families = set(re.findall(r'font-family="([^"]+)"', svg))
+        self.assertTrue(families)
+        for family in families:
+            self.assertIn("Inter", family)
+        self.assertNotIn("Open Sans", svg)
+
+    def test_inter_ttf_is_bundled(self):
+        from src.utils.charts_theme import FONT_DIR
+        for name in ("Inter-Regular.ttf", "Inter-SemiBold.ttf", "LICENSE-OFL-Inter.txt"):
+            self.assertTrue((FONT_DIR / name).is_file(), name)

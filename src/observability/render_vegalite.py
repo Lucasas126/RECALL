@@ -17,6 +17,7 @@ HEIGHT = 240
 LABEL_SIZE = 13
 TITLE_SIZE = 15
 CACHE_SIZE = 64
+FONT = "Inter"  # the app UI font, bundled as TTF in utils/chart_fonts (vl-convert cannot read WOFF2)
 _MARK = {"line": "line", "stacked_area": "area", "stacked_bar": "bar", "bar": "bar"}
 _AXIS_FORMAT = {"percent": ".0f", "tokens": "~s", "bytes": "~s", "count": "~s", "ms": "~s"}
 
@@ -134,9 +135,10 @@ def render_svg(spec: dict, theme: str = "") -> str:
     final = themed_spec(to_vegalite(copy.deepcopy(spec)), palette)
     config = final["config"]
     config["background"] = "transparent"  # transparent: the card behind it shows the app theme
-    config["axis"].update({"labelFontSize": LABEL_SIZE, "titleFontSize": LABEL_SIZE, "labelColor": palette["muted"], "titleColor": palette["muted"]})
-    config["legend"].update({"labelFontSize": LABEL_SIZE, "labelLimit": 120})
-    config["title"].update({"fontSize": TITLE_SIZE, "subtitleFontSize": LABEL_SIZE, "subtitleColor": palette["muted"]})
+    config["font"] = FONT
+    config["axis"].update({"labelFont": FONT, "titleFont": FONT, "labelFontSize": LABEL_SIZE, "titleFontSize": LABEL_SIZE, "labelColor": palette["muted"], "titleColor": palette["muted"]})
+    config["legend"].update({"labelFont": FONT, "titleFont": FONT, "labelFontSize": LABEL_SIZE, "labelLimit": 120})
+    config["title"].update({"font": FONT, "subtitleFont": FONT, "fontSize": TITLE_SIZE, "subtitleFontSize": LABEL_SIZE, "subtitleColor": palette["muted"]})
     svg = render_vegalite_svg(final)
     _cache[key] = svg
     while len(_cache) > CACHE_SIZE:
