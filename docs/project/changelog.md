@@ -5,6 +5,9 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+## 0.13.1 (27 December 2026)
+
+- Web: the usage meter labels OpenRouter with OR, marks pinned providers and aligns reset times. On phones the usage panel stays inside the chat, the composer has more room, and long chat titles get priority over agent names.
 - Web: the buttons of the sidebar footer, Automations included, stay round (1:1) when hovered at every panel width; they no longer turn into ovals while they shrink.
 - Web: the pulsing "working" dot in the chat list stays centred and round: it now pulses by changing its radius (with a soft edge) instead of scaling, so it no longer wobbles off the pixel grid. Other dots are unchanged; browsers without typed CSS properties show the dot at a fixed size with the fade.
 - Fix: choosing a model (or sending) in a brand-new chat could fail with "unknown chat": a chat list already on its way, or another tab's, deleted the empty chat before the page had named it. A chat just created is now held as open for the lease time (one per agent, the next new chat replaces it), so empty chats still do not pile up and a really missing chat is still reported unknown.
