@@ -928,22 +928,6 @@ class DreamConfig(BaseModel):
     # model of those workers (e.g. a cheaper one); None = the dream's model
     delegate_model: Optional[str] = Field(default=None, strict=True, min_length=1, max_length=256)
 
-    @model_validator(mode="before")
-    @classmethod
-    def _drop_legacy_enabled(cls, data: Any) -> Any:
-        """Old files had `enabled`: a schedule is now on exactly when a trigger is set.
-
-        `enabled: false` with a trigger becomes manual-only (clears the trigger, so nothing starts dreaming that
-        the owner had switched off); `enabled: true` changes nothing. The key is never written back.
-        """
-        if not isinstance(data, dict) or "enabled" not in data:
-            return data
-        data = dict(data)
-        if data.pop("enabled") is False:
-            for key in _DREAM_TRIGGERS:
-                data[key] = None
-        return data
-
     @field_validator("delegate_model")
     @classmethod
     def _valid_delegate_model(cls, value: Optional[str]) -> Optional[str]:
