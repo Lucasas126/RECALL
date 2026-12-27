@@ -46,3 +46,10 @@ class DashboardStaticTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DashboardDomChainingTest(unittest.TestCase):
+    def test_no_chaining_on_append_return_value(self):
+        # Element.append returns undefined: chaining on it broke every chart card in the browser.
+        source = (Path(__file__).resolve().parents[2] / "src/web/static/dashboard.js").read_text(encoding="utf-8")
+        self.assertNotRegex(source, r"\.append\([^;]*\)\s*\.")

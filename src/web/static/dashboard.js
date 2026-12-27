@@ -85,7 +85,9 @@
       const table = el("table", "dash-table");
       const head = el("tr");
       for (const name of columns) head.append(el("th", "", name));
-      table.append(el("thead")).firstChild.append(head);
+      const thead = el("thead");
+      thead.append(head);
+      table.append(thead);
       const body = el("tbody");
       for (const row of rows) {
         const line = el("tr");
