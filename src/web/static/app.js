@@ -95,7 +95,7 @@ function pushAppearance(changes) {
   if (state.preferences) Object.assign(state.preferences, changes);
   api("/api/preferences", { method: "PATCH", body: JSON.stringify(changes) }).catch(() => {});
 }
-globalThis.recallAppearance?.onChange(({ accent, accent_color, background_color, background_mode }) => pushAppearance({ accent, accent_color, background_color, background_mode }));
+globalThis.recallAppearance?.onChange(({ accent, accent_color, background_dark, background_light }) => pushAppearance({ accent, accent_color, background_dark, background_light }));
 
 // On start: server values win over the local copy; values the server lacks are uploaded once per browser (afterwards a
 // missing server value means "no choice", e.g. theme back to system, and clears the local one).
@@ -105,7 +105,7 @@ function syncAppearance(preferences) {
   const local = { theme: localStorage.getItem("theme"), ...appearance.snapshot() };
   const upload = {};
   const seeded = localStorage.getItem("recall.appearanceSynced") === "1";
-  for (const key of ["theme", "accent", "accent_color", "background_color", "background_mode"]) {
+  for (const key of ["theme", "accent", "accent_color", "background_dark", "background_light"]) {
     if (preferences[key] == null && local[key] != null && !seeded) upload[key] = local[key];
   }
   if (preferences.theme !== (local.theme ?? null) && (preferences.theme != null || seeded)) {
@@ -116,11 +116,11 @@ function syncAppearance(preferences) {
     || (preferences.accent_color != null && preferences.accent_color !== local.accent_color)) {
     appearance.apply({ accent: preferences.accent, accent_color: preferences.accent_color });
   }
-  // the background is replaced as a whole: the server's pair (or none) wins once this browser has synced before
-  if ((preferences.background_color ?? null) !== (local.background_color ?? null) || (preferences.background_mode ?? null) !== (local.background_mode ?? null)) {
-    if (preferences.background_color != null || seeded) {
-      appearance.apply({ background_color: preferences.background_color, background_mode: preferences.background_mode }, { background: true });
-      delete upload.background_color; delete upload.background_mode;
+  // the two backgrounds are replaced as a whole: the server's pair (or none) wins once this browser has synced before
+  if ((preferences.background_dark ?? null) !== (local.background_dark ?? null) || (preferences.background_light ?? null) !== (local.background_light ?? null)) {
+    if (preferences.background_dark != null || preferences.background_light != null || seeded) {
+      appearance.apply({ background_dark: preferences.background_dark, background_light: preferences.background_light }, { background: true });
+      delete upload.background_dark; delete upload.background_light;
     }
   }
   try { localStorage.setItem("recall.appearanceSynced", "1"); } catch { /* private mode */ }
@@ -1070,8 +1070,29 @@ function translateModelDialog() {
   updateModelControls();
 }
 
+// The Appearance block of the settings (accent and the two backgrounds) is plain markup in English: every text, label and
+// tooltip in it is translated from the English kept the first time, so switching the language back and forth is exact.
+// Notes the panel writes itself (and the preset names) ask `recallAppearance.translate`.
+function translateAppearance() {
+  const appearance = globalThis.recallAppearance;
+  if (appearance) appearance.translate = (text) => tr(text);
+  for (const element of document.querySelectorAll(".appearance h3, .appearance legend, .appearance p.model-note:not([id]), .appearance .sw > span:not(.dot), .appearance button.icon-btn")) {
+    element.dataset.en ??= element.textContent;
+    element.textContent = tr(element.dataset.en);
+  }
+  for (const element of document.querySelectorAll(".appearance [aria-label], .appearance [title], .appearance [placeholder]")) {
+    for (const [attribute, key] of [["aria-label", "enLabel"], ["title", "enTitle"], ["placeholder", "enPlaceholder"]]) {
+      if (!element.hasAttribute(attribute)) continue;
+      element.dataset[key] ??= element.getAttribute(attribute);
+      element.setAttribute(attribute, tr(element.dataset[key]));
+    }
+  }
+  appearance?.apply({});   // draws the notes again in the current language
+}
+
 function translateInterface() {
   renderVersion();
+  translateAppearance();
   renderMessageQueue();
   updateSendButton();
   for (const [id, text] of [
@@ -2278,26 +2299,33 @@ function agentListItem(agent) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = agent.id === state.agentForm.originalId ? "active" : "";
+  const avatar = document.createElement("span");
+  avatar.className = agent.avatar ? "agent-list-avatar" : "agent-list-avatar agent-list-initial";   // the initial only shows in a narrow panel
+  avatar.setAttribute("aria-hidden", "true");
+  renderAvatar(avatar, agent.avatar, agent.name);
+  const text = document.createElement("span");
+  text.className = "agent-text";
   const name = document.createElement("span");
   name.className = "title";
   name.textContent = agent.name;
   if (agent.hidden) name.prepend(hiddenIcon(), " ");
   if (agent.shared) name.append(" ", sharedTag());
   if (agent.level) name.append(" ", levelBadge(agent.level));
-  button.append(name);
+  text.append(name);
+  button.append(avatar, text);
   if (agent.description) {
     const description = document.createElement("span");
     description.className = "agent-description";
     description.textContent = agent.description;
     button.title = agent.description;
-    button.append(description);
+    text.append(description);
   }
   if (agent.broken) {
     const warning = document.createElement("span");
     warning.className = "agent-description";
     warning.textContent = `⚠ ${tr("Invalid configuration")}`;
     button.title = agent.error || "";
-    button.append(warning);
+    text.append(warning);
     button.disabled = true;
   } else {
     button.addEventListener("click", () => openAgent(agent.id));
@@ -2330,23 +2358,56 @@ function hiddenIcon() {
   return icon;
 }
 
-// Two sections, both always shown: the agents, then the hidden agents (with a hint while there are none).
+// The sections of the list (agents, shared, hidden): each heading is a button that folds its group, remembered per browser.
+const AGENT_GROUPS_KEY = "collapsedAgentGroups";
+function readCollapsedGroups(storage) {
+  try { const v = JSON.parse(storage.getItem(AGENT_GROUPS_KEY) ?? "[]"); return Array.isArray(v) ? v.filter((x) => typeof x === "string") : []; } catch { return []; }
+}
+function writeCollapsedGroups(storage, groups) {
+  try { storage.setItem(AGENT_GROUPS_KEY, JSON.stringify(groups)); } catch { /* private mode: keep it for this page only */ }
+}
 function renderAgentList() {
   const { shown, shared, hidden } = splitHiddenAgents(state.agentConfigs);
-  const heading = (text) => {
+  const collapsed = new Set(state.collapsedAgentGroups ??= readCollapsedGroups(localStorage));
+  const section = (key, text, items, emptyText) => {
+    const open = !collapsed.has(key);
     const li = document.createElement("li");
-    li.className = "agent-section";
+    li.className = `agent-section agent-section-${key}`;
     li.setAttribute("role", "presentation");
-    li.textContent = tr(text);
-    return li;
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "agent-section-toggle";
+    toggle.setAttribute("aria-expanded", String(open));
+    const chevron = document.createElement("span");
+    chevron.className = "agent-section-chevron";
+    chevron.setAttribute("aria-hidden", "true");
+    chevron.innerHTML = '<svg class="icon" viewBox="0 0 24 24" focusable="false"><path d="m6 9 6 6 6-6"/></svg>';
+    const label = document.createElement("span");
+    label.className = "agent-section-label";
+    label.textContent = tr(text);
+    const count = document.createElement("span");
+    count.className = "agent-section-count";
+    count.textContent = String(items.length);
+    toggle.append(chevron, label, count);
+    toggle.addEventListener("click", () => {
+      if (open) collapsed.add(key); else collapsed.delete(key);
+      state.collapsedAgentGroups = [...collapsed];
+      writeCollapsedGroups(localStorage, state.collapsedAgentGroups);
+      renderAgentList();
+    });
+    li.append(toggle);
+    if (!open) return [li];
+    if (items.length) return [li, ...items.map(agentListItem)];
+    if (!emptyText) return [li];
+    const empty = document.createElement("li");
+    empty.className = "agent-section-empty";
+    empty.textContent = tr(emptyText);
+    return [li, empty];
   };
-  const empty = document.createElement("li");
-  empty.className = "agent-section-empty";
-  empty.textContent = tr("No hidden agents. Hide an agent in its editor to list it here.");
   $("agent-list").replaceChildren(
-    heading("Agents"), ...shown.map(agentListItem),
-    ...(shared.length ? [heading("Shared agents"), ...shared.map(agentListItem)] : []),
-    ...(state.showHiddenAgents ? [heading("Hidden agents"), ...(hidden.length ? hidden.map(agentListItem) : [empty])] : []),
+    ...section("agents", "Agents", shown),
+    ...(shared.length ? section("shared", "Shared agents", shared) : []),
+    ...(state.showHiddenAgents ? section("hidden", "Hidden agents", hidden, "No hidden agents. Hide an agent in its editor to list it here.") : []),
   );
 }
 
@@ -5962,32 +6023,9 @@ async function newChat({ disposable = false } = {}) {
 async function newChatNow({ disposable }) {
   const session = state.session;
   try {
-    const create = (agentId) => api(`/api/agents/${encodeURIComponent(agentId)}/chats`, {
-      method: "POST", ...(disposable ? { body: JSON.stringify({ disposable: true }) } : {}),
-    });
-    // the preferences say which agent a new chat is for; the chat is created for the agent already open at the same time
-    // (the usual case), and only when they disagree is it made again for the right one. The chat's models arrive with the
-    // chat itself, so the preferences do not ask for them here.
-    const wanted = state.agentId;
-    const creating = wanted ? create(wanted) : null;
-    creating?.catch(() => {});  // its error is handled below, where it is awaited
-    const preferences = await refreshPreferences({ models: false });
-    if (session !== state.session || state.modelBusy || state.settingsBusy) return false;
-    if (!preferences.agent_id) {
-      renderNoAgents();
-      return false;
-    }
-    let chat = null;
-    if (creating && preferences.agent_id === wanted) {
-      chat = await creating;
-    } else {
-      await selectAgent(preferences.agent_id);
-      chat = await create(state.agentId);
-    }
-    const agentId = state.agentId;
-    if (session !== state.session || agentId !== preferences.agent_id) return false;
-    // the new row shows now, without waiting for the chat to open and the list to be requested again
-    addChatRow(chat, agentId);
+    const made = await createNewChat({ disposable });
+    if (!made) return false;
+    const { chat } = made;
     // creating a chat discards the previous empty one; stop requesting its state while opening the new one
     state.chatId = null;
     state.reasoningEffort = null;
@@ -5997,6 +6035,60 @@ async function newChatNow({ disposable }) {
   } catch (err) {
     if (session === state.session) addMessage("assistant").error(err);
     return false;
+  }
+}
+
+// Creates a chat for the agent of the preferences and shows its row in the sidebar, without opening it. Returns
+// { chat, agentId }, or null when nothing was created (busy, no agent, another session); API errors are thrown.
+async function createNewChat({ disposable }) {
+  const session = state.session;
+  const create = (agentId) => api(`/api/agents/${encodeURIComponent(agentId)}/chats`, {
+    method: "POST", ...(disposable ? { body: JSON.stringify({ disposable: true }) } : {}),
+  });
+  // the preferences say which agent a new chat is for; the chat is created for the agent already open at the same time
+  // (the usual case), and only when they disagree is it made again for the right one. The chat's models arrive with the
+  // chat itself, so the preferences do not ask for them here.
+  const wanted = state.agentId;
+  const creating = wanted ? create(wanted) : null;
+  creating?.catch(() => {});  // its error is handled by the caller, where it is awaited
+  const preferences = await refreshPreferences({ models: false });
+  if (session !== state.session || state.modelBusy || state.settingsBusy) return null;
+  if (!preferences.agent_id) {
+    renderNoAgents();
+    return null;
+  }
+  let chat = null;
+  if (creating && preferences.agent_id === wanted) {
+    chat = await creating;
+  } else {
+    await selectAgent(preferences.agent_id);
+    chat = await create(state.agentId);
+  }
+  const agentId = state.agentId;
+  if (session !== state.session || agentId !== preferences.agent_id) return null;
+  // the new row shows now, without waiting for the chat to open and the list to be requested again
+  addChatRow(chat, agentId);
+  return { chat, agentId };
+}
+
+// A "New chat" button dropped on the split view: the chat is created but not opened here (a pane opens it). Its pane has not
+// loaded yet and an empty chat is pruned by any list that does not name it, so this page holds it open (a lease under an
+// id of its own) until the pane's polls take over. Returns { agentId, chatId } or null; errors show in the chat view.
+async function createChatForPane({ disposable = false } = {}) {
+  if (state.modelBusy || state.settingsBusy || !state.user) return null;
+  const session = state.session;
+  const endLoading = beginLoading();
+  try {
+    const made = await createNewChat({ disposable });
+    if (!made) return null;
+    const { chat, agentId } = made;
+    await api(`/api/agents/${encodeURIComponent(agentId)}/chats${chatListQuery(chat.id, false, null, `${PAGE_ID}-new`)}`);
+    return { agentId, chatId: chat.id };
+  } catch (err) {
+    if (session === state.session) addMessage("assistant").error(err);
+    return null;
+  } finally {
+    endLoading();
   }
 }
 

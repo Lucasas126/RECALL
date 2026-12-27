@@ -66,18 +66,19 @@ button or Escape) with unsaved changes asks for confirmation first.
 
 ## appearance and art slots
 
-**Settings > General > Appearance** holds choices applied at once, which do not count as unsaved changes. They are saved in `preferences.json` (`theme`, `accent`, `accent_color`, `background_color`, `background_mode`),
+**Settings > General > Appearance** holds choices applied at once, which do not count as unsaved changes. They are saved in `preferences.json` (`theme`, `accent`, `accent_color`, `background_dark`, `background_light`),
 so every device you sign in on shows the same look, and each browser keeps a copy in `localStorage` so the page is painted before it loads.
 On start the account's values win; a browser's own values are uploaded once if the account has none. Saving is best effort (no error if offline):
 
 - **Theme**: system, light or dark (the Theme row above it).
 - **Accent colour**: pink (default), blue, orange, green, violet or cyan (a saved "gold" now loads as orange). It colours the primary buttons, the active-chat bookmark, links and
   focus rings. Each colour has a dark-theme and a light-theme value, and every text/background pair is at least 4.5:1 (WCAG AA); `tests/web/test_web_theme.py` checks it.
-- **Background colour**: click one of ten **presets** (five dark, five light; the first, Deep navy, is also the dark theme's own background; one click sets colour and base) or pick any colour with the same picker as the accent (square, hue slider, hex field) and say whether it is a **Dark base** or a **Light base**; the app cannot tell, so
-  your choice sets the text colour and the light or dark theme rules, and the panels, side bar, code blocks and borders are derived from the colour
-  (lighter or darker steps of it). It applies as you change it; a custom accent is kept readable on it. **Reset** goes back to the theme's own
-  background (your Theme choice is kept and comes back). `background_color` is `#rrggbb` and `background_mode` is `dark` or `light`; both empty means no custom background.
-  The colour is not checked against the base: a colour far from its declared base shows a warning that the text may be hard to read.
+- **Dark background** and **Light background**: one optional custom background for each theme. Each has its own five **presets** (the first dark one, Deep navy, is also the dark theme's
+  own background), the same picker as the accent (square, hue slider, hex field) and a **Reset**. The Theme choice (the toggle in the sidebar, or System, which follows the OS)
+  decides which theme is on, and that theme applies its own slot: with only the dark one set, the light theme keeps its own background, and the toggle always works. The slot is the
+  base, so the text colour follows the theme, and the panels, side bar, code blocks and borders are derived from the colour (lighter or darker steps of it). It applies as you change it; a custom accent is
+  kept readable on it. `background_dark` and `background_light` are `#rrggbb`; empty means that theme's own background. A colour far from its theme (for example a light colour in the dark slot)
+  shows a note that the text may be hard to read. The older single background (`background_color` and `background_mode`) is no longer read: those keys are ignored if a file still has them.
 
 The page sets `data-accent` and `data-theme` on `<html>` before first paint (`static/appearance.js`, loaded as a normal
 script, so no inline script is needed). Fonts (Fraunces, Inter, Geist Mono) are served from `static/fonts/`, so the page makes no request
