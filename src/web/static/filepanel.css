@@ -193,10 +193,10 @@ a.attachment-name.file-card:hover { border-color: var(--accent); }
 .attachment-audio.file-card { flex-direction: row; align-items: center; min-width: 0; padding: 4px 10px 4px 6px; }   /* beats the column of the old media box: the open button sits at the right of the player */
 .attachment-audio.file-card > .audio-player { flex: 1 1 280px; width: auto; min-width: min(280px, 100%); }   /* the wave needs about 125px for its 44 bars: a narrower player drops the small ones (0.12.0 let it shrink to 48px) */
 /* A sent audio card (chat message, not the composer) is a bare row: the rounded box with its border, fill and padding is the
-   player itself, and the open button is a separate sibling outside it with a clear gap. The player may shrink below its
-   280px basis (never under the wave's room) so the row never overflows the bubble. */
-.message-attachments > .attachment-audio.file-card { gap: 12px; padding: 0; border: 0; background: none; }
-.message-attachments > .attachment-audio.file-card > .audio-player { box-sizing: border-box; flex: 1 1 280px; min-width: 150px; padding: 4px 10px 4px 6px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised); }
+   player itself, and the open button is a separate sibling outside it with a clear gap. The row prefers 320px (a wide enough
+   wave) and shrinks with the bubble, never past it, so it does not overflow; the player gives way first (min-width 0). */
+.message-attachments > .attachment-audio.file-card { flex: 0 1 320px; width: 320px; max-width: 100%; gap: 12px; padding: 0; border: 0; background: none; }
+.message-attachments > .attachment-audio.file-card > .audio-player { box-sizing: border-box; flex: 1 1 0; min-width: 0; padding: 4px 10px 4px 6px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised); }
 .message-attachments > .attachment-audio.file-card:hover > .audio-player { border-color: var(--accent); }
 .message-attachments > .attachment-audio.file-card > .attachment-open { margin-left: 0; flex: none; }
 /* Phones: a sent voice note or audio file takes the full row, one per row even when alone, and the bubble spans the whole
