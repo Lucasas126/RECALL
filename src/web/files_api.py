@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict
 
 from src.config.git_pins import GitPinsFull, validate_pin
 from src.service.files import BACKEND_PREFIX, FileError, FileGrants, FilePanel
-from src.service.git_projects import FILE_STATE_KINDS, commit_validator, file_diff_request, status_validator
+from src.service.git_projects import FILE_STATE_KINDS, commit_diff_validator, commit_validator, file_diff_request, status_validator
 from src.utils.file_kinds import file_kind
 
 SID_KEY = "files_sid"
@@ -175,7 +175,11 @@ def build_router(service, current_user: Callable, grants: FileGrants) -> APIRout
     @router.get("/api/files/git/diff")
     async def git_diff(request: Request, root: str = "", path: str = "", file: str = "", kind: str = "", ref: str = "",
                        commit: str = "", parent: str = "", agent: str = Depends(agent_param), owner: str = Depends(owner_of)):
-        """The diff of one tracked file; private content, so no response (error included) may be cached."""
+        """The diff of one tracked file; private content, so no response (error included) may be cached.
+
+        A `commit` diff also carries a weak `ETag` over the whole filtered answer and answers a matching `If-None-Match` with 304 after
+        the full request ran; every kind sends no-store.
+        """
         def run():
             def read():
                 file_diff_request(file, kind, ref, commit, parent)  # invalid requests are refused before any backend is contacted
@@ -188,6 +192,14 @@ def build_router(service, current_user: Callable, grants: FileGrants) -> APIRout
             answer = respond(read)
             if isinstance(answer, tuple):
                 answer, state = answer
+                if kind == "commit" and state is None:
+                    # a commit file diff is revalidated like the commit detail: the full authorized request ran, the tag covers the
+                    # whole filtered answer (HEAD included); an error never reaches this branch
+                    tag = f'W/"{commit_diff_validator(answer)}"'
+                    headers = {"ETag": tag, "Cache-Control": "private, no-store"}
+                    if matches_validator(request.headers.get("if-none-match"), tag):
+                        return Response(status_code=304, headers=headers)
+                    return JSONResponse(answer, headers=headers)
                 response = JSONResponse(answer)
                 if state is not None:
                     response.headers[FILE_STATE_HEADER] = state

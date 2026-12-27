@@ -371,6 +371,15 @@ def _validator(version: str, answer: dict) -> str:
 COMMIT_VALIDATOR_VERSION = "gc1"
 
 
+COMMIT_DIFF_VALIDATOR_VERSION = "gd1"
+
+
+def commit_diff_validator(answer: dict) -> str:
+    """Opaque validator of one commit file diff answer: a digest of the whole filtered public answer (file, commit, parent, base,
+    the HEAD it was read at, the modes and ids, the hunks), never of the commit id alone; the shared digest of `_validator`."""
+    return _validator(COMMIT_DIFF_VALIDATOR_VERSION, answer)
+
+
 def commit_validator(answer: dict) -> str:
     """Opaque validator of one commit detail answer: a digest of the whole filtered public answer (the HEAD it was read at, the
     parent chosen, the files left after protected paths were dropped, the totals), never of the commit id alone. It changes
