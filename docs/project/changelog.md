@@ -5,6 +5,8 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Web: the frontend and JSON answers are gzip-compressed when the browser accepts it (bodies of 1 KiB or more). Event streams, media, fonts and Range answers are never compressed, so live updates still arrive event by event. A cold load shrinks from about 1.5 MB to about 400 KB.
+
 ## 0.13.2 (27 December 2026)
 
 - Web: the *Automatic compaction* switch in the context panel keeps its size (the global button padding squeezed it), the switch sits beside its title and trigger lines, and on small phones the panel spans the strip with even padding.
