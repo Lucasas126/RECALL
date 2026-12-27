@@ -580,6 +580,7 @@ _SPANISH = {
     "Switch theme": "Cambiar tema",
     "Theme": "Tema",
     "System": "Sistema",
+    "Performance": "Rendimiento",
     "Light": "Claro",
     "Dark": "Oscuro",
     "ZDR is not required for your next selection. Providers may retain your prompts and replies. Your OpenRouter account may still enforce ZDR.": "Tu próxima selección no exigirá ZDR. Los proveedores pueden conservar tus mensajes y respuestas. Tu cuenta de OpenRouter puede seguir exigiendo ZDR.",

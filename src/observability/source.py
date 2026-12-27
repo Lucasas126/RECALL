@@ -8,7 +8,7 @@ from typing import Final, Protocol
 from src.observability.charts import empty_chart
 
 NO_DATA: Final = "no data recorded yet"
-SECTIONS: Final = ("overview", "tokens", "errors", "system", "deployments")
+SECTIONS: Final = ("overview", "tokens", "performance", "errors", "system", "deployments")
 RANGES: Final = {"7d": (7, "day"), "30d": (30, "day"), "90d": (90, "week"), "1y": (365, "week")}
 
 
@@ -39,6 +39,7 @@ class MetricsSource(Protocol):
 
     def overview(self, filters: MetricsFilter) -> dict: ...
     def tokens(self, filters: MetricsFilter) -> dict: ...
+    def performance(self, filters: MetricsFilter) -> dict: ...
     def errors(self, filters: MetricsFilter) -> dict: ...
     def system(self, filters: MetricsFilter) -> dict: ...
     def deployments(self, filters: MetricsFilter) -> dict: ...
@@ -49,7 +50,7 @@ class NullSource:
 
     _TITLES = {
         "overview": ("Tokens per day", "tokens"), "tokens": ("Tokens by function", "tokens"),
-        "errors": ("Errors", "count"), "system": ("Memory", "bytes"), "deployments": ("Deployments", "count"),
+        "performance": ("Response time", "ms"), "errors": ("Errors", "count"), "system": ("Memory", "bytes"), "deployments": ("Deployments", "count"),
     }
 
     def _empty(self, section: str) -> dict:
@@ -61,6 +62,9 @@ class NullSource:
 
     def tokens(self, filters: MetricsFilter) -> dict:
         return self._empty("tokens")
+
+    def performance(self, filters: MetricsFilter) -> dict:
+        return self._empty("performance")
 
     def errors(self, filters: MetricsFilter) -> dict:
         return self._empty("errors")

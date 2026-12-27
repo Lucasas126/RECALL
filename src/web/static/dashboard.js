@@ -4,7 +4,7 @@
   "use strict";
 
   const SECTIONS = [
-    ["overview", "Overview"], ["tokens", "Tokens"], ["errors", "Errors"], ["system", "System"], ["deployments", "Deployments"],
+    ["overview", "Overview"], ["tokens", "Tokens"], ["performance", "Performance"], ["errors", "Errors"], ["system", "System"], ["deployments", "Deployments"],
   ];
   const RANGES = [["7d", "7 days"], ["30d", "30 days"], ["90d", "90 days"], ["1y", "1 year"]];
 
