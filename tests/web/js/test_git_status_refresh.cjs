@@ -259,3 +259,18 @@ test("the real helper leaves a missing file and kind out of the URL", async () =
   await client.gitStatusConditional("example_agent", "backend:orion", "app", { file: undefined, kind: undefined });
   assert.equal(urls[0], "/api/files/git/status?agent=example_agent&root=backend%3Aorion&path=app");
 });
+
+test("repeating the same view does not read again; becoming visible while an explicit read runs waits for its answer", async () => {
+  const s = setup();
+  await open(s);
+  s.refresh.setView({ visible: true, open: true });
+  assert.equal(s.log.cond.length, 1);
+  const s2 = setup();
+  s2.refresh.setView({ visible: true, open: true });
+  const manual = s2.changes.load("backend:orion", "app");
+  await manual;
+  await flush();
+  s2.refresh.setView({ visible: true, open: true });
+  assert.equal(s2.log.cond.length, 0, "no read right after the explicit answer");
+  assert.equal(s2.timers.live(), 1, "3 s wait");
+});

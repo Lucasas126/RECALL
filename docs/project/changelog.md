@@ -6,6 +6,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 ## Unreleased
 
 - File panel API: `GET /api/files/git/status` answers with a weak `ETag` (a digest of the filtered public answer) and `Cache-Control: private, no-store`, and replies `304` with no body to a matching `If-None-Match`. All checks, the bounded read and the audit still run on every request; plain requests are unchanged. The tag covers the status list only, not file contents. Two more optional parameters, `file` and `kind` (`staged`, `unstaged`, `net`), add an `X-Git-File-State` header (also on a `304`) with an opaque digest of that file's cheap metadata (index and HEAD entries, working tree `stat`), computed in the same single backend run, so repeated edits that keep the same status code are detected; `git/diff` returns the same header for those kinds as a baseline. No diff is computed by the poll.
+- Web: the Changes section of an opened Git project (local mode) keeps itself current while it is on screen: it asks for the status again 3 s after each answer with a conditional request, resumes at once when the page or panel becomes visible, pauses when hidden or closed, and redraws only when the status changed (folds, groups, focus and scroll stay). Branch mode, History and hidden panels do not poll; refused access stops it until the next Refresh.
 
 ## 0.13.2 (27 December 2026)
 

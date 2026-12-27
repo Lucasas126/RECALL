@@ -72,12 +72,15 @@
       schedule();
     }
 
-    // Where the person is: the page is visible or hidden, the Changes section open or closed. Becoming active reads at once.
+    // Where the person is: the page is visible or hidden, the Changes section open or closed. Saying the same again does nothing.
+    // Becoming visible and open reads at once when a status is already shown; after an explicit read the wait starts from its answer.
     function setView(next) {
-      const was = active();
+      const was = view.visible && view.open;
       Object.assign(view, next);
-      if (!active()) { cancel(); clearTimer(); if (state.phase !== "stopped") state.phase = "idle"; return; }
-      if (!was) { clearTimer(); tick(); }
+      const on = view.visible && view.open;
+      if (on === was) return;
+      if (!on) { cancel(); clearTimer(); if (state.phase !== "stopped") state.phase = "idle"; return; }
+      if (active() && !flight) { clearTimer(); tick(); }
     }
     // The file whose diff inputs the same read reports (`file`, `kind`), or null for none.
     // A real change (not the same file and kind again) forgets the state learned for the old one, drops a read asked for it and,

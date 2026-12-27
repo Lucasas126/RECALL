@@ -2,8 +2,8 @@
 // model) of what it draws, as a grouped list or as a tree of the changed paths only. No DOM here: filepanel.js draws it.
 // The controller takes the files client as an argument, so the Node tests run it with a fake one.
 //
-// Rules it keeps: the status is read only on an explicit action (open the section, refresh), never on a timer and never
-// while browsing; an answer that arrives after the person moved on, switched agent or project is dropped; every number shown
+// Rules it keeps: the status is read on an explicit action (open the section, refresh); the only timer is the local-mode
+// background refresh of gitstatusrefresh.js, which hands a changed answer to applyRefresh; never while browsing; an answer that arrives after the person moved on, switched agent or project is dropped; every number shown
 // is counted from the entries received, none is invented; a partial answer is never presented as a complete one.
 "use strict";
 

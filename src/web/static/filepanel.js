@@ -704,7 +704,17 @@ function tabDropIndex(centers, x) {
       const explorer = { agent: null, roots: [], root: null, path: "", entries: [], truncated: false, state: "idle", error: "", token: 0, sortBy: "name", desc: false, hist: historyNew() };
       let navButtons = null;
       const gitProjects = root.GitProjects ? root.GitProjects.createGitProjects({ client, t, onChange: () => renderExplorer() }) : null;
-      const gitChanges = root.GitChanges ? root.GitChanges.createGitChanges({ client, t, onChange: () => renderExplorer() }) : null;
+      let statusRefresh = null;
+      const gitChanges = root.GitChanges ? root.GitChanges.createGitChanges({ client, t, onChange: () => { renderExplorer(); syncRefresh(); statusRefresh?.notify(); } }) : null;
+      statusRefresh = gitChanges && root.GitStatusRefresh ? root.GitStatusRefresh.createStatusRefresh({ client, changes: gitChanges }) : null;
+      // The background refresh of the local status runs only while this explorer's Changes section (local mode, an opened project) is on
+      // screen: the page visible, the panel open on its Files tab, and this explorer the one shown. Called after every redraw and when
+      // the panel, the tab, the agent or the page visibility changes.
+      function syncRefresh() {
+        if (!statusRefresh) return;
+        const open = gitView === "changes" && gitChanges.state.mode === "work" && Boolean(gitProjects?.state.active);
+        statusRefresh.setView({ visible: Boolean(opts.shown?.()) && document.visibilityState !== "hidden", open });
+      }
       const gitHistory = root.GitHistory ? root.GitHistory.createGitHistory({ client, t, onChange: () => renderExplorer() }) : null;
       const gitCommit = root.GitCommit ? root.GitCommit.createGitCommit({ client, t, onChange: () => renderExplorer() }) : null;
       let gitView = "files";   // "files" | "changes" | "history": what an explicitly opened Git project shows under its header
@@ -1243,7 +1253,7 @@ function tabDropIndex(centers, x) {
       // a step of the history: back to a folder (no new stop is recorded) or to a tab
       const go = (stop) => loadList(stop.root, stop.path, { remember: false });
       return {
-        state: explorer, ensure, render: renderExplorer, record, here, syncNav, go, validStop, restoreOrigin, originHolds,
+        state: explorer, ensure, render: renderExplorer, syncRefresh, dispose: () => statusRefresh?.dispose(), record, here, syncNav, go, validStop, restoreOrigin, originHolds,
         history: () => explorer.hist, setHistory: (h) => { explorer.hist = h; syncNav(); },
       };
     }
@@ -1272,6 +1282,7 @@ function tabDropIndex(centers, x) {
       }
       if (remember) { try { storageLocal?.setItem(shared.on ? SHARED_OPEN_KEY : OPEN_KEY, open ? "1" : "0"); } catch { /* ignore */ } }
       if (open) { ensureExplorer(); renderTabs(); }
+      syncRefreshes();
       splitApi()?.pushLayout?.();   // the files button of the rightmost pane shows whether the panel is open
     }
 
@@ -1414,6 +1425,7 @@ function tabDropIndex(centers, x) {
       const entry = panels.get(store.active);
       if (entry) { entry.panel.hidden = false; entry.setActive?.(true); }
       if (entry && !entry.loaded) { entry.loaded = true; entry.render(); }
+      syncRefreshes();
     }
     function activate(id, { focusTab = false, remember = true } = {}) {
       if (!store.focus(id)) return;
@@ -1526,7 +1538,9 @@ function tabDropIndex(centers, x) {
     }
 
     // ---- explorer of the chat on screen
-    const main = createExplorer({ agent: currentAgent, mount: () => (shared.on ? null : filesBody) });
+    const filesShown = () => isOpen() && store.active === "files";
+    const main = createExplorer({ agent: currentAgent, mount: () => (shared.on ? null : filesBody), shown: () => !shared.on && filesShown() });
+    const syncRefreshes = () => { main.syncRefresh(); for (const entry of shared.sections.values()) entry.explorer.syncRefresh(); };
     function ensureExplorer() {
       if (shared.on) { shared.sections.get(shared.sel.selected)?.explorer.ensure(); return; }
       main.ensure();
@@ -1537,7 +1551,7 @@ function tabDropIndex(centers, x) {
     function buildSection(agent) {
       const mount = el("div", "fp-agentbody");
       const entry = { mount, explorer: null };
-      entry.explorer = createExplorer({ agent: () => agent, mount: () => mount });
+      entry.explorer = createExplorer({ agent: () => agent, mount: () => mount, shown: () => shared.on && shared.sel.selected === agent && filesShown() });
       return entry;
     }
     function paintSwitcher() {
@@ -1572,6 +1586,7 @@ function tabDropIndex(centers, x) {
       paintSwitcher();
       for (const [agent, entry] of shared.sections) entry.mount.hidden = agent !== shared.sel.selected;
       renderTabs();
+      syncRefreshes();
     }
     // Switching between one chat and the split view keeps the panel as the user sees it. The two stored choices only
     // decide the state at page load, so both get the visible state here and a reload after the switch agrees with it.
@@ -1591,6 +1606,7 @@ function tabDropIndex(centers, x) {
       if (!list.length) {
         shared.on = false;
         shared.agents = [];
+        for (const entry of shared.sections.values()) entry.explorer.dispose();
         shared.sections.clear();
         shared.sel = { selected: "", manual: false, focus: "" };
         switcher.hidden = true;
@@ -1604,7 +1620,7 @@ function tabDropIndex(centers, x) {
       shared.on = true;
       shared.panes = panes;
       document.documentElement.style.setProperty("--chat-min", `${PANE_MIN_PX * Math.max(1, panes)}px`);
-      for (const id of [...shared.sections.keys()]) if (!list.includes(id)) shared.sections.delete(id);
+      for (const id of [...shared.sections.keys()]) if (!list.includes(id)) { shared.sections.get(id).explorer.dispose(); shared.sections.delete(id); }
       for (const id of list) if (!shared.sections.has(id)) shared.sections.set(id, buildSection(id));
       shared.agents = list;
       shared.sel = pickAgent(shared.sel, list, focusAgent);
@@ -1999,6 +2015,7 @@ function tabDropIndex(centers, x) {
       setOpen(open && !isNarrow(), { remember: false });
       renderTabs();
       window.addEventListener("resize", () => { if (isOpen()) applyWidth(currentWidth()); });
+      document.addEventListener("visibilitychange", syncRefreshes);
     }
 
     api.openCard = openCard;
