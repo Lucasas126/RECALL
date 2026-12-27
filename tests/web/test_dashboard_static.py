@@ -1,0 +1,48 @@
+"""The dashboard tab: markup, wiring, admin-only visibility and translations exist."""
+
+from __future__ import annotations
+
+import re
+import unittest
+from pathlib import Path
+
+from src.utils.i18n import messages
+
+STATIC = Path(__file__).resolve().parents[2] / "src" / "web" / "static"
+APP_JS = (STATIC / "app.js").read_text(encoding="utf-8")
+DASH_JS = (STATIC / "dashboard.js").read_text(encoding="utf-8")
+INDEX_HTML = (STATIC / "index.html").read_text(encoding="utf-8")
+STYLE_CSS = (STATIC / "style.css").read_text(encoding="utf-8")
+
+
+class DashboardStaticTests(unittest.TestCase):
+    def test_markup_ids_exist_once(self) -> None:
+        for element_id in ("tab-dashboard", "dashboard-view", "dashboard-nav", "dashboard-user", "dashboard-range", "dashboard-body"):
+            self.assertEqual(len(re.findall(rf'\bid="{element_id}"', INDEX_HTML)), 1, element_id)
+        self.assertIn('/static/dashboard.js', INDEX_HTML)
+
+    def test_tab_is_admin_only(self) -> None:
+        self.assertIn('$("tab-dashboard").hidden = !isAdministrator(state.user)', APP_JS)
+        self.assertIn('if (tab === "dashboard" && !isAdministrator(state.user)) tab = "chats"', APP_JS)
+        self.assertRegex(INDEX_HTML, r'<button id="tab-dashboard"[^>]*\bhidden\b')
+
+    def test_svg_is_sanitized_and_no_emoji(self) -> None:
+        self.assertIn("sanitizeSvg", DASH_JS)
+        self.assertIn("DOMPurify.sanitize", APP_JS[APP_JS.index("function dashboardView"):][:600])
+        for text in (DASH_JS, INDEX_HTML[INDEX_HTML.index('id="dashboard-view"'):][:2500]):
+            self.assertIsNone(re.search("[\U0001F300-\U0001FAFF\u2600-\u27BF]", text))
+
+    def test_styles_cover_mobile(self) -> None:
+        self.assertIn(".dash-card", STYLE_CSS)
+        self.assertRegex(STYLE_CSS, r"@media \(max-width: 640px\) \{\s*#dashboard-view")
+
+    def test_labels_are_translated(self) -> None:
+        catalog = messages("es")
+        labels = [label for _id, label in re.findall(r'\["([a-z-]+)", "([^"]+)"\]', DASH_JS[:400])]
+        labels += [lab for lab in re.findall(r'\["[a-z-]+", "([^"]+)"\]', DASH_JS[:600])]
+        for label in set(labels) | {"Dashboard", "Period", "All users", "Dashboard sections", "Data", "Loading…", "Refresh"}:
+            self.assertIn(label, catalog, label)
+
+
+if __name__ == "__main__":
+    unittest.main()
