@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -115,7 +116,14 @@ class ChatListDotStaticTests(unittest.TestCase):
             self.assertIn(needle, script)
         self.assertNotIn("localStorage.getItem(READY", script)  # the unread state is the server's, not the browser's
         self.assertIn('#chat-list li[data-dot]::after', css)
-        self.assertIn('#chat-list li[data-dot="working"]::after { animation', css)
+        working_rule = re.search(r'#chat-list li\[data-dot="working"\]::after \{([^}]*)\}', css)
+        self.assertIsNotNone(working_rule)
+        self.assertRegex(working_rule.group(1), r"animation:\s*working-dot\b")  # the working dot runs the animation, whatever the other properties
+        self.assertIn("var(--working-dot-radius", working_rule.group(1))  # the animated radius drives the dot
+        self.assertIn("@property --working-dot-radius", css)  # typed so the radius interpolates
+        keyframes = re.search(r"@keyframes working-dot \{(.*?)\}\s*\}", css, re.S)
+        self.assertIsNotNone(keyframes)
+        self.assertIn("--working-dot-radius", keyframes.group(1))
         self.assertNotIn('[data-dot="ready"]::after { animation', css)  # only the working dot blinks
         self.assertIn("@keyframes working-dot", css)
         self.assertIn('#chat-list li[data-dot="approval"] { background: var(--accent-soft)', css)  # a chat waiting for approval is tinted
