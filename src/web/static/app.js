@@ -1,6 +1,7 @@
 const $ = (id) => document.getElementById(id);
 // inline line icons (currentColor); constants only, never built from user data
 const ICONS = {
+  compact: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M4 4l6 6M4 10h6V4M20 20l-6-6m0 6v-6h6\"/></svg>",
   lock: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><rect x=\"4\" y=\"11\" width=\"16\" height=\"10\" rx=\"2\"/><path d=\"M8 11V7a4 4 0 0 1 8 0v4\"/></svg>",
   shield: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z\"/></svg>",
   brain: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 5 3 3 0 0 0 2 5 3 3 0 0 0 6 1V5a2 2 0 0 0-3-1Z\"/><path d=\"M15 4a3 3 0 0 1 3 3 3 3 0 0 1 2 5 3 3 0 0 1-2 5 3 3 0 0 1-6 1V5a2 2 0 0 1 3-1Z\"/></svg>",
@@ -44,6 +45,7 @@ const state = {
   modelSource: undefined, agentDefaultModel: null,
   reasoningEffort: null,
   approvalMode: null,
+  compaction: null,
   chatModelRevision: 0,
   chatInfo: null,  // summary of the open chat (disposable flag and expiry)
   preferences: null, preferencesRequest: 0, settingsBusy: false, settingsOriginal: null,
@@ -391,13 +393,13 @@ function renderVersion() {
 const SETTINGS_SECTIONS = {
   general: ["show_thinking", "show_agent_avatar", "auto_fold_steps", "paste_as_file_chars", "paste_as_file_lines", "language", "default_agent_id"],
   models: ["stt_language", "stt_prompt", "early_voice_transcription"],
-  chats: ["associative_max_matches", "associative_palace_slots", "disposable_retention_days", "approval_mode", "approval_timeout_minutes", "approval_review_prompt"],
+  chats: ["compaction_trigger_percent", "associative_max_matches", "associative_palace_slots", "disposable_retention_days", "approval_mode", "approval_timeout_minutes", "approval_review_prompt"],
   telegram: ["orchestrator", "core_agent_id"],
   connections: [],
 };
 // Saving null for these means "follow the default"; the others always hold a value.
 const NULLABLE_PREFERENCES = new Set([
-  "stt_language", "stt_prompt", "associative_max_matches", "associative_palace_slots", "paste_as_file_chars", "paste_as_file_lines",
+  "stt_language", "stt_prompt", "compaction_trigger_percent", "associative_max_matches", "associative_palace_slots", "paste_as_file_chars", "paste_as_file_lines",
   "disposable_retention_days", "orchestrator", "core_agent_id", "default_agent_id", "approval_mode", "approval_timeout_minutes", "approval_review_prompt",
 ]);
 
@@ -1116,6 +1118,8 @@ function translateInterface() {
     ["settings-paste-lines-hint", "Same, counted in lines. The first limit reached applies; with both at 0, pasted text is never turned into a file."],
     ["settings-auto-fold-hint", "Reasoning and tool steps are grouped in one collapsible block. When a reply finishes, the block folds unless you are reading it; chats you reopen show it folded."],
     ["settings-agent-avatar-hint", "Shows the agent's profile picture at the start of its replies in the chat. Agents without a picture are not affected."],
+    ["settings-compaction-trigger-label", "Automatic compaction trigger"],
+    ["settings-compaction-trigger-hint", "Percent of the context window at which long chats are compacted automatically. It applies to agents that keep the default compaction settings; an agent with its own trigger or units keeps it. Each chat can turn automatic compaction off from its context panel."],
     ["settings-assoc-max-label", "Maximum associative memory matches"],
     ["settings-assoc-max-hint", "Most memory fragments suggested to the agent per message. The minimum similarity is set by the application, not by you."],
     ["settings-assoc-palace-label", "Fragments reserved for the mind palace"],
@@ -3877,7 +3881,9 @@ function applyChatModels(models) {
   state.userDefaultModel = models.user_default_model ?? null;
   state.reasoningEffort = models.reasoning_effort;
   state.approvalMode = models.approval_mode ?? null;
+  state.compaction = models.compaction ?? null;
   updateModelControls();
+  refreshContextPanel();
 }
 
 // True when `err` only says the open chat no longer exists and that chat is still empty (nothing sent): the server
@@ -3958,6 +3964,7 @@ function settingsOriginalValues() {
     stt_prompt: saved.stt_prompt ?? prefDefault("stt_prompt") ?? "",
     early_voice_transcription: saved.early_voice_transcription === true,
     associative_max_matches: saved.associative_max_matches ?? prefDefault("associative_max_matches"),
+    compaction_trigger_percent: saved.compaction_trigger_percent ?? prefDefault("compaction_trigger_percent"),
     associative_palace_slots: saved.associative_palace_slots ?? prefDefault("associative_palace_slots"),
     disposable_retention_days: saved.disposable_retention_days ?? prefDefault("disposable_retention_days"),
     approval_timeout_minutes: saved.approval_timeout_minutes ?? prefDefault("approval_timeout_minutes"),
@@ -3982,6 +3989,7 @@ function settingsCurrentValues() {
     stt_prompt: $("settings-stt-prompt").value.trim(),
     early_voice_transcription: $("settings-voice-early").checked,
     associative_max_matches: number("settings-assoc-max", "associative_max_matches"),
+    compaction_trigger_percent: number("settings-compaction-trigger", "compaction_trigger_percent"),
     associative_palace_slots: number("settings-assoc-palace", "associative_palace_slots"),
     disposable_retention_days: number("settings-disposable-days", "disposable_retention_days"),
     approval_timeout_minutes: number("settings-approval-timeout", "approval_timeout_minutes"),
@@ -4058,6 +4066,7 @@ function fillSettings() {
   setNumberValue($("settings-paste-chars"), original.paste_as_file_chars);
   setNumberValue($("settings-paste-lines"), original.paste_as_file_lines);
   setNumberValue($("settings-assoc-max"), original.associative_max_matches);
+  setNumberValue($("settings-compaction-trigger"), original.compaction_trigger_percent);
   setNumberValue($("settings-assoc-palace"), original.associative_palace_slots);
   setNumberValue($("settings-disposable-days"), original.disposable_retention_days);
   setNumberValue($("settings-approval-timeout"), original.approval_timeout_minutes);
@@ -6033,6 +6042,7 @@ async function newChatNow({ disposable }) {
     state.chatId = null;
     state.reasoningEffort = null;
     state.approvalMode = null;
+    state.compaction = null;
     await openChat(chat.id);
     return state.chatId === chat.id;
   } catch (err) {
@@ -7093,6 +7103,7 @@ function updateBusy() {
   if ($("model-dialog").open) renderModelList();
   updateSendButton();
   renderAgentBanner();
+  refreshContextPanel();
 }
 
 // Slash commands the client answers itself: never queued.
@@ -7189,6 +7200,7 @@ function resetStreams() {
   state.userDefaultModel = null;
   state.reasoningEffort = null;
   state.approvalMode = null;
+  state.compaction = null;
   state.modelTarget = "chat-llm";
   state.modelCatalogKind = "llm";
   state.chatModelRevision++;
@@ -13986,6 +13998,7 @@ registerRow("settings-stt-prompt", {
 numberRow("settings-paste-chars", () => state.preferences?.defaults?.paste_as_file_chars, () => "", { zeroText: () => tr("off") });
 numberRow("settings-paste-lines", () => state.preferences?.defaults?.paste_as_file_lines, () => "", { zeroText: () => tr("off") });
 numberRow("settings-assoc-max", () => state.preferences?.defaults?.associative_max_matches, () => "");
+numberRow("settings-compaction-trigger", () => state.preferences?.defaults?.compaction_trigger_percent, () => "");
 numberRow("settings-assoc-palace", () => state.preferences?.defaults?.associative_palace_slots, () => "");
 registerRow("settings-approval-mode", {
   getDefault: () => prefDefault("approval_mode"), describe: (value) => optionText("settings-approval-mode", value),
@@ -15134,6 +15147,86 @@ function contextPopover(data) {
   return body;
 }
 
+// What the panel says about the trigger in force (pure: `info` is the chat's compaction object).
+function compactionSummary(info, translate) {
+  if (!info?.available) return { trigger: "", source: "" };
+  const trigger = info.mode === "tokens"
+    ? translate("At {count} tokens", { count: thousands(info.trigger) })
+    : translate("At {percent}% of context", { percent: info.trigger });
+  const source = info.trigger_source === "preference" ? translate("From your settings") : translate("From the agent's settings");
+  return { trigger, source };
+}
+
+let compactionBusy = false;
+
+// The compaction controls under the stats: the switch for this chat, the trigger in force, a warning while it is off and "Compact now".
+function compactionControls() {
+  const info = state.compaction;
+  if (!state.chatId || !info) return null;
+  if (!info.available) return element("p", { className: "compaction-note", textContent: tr("This agent keeps no conversation history, so there is nothing to compact.") });
+  const on = info.auto && info.agent_enabled;
+  const { trigger, source } = compactionSummary(info, tr);
+  const label = element("div", {}, element("span", { textContent: tr("Automatic compaction") }),
+    element("small", { textContent: info.agent_enabled ? tr("This chat only") : tr("Turned off in this agent's settings") }));
+  const detail = element("small", { className: "compaction-trigger", textContent: info.agent_enabled ? `${trigger} · ${source}` : "" });
+  label.append(detail);
+  const toggle = element("button", { type: "button", className: "compaction-switch", id: "compaction-auto" });
+  toggle.setAttribute("role", "switch");
+  toggle.setAttribute("aria-checked", String(on));
+  toggle.setAttribute("aria-label", tr("Automatic compaction"));
+  toggle.disabled = !info.agent_enabled || compactionBusy;
+  toggle.addEventListener("click", () => void setCompactionAuto(!info.auto));
+  const row = element("div", { className: "compaction-auto" }, label, toggle);
+  const box = element("div", { className: "context-section compaction-controls", id: "compaction-controls" }, row);
+  if (!on) {
+    const warning = element("div", { className: "compaction-warning", id: "compaction-warning", textContent: tr("Automatic compaction is off. If the context window fills up, responses may degrade and the oldest context may be cut. Compact manually before reaching the limit.") });
+    warning.setAttribute("role", "note");
+    box.append(warning);
+  }
+  const busy = state.busy || state.modelBusy || compactionBusy;
+  const now = element("button", { type: "button", className: "compaction-now", id: "compaction-now", title: busy ? tr("Wait for the reply to finish before compacting") : tr("Summarize the older part of this chat") });
+  now.innerHTML = `${ICONS.compact}<span></span>`;
+  now.lastChild.textContent = tr("Compact now");
+  now.disabled = busy;
+  now.addEventListener("click", () => void compactNow());
+  box.append(now);
+  return box;
+}
+
+// The panel's content: the stats of the last turn, then the compaction controls.
+function contextPanel(data) {
+  const controls = compactionControls();
+  return controls ? [...contextPopover(data), controls] : contextPopover(data);
+}
+
+function refreshContextPanel() {
+  if (!$("context-usage-body").hidden) $("context-usage-body").replaceChildren(...contextPanel(state.contexts.get(chatKey(state.agentId, state.chatId)) || null));
+}
+
+// Turns this chat's automatic compaction on or off; an answer for another chat or session is dropped.
+async function setCompactionAuto(auto) {
+  if (!state.chatId || compactionBusy || !state.compaction) return;
+  const { session, agentId, chatId } = { session: state.session, agentId: state.agentId, chatId: state.chatId };
+  compactionBusy = true;
+  refreshContextPanel();
+  try {
+    const body = await api(chatsUrl(`/${chatId}/compaction`), { method: "PUT", body: JSON.stringify({ auto }) });
+    if (session === state.session && agentId === state.agentId && chatId === state.chatId) state.compaction = body;
+  } catch (err) {
+    if (session === state.session && chatId === state.chatId) addMessage("assistant").error(err);
+  } finally {
+    compactionBusy = false;
+    if (session === state.session) refreshContextPanel();
+  }
+}
+
+// "Compact now" runs `/compact` with its default share; the composer's text and attachments are neither read nor sent.
+async function compactNow() {
+  if (!state.user || !state.chatId || state.busy || state.modelBusy || compactionBusy) return;
+  setContextOpen(false);
+  await dispatchMessage("/compact", []);
+}
+
 // Draws the ring and its popover for the open chat's last known usage (never another chat's).
 function renderContextRing() {
   const box = $("context-usage");
@@ -15155,7 +15248,7 @@ function renderContextRing() {
   $("context-usage-toggle").title = title;
   $("context-usage-toggle").setAttribute("aria-label", title);
   $("context-usage-body").setAttribute("aria-label", tr("Context"));
-  if (!$("context-usage-body").hidden) $("context-usage-body").replaceChildren(...contextPopover(data));
+  if (!$("context-usage-body").hidden) $("context-usage-body").replaceChildren(...contextPanel(data));
 }
 
 function setContextOpen(open) {
@@ -15164,7 +15257,7 @@ function setContextOpen(open) {
   $("context-usage-toggle").setAttribute("aria-expanded", String(open));
   if (open) {
     const data = state.contexts.get(chatKey(state.agentId, state.chatId)) || null;
-    body.replaceChildren(...contextPopover(data));
+    body.replaceChildren(...contextPanel(data));
   }
 }
 $("context-usage-toggle").addEventListener("click", () => setContextOpen($("context-usage-body").hidden));
