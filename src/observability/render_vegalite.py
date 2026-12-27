@@ -11,8 +11,11 @@ from src.observability.charts import validate_chart
 from src.utils.charts_render import render_vegalite_svg
 from src.utils.charts_theme import get_theme, themed_spec
 
-WIDTH = 640
-HEIGHT = 260
+# Logical size close to the card width on a phone, so the SVG is shown near 1:1 and its text stays readable.
+WIDTH = 360
+HEIGHT = 240
+LABEL_SIZE = 13
+TITLE_SIZE = 15
 CACHE_SIZE = 64
 _MARK = {"line": "line", "stacked_area": "area", "stacked_bar": "bar", "bar": "bar"}
 _AXIS_FORMAT = {"percent": ".0f", "tokens": "~s", "bytes": "~s", "count": "~s", "ms": "~s"}
@@ -34,10 +37,17 @@ def _y_axis(spec: dict) -> dict:
     return {"title": title, "format": _AXIS_FORMAT[unit]}
 
 
+def _x_axis(spec: dict, time: bool) -> dict:
+    axis = {"title": spec["x"].get("label"), "labelAngle": 0 if time else -35, "labelOverlap": True}
+    if time:
+        axis.update({"format": "%b %d", "tickCount": 4, "labelFlush": True})
+    return axis
+
+
 def _empty_vl(spec: dict) -> dict:
     return {
         "width": WIDTH, "height": 120, "data": {"values": [{"t": spec["empty_reason"]}]},
-        "mark": {"type": "text", "fontSize": 15, "opacity": 0.8}, "encoding": {"text": {"field": "t"}},
+        "mark": {"type": "text", "fontSize": LABEL_SIZE, "opacity": 0.8}, "encoding": {"text": {"field": "t"}},
         "title": spec["title"],
     }
 
@@ -50,7 +60,7 @@ def to_vegalite(spec: dict) -> dict:
     if not spec["series"]:
         return _empty_vl(spec)
     time = spec["x"]["type"] == "time"
-    x_enc = {"field": "x", "type": "temporal" if time else "nominal", "axis": {"title": spec["x"].get("label"), "labelAngle": 0 if time else -30}}
+    x_enc = {"field": "x", "type": "temporal" if time else "nominal", "axis": _x_axis(spec, time)}
     stack = spec["y"].get("stack", "none")
     y_enc = {"field": "y", "type": "quantitative", "axis": _y_axis(spec)}
     if spec["kind"] in ("stacked_area", "stacked_bar") and stack != "none":
@@ -59,7 +69,7 @@ def to_vegalite(spec: dict) -> dict:
         y_enc["stack"] = "zero"
     else:
         y_enc["stack"] = None
-    color = {"field": "series", "type": "nominal", "legend": {"title": None, "orient": "bottom"},
+    color = {"field": "series", "type": "nominal", "legend": {"title": None, "orient": "bottom", "columns": 3, "symbolSize": 90, "padding": 6},
              "sort": [s["label"] for s in spec["series"]], "scale": {"domain": [s["label"] for s in spec["series"]]}}
     mark_type = _MARK[spec["kind"]]
     mark = {"type": mark_type, "tooltip": False}
@@ -79,11 +89,11 @@ def to_vegalite(spec: dict) -> dict:
         })
         layers.append({
             "data": {"values": data},
-            "mark": {"type": "text", "align": "left", "baseline": "top", "dx": 3, "dy": 2, "fontSize": 11, "angle": 0},
+            "mark": {"type": "text", "align": "left", "baseline": "top", "dx": 3, "dy": 2, "fontSize": LABEL_SIZE - 1, "angle": 0},
             "encoding": {"x": {"field": "at", "type": "temporal"}, "y": {"value": 0}, "text": {"field": "label"},
                          "color": {"value": "#E76F51"}},
         })
-    title = {"text": spec["title"], "fontSize": 16}
+    title = {"text": spec["title"], "fontSize": TITLE_SIZE}
     if spec.get("subtitle"):
         title["subtitle"] = spec["subtitle"]
     return {
@@ -93,20 +103,40 @@ def to_vegalite(spec: dict) -> dict:
     }
 
 
+# The app's own colours (style.css tokens) so a chart sits in the dashboard like the cards around it; the bundled
+# chart themes (cream background) stay for chart images sent to chats.
+_DASHBOARD_THEMES = {
+    "dark": {"text": "#ededed", "muted": "#a8a8a8", "grid": "#252b32",
+             "palette": ["#5fd0e0", "#ff6b9d", "#e9c46a", "#6fbf8e", "#b79cff", "#e97b32"]},
+    "light": {"text": "#161616", "muted": "#4a4a45", "grid": "#dcdcd6",
+              "palette": ["#3b5ba5", "#b0205e", "#a8761a", "#277340", "#5b3fc4", "#a84e12"]},
+}
+
+
+def dashboard_theme(name: str) -> dict:
+    """The bundled chart theme named `name` with the dashboard's app-matched colours on top."""
+    base = get_theme(name)
+    key = (name or "").strip().lower() or "dark"
+    return {**base, **_DASHBOARD_THEMES[key], "background": "transparent"}
+
+
 _cache: "OrderedDict[tuple[str, str], str]" = OrderedDict()
 
 
 def render_svg(spec: dict, theme: str = "") -> str:
     """SVG text of a ChartSpec in the theme (cached by spec hash and theme)."""
-    palette = get_theme(theme)
+    palette = dashboard_theme(theme)
     digest = hashlib.sha256(json.dumps(spec, sort_keys=True, default=str).encode()).hexdigest()
     key = (digest, theme or "")
     if key in _cache:
         _cache.move_to_end(key)
         return _cache[key]
     final = themed_spec(to_vegalite(copy.deepcopy(spec)), palette)
-    final["config"]["axis"]["labelFontSize"] = 11
-    final["config"]["legend"]["labelFontSize"] = 11
+    config = final["config"]
+    config["background"] = "transparent"  # transparent: the card behind it shows the app theme
+    config["axis"].update({"labelFontSize": LABEL_SIZE, "titleFontSize": LABEL_SIZE, "labelColor": palette["muted"], "titleColor": palette["muted"]})
+    config["legend"].update({"labelFontSize": LABEL_SIZE, "labelLimit": 120})
+    config["title"].update({"fontSize": TITLE_SIZE, "subtitleFontSize": LABEL_SIZE, "subtitleColor": palette["muted"]})
     svg = render_vegalite_svg(final)
     _cache[key] = svg
     while len(_cache) > CACHE_SIZE:
