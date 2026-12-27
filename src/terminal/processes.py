@@ -33,6 +33,16 @@ DEFAULT_MAX_PER_CHAT = 5
 DEFAULT_MAX_PER_USER = 10
 MAX_TAIL_LINES = 500
 _CHUNK = 8192
+LIST_CACHE_MAX = 4096  # decoded records kept per registry for `list`
+
+
+def _clone(value):
+    """Copy of a decoded JSON value (dict, list, scalars), so a caller can never change the cached one."""
+    if isinstance(value, dict):
+        return {key: _clone(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_clone(item) for item in value]
+    return value
 
 
 class ProcessError(Exception):
@@ -64,6 +74,9 @@ class ProcessRegistry:
         self.max_per_user = max_per_user
         self._live: dict[tuple[str, str], _Live] = {}
         self._lock = threading.RLock()
+        # path -> (file signature, decoded record); `list` decodes a file only when its signature changed
+        self._list_cache: dict[str, tuple[tuple, dict]] = {}
+        self._list_cache_lock = threading.Lock()
         self._on_finish: list = []  # callbacks(record) when a process ends (the wake hook of step d)
         self._on_seen: list = []  # callbacks(record) when the agent has been shown a process that already ended
 
@@ -96,15 +109,52 @@ class ProcessRegistry:
             raise ProcessError(f"unknown process: {process_id!r}") from None
 
     def list(self, user_id: str, chat_id: str | None = None) -> list[dict]:
+        folder = self.folder(user_id, create=False)
         records = []
-        for path in sorted(self.folder(user_id, create=False).glob("p*.json")) if self.folder(user_id, create=False).is_dir() else []:
-            try:
-                record = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
+        seen: set[str] = set()
+        for path in sorted(folder.glob("p*.json")) if folder.is_dir() else []:
+            record = self._read_listed(path)
+            if record is None:
                 continue
+            seen.add(str(path))
             if chat_id is None or record.get("chat_id") == chat_id:
                 records.append(record)
+        self._prune_list_cache(str(folder) + os.sep, seen)
         return sorted(records, key=lambda r: r.get("started", 0))
+
+    def _read_listed(self, path: Path) -> dict | None:
+        """The record in `path` (a copy), decoded again only if the file changed since the last read."""
+        key = str(path)
+        try:
+            info = path.stat()  # follows links like the open below; only used to recognise an unchanged file
+            with self._list_cache_lock:
+                cached = self._list_cache.get(key)
+            if cached is not None and cached[0] == self._signature(info):
+                return _clone(cached[1])  # cached values are never modified, so cloning needs no lock
+            with open(path, encoding="utf-8") as handle:
+                signature = self._signature(os.fstat(handle.fileno()))  # the signature of the content actually read
+                record = json.loads(handle.read())
+        except (OSError, ValueError):
+            with self._list_cache_lock:
+                self._list_cache.pop(key, None)
+            return None
+        stored = _clone(record)  # outside the lock
+        with self._list_cache_lock:
+            self._list_cache.pop(key, None)
+            while len(self._list_cache) >= LIST_CACHE_MAX:  # bounded while filling, oldest first
+                del self._list_cache[next(iter(self._list_cache))]
+            self._list_cache[key] = (signature, stored)
+        return record
+
+    @staticmethod
+    def _signature(info: os.stat_result) -> tuple:
+        return (info.st_mtime_ns, info.st_ctime_ns, info.st_size, info.st_ino)
+
+    def _prune_list_cache(self, prefix: str, seen: set[str]) -> None:
+        """Forget the cached records of this folder whose file is gone."""
+        with self._list_cache_lock:
+            for key in [k for k in self._list_cache if k.startswith(prefix) and k not in seen]:
+                del self._list_cache[key]
 
     def subscribe_finish(self, callback) -> None:
         self._on_finish.append(callback)

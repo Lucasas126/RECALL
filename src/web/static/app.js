@@ -1962,14 +1962,17 @@ async function showApp(user) {
     }
     await refreshPreferences();
     if (session !== state.session) return;
-    await selectAgent(state.preferences.agent_id);
+    // the sidebar list loads in the background: a chat to restore never waits for it, and a failed request is left to the
+    // next poll
+    await selectAgent(state.preferences.agent_id, { list: false });
+    if (session === state.session) refreshChats().catch(() => {});
     if (!IS_PANE && session === state.session && state.agentId && !(await restoreChat(route))) {
       // no chat to reopen: a new chat opens with the default agent, not the last selected one
       const agentId = defaultAgentId(state.preferences, state.user.agents);
       if (agentId && agentId !== state.agentId) {
         await savePreferences({ agent_id: agentId });
         if (session !== state.session) return;
-        await selectAgent(agentId);
+        await selectAgent(agentId, { list: false });
       }
       if (session === state.session) await newChat();
     }
@@ -2206,7 +2209,7 @@ async function restoreChat(route) {
     if (target.agentId !== state.agentId) {
       await savePreferences({ agent_id: target.agentId });
       if (session !== state.session) return true;
-      await selectAgent(target.agentId);
+      await selectAgent(target.agentId, { list: false });
     }
     await openChat(target.chatId);
     if (session !== state.session) return true;
@@ -5395,12 +5398,37 @@ function parseDreams(items) {
 }
 
 let dreamsRevSeen = null;
-async function refreshDreams(rev) {
-  if (rev === dreamsRevSeen) { renderRunningDreams(dreamItems); return; }  // same data: only the "in 3 h" texts may age
-  try {
-    renderRunningDreams(parseDreams(await api("/api/dreams", { signal: AbortSignal.timeout(POLL_TIMEOUT_MS) })));
-    dreamsRevSeen = rev;
-  } catch (err) { console.error(err); }
+// One /api/dreams request at a time: a call that finds one in flight for this session only records the newest digest, and
+// when the request lands that digest is fetched once if it differs. A failure is not retried here: the next poll asks again.
+let dreamsFlight = null;
+let dreamsWanted = null;
+function refreshDreams(rev) {
+  if (rev === dreamsRevSeen) { renderRunningDreams(dreamItems); return Promise.resolve(); }  // same data: only the "in 3 h" texts may age
+  const session = state.session;
+  if (dreamsFlight?.session === session) {
+    dreamsWanted = rev;
+    return dreamsFlight.promise;
+  }
+  dreamsWanted = null;
+  const flight = { session, promise: null };
+  flight.promise = fetchDreams(session, rev).finally(() => { if (dreamsFlight === flight) dreamsFlight = null; });
+  dreamsFlight = flight;
+  return flight.promise;
+}
+
+async function fetchDreams(session, rev) {
+  for (;;) {
+    try {
+      const items = parseDreams(await api("/api/dreams", { signal: AbortSignal.timeout(POLL_TIMEOUT_MS) }));
+      if (session !== state.session) return;
+      renderRunningDreams(items);
+      dreamsRevSeen = rev;
+    } catch (err) { console.error(err); return; }
+    const next = dreamsWanted;
+    dreamsWanted = null;
+    if (next === null || next === rev) return;
+    rev = next;
+  }
 }
 
 // the address of a dream session in the Agents view
