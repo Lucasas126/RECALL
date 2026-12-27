@@ -75,6 +75,58 @@ class AppearancePreferencesTests(unittest.TestCase):
             store.update("user-one", UserPreferences.model_validate({"background_color": "#000000", "background_mode": "light"}))
             self.assertNotIn("background_color", store._path("user-one").read_text(encoding="utf-8"))
 
+    LEGACY_FILE = (
+        '{"background_color": "#1a2b3c", "background_mode": "dark", "theme": "dark", "accent": "blue", '
+        '"background_dark": "#101820", "notify_sound": true}\n'
+    )
+
+    def test_legacy_background_file_loads_without_being_rewritten(self) -> None:
+        with TemporaryDirectory() as folder:
+            (Path(folder) / "user-one").mkdir()
+            store = UserPreferencesStore(Path(folder))
+            path = Path(folder) / "user-one" / "preferences.json"
+            path.write_text(self.LEGACY_FILE, encoding="utf-8")
+            first = store.get("user-one")
+            self.assertEqual((first.theme, first.accent, first.notify_sound), ("dark", "blue", True))
+            self.assertEqual((first.background_dark, first.background_light), ("#101820", None))  # the per-theme slot stays
+            self.assertEqual(store.get("user-one"), first)
+            self.assertEqual(path.read_text(encoding="utf-8"), self.LEGACY_FILE)  # reading never migrates or rewrites
+
+    def test_unrelated_update_keeps_the_other_fields_and_drops_only_the_obsolete_keys(self) -> None:
+        import json
+
+        with TemporaryDirectory() as folder:
+            (Path(folder) / "user-one").mkdir()
+            store = UserPreferencesStore(Path(folder))
+            path = Path(folder) / "user-one" / "preferences.json"
+            path.write_text(self.LEGACY_FILE, encoding="utf-8")
+            store.update("user-one", UserPreferences.model_validate({"date_order": "ymd"}))
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(saved, {
+                "theme": "dark", "accent": "blue", "background_dark": "#101820", "notify_sound": True, "date_order": "ymd",
+            })
+            reloaded = UserPreferencesStore(Path(folder)).get("user-one")  # a fresh store, as after a restart
+            self.assertEqual((reloaded.theme, reloaded.accent, reloaded.background_dark, reloaded.date_order), ("dark", "blue", "#101820", "ymd"))
+            self.assertTrue(reloaded.notify_sound)
+
+    def test_no_file_gives_the_defaults_and_reading_creates_nothing(self) -> None:
+        with TemporaryDirectory() as folder:
+            (Path(folder) / "user-one").mkdir()
+            store = UserPreferencesStore(Path(folder))
+            loaded = store.get("user-one")
+            self.assertEqual(loaded, UserPreferences())
+            self.assertEqual((loaded.background_dark, loaded.background_light, loaded.theme), (None, None, None))
+            self.assertFalse((Path(folder) / "user-one" / "preferences.json").exists())
+
+    def test_invalid_obsolete_values_are_ignored_not_validated(self) -> None:
+        with TemporaryDirectory() as folder:
+            (Path(folder) / "user-one").mkdir()
+            store = UserPreferencesStore(Path(folder))
+            (Path(folder) / "user-one" / "preferences.json").write_text(
+                '{"background_color": "not a colour", "background_mode": 7, "background_light": "#fafafa"}', encoding="utf-8")
+            loaded = store.get("user-one")
+            self.assertEqual((loaded.background_dark, loaded.background_light), (None, "#fafafa"))
+
     def test_defaults_are_unset(self) -> None:
         preferences = UserPreferences()
         self.assertEqual((preferences.theme, preferences.accent, preferences.accent_color), (None, None, None))
@@ -584,3 +636,53 @@ if __name__ == "__main__":
     def test_usage_route_needs_a_login(self) -> None:
         self.client.cookies.clear()
         self.assertEqual(self.client.get("/api/openrouter/usage").status_code, 401)
+
+    def test_api_reads_a_legacy_background_file_without_rewriting_it(self) -> None:
+        legacy = '{"background_color": "#1a2b3c", "background_mode": "dark", "theme": "light", "background_light": "#fafafa"}\n'
+        self.path.write_text(legacy, encoding="utf-8")
+        body = self.client.get(self.url).json()
+        self.assertEqual((body["theme"], body["background_light"], body["background_dark"]), ("light", "#fafafa", None))
+        self.assertNotIn("background_color", body)
+        self.assertNotIn("background_mode", body)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), legacy)
+
+    def test_api_without_a_file_answers_the_defaults_and_writes_nothing(self) -> None:
+        self.assertFalse(self.path.exists())
+        body = self.client.get(self.url).json()
+        self.assertEqual((body["theme"], body["background_dark"], body["background_light"]), (None, None, None))
+        self.assertFalse(self.path.exists())
+
+    def test_api_patch_with_old_client_keys_applies_only_the_supported_setting(self) -> None:
+        import json
+
+        self.path.write_text('{"theme": "dark", "accent": "green", "background_dark": "#101820", "notify_sound": true}\n', encoding="utf-8")
+        response = self.client.patch(self.url, json={"background_color": "#000000", "background_mode": "light", "background_light": "#fafafa"})
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertNotIn("background_color", body)
+        self.assertNotIn("background_mode", body)
+        self.assertEqual((body["background_light"], body["background_dark"], body["theme"], body["accent"]), ("#fafafa", "#101820", "dark", "green"))
+        saved = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual(saved, {"theme": "dark", "accent": "green", "background_dark": "#101820", "notify_sound": True, "background_light": "#fafafa"})
+        again = self.client.get(self.url).json()  # a reload sees the same thing
+        self.assertEqual((again["background_light"], again["background_dark"], again["notify_sound"]), ("#fafafa", "#101820", True))
+
+    def test_api_patch_with_only_old_client_keys_changes_nothing_that_matters(self) -> None:
+        self.path.write_text('{"background_dark": "#101820", "accent": "blue"}\n', encoding="utf-8")
+        response = self.client.patch(self.url, json={"background_color": "#000000", "background_mode": "dark"})
+        self.assertEqual(response.status_code, 200, response.text)
+        body = self.client.get(self.url).json()
+        self.assertEqual((body["background_dark"], body["background_light"], body["accent"]), ("#101820", None, "blue"))
+        self.assertNotIn("background_color", self.path.read_text(encoding="utf-8"))
+
+    def test_per_theme_backgrounds_survive_unrelated_patches_and_are_per_user(self) -> None:
+        self.client.patch(self.url, json={"background_dark": "#101820", "background_light": "#fafafa"})
+        self.client.patch(self.url, json={"time_format": "12h"})
+        self.client.patch(self.url, json={"background_dark": None})  # reset one theme only
+        body = self.client.get(self.url).json()
+        self.assertEqual((body["background_dark"], body["background_light"], body["time_format"]), (None, "#fafafa", "12h"))
+        other = TestClient(self.client.app)
+        other.__enter__()
+        self.addCleanup(other.__exit__, None, None, None)
+        login(other, "user-two")
+        self.assertEqual((other.get(self.url).json()["background_light"]), None)  # another user does not inherit it
