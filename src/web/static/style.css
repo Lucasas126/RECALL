@@ -2191,3 +2191,11 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
   #usage-dots-subscriptions.multi { gap: 5px; }
   .usage-dot-group + .usage-dot-group { padding-left: 5px; }
 }
+
+/* Phones: the agent's name and the chat title do not both fit. Unless the title is very short, the agent shows as its picture (or letter) only and the title gets the room; the gap to the menu button is tighter too */
+@media (max-width: 600px) {
+  #model-bar { gap: 2px; }
+  #model-bar > #agent-banner { padding-left: 2px; }
+  #model-bar.title-long > #agent-banner { padding-right: 4px; gap: 0; }
+  #model-bar.title-long #agent-text, #model-bar.title-long #agent-chevron { display: none; }
+}

@@ -5910,13 +5910,16 @@ async function saveChatTitle(chat, value) {
 // ---- the open chat's name in the header (desktop): shows the title, edited in place like in the sidebar
 let headerChat = null;  // the open chat as the list or the chat itself describes it: { agent_id, id, title, turns }
 const chatTitleInput = () => $("chat-title-input");
+const CHAT_TITLE_SHORT = 12;   // up to this many characters the agent's name still fits beside the title on a phone
 function renderChatHeader(chat) {
   headerChat = chat && state.chatId && chat.id === state.chatId ? { agent_id: state.agentId, ...chat } : null;
   $("chat-title-wrap").hidden = !headerChat;
+  if (!headerChat) $("model-bar").classList.remove("title-long");
   if (!headerChat || !chatTitleInput().hidden) return;  // nothing open, or being edited: the input keeps its text
   const text = headerChat.title || tr("New chat");
   $("chat-title-text").textContent = text;
   $("chat-title-text").classList.toggle("empty", !headerChat.title);
+  $("model-bar").classList.toggle("title-long", text.length > CHAT_TITLE_SHORT);   // phones: a long title takes the room of the agent's name
   $("chat-title").title = headerChat.turns > 0 && headerChat.title ? `${headerChat.title}\n${tr("Rename chat")}` : headerChat.turns > 0 ? tr("Rename chat") : text;
   $("chat-title").disabled = !(headerChat.turns > 0);
   $("chat-title-edit").innerHTML = headerChat.turns > 0 ? ICONS.pencil : "";
