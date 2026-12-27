@@ -147,6 +147,43 @@ class EditMessageWebTests(steering.SteeringFixture):
         history = self.client.get(f"/api/agents/agent-one/chats/{self.chat}").json()["messages"]
         self.assertEqual([m["content"] for m in history], ["First", "Answer: First", "Edited", "Answer: Edited"])
 
+    def _done(self, response) -> dict:
+        frames = [f for f in response.text.strip().split("\n\n") if f.startswith("id: ") or "event: done" in f]
+        done = [f for f in frames if "event: done" in f][-1]
+        return json.loads(next(line[6:] for line in done.splitlines() if line.startswith("data: ")))
+
+    def test_the_end_of_a_reply_carries_the_stored_user_indexes_and_turn_count(self) -> None:
+        first = self.client.post(self.url, json={"content": "First"})
+        second = self.client.post(self.url, json={"content": "Second"})
+        stored = self._done(second)["stored"]
+        chat = self.client.get(f"/api/agents/agent-one/chats/{self.chat}?limit=25").json()
+        self.assertEqual(stored["chat"], {"turns": chat["chat"]["turns"], "active": False})
+        self.assertEqual(stored["window"], chat["window"])
+        self.assertEqual(
+            [(m["index"], m["role"]) for m in stored["messages"]],
+            [(m["index"], "user") for m in chat["messages"] if m["role"] == "user"],
+        )
+        self.assertEqual([m["index"] for m in stored["messages"]], [0, 2])
+        self.assertEqual(self._done(first)["stored"]["messages"], [{"index": 0, "role": "user"}])
+
+    def test_the_stored_indexes_follow_an_edit(self) -> None:
+        self.client.post(self.url, json={"content": "First"})
+        self.client.post(self.url, json={"content": "Second"})
+        edited = self.client.post(self.url, json={"content": "Edited", "edit_index": 2})
+        self.assertEqual(self._done(edited)["stored"]["messages"], [{"index": 0, "role": "user"}, {"index": 2, "role": "user"}])
+        self.assertEqual(self._done(edited)["stored"]["chat"]["turns"], 4)
+
+    def test_a_wake_turn_is_reported_with_its_source(self) -> None:
+        self.sources[("user-one", "agent-one")].append(self.chat, "user", "result", source="task")
+        stored = self._done(self.client.post(self.url, json={"content": "Hi"}))["stored"]
+        self.assertEqual(stored["messages"], [{"index": 0, "role": "user", "source": "task"}, {"index": 1, "role": "user"}])
+
+    def test_the_end_of_a_reply_still_arrives_when_the_stored_state_cannot_be_read(self) -> None:
+        from unittest.mock import patch
+        with patch.object(self.service, "reply_outcome", side_effect=OSError("disk")):
+            response = self.client.post(self.url, json={"content": "First"})
+        self.assertEqual(self._done(response), "")
+
     def test_reading_a_chat_reports_the_service_time(self) -> None:
         response = self.client.get(f"/api/agents/agent-one/chats/{self.chat}")
         self.assertRegex(response.headers["Server-Timing"], r"^chat;dur=\d+(\.\d+)?$")

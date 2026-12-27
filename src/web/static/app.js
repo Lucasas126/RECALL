@@ -48,7 +48,7 @@ const state = {
   compaction: null,
   chatModelRevision: 0,
   chatInfo: null,  // summary of the open chat (disposable flag and expiry)
-  preferences: null, preferencesRequest: 0, settingsBusy: false, settingsOriginal: null,
+  preferences: null, preferencesAt: 0, preferencesRequest: 0, settingsBusy: false, settingsOriginal: null,
   translations: null, toolGroupCatalog: [], levels: null, adminUsers: [],
   mcpServers: [], mcpTools: new Map(), connectionsPoll: null,
   showHiddenChats: false,
@@ -3854,6 +3854,7 @@ $("agent-unshare").addEventListener("click", async () => {
 
 function applyPreferences(preferences) {
   state.preferences = preferences;
+  state.preferencesAt = Date.now();
   syncAppearance(preferences);
   // application-wide size limits (settings.yaml) arrive with the preferences
   if (preferences.limits) $("agent-prompt").maxLength = preferences.limits.soul_chars;
@@ -3913,6 +3914,13 @@ async function refreshChatModels(session, preferencesRequest) {
 }
 
 // `models: false` leaves the open chat's models alone (opening another chat reads the new chat's own with the chat itself).
+// The preferences are read on load, after every save and when a chat starts; a send within this time of the last read
+// does not read them again (the server applies the stored ones either way: this only feeds the language header).
+const PREFERENCES_FRESH_MS = 120000;
+function preferencesFresh(preferences, at, now) {
+  return Boolean(preferences) && at > 0 && now - at < PREFERENCES_FRESH_MS;
+}
+
 async function refreshPreferences({ models = true } = {}) {
   if (state.settingsBusy && state.preferences) return state.preferences;
   const session = state.session;
@@ -8008,10 +8016,12 @@ function startEdit(el) {
   field.setSelectionRange(field.value.length, field.value.length);
 }
 
-// Once a reply is stored, give the bubbles added live their stored index so they can be edited too.
+// Once a reply is stored, give the bubbles added live their stored index so they can be edited too. The end of the
+// reply (`done`) already carries what is needed (`request.stored`: user turns with their index, the window, the turn
+// count), so the chat is read again only when it did not come. Returns true when the stored user turns matched the bubbles.
 async function syncEditIndexes(request) {
-  const data = await api(chatsUrl(`/${request.chatId}${chatQuery(state.view?.historyLimit)}`));
-  if (!isCurrent(request) || isGenerating(request.agentId, request.chatId)) return;
+  const data = request.stored ?? await api(chatsUrl(`/${request.chatId}${chatQuery(state.view?.historyLimit)}`));
+  if (!isCurrent(request) || isGenerating(request.agentId, request.chatId)) return false;
   // pair user bubbles with the stored user messages in order; the assistant bubbles are left out of the count on
   // purpose: a stopped, steered or failed reply can leave more or fewer of them than stored turns, and a mismatch
   // there used to leave every edit button without its index until the page was reloaded
@@ -8020,10 +8030,11 @@ async function syncEditIndexes(request) {
   // the window leaves out the START of the chat only: when it holds fewer messages than are drawn (a reply added since),
   // the last ones still pair up, so count from the end
   const skip = Math.max(0, bubbles.length - stored.length);
-  if (stored.length > bubbles.length || (data.window?.hidden === 0 && skip !== 0)) return;
+  if (stored.length > bubbles.length || (data.window?.hidden === 0 && skip !== 0)) return false;
   bubbles.slice(skip).forEach((el, position) => {
     if (stored[position].index != null) setEditable(el, stored[position].index);
   });
+  return true;
 }
 
 // 12345 -> "12.345": token counts are easier to read with thousands dots
@@ -11656,6 +11667,14 @@ async function dispatchMessage(content, attachments, edit = null) {
       if (!isGenerating(request.agentId, request.chatId)) {
         if (isCurrent(request)) restoreComposerFocus();
         try {
+          // first, so a change notice for our own turns that arrives while the list reloads finds them already seen
+          const matched = isCurrent(request) && !request.reloadAfter ? await syncEditIndexes(request) : false;
+          // the turns of our own reply are already seen: their change notice must not reload the chat. Only when the stored
+          // user turns matched what is drawn (a message written meanwhile by someone else did not) and no other run took
+          // over; otherwise the next notice or poll reloads as before
+          if (matched && request.stored && !request.stored.chat.active && isCurrent(request)) {
+            rememberLiveSummary(request.agentId, request.chatId, request.stored.chat);
+          }
           await refreshChats();
           if (isCurrent(request)) {
             if (request.reloadAfter) {
@@ -11664,7 +11683,6 @@ async function dispatchMessage(content, attachments, edit = null) {
               renderMessages(reloaded.messages, reloaded.window, state.view?.historyLimit, true);
               syncApprovals(request.agentId, request.chatId);
             }
-            else await syncEditIndexes(request);
             void refreshMessageQueue();
           }
         } catch (err) {
@@ -11941,7 +11959,7 @@ async function streamReply(content, attachments, request, editIndex = null, reco
   attachments = await uploadDataFiles(attachments, request.agentId, request.chatId, (text) => request.reply?.working?.(text));
   // Serialize acceptance, not generation, so rapid sends reach the service in order.
   const res = await queueAcceptance(request, async () => {
-    await refreshPreferences();
+    if (!preferencesFresh(state.preferences, state.preferencesAt, Date.now())) await refreshPreferences();
     if (!sameSession(request)) throw new DOMException("Session changed", "AbortError");
     return fetch(`/api/agents/${request.agentId}/chats/${request.chatId}/messages`, {
       method: "POST",
@@ -12204,6 +12222,7 @@ function handleEvent(raw, request) {
     reply.settleMemory();
     setMessageTime(reply.el, payload?.ts || new Date().toISOString());
     request.done = true;
+    request.stored = payload?.stored ?? null;
     if (state.preferences?.auto_fold_steps !== false) {
       // a reader not at the bottom keeps the groups in view open; the redraw from saved history just after keeps the same ones open
       const open = !request.errored && isCurrent(request) ? reply.foldSteps?.({ box: $("messages"), atBottom: stuckToBottom }) ?? [] : null;
@@ -15339,6 +15358,9 @@ async function liveSyncCheck(pushed = false) {
   const agentId = state.agentId;
   const chatId = state.chatId;
   if (!pushed && Date.now() - liveSync.last < liveSyncDelay(Boolean(liveSync.source))) return;
+  // this page's own reply is running: its reader owns the view and the answer would be dropped below; the end of the reply
+  // settles the summary (rememberLiveSummary) and a change after it still comes as its own notice or poll
+  if (isGenerating(agentId, chatId)) return;
   const key = chatKey(agentId, chatId);
   const session = state.session;
   liveSync.busy = true;

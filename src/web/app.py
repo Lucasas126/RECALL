@@ -8,7 +8,7 @@ import time
 from queue import Empty
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import AsyncIterator, Iterator, Literal, Optional
+from typing import AsyncIterator, Callable, Iterator, Literal, Optional
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
@@ -290,6 +290,7 @@ def _sse(event: str, data, generation_id: str = "") -> str:
     return f"{event_id}event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
+REPLY_OUTCOME_LIMIT = 25  # shown turns the end of a reply reports (the web page's first window of a chat)
 CHANGES_HEARTBEAT_SECONDS = 20.0  # a comment line this often keeps proxies from closing an idle stream
 _CHANGES_POLL_SECONDS = 2.0  # how often the stream looks again, so a closed connection is noticed and unsubscribed
 
@@ -335,8 +336,13 @@ def _chat_replaced_stream(chat: dict, stream: Iterator[str]) -> Iterator[str]:
     yield from stream
 
 
-def _event_stream(events, language: str, user_id: str, agent_id: str, chat_id: str) -> Iterator[str]:
-    """Format a reply's events as SSE; failures are reported in-band and `done` always closes the stream."""
+def _event_stream(
+    events, language: str, user_id: str, agent_id: str, chat_id: str, outcome: Optional[Callable[[], dict]] = None,
+) -> Iterator[str]:
+    """Format a reply's events as SSE; failures are reported in-band and `done` always closes the stream.
+
+    `outcome` (the stored state of the chat once the reply ended) rides on `done`, so the page does not read the chat
+    again to learn it; when it cannot be computed `done` carries nothing and the page reads the chat as before."""
     generation_id = ""
     turn_metadata = None
     try:
@@ -360,7 +366,13 @@ def _event_stream(events, language: str, user_id: str, agent_id: str, chat_id: s
     except Exception as e:  # the response has started: report the failure in-band
         logger.exception("reply failed for %s/%s/%s", user_id, agent_id, chat_id)
         yield _sse("error", _error_payload(language, e), generation_id)
-    yield _sse("done", "", generation_id)
+    stored = ""
+    if outcome is not None:
+        try:
+            stored = {"stored": outcome()}
+        except Exception:
+            logger.warning("could not read the stored state of %s/%s/%s for the end of the reply", user_id, agent_id, chat_id, exc_info=True)
+    yield _sse("done", stored, generation_id)
 
 
 def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Optional[bool] = None) -> FastAPI:
@@ -973,7 +985,10 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
             )
             chat_id = replaced["id"]
 
-        stream = _event_stream(events, language, owner, agent_id, chat_id)
+        stream = _event_stream(
+            events, language, owner, agent_id, chat_id,
+            lambda: service.reply_outcome(owner, agent_id, chat_id, limit=REPLY_OUTCOME_LIMIT),
+        )
         if replaced is not None:
             stream = _chat_replaced_stream(replaced, stream)
         return StreamingResponse(

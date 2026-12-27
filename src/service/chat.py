@@ -2792,6 +2792,22 @@ class ChatService:
             **self.get_chat_models(user_id, agent_id, chat_id),
         }
 
+    def reply_outcome(self, user_id: str, agent_id: str, chat_id: str, *, limit: int) -> dict:
+        """What a page needs once its reply ended, so it does not read the chat again: the turn count, whether a run
+        is still going (a queued message took over) and, for the last `limit` shown turns, the user turns with their
+        stored index (`{index, source?}`) plus the `window` that says what is left out (same meaning as `get_chat`)."""
+        conversations = self._conversations(user_id, agent_id)
+        active = self.chat_active(user_id, agent_id, chat_id)
+        turns, window = conversations.window(chat_id, limit=limit, drop_checkpoint=active)
+        return {
+            "chat": {"turns": conversations.turn_count(chat_id), "active": active},
+            "messages": [
+                {"index": position, "role": "user", **({"source": turn["source"]} if turn.get("source") else {})}
+                for position, turn in turns if turn.get("role") == "user"
+            ],
+            "window": window,
+        }
+
     def get_chat_models(self, user_id: str, agent_id: str, chat_id: str) -> dict:
         """Return effective models and overrides without reading conversation history."""
         conversations = self._conversations(user_id, agent_id)

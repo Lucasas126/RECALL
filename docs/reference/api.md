@@ -189,6 +189,11 @@ original `messages` request is unchanged; closing a viewer does not cancel the r
 when no reply is running, meaning the saved chat is complete; `404` unknown chat; `401` not logged in. The replay is
 dropped when the reply ends, so after `204` read `GET .../chats/<chat_id>`.
 
+On the `messages`, `queue/send` and `stream` streams the final `done` event carries `{"stored": {...}}` (the data is `""` when
+the stored state could not be read): `chat` (`turns`, `active`), `messages` (the user turns of the last 25 shown ones, each
+`{index, role: "user", source?}` with its stored `index`) and `window` (as in `GET .../chats/<chat_id>`). The web page edits and
+live-syncs from it instead of reading the chat again after every reply.
+
 The web stream emits `turn_metadata` (`{"provider": "chatgpt_subscription", "model": "chatgpt_subscription:example"}`)
 before the first text/reasoning or interrupted snapshot carrying that turn's resolved model. Reasoning and text
 SSE payloads remain strings. Stored assistant turns expose `provider` and `model` when recorded; clients must
