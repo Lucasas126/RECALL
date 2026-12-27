@@ -371,3 +371,21 @@ required before a title is generated. Behavior:
   or with `PUT /api/agents/<agent_id>/chats/<chat_id>/title` and `{"title": "..."}`. the
   title is trimmed to one line of 1-60 characters (otherwise `400`) and replaces the
   stored one; automatic naming never overwrites an existing title
+
+## logging
+
+```yaml
+logging:
+  level: INFO           # DEBUG, INFO, WARNING, ERROR or CRITICAL
+  retention_days: 14    # rotated files older than this are deleted
+  max_total_mb: 500     # above this total the oldest rotated files go first
+  max_file_mb: 50       # a file rotates early above this size
+```
+
+Each process writes one JSON-lines file in the logs folder (`web.jsonl`, `telegram.jsonl`, `cli.jsonl`), rolled at local midnight to `<run>.YYYY-MM-DD.jsonl`. The environment variable `RECALL_LOG_LEVEL` overrides `level`. Records contain only technical data: the message template, arguments reduced to kinds and sizes, an allowlist of fields (`user_id`, `error_code`, `status_code`, `provider`, `model`, `tool`, `duration_ms`, `count`, ...) and, for exceptions, the type and code frames without the message. Cleanup removes only rotated files of this layout; older `<timestamp>_<run>` folders and any other file are never touched. Read the files with `python -m src.utils.logview`.
+
+```
+python -m src.utils.logview [web|telegram|cli] [--level WARNING] [--since 2h] [--user ID] [--follow] [--dir PATH]
+```
+
+prints `time LEVEL component event key=value ...`, oldest first; `--follow` (needs a run) keeps printing new lines of the live file.

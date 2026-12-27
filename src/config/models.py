@@ -194,6 +194,17 @@ class ChatNamingConfig(BaseModel):
         return value
 
 
+class LoggingConfig(BaseModel):
+    """Framework-wide log settings; the RECALL_LOG_LEVEL environment variable overrides `level`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+    retention_days: int = Field(default=14, ge=1, strict=True)   # rotated files older than this are deleted
+    max_total_mb: int = Field(default=500, ge=1, strict=True)    # oldest rotated files go first above this total
+    max_file_mb: int = Field(default=50, ge=1, strict=True)      # a file rotates early above this size
+
+
 class ApprovalExplainConfig(BaseModel):
     """Framework-wide small model that explains an approval card in a sentence or two; api_key names an environment variable."""
 

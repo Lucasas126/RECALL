@@ -7,7 +7,7 @@ from pathlib import Path
 import yaml
 
 from src.config.models import (
-    ApprovalExplainConfig, ApprovalReviewConfig, AssociativeMemoryConfig, ChatNamingConfig, ClaudeLoginSettings, FilePanelSettings, IndexConfig, McpSettings, MemoryLimits, OrchestratorConfig, PdfConfig, PromptCacheConfig, SpeechToTextConfig, TavilyConfig, TerminalSettings, UploadsConfig,
+    ApprovalExplainConfig, ApprovalReviewConfig, AssociativeMemoryConfig, ChatNamingConfig, ClaudeLoginSettings, FilePanelSettings, IndexConfig, LoggingConfig, McpSettings, MemoryLimits, OrchestratorConfig, PdfConfig, PromptCacheConfig, SpeechToTextConfig, TavilyConfig, TerminalSettings, UploadsConfig,
     AgentMemoryLimits, SubagentSettings, VideoDecompositionConfig,
 )
 
@@ -33,7 +33,19 @@ _pdf = _raw["pdf"]
 # ------------------------------------------------------------------ paths
 CONFIG_DIR = Path(_paths["config_dir"])  # user & agent yaml configs
 DATA_DIR = Path(_paths["data_dir"])      # per-agent data plane (sources + index)
-LOGS_DIR = Path(_paths["logs_dir"])      # per-run log folders
+LOGS_DIR = Path(_paths["logs_dir"])      # <run>.jsonl log files (and legacy per-run folders)
+
+# ------------------------------------------------------------------ logging
+LOGGING = LoggingConfig.model_validate(_raw.get("logging") or {})
+
+
+def parse_log_level(yaml_value: str, env_value: str | None = None) -> int:
+    """The log level as a `logging` number: `logging.level`, overridden by the RECALL_LOG_LEVEL environment variable."""
+    name = env_value.strip().upper() if env_value is not None and env_value.strip() else yaml_value
+    level = {"DEBUG": 10, "INFO": 20, "WARNING": 30, "ERROR": 40, "CRITICAL": 50}.get(name)
+    if level is None:
+        raise ValueError(f"RECALL_LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR or CRITICAL, got {env_value!r}")
+    return level
 
 # ------------------------------------------------------------------ user folders
 _folders = _raw.get("folders") or {}
