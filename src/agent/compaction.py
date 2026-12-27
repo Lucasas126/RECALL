@@ -142,6 +142,19 @@ def thresholds(config: CompactionConfig, window: int) -> tuple[Optional[int], in
     return window * config.trigger // 100, window * config.keep_recent // 100
 
 
+def effective_config(config: CompactionConfig, preferred_percent: Optional[int]) -> tuple[CompactionConfig, str]:
+    """The compaction settings in force and where the trigger comes from: "preference" or "agent".
+
+    The user's trigger preference replaces the trigger only for an agent that keeps the default compaction (percent
+    units, default trigger and `keep_recent`); an agent with its own numbers keeps them.
+    """
+    default = CompactionConfig()
+    uses_defaults = (config.mode, config.trigger, config.keep_recent) == (default.mode, default.trigger, default.keep_recent)
+    if preferred_percent is None or not uses_defaults or preferred_percent == config.trigger:
+        return config, "agent"
+    return config.model_copy(update={"trigger": preferred_percent}), "preference"
+
+
 def split(
     messages: list[dict], total_tokens: int, keep_tokens: int, *, force: bool = False, extra_chars: int = 0,
     keep_share: Optional[float] = None,

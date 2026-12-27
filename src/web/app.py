@@ -180,6 +180,10 @@ class ChatApprovalModeIn(BaseModel):
     mode: ApprovalMode | None  # null: follow the user's default
 
 
+class ChatCompactionIn(BaseModel):
+    auto: bool = Field(strict=True)
+
+
 class ChatCreateIn(BaseModel):
     disposable: bool = Field(default=False, strict=True)
 
@@ -816,6 +820,12 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
         agent_id: str, chat_id: str, body: ChatApprovalModeIn, owner: str = Depends(agent_owner),
     ):
         return service.set_chat_approval_mode(owner, agent_id, chat_id, body.mode)
+
+    @app.put("/api/agents/{agent_id}/chats/{chat_id}/compaction")
+    def set_chat_compaction(
+        agent_id: str, chat_id: str, body: ChatCompactionIn, owner: str = Depends(agent_owner),
+    ):
+        return service.set_chat_compaction_auto(owner, agent_id, chat_id, body.auto)
 
     @app.put("/api/agents/{agent_id}/chats/{chat_id}/title")
     def rename_chat(

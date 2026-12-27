@@ -285,6 +285,14 @@ index, so details can still be found with associative memory or the agent's memo
 - **Settings** (per agent, `chat_config.compaction` in [agent.yaml](../reference/agent-yaml.md), web: Agents > Basic >
   Advanced): `enabled` (true), `mode` (`percent` of the model's window, or `tokens`), `trigger` (50), `keep_recent` (20)
   and `model` (`claude_subscription:haiku`, the user's own Claude login; null uses the chat's own model).
+- **Per chat and trigger preference** (web): the context ring's panel has an *Automatic compaction* switch for the open
+  chat only (stored with the chat, kept across reloads) and a *Compact now* button, which runs `/compact` and works with
+  the switch off. With the switch off the chat is not compacted before or after a reply; when the context nears the
+  window (90 %) the oldest messages are still cut as a last resort, and the panel warns about it. Settings > Chats has
+  the automatic trigger in percent of the window (21-90, default 50). It applies live to agents that keep the default
+  compaction (percent units, trigger 50, `keep_recent` 20); an agent with its own trigger, `tokens` units or
+  `keep_recent` keeps them, and the panel names which one is in force. Agents with compaction disabled or without
+  memory ignore both.
 - **Stored**: a `compaction` turn in the chat's JSONL with the notes and the tokens before and after; a reloaded chat
   starts from the latest one. The web shows it as a divider with the tokens before and after and the share kept (marked
   when it came from `/compact`).

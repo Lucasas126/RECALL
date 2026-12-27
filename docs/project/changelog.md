@@ -5,6 +5,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Web: the context ring's panel has an *Automatic compaction* switch (this chat only, kept across reloads, with the trigger in force and a warning while it is off) and a *Compact now* button that runs `/compact`. Settings > Chats has a trigger in percent of the window (21-90, default 50) that applies live to agents with the default compaction; agents with their own trigger or units keep them. The 90 % safety cutoff does not depend on the switch.
 - Web: a subtle hover tint marks the line under the pointer in the text reader and in the code of unified and split diffs. Selection, copy, wrapping and the added and deleted colours are unchanged; touch screens get no hover.
 - Web: the local Changes list of a Git project shows every mark of a file in one centred column on the right (the staged mark keeps its outline). Group headers (Staged, Not staged...) are full-width buttons with a count; folding a group lasts until the project or agent changes, and survives a Git refresh. The folder of a file is shown beside its name when there is room.
 
