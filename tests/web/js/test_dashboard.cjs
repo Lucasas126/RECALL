@@ -30,6 +30,6 @@ test("cells show a gap as an en dash and group thousands", () => {
 });
 
 test("every section and range is listed", () => {
-  assert.deepEqual(D.SECTIONS.map(([id]) => id), ["overview", "tokens", "errors", "system", "deployments"]);
+  assert.deepEqual(D.SECTIONS.map(([id]) => id), ["overview", "tokens", "performance", "errors", "system", "deployments"]);
   assert.deepEqual(D.RANGES.map(([id]) => id), ["7d", "30d", "90d", "1y"]);
 });

@@ -11,6 +11,8 @@ FUNCTIONS = ("chat", "tools", "memory", "dream")
 PROVIDERS = ("provider-a", "provider-b", "local")
 ERROR_TYPES = ("timeout", "rate_limit", "tool_failed", "invalid_input")
 USERS = ("user-a", "user-b")
+LLM_PROVIDERS = {"openrouter": "OpenRouter", "claude_subscription": "Claude subscription", "chatgpt_subscription": "ChatGPT subscription"}
+MIN_SAMPLES = 5  # below this a percentile means nothing: the point is a gap (None), never 0
 
 
 def _steps(filters: MetricsFilter) -> list:
@@ -49,6 +51,60 @@ class SyntheticSource:
         marks = [(len(steps) // 3, "release", "Release 1.4.0"), (len(steps) * 2 // 3, "release", "Release 1.5.0")]
         return [{"at": steps[i].isoformat(), "label": label, "kind": kind} for i, kind, label in marks if steps]
 
+    def _samples(self, filters: MetricsFilter) -> list[int]:
+        """Requests per bucket; a few buckets are nearly empty so the gaps show."""
+        rng = self._rng("samples", filters)
+        factor = 0.4 if filters.user else 1.0
+        counts = [int(rng.uniform(20, 120) * factor * (7 if filters.bucket == "week" else 1)) for _ in _steps(filters)]
+        for i in range(2, len(counts), 7):
+            counts[i] = rng.randint(0, MIN_SAMPLES - 1)
+        return counts
+
+    def _timing(self, name: str, keys, filters: MetricsFilter, base: float, labels: dict | None = None, spread: float = 0.35) -> list[dict]:
+        """Median series in ms (or any unit) per key; one per key, a gap where the bucket had no samples."""
+        rng = self._rng(name, filters)
+        counts = self._samples(filters)
+        result = []
+        for key in keys:
+            level = base * rng.uniform(0.6, 1.4)
+            points = [[at.isoformat(), None if n == 0 else round(level * rng.uniform(1 - spread, 1 + spread), 1)]
+                      for at, n in zip(_steps(filters), counts)]
+            result.append({"key": key, "label": (labels or {}).get(key, key.replace("_", " ").title()), "points": points})
+        return result
+
+    def _response_time(self, filters: MetricsFilter) -> list[dict]:
+        counts = self._samples(filters)
+        median = self._timing("resp", ("median",), filters, 2400, {"median": "Median"})[0]
+        rng = self._rng("resp95", filters)
+        p95 = [[at, None if n < MIN_SAMPLES or m is None else round(m * rng.uniform(2.2, 3.4), 1)]
+               for (at, m), n in zip(median["points"], counts)]
+        return [median, {"key": "p95", "label": "95th percentile", "points": p95}]
+
+    def performance(self, filters: MetricsFilter) -> dict:
+        marks, bucket = self._markers(filters), filters.bucket
+        counts = [[at.isoformat(), n] for at, n in zip(_steps(filters), self._samples(filters))]
+        tool_keys = {"tool_execution": "Tool execution"}
+        return {"kpis": [], "tables": [], "charts": [
+            make_chart("perf_response", "Response time", "line", "time", "ms", self._response_time(filters), markers=marks, bucket=bucket,
+                       subtitle="Median and 95th percentile; the percentile is blank where a bucket has fewer than 5 samples"),
+            make_chart("perf_ttft", "Time to first token", "line", "time", "ms",
+                       self._timing("ttft", tuple(LLM_PROVIDERS), filters, 900, LLM_PROVIDERS), subtitle="Median per provider",
+                       markers=marks, bucket=bucket),
+            make_chart("perf_speed", "Output speed", "line", "time", "count",
+                       self._timing("speed", tuple(LLM_PROVIDERS), filters, 60, LLM_PROVIDERS), subtitle="Median tokens per second per provider",
+                       markers=marks, bucket=bucket),
+            make_chart("perf_memory_latency", "Associative memory latency", "line", "time", "ms",
+                       self._timing("assoc", ("query_generation", "search"), filters, 400, {"query_generation": "Query generation", "search": "Search"}),
+                       subtitle="Median", markers=marks, bucket=bucket),
+            make_chart("perf_tools", "Tool execution time", "line", "time", "ms", self._timing("tools", tuple(tool_keys), filters, 1500, tool_keys),
+                       subtitle="Median, without the wait for approval", markers=marks, bucket=bucket),
+            make_chart("perf_approval", "Approval wait time", "line", "time", "ms",
+                       self._timing("approval", ("approval_wait",), filters, 45_000, {"approval_wait": "Approval wait"}, spread=0.8),
+                       subtitle="Median; a person deciding, not processing time", markers=marks, bucket=bucket),
+            make_chart("perf_samples", "Samples per bucket", "bar", "time", "count", [{"key": "samples", "label": "Requests", "points": counts}],
+                       subtitle="Low-volume buckets give weak percentiles", bucket=bucket),
+        ]}
+
     def overview(self, filters: MetricsFilter) -> dict:
         tokens = self._series("fn", FUNCTIONS, filters, 120_000)
         errors = self._series("err", ERROR_TYPES, filters, 12)
@@ -65,6 +121,8 @@ class SyntheticSource:
                 make_chart("tokens_by_function", "Tokens by function", _stacked_kind(filters), "time", "tokens", tokens, stack="absolute",
                            markers=self._markers(filters), bucket=filters.bucket),
                 make_chart("errors_by_type", "Errors by type", _stacked_kind(filters), "time", "count", errors, stack="absolute",
+                           markers=self._markers(filters), bucket=filters.bucket),
+                make_chart("overview_response", "Median response time", "line", "time", "ms", self._response_time(filters)[:1],
                            markers=self._markers(filters), bucket=filters.bucket),
             ],
             "tables": [],
