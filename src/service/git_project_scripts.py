@@ -453,7 +453,7 @@ export GIT_LITERAL_PATHSPECS=1
 # its content or of any other file. needs: root (the current folder), tmp, limit (digits), path (one literal relative file) and
 # statekind. Inputs: staged = the HEAD id, the HEAD entry and the index entry of the path; unstaged = the index entry and the
 # identity of the working tree path; net = all three. The working tree identity is one `stat` of the path (type, device, inode, size,
-# mtime and ctime with sub-second digits, mode) when no component is a symlink, `link` when one is, `absent` when a component is
+# mtime and ctime with sub-second digits, mode) when no component is a symlink, `link` when one is, `nonfile` when a component is
 # missing; no file is opened or read. Exit 22 invalid path or kind, 11 anything inconsistent. Prints one line:
 #   @FILESTATE 1 <64 hex>
 _FILE_STATE = _FILE_DIFF_PATH + r"""
@@ -467,7 +467,7 @@ command -v sha256sum >/dev/null 2>&1 || exit 11
 # has no LF at all (a legal descendant name may hold LF or TAB, and a record holding LF is never `<fields><TAB>path`) and EVERY
 # record is `<fields><TAB>` followed by exactly `path` after the FIRST tab (a descendant like `path/x<TAB>path` never matches).
 # Anything else (a directory, a cut or partly parsed listing) contributes the stable marker `nonfile`; nothing partial is ever
-# hashed. The HEAD commit id is never hashed (a commit moves with any file), only the entry of `path` in it. HEAD blobs must be mode 100644 or 100755. A non-file in the working tree is `nonfile` too. A path is never a TAB.
+# hashed. No entry, a directory and a missing path are all `nonfile`, so the first or last child of a directory never moves its token. The HEAD commit id is never hashed (a commit moves with any file), only the entry of `path` in it. HEAD blobs must be mode 100644 or 100755. A non-file in the working tree is `nonfile` too. A path is never a TAB.
 fstab=$(printf '\t')
 fsexact() {
   fsway=$1
@@ -477,7 +477,7 @@ fsexact() {
   if [ "$fssz" -gt 65536 ]; then printf 'nonfile\n'; return 0; fi
   [ "$(cat "$tmp/fs.cut" 2>/dev/null)" = 0 ] || return 1
   fsk=$(tr -cd '\000' < "$tmp/fs.l" | wc -c | tr -d ' ')
-  [ "$fsk" = 0 ] && return 0
+  if [ "$fsk" = 0 ]; then printf 'nonfile\n'; return 0; fi
   if [ "$fsk" -gt 3 ] || [ "$(tr -cd '\n' < "$tmp/fs.l" | wc -c | tr -d ' ')" != 0 ] \
      || [ "$(tail -c 1 "$tmp/fs.l" | od -An -tx1 | tr -d ' ')" != 00 ]; then printf 'nonfile\n'; return 0; fi
   tr '\000' '\n' < "$tmp/fs.l" > "$tmp/fs.r"
@@ -500,7 +500,7 @@ fswt() {
     if [ "$part" = "$rest" ]; then rest=; else rest=${rest#*/}; fi
     cur=$cur/$part
     if [ -L "$cur" ]; then printf 'link\n'; return 0; fi
-    if [ ! -e "$cur" ]; then printf 'absent\n'; return 0; fi
+    if [ ! -e "$cur" ]; then printf 'nonfile\n'; return 0; fi
   done
   if [ ! -f "$cur" ]; then printf 'nonfile\n'; return 0; fi
   stat -c '%F:%d:%i:%s:%Y.%y:%Z.%z:%f' -- "$cur" 2>/dev/null

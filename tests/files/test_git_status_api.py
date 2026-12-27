@@ -417,6 +417,36 @@ class StatusApiTests(PanelFixture):
         git(self.repo, "add", ".")
         self.assertNotEqual(self.state(file="f", kind="staged"), before)
 
+    def test_the_first_and_last_child_of_an_empty_directory_never_move_its_token(self) -> None:
+        (self.repo / "e").mkdir()  # an existing empty directory (git does not track it)
+        for kind in ("staged", "unstaged", "net"):
+            with self.subTest(kind=kind):
+                before = self.state(file="e", kind=kind)
+                (self.repo / "e" / "k.txt").write_text("1")
+                git(self.repo, "add", "e/k.txt")  # first child, staged
+                self.assertEqual(self.state(file="e", kind=kind), before)
+                git(self.repo, "commit", "-q", "-m", "first child")  # then committed
+                self.assertEqual(self.state(file="e", kind=kind), before)
+                git(self.repo, "rm", "-q", "--cached", "e/k.txt")  # last child, staged away (the directory stays on disk)
+                self.assertEqual(self.state(file="e", kind=kind), before)
+                git(self.repo, "commit", "-q", "-m", "last child")
+                self.assertEqual(self.state(file="e", kind=kind), before)
+
+    def test_exact_regular_file_transitions_still_move_the_token(self) -> None:
+        for kind in ("staged", "net"):
+            with self.subTest(kind=kind):
+                absent = self.state(file="n.txt", kind=kind)
+                (self.repo / "n.txt").write_text("1")
+                git(self.repo, "add", "n.txt")
+                added = self.state(file="n.txt", kind=kind)
+                self.assertNotEqual(added, absent)
+                git(self.repo, "commit", "-q", "-m", "add n")
+                committed = self.state(file="n.txt", kind=kind)
+                self.assertNotEqual(committed, added)
+                git(self.repo, "rm", "-q", "-f", "n.txt")
+                self.assertNotEqual(self.state(file="n.txt", kind=kind), committed)
+                git(self.repo, "reset", "-q", "--hard", "HEAD~1")
+
     def test_an_indexed_directory_absent_on_disk_ignores_its_children(self) -> None:
         self._tree()
         import shutil
