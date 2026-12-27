@@ -65,6 +65,7 @@ from src.core.sources.folders import folder_path_problem
 from src.providers.decisions import DecisionError, decide_choice
 from src.core.sources.agent_files import AgentFilesSource, MemoryTarget
 from src.core.sources.conversations import (
+    error_cards,
     AUTOMATION_ORIGIN, DEFAULT_DISPOSABLE_RETENTION_DAYS, ChatModel, ConversationsSource, _strip_title_label,
 )
 from src.core.sources.registry import SourceRegistry
@@ -2766,13 +2767,19 @@ class ChatService:
                         "source", "task_ids",  # a wake turn: a subagent result, not written by the user
                         "task_brief", "task_message",  # a worker chat's first message / follow-up, structured for the UI
                         "tokens_before", "tokens_after", "manual", "kept_percent",
-                        "author_agent", "author_name", "mention", "mention_from",  # an @mention: who wrote the reply / whom the user asked  # a compaction turn: the divider shows the reduction
+                        "author_agent", "author_name", "mention", "mention_from",
+                        "error", "error_id", "background",  # a failed reply: {code, message}, shown as a card  # an @mention: who wrote the reply / whom the user asked  # a compaction turn: the divider shows the reduction
                     )
                     if t.get(k) is not None
                 },
             }
             for position, t in turns
         ]
+        if any(m.get("role") == "error" for m in messages):
+            hidden = self._dismissed_errors(conversations, chat_id)
+            for m in messages:
+                if m.get("role") == "error":
+                    m["dismissed"] = m.get("error_id") in hidden
         names: dict[str, str] = {}  # each author's display name, resolved once per call
         for message in messages:
             if message.get("author"):
@@ -4811,6 +4818,12 @@ class ChatService:
         with run_context(context):
             for event in self._run(user_id, agent_id, slot, run):
                 run.events.put(event)
+
+    @staticmethod
+    def _dismissed_errors(conversations: ConversationsSource, chat_id: str) -> set[str]:
+        """Ids of the error turns a dismissal marker hides (the markers are not part of any window)."""
+        cards = error_cards(conversations.load(chat_id, light=True))
+        return {c["error_id"] for c in cards if c["dismissed"] and c.get("error_id")}
 
     @staticmethod
     def _is_background(run: _MessageRun) -> bool:

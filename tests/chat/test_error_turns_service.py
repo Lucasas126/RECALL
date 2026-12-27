@@ -66,3 +66,16 @@ class ErrorRulesTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GetChatTests(unittest.TestCase):
+    def test_dismissed_state_is_computed_from_markers(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            source = ConversationsSource(Path(directory))
+            chat = source.create()
+            source.append(chat, "user", "hi")
+            first = source.append_error(chat, "a", "one")
+            source.append_error(chat, "b", "two")
+            source.dismiss_errors(chat, [first["error_id"]])
+            hidden = ChatService._dismissed_errors(source, chat)
+            self.assertEqual(hidden, {first["error_id"]})
