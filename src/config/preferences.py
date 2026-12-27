@@ -137,21 +137,6 @@ class UserPreferences(BaseModel):
     # whether the dreams indicator under the composer also lists hidden agents (one with a running dream is always listed)
     dreams_show_hidden: bool = Field(default=False, strict=True)
 
-    @model_validator(mode="before")
-    @classmethod
-    def _drop_legacy_background(cls, data: object) -> object:
-        # the single background (`background_color` + `background_mode`) was replaced by one slot per theme: files and requests
-        # that still carry the old keys keep loading, and the old values are ignored
-        if isinstance(data, dict) and ("background_color" in data or "background_mode" in data):
-            return {key: value for key, value in data.items() if key not in ("background_color", "background_mode")}
-        return data
-
-    @field_validator("accent", mode="before")
-    @classmethod
-    def _gold_is_orange(cls, value: object) -> object:
-        # "gold" was a swatch before it became "orange"; saved choices keep loading
-        return "orange" if value == "gold" else value
-
     @field_validator("approval_review_prompt", "stt_prompt")
     @classmethod
     def _blank_prompt_is_none(cls, value: str | None) -> str | None:

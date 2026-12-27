@@ -15,7 +15,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.middleware.sessions import SessionMiddleware
 
 from src.config.agents import AgentConflict, MaxLevelConflict, UnknownApprovalRule
@@ -68,6 +68,24 @@ _SESSION_RENEWED_KEY = "renewed_at"
 VOICE_TRANSCRIPTION_MAX_BYTES = 10 * 1024 * 1024  # the web UI's own limit for one recording
 SESSION_MAX_AGE = 60 * 60 * 24 * 30  # a session lasts 30 days from the last renewal
 SESSION_RENEW_AFTER = 60 * 60 * 24  # an active session is re-signed at most once a day
+
+
+class PreferencesPatchIn(UserPreferences):
+    """The preferences PATCH body, tolerant of browsers that still run the previous web UI.
+
+    Remove in 0.15 (see docs/project/backlog.md): an old page may still send the single `background_color` /
+    `background_mode` (ignored) and the `gold` accent (now `orange`). Stored files are migrated (0001), not shimmed.
+    """
+
+    @model_validator(mode="before")
+    @classmethod
+    def _old_browser_keys(cls, data: object) -> object:
+        if not isinstance(data, dict):
+            return data
+        data = {key: value for key, value in data.items() if key not in ("background_color", "background_mode")}
+        if data.get("accent") == "gold":
+            data["accent"] = "orange"
+        return data
 
 
 class PlatformModelsIn(BaseModel):
@@ -580,7 +598,7 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
         return service.get_preferences(user_id)
 
     @app.patch("/api/preferences")
-    def update_preferences(body: UserPreferences, user_id: str = Depends(current_user)):
+    def update_preferences(body: PreferencesPatchIn, user_id: str = Depends(current_user)):
         return service.update_preferences(user_id, body)
 
     @app.get("/api/models")
