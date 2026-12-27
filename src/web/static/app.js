@@ -1070,8 +1070,29 @@ function translateModelDialog() {
   updateModelControls();
 }
 
+// The Appearance block of the settings (accent and the two backgrounds) is plain markup in English: every text, label and
+// tooltip in it is translated from the English kept the first time, so switching the language back and forth is exact.
+// Notes the panel writes itself (and the preset names) ask `recallAppearance.translate`.
+function translateAppearance() {
+  const appearance = globalThis.recallAppearance;
+  if (appearance) appearance.translate = (text) => tr(text);
+  for (const element of document.querySelectorAll(".appearance h3, .appearance legend, .appearance p.model-note:not([id]), .appearance .sw > span:not(.dot), .appearance button.icon-btn")) {
+    element.dataset.en ??= element.textContent;
+    element.textContent = tr(element.dataset.en);
+  }
+  for (const element of document.querySelectorAll(".appearance [aria-label], .appearance [title], .appearance [placeholder]")) {
+    for (const [attribute, key] of [["aria-label", "enLabel"], ["title", "enTitle"], ["placeholder", "enPlaceholder"]]) {
+      if (!element.hasAttribute(attribute)) continue;
+      element.dataset[key] ??= element.getAttribute(attribute);
+      element.setAttribute(attribute, tr(element.dataset[key]));
+    }
+  }
+  appearance?.apply({});   // draws the notes again in the current language
+}
+
 function translateInterface() {
   renderVersion();
+  translateAppearance();
   renderMessageQueue();
   updateSendButton();
   for (const [id, text] of [

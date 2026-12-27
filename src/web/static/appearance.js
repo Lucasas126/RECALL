@@ -177,8 +177,11 @@
     const accent = accentId(read(ACCENT_KEY));
     return { accent: accent === "custom" || ACCENTS.includes(accent) ? accent : null, accent_color: validColour(read(CUSTOM_KEY)), background_dark: validColour(read(BG_KEYS.dark)), background_light: validColour(read(BG_KEYS.light)) };
   };
+  // texts the panel draws itself (notes, preset names) go through `translate`, which app.js replaces once the language is known
+  const t = (text) => globalThis.recallAppearance.translate(text);
   globalThis.recallAppearance = {
     snapshot,
+    translate: (text) => text,
     presets: BACKGROUND_PRESETS,
     onChange: (listener) => { listeners.push(listener); },
     // apply values from the server (keys left out or null are kept) and refresh the local copy
@@ -301,7 +304,7 @@
       },
       describe: (hex) => {
         const applied = accentVariables(hex, currentTheme())["--accent"];
-        return { preview: applied, note: applied === hex ? "" : "Adjusted slightly so it stays readable in this theme." };
+        return { preview: applied, note: applied === hex ? "" : t("Adjusted slightly so it stays readable in this theme.") };
       },
       extra: (hex) => { if (customSwatch) { customSwatch.style.setProperty("--d", hex); customSwatch.style.setProperty("--l", hex); } },
     });
@@ -320,8 +323,8 @@
         button.dataset.mode = preset.mode;
         button.dataset.colour = preset.color;
         button.style.background = preset.color;
-        button.setAttribute("aria-label", preset.name);
-        button.title = preset.name;
+        button.setAttribute("aria-label", t(preset.name));
+        button.title = t(preset.name);
         button.addEventListener("click", () => commit(preset.color));
         presetBox.append(button);
         buttons.push([preset, button]);
@@ -340,7 +343,7 @@
           button.classList.toggle("active", active);
         }
         if (reset) reset.disabled = !background[theme];
-        if (note) note.textContent = background[theme] && contrast(BG_TEXT[theme].text, background[theme]) < MIN_CONTRAST ? "The text may be hard to read on this colour." : "";
+        if (note) note.textContent = background[theme] && contrast(BG_TEXT[theme].text, background[theme]) < MIN_CONTRAST ? t("The text may be hard to read on this colour.") : "";
         picker.paint();
       };
       function commit(color, resync = true) {
