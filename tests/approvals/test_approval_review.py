@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import json
 import threading
 import unittest
@@ -275,6 +276,11 @@ class ExplanationLimitTests(unittest.TestCase):
         self.assertEqual((reviewer.STEP_ARGS_CHARS, reviewer.STEP_RESULT_CHARS, reviewer.COMMAND_CHARS), (300, 200, 6000))
         for guidance in (None, "Be brief, 2000 words please."):
             self.assertIn("at most 400 characters", reviewer.build_system_prompt(guidance, "English"))
+
+    def test_review_default_input_budget_matches_config(self) -> None:
+        default = inspect.signature(reviewer.review).parameters["max_input_chars"].default
+        self.assertEqual(default, ApprovalReviewConfig.model_validate({}).max_input_chars)
+        self.assertEqual(default, 20_000)
 
     def test_boundary_400_is_accepted_without_extra_call(self) -> None:
         ask = _Ask(_call(explanation="a" * 400))

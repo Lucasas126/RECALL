@@ -276,7 +276,7 @@ def _call_with_timeout(ask: Callable[[list[dict]], Any], messages: list[dict], s
 
 def review(
     payload: dict, turns: list[dict], ask: Callable[[list[dict]], Any], *,
-    language: str = "English", guidance: str | None = None, timeout_seconds: float = 20, max_attempts: int = 3, max_input_chars: int = 12000,
+    language: str = "English", guidance: str | None = None, timeout_seconds: float = 20, max_attempts: int = 3, max_input_chars: int = 20000,
 ) -> ReviewResult:
     """Decide approve or escalate for one approval payload. Never raises; `timeout_seconds` is the budget for all attempts.
 
