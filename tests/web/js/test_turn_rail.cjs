@@ -26,6 +26,17 @@ test("mark length starts at the minimum, grows with size and never passes the ca
   assert.ok(R.markLength(400) > R.markLength(100));
 });
 
+test("short, medium and long turns get clearly different marks", () => {
+  assert.ok(R.markLength(400) - R.markLength(40) >= 3 - 1e-9 || R.markLength(3000) - R.markLength(40) >= 3);
+  assert.ok(R.markLength(3000) - R.markLength(40) >= 3, "spread between a tiny and a long turn");
+  assert.equal(R.markLength(40), 3);
+  assert.equal(R.markLength(3000), 8);
+  assert.equal(R.markLength(1e7), 8, "a huge turn stays at the cap");
+  const short = R.markLength(150), medium = R.markLength(600), long = R.markLength(1800);
+  assert.ok(short < medium && medium < long);
+  assert.ok(medium - short >= 1 && long - medium >= 1);
+});
+
 test("turn sizes run from one start to the next and the last to the end", () => {
   assert.deepEqual(R.turnSizes([0, 100, 350], 400), [100, 250, 50]);
   assert.deepEqual(R.turnSizes([], 400), []);

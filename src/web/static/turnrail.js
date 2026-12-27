@@ -8,7 +8,7 @@
   // ------------------------------------------------------------------ pure helpers
   const MIN_TURNS = 3;        // fewer turns than this and the rail stays hidden
   const COLUMN_PX = 16;       // the width the rail reserves at the right of the chat text
-  const MIN_MARK_PX = 4;
+  const MIN_MARK_PX = 3;
   const MAX_MARK_PX = 8;      // a hard cap: a huge turn never makes a huge mark
   const MIN_PITCH_PX = 4;     // marks closer than this are grouped
   const MAX_PITCH_PX = 10;
@@ -18,11 +18,15 @@
   // The rail has something to show only from three turns on.
   const shouldShow = (count) => Number(count) >= MIN_TURNS;
 
-  // The length of a mark from the size of its turn (any positive measure, here its height in px): grows with the square
-  // root, starts at MIN_MARK_PX and never goes past MAX_MARK_PX.
+  // The length of a mark from the size of its turn (any positive measure, here its height in px): a logarithmic scale from
+  // MIN_MARK_PX at SHORT_TURN_PX or less to MAX_MARK_PX at LONG_TURN_PX or more, so short, medium and long turns look different.
+  const SHORT_TURN_PX = 80;
+  const LONG_TURN_PX = 3000;
   function markLength(size) {
-    const s = Math.max(0, Number(size) || 0);
-    return Math.min(MAX_MARK_PX, MIN_MARK_PX + 1.2 * Math.sqrt(s / 100));
+    const s = Number(size);
+    if (!(s > SHORT_TURN_PX)) return MIN_MARK_PX;
+    if (s >= LONG_TURN_PX) return MAX_MARK_PX;
+    return MIN_MARK_PX + (MAX_MARK_PX - MIN_MARK_PX) * (Math.log(s / SHORT_TURN_PX) / Math.log(LONG_TURN_PX / SHORT_TURN_PX));
   }
 
   // Sizes of the turns from the top of each one: a turn lasts until the next one starts, the last until `end`.
