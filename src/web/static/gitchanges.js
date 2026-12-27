@@ -118,6 +118,16 @@
         return null;
       }
     }
+    // A background refresh answered with a changed status: it replaces the data of the snapshot it was asked against, only while
+    // that snapshot is still the one shown (same agent, project and data, no explicit read running). Folds and groups are kept.
+    // Returns whether the screen changed; an identical answer changes nothing and draws nothing.
+    function applyRefresh(data, from) {
+      if (state.agent !== from.agent || state.key !== from.key || state.data !== from.data || state.status !== "ready") return false;
+      if (JSON.stringify(state.data) === JSON.stringify(data)) return false;
+      state.data = data;
+      emit();
+      return true;
+    }
     // The person left the project: an unfinished read is dropped.
     function forget() { token.load++; token.cmp++; Object.assign(state, { key: "", status: "idle", data: null, error: null, folded: new Set(), ...fresh() }); emit(); }
     // One explicit read of the comparison of HEAD with a local branch. Only the latest request of the same agent, project and
@@ -169,7 +179,7 @@
     // A group of the grouped list (staged, not staged...): open until the person folds it. Kept in memory with the project, never stored.
     function toggleGroup(id) { if (state.foldedGroups.has(id)) state.foldedGroups.delete(id); else state.foldedGroups.add(id); emit(); }
     function setAllFolders(paths, folded) { state[foldKey()] = folded ? new Set(paths) : new Set(); emit(); }
-    return { state, reset, load, loadCompare, forget, setMode, setRef, refresh, setView, toggleFolder, toggleGroup, setAllFolders };
+    return { state, reset, load, applyRefresh, loadCompare, forget, setMode, setRef, refresh, setView, toggleFolder, toggleGroup, setAllFolders };
   }
 
   // One file of a comparison: the status mark (centred, never staged-styled), the + and − texts from the answer, a word in place of
