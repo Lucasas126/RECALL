@@ -849,6 +849,7 @@ function tabDropIndex(centers, x) {
             })), { label: t("Choose a branch to compare with") }),
             setView: (id) => { focusKey = `view:${id}`; gitChanges.setView(id); },
             toggleFolder: (path) => { focusKey = `fold:${path}`; gitChanges.toggleFolder(path); },
+            toggleGroup: (id) => { focusKey = `group:${id}`; gitChanges.toggleGroup(id); },
             foldAll: (paths, folded) => gitChanges.setAllFolders(paths, folded),
             ...changeOpeners(),
           }));

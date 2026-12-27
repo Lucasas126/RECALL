@@ -175,9 +175,11 @@
       wrap.append(el("p", "fp-note", isCompare ? v.compare.emptyText : t("No changes outside the exclusions.")), el("p", "fp-note fp-chfoot", v.note));
       return wrap;
     }
-    const cell = (kind, mark) => {
-      const c = el("span", `fp-chcell fp-chcell-${kind}`);
-      if (mark) {
+    // One fixed right-hand column holds every mark of the row (the staged one first, outlined); the glyphs are centred in it.
+    const badges = (...marks) => {
+      const c = el("span", "fp-chcell fp-chcell-badges");
+      for (const mark of marks) {
+        if (!mark) continue;
         const g = el("span", `fp-glyph fp-glyph-${mark.tone}${mark.staged ? " fp-glyph-staged" : ""}`, mark.letter);
         g.setAttribute("role", "img");
         g.setAttribute("aria-label", mark.label);
@@ -204,10 +206,11 @@
       base.title = entry.path;
       top.append(base);
       if (entry.orig_path) top.append(el("span", "fp-chfrom", `\u2190 ${withFolder ? entry.orig_path.split("/").pop() : entry.orig_path}`));
+      // the folder sits after the name in the same line when there is room (the stylesheet wraps it to its own narrow line otherwise)
+      if (withFolder && entry.path.includes("/")) top.append(el("span", "fp-chdir", entry.path.replace(/\/$/, "").split("/").slice(0, -1).join("/")));
       nm.append(top);
-      if (withFolder && entry.path.includes("/")) nm.append(el("span", "fp-chdir", entry.path.replace(/\/$/, "").split("/").slice(0, -1).join("/")));
       if (entry.conflict) nm.append(el("span", "fp-chdir fp-chconf", entry.conflict));
-      row.append(nm, cell("staged", staged), cell("unstaged", unstaged));
+      row.append(nm, badges(staged, unstaged));
       return row;
     };
     if (isCompare) wrap.append(diffFiles(h, v, on));
@@ -224,7 +227,17 @@
       wrap.append(ul);
     } else {
       for (const g of v.groups) {
-        const hd = el("h3", "fp-chgroup", `${g.title} (${g.count})`);
+        const hd = el("h3", "fp-chgroup");
+        const toggle = el("button", "fp-chghead");
+        toggle.type = "button";
+        toggle.dataset.gp = `group:${g.id}`;
+        toggle.setAttribute("aria-expanded", String(g.open !== false));
+        toggle.setAttribute("aria-label", `${g.title} (${g.count})`);
+        toggle.append(icon(g.open === false ? "chevronright" : "chevron"), el("span", "fp-chgtitle", g.title), el("span", "fp-chgcount", String(g.count)));
+        toggle.addEventListener("click", () => on.toggleGroup && on.toggleGroup(g.id));
+        hd.append(toggle);
+        wrap.append(hd);
+        if (g.open === false) continue;
         const ul = el("ul", "fp-chrows");
         ul.setAttribute("aria-label", g.title);
         for (const item of g.items) {
@@ -235,7 +248,7 @@
           li.append(fileRow(e, e.path.replace(/\/$/, "").split("/").pop() + (e.is_dir ? "/" : ""), 0, staged, unstaged, true, g.id));
           ul.append(li);
         }
-        wrap.append(hd, ul);
+        wrap.append(ul);
       }
     }
     wrap.append(el("p", "fp-note fp-chfoot", v.note));

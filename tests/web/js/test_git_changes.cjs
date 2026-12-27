@@ -471,3 +471,22 @@ test("a zero count is hidden per side, never both slots dropped; the spoken labe
   assert.match(none.label, /0 added, 0 removed/);
   assert.equal(gc.diffFields(file("big.py", { additions: 12034, deletions: 11 })).add, "+12034");
 });
+
+test("group folds are in memory: a refresh of the same project keeps them, another project or agent resets them", async () => {
+  const { ctl } = make({ gitStatus: async () => status(sample()) });
+  await ctl.load("backend:orion", "app");
+  assert.equal(ctl.state.foldedGroups.size, 0);
+  ctl.toggleGroup("staged");
+  assert.ok(ctl.state.foldedGroups.has("staged"));
+  assert.equal(gc.view(ctl.state).groups.find((g) => g.id === "staged")?.open ?? true, false);
+  await ctl.load("backend:orion", "app");
+  assert.ok(ctl.state.foldedGroups.has("staged"), "same project");
+  await ctl.load("backend:orion", "other");
+  assert.equal(ctl.state.foldedGroups.size, 0, "another project");
+  ctl.toggleGroup("unstaged");
+  ctl.reset("example_agent");
+  assert.equal(ctl.state.foldedGroups.size, 0, "another agent");
+  ctl.toggleGroup("unstaged");
+  ctl.toggleGroup("unstaged");
+  assert.equal(ctl.state.foldedGroups.size, 0);
+});
