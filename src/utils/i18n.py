@@ -237,6 +237,23 @@ _SPANISH = {
     "That model is not available": "Ese modelo no está disponible",
     "Pick a different model for this chat.": "Elige otro modelo para este chat.",
     "The provider is busy": "El proveedor está saturado",
+    "Your Claude login is missing or has expired. Sign in again in Settings > Providers.": "Tu sesión de Claude falta o ha caducado. Vuelve a iniciarla en Ajustes > Proveedores.",
+    "The installed Claude Code is too old for this model. Update it on the computer running RECALL, or choose another model.": "El Claude Code instalado es demasiado antiguo para este modelo. Actualízalo en el ordenador que ejecuta RECALL, o elige otro modelo.",
+    "The plan or rate limit of the provider was reached. Wait a moment and try again, or choose another model.": "Se alcanzó el límite del plan o de peticiones del proveedor. Espera un momento y vuelve a intentarlo, o elige otro modelo.",
+    "Your ChatGPT sign-in is missing or has expired. Sign in again in Settings > Providers.": "Tu sesión de ChatGPT falta o ha caducado. Vuelve a iniciarla en Ajustes > Proveedores.",
+    "ChatGPT refused this account or model. Check that your plan includes it, or sign in again in Settings > Providers.": "ChatGPT rechazó esta cuenta o este modelo. Comprueba que tu plan lo incluye, o vuelve a iniciar sesión en Ajustes > Proveedores.",
+    "The ChatGPT plan's usage limit is reached. Wait for it to reset, or choose another model.": "Se alcanzó el límite de uso del plan de ChatGPT. Espera a que se restablezca, o elige otro modelo.",
+    "ChatGPT could not be reached. Try again in a moment.": "No se pudo contactar con ChatGPT. Inténtalo de nuevo en un momento.",
+    "The API key of this model's provider is not set on the server. Set it and restart RECALL, or choose another model.": "La clave de API del proveedor de este modelo no está definida en el servidor. Defínela y reinicia RECALL, o elige otro modelo.",
+    "The model's server did not answer. Check that it is running, or choose another model.": "El servidor del modelo no responde. Comprueba que esté en marcha, o elige otro modelo.",
+    "Claude Code is too old for this model": "Claude Code es demasiado antiguo para este modelo",
+    "Update Claude Code on the computer running RECALL, or use another model.": "Actualiza Claude Code en el ordenador que ejecuta RECALL, o usa otro modelo.",
+    "ChatGPT is not signed in": "ChatGPT no tiene la sesión iniciada",
+    "ChatGPT refused this account": "ChatGPT rechazó esta cuenta",
+    "Check that your plan includes this model, or sign in again in Settings, Providers.": "Comprueba que tu plan incluye este modelo, o vuelve a iniciar sesión en Ajustes, Proveedores.",
+    "The ChatGPT usage limit is reached": "Se alcanzó el límite de uso de ChatGPT",
+    "Wait for the limit to reset, or choose another model.": "Espera a que se restablezca el límite, o elige otro modelo.",
+    "ChatGPT is not reachable": "No se puede acceder a ChatGPT",
     "Wait a moment and try again, or choose another model.": "Espera un momento y vuelve a intentarlo, o elige otro modelo.",
     "The agent is still replying": "El agente sigue respondiendo",
     "Wait for its current replies to finish, then try again.": "Espera a que terminen sus respuestas actuales y vuelve a intentarlo.",
@@ -1960,13 +1977,26 @@ class InputError(UserMessageError, ValueError):
     """Invalid channel or service input."""
 
 
+class CodedError:
+    """Mixin for runtime errors (provider failures) that carry a stable `code` and a short user-facing template.
+
+    The exception text stays the technical detail (upstream text, stderr tail) for the server log; users see
+    `user_template` (translated) instead, and the web UI maps `code` to its explanation and action.
+    """
+
+    code: str | None = None
+    user_template: str | None = None
+
+
 def error_code(error: Exception) -> str | None:
-    """The stable error code of an application error, or None for plain errors."""
-    return error.code if isinstance(error, UserMessageError) else None
+    """The stable error code of an application or provider error, or None for plain errors."""
+    return error.code if isinstance(error, (UserMessageError, CodedError)) else None
 
 
 def error_message(language: str, error: Exception) -> str:
-    """Localize known application errors without translating external error text."""
+    """Localize known errors without translating external error text; coded provider errors never show their raw detail."""
     if isinstance(error, UserMessageError) and error.template in _SPANISH:
         return message(language, error.template, **error.values)
+    if isinstance(error, CodedError) and error.user_template in _SPANISH:
+        return message(language, error.user_template)
     return str(error)

@@ -33,7 +33,8 @@ def provider_for(
         if not key:
             raise ProviderUnavailable(
                 f"provider not available: {LABELS[name]}: API key variable '{openrouter.api_key}' is not set "
-                f"(needed by {purpose})"
+                f"(needed by {purpose})",
+                code="missing_api_key", user_template="The API key of this model's provider is not set on the server. Set it and restart RECALL, or choose another model.",
             )
         return get_provider(OPENROUTER, api_key=key)
     return get_provider(OLLAMA, api_key=main_api_key if name == main else "", base_url=ollama.host or "")

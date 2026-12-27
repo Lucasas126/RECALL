@@ -84,6 +84,15 @@ class NoAgentsWebTests(unittest.TestCase):
         self.assertEqual(payload["code"], "agent_busy")
         self.assertIn("Espera a que terminen", payload["message"])  # user-one saves language es
 
+    def test_sse_error_of_a_runtime_provider_failure_has_a_code_and_hides_the_raw_text(self) -> None:
+        from src.providers.claude_subscription.native import ClaudeCodeLoggedOut, LOGGED_OUT_HINT
+        events = self._stream(ClaudeCodeLoggedOut(f"{LOGGED_OUT_HINT} (upstream: invalid token)"))
+        payload = events[0][1]
+        self.assertEqual(payload["code"], "claude_not_logged_in")
+        self.assertIn("sesión de Claude", payload["message"])  # user-one saves language es
+        self.assertNotIn("claude auth login", payload["message"])
+        self.assertNotIn("invalid token", payload["message"])
+
     def test_sse_error_event_without_a_code_stays_a_plain_string(self) -> None:
         events = self._stream(RuntimeError("boom"))
         self.assertEqual(events[0], ("error", "boom"))

@@ -1458,6 +1458,20 @@ function errorInfo(code) {
       return { title: tr("Claude Code is not logged in"),
         hint: tr("Sign in again in Settings, Providers, then send your message again."),
         action: "open-providers", label: tr("Open Settings") };
+    case "claude_too_old":
+      return { title: tr("Claude Code is too old for this model"),
+        hint: tr("Update Claude Code on the computer running RECALL, or use another model."), ...chooseModel };
+    case "chatgpt_not_signed_in":
+      return { title: tr("ChatGPT is not signed in"), hint: tr("Sign in again in Settings, Providers, then send your message again."),
+        action: "open-providers", label: tr("Open Settings") };
+    case "chatgpt_access_denied":
+      return { title: tr("ChatGPT refused this account"),
+        hint: tr("Check that your plan includes this model, or sign in again in Settings, Providers."),
+        action: "open-providers", label: tr("Open Settings") };
+    case "chatgpt_quota":
+      return { title: tr("The ChatGPT usage limit is reached"), hint: tr("Wait for the limit to reset, or choose another model."), ...chooseModel };
+    case "chatgpt_unreachable":
+      return { title: tr("ChatGPT is not reachable"), hint: tr("Wait a moment and try again, or choose another model."), ...chooseModel };
     case "provider_unavailable":
       return { title: tr("The model's provider is not available"),
         hint: tr("Check the provider's status in the model picker, or use another model."), ...chooseModel };

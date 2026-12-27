@@ -5,10 +5,21 @@ from typing import ClassVar
 from pydantic import BaseModel
 
 from src.providers.cancellation import CancellationToken
+from src.utils.i18n import CodedError
 
 
-class ProviderUnavailable(RuntimeError):
-    """The provider chosen for a model cannot be used right now (missing key, no login, server down)."""
+class ProviderUnavailable(CodedError, RuntimeError):
+    """The provider chosen for a model cannot be used right now (missing key, no login, server down).
+
+    The text is the technical detail (it goes to the log); `code` and `user_template` are what users see.
+    """
+
+    def __init__(self, message: str = "", *, code: str | None = None, user_template: str | None = None) -> None:
+        super().__init__(message)
+        if code is not None:
+            self.code = code
+        if user_template is not None:
+            self.user_template = user_template
 
 
 class UnsupportedModalityError(RuntimeError):

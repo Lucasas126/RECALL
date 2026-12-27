@@ -58,6 +58,9 @@ message. Errors render as a dismissable card (`role="alert"`) in the transcript,
 | `claude_not_installed` | Claude Code is not installed | Choose another model |
 | `claude_no_own_login` | the user has no `claude_config_dir` and is not listed in `default_login_users` (checked in the picker and before every Claude request) | hint to ask the administrator + Choose another model (no button sets it up) |
 | `claude_not_logged_in` | Claude Code is not logged in | hint to sign in again in Settings, Providers + Open Settings (opens that tab) |
+| `claude_too_old` | the installed Claude Code does not support the model | Choose another model |
+| `chatgpt_not_signed_in`, `chatgpt_access_denied` | ChatGPT has no usable sign-in, or refused the account or model | hint to sign in again + Open Settings (providers) |
+| `chatgpt_quota`, `chatgpt_unreachable` | the ChatGPT plan limit is reached, or ChatGPT could not be reached | Choose another model |
 | `provider_unavailable` | Claude Code did not report its login state | Choose another model |
 | `model_unavailable` | the model is not in the provider's catalog/installed | Choose another model |
 | `rate_limited` | the upstream provider answered 429 | Choose another model |
@@ -71,7 +74,7 @@ message. Errors render as a dismissable card (`role="alert"`) in the transcript,
 | `max_level_self_change` | an administrator tried to change their own `max_level` (HTTP 400) | none (ask another administrator) |
 | `max_level_below_agents` | the new `max_level` is below the level of some of the user's agents (HTTP 409; the body also has `agents`: `[{"id", "name", "level", "declared"}]`) | the Users section lists them |
 
-New codes are set with `UserMessageError(..., code="...")` or a class-level `code`.
+New codes are set with `UserMessageError(..., code="...")` or a class-level `code`. Provider failures that happen while a reply runs (Claude Code, ChatGPT, Ollama, a missing key) carry a `code` and a short translated `user_template` (`CodedError` in `src/utils/i18n.py`): the SSE `error` event, REST errors and Telegram show that text, never the raw upstream text, which goes to the server log only.
 
 ## agent routes
 
