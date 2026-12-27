@@ -67,8 +67,6 @@ class UpgradeFixtureTests(unittest.TestCase):
         self.assertEqual(store.user("user-b").agents, ["sage"])
 
     def test_legacy_keys_are_gone_from_the_files(self):
-        if len(discover()) < 3:  # TODO(step 3): drop this guard once migrations 0001-0003 exist
-            self.skipTest("migrations 0001-0003 do not exist yet; the read-time shims still hide the legacy keys")
         for user in ("user-a", "user-b"):
             raw = json.loads((self.config / user / "preferences.json").read_text())
             self.assertNotIn("background_color", raw)
