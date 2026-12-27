@@ -10616,12 +10616,28 @@ async function runErrorAction(action) {
   } else if (action === "open-settings") {
     $("settings-open").click();
   } else if (action === "open-providers") {
-    $("settings-open").click();
-    showSettingsSection("providers");
+    openProvidersSection();
   }
 }
 
 // A styled, dismissable error block; `onDismiss` removes it (and any wrapper that is left empty).
+// The message line under a card's title: hidden when the code has its own hint (it says the same), else the message.
+function errorCardDetail(info, message) {
+  if (!message || message === info?.title || info?.hint) return "";
+  return message;
+}
+
+// Open Settings on Providers and briefly highlight the section (from an error card or a split pane).
+function openProvidersSection() {
+  $("settings-open").click();
+  showSettingsSection("providers");
+  const section = $("providers-section");
+  section.classList.remove("section-flash");
+  void section.offsetWidth;  // restart the animation when it is already running
+  section.classList.add("section-flash");
+  section.addEventListener("animationend", () => section.classList.remove("section-flash"), { once: true });
+}
+
 function errorCard(source, onDismiss, count = 1) {
   const { message, code } = normalizeError(source);
   const info = errorInfo(code);
@@ -10638,9 +10654,10 @@ function errorCard(source, onDismiss, count = 1) {
   }));
   if (info?.hint) main.append(Object.assign(document.createElement("p"), { className: "error-card-hint", textContent: info.hint }));
   if (info?.command) main.append(Object.assign(document.createElement("code"), { className: "error-card-command", textContent: info.command }));
-  if (message && message !== info?.title) {
+  const detail = errorCardDetail(info, message);
+  if (detail) {
     main.append(Object.assign(document.createElement("p"), {
-      className: info ? "error-card-detail" : "error-card-text", textContent: message,
+      className: info ? "error-card-detail" : "error-card-text", textContent: detail,
     }));
   }
   const actions = document.createElement("div");

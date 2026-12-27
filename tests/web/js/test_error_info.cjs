@@ -13,9 +13,10 @@ function helpers() {
     pick(/function normalizeError\([\s\S]*?\r?\n\}\r?\n/),
     pick(/function httpError\([\s\S]*?\r?\n\}\r?\n/),
     pick(/function errorInfo\([\s\S]*?\r?\n\}\r?\n/),
+    pick(/function errorCardDetail\([\s\S]*?\r?\n\}\r?\n/),
   ].join("\n");
   const context = vm.createContext({ tr: (text, values = {}) => text.replace(/\{(\w+)\}/g, (_, key) => values[key]) });
-  vm.runInContext(`${code}\nthis.normalizeError = normalizeError; this.httpError = httpError; this.errorInfo = errorInfo;`, context);
+  vm.runInContext(`${code}\nthis.normalizeError = normalizeError; this.httpError = httpError; this.errorInfo = errorInfo; this.errorCardDetail = errorCardDetail;`, context);
   return context;
 }
 
@@ -58,4 +59,13 @@ test("errorInfo maps codes to actions and never invents one for unknown codes", 
   assert.equal(errorInfo("mcp_not_connected").action, "open-settings");
   assert.equal(errorInfo("something_new"), null);
   assert.equal(errorInfo(null), null);
+});
+
+test("errorCardDetail hides the message when the code has its own hint", () => {
+  const { errorInfo, errorCardDetail } = helpers();
+  assert.equal(errorCardDetail(errorInfo("claude_not_logged_in"), "Your Claude login expired."), "");
+  assert.equal(errorCardDetail(null, "boom"), "boom");
+  assert.equal(errorCardDetail({ title: "T" }, "T"), "");
+  assert.equal(errorCardDetail({ title: "T" }, "other"), "other");
+  assert.equal(errorCardDetail(null, ""), "");
 });
