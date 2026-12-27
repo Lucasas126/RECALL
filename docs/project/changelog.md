@@ -5,6 +5,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Chats: a reply that fails is now stored in the chat (code and short message only; details stay in the server log), so its error card is still there after a reload. The card stays until your next message in that chat, which hides it (it stays stored); repeats of the same error show as one card with a count. A failure in a run you were not watching (queued messages, mentions, automations, tasks, Telegram) stays visible past messages from other channels until you have opened the chat once. The Dismiss button hides it for good. Error turns never reach the model, compaction, titles, search or mention copies.
 - Logs: `httpx`, `httpcore`, `telegram`, `hpack` and `urllib3` stay at WARNING whatever the app log level, so request URLs (the Telegram Bot API puts the bot token in them) and payloads no longer reach the log files. Existing log files are not touched.
 - Smart approval: the reviewer reads more context (last 10 user messages of up to 1500 characters, 8 steps with 300-character arguments and 200-character results, commands up to 6000 characters; `approval_review.max_input_chars` default 20000, your own value is kept). Its explanation is limited to 400 characters, stated in the prompt even with your own instructions: a longer one is rewritten (same verdict, within the attempts and timeout) or shortened to a complete sentence. `approval_explain` is unchanged.
 

@@ -7760,8 +7760,41 @@ function emptyChatHero() {
 
 // Draws stored messages into `parent`. `usage: false` (older messages loaded later) leaves the usage readout alone: it
 // belongs to the latest reply.
+// Stored error turns (a failed reply) still visible, one entry per distinct code (or message) with a count and the ids.
+function groupErrorTurns(turns) {
+  const groups = new Map();
+  for (const turn of turns) {
+    if (turn.role !== "error" || turn.dismissed || !turn.error) continue;
+    const key = turn.error.code ? `code:${turn.error.code}` : `text:${turn.error.message ?? ""}`;
+    const group = groups.get(key) ?? { error: turn.error, count: 0, ids: [] };
+    group.count += 1;
+    if (turn.error_id) group.ids.push(turn.error_id);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
+function drawStoredErrors(container, turns) {
+  for (const group of groupErrorTurns(turns)) {
+    const card = errorCard(group.error, () => {
+      card.remove();
+      if (state.agentId && state.chatId && group.ids.length) {
+        api(chatsUrl(`/${encodeURIComponent(state.chatId)}/errors/dismiss`), { method: "POST", body: JSON.stringify({ ids: group.ids }) }).catch(() => {});
+      }
+    }, group.count);
+    const holder = document.createElement("div");
+    holder.className = "msg assistant error-only stored-error";
+    holder.append(card);
+    container.append(holder);
+  }
+}
+
 function drawMessages(container, messages, { usage }) {
+  let errors = [];
+  const flushErrors = () => { if (errors.length) drawStoredErrors(container, errors); errors = []; };
   for (const m of messages) {
+    if (m.role === "error") { errors.push(m); continue; }
+    flushErrors();
     if (isWakeMessage(m)) {  // a subagent result, not something the user wrote
       container.append(m.source === "automation" ? automationRunBubble(m) : wakeBubble(m));
       continue;
@@ -7817,6 +7850,7 @@ function drawMessages(container, messages, { usage }) {
       );
     }
   }
+  flushErrors();
 }
 
 // ------------------------------------------------------------------ editing earlier messages
@@ -10574,7 +10608,7 @@ async function runErrorAction(action) {
 }
 
 // A styled, dismissable error block; `onDismiss` removes it (and any wrapper that is left empty).
-function errorCard(source, onDismiss) {
+function errorCard(source, onDismiss, count = 1) {
   const { message, code } = normalizeError(source);
   const info = errorInfo(code);
   const card = document.createElement("div");
@@ -10586,7 +10620,7 @@ function errorCard(source, onDismiss) {
   const main = document.createElement("div");
   main.className = "error-card-main";
   main.append(Object.assign(document.createElement("strong"), {
-    className: "error-card-title", textContent: info?.title ?? tr("Something went wrong"),
+    className: "error-card-title", textContent: (info?.title ?? tr("Something went wrong")) + (count > 1 ? ` x${count}` : ""),
   }));
   if (info?.hint) main.append(Object.assign(document.createElement("p"), { className: "error-card-hint", textContent: info.hint }));
   if (info?.command) main.append(Object.assign(document.createElement("code"), { className: "error-card-command", textContent: info.command }));
