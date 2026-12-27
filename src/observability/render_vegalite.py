@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+from datetime import datetime
 from collections import OrderedDict
 from typing import Callable
 
@@ -17,6 +18,7 @@ HEIGHT = 240
 LABEL_SIZE = 13
 TITLE_SIZE = 15
 CACHE_SIZE = 64
+FONT = "Inter"  # the app UI font, bundled as TTF in utils/chart_fonts (vl-convert cannot read WOFF2)
 _MARK = {"line": "line", "stacked_area": "area", "stacked_bar": "bar", "bar": "bar"}
 _AXIS_FORMAT = {"percent": ".0f", "tokens": "~s", "bytes": "~s", "count": "~s", "ms": "~s"}
 
@@ -42,6 +44,18 @@ def _x_axis(spec: dict, time: bool) -> dict:
     if time:
         axis.update({"format": "%b %d", "tickCount": 4, "labelFlush": True})
     return axis
+
+
+def _flip_labels(markers: list[dict], spec: dict) -> set[str]:
+    """Marker `at` values in the last quarter of the x range: their label goes left of the rule so it is not cut."""
+    xs = [datetime.fromisoformat(x) for s in spec["series"] for x, _ in s["points"]]
+    if not xs:
+        return set()
+    lo, hi = min(xs), max(xs)
+    span = (hi - lo).total_seconds()
+    if span <= 0:
+        return set()
+    return {m["at"] for m in markers if (datetime.fromisoformat(m["at"]) - lo).total_seconds() / span > 0.75}
 
 
 def _empty_vl(spec: dict) -> dict:
@@ -80,19 +94,23 @@ def to_vegalite(spec: dict) -> dict:
     layers: list[dict] = [{"mark": mark, "encoding": {"x": x_enc, "y": y_enc, "color": color}}]
     markers = spec.get("markers") or []
     if markers and time:
-        data = [{"at": m["at"], "label": m["label"], "kind": m["kind"]} for m in markers]
+        flip = _flip_labels(markers, spec)
+        data = [{"at": m["at"], "label": m["label"], "kind": m["kind"], "side": "right" if m["at"] in flip else "left"} for m in markers]
         rule_enc = {"x": {"field": "at", "type": "temporal"}, "strokeDash": {"field": "kind", "type": "nominal", "legend": None}}
         layers.append({
             "data": {"values": data},
             "mark": {"type": "rule", "strokeWidth": 1.5, "opacity": 0.8},
             "encoding": {**rule_enc, "color": {"value": "#E76F51"}},
         })
-        layers.append({
-            "data": {"values": data},
-            "mark": {"type": "text", "align": "left", "baseline": "top", "dx": 3, "dy": 2, "fontSize": LABEL_SIZE - 1, "angle": 0},
-            "encoding": {"x": {"field": "at", "type": "temporal"}, "y": {"value": 0}, "text": {"field": "label"},
-                         "color": {"value": "#E76F51"}},
-        })
+        for side, align, dx in (("left", "left", 3), ("right", "right", -3)):
+            rows = [d for d in data if d["side"] == side]
+            if rows:
+                layers.append({
+                    "data": {"values": rows},
+                    "mark": {"type": "text", "align": align, "baseline": "top", "dx": dx, "dy": 2, "fontSize": LABEL_SIZE - 1, "angle": 0},
+                    "encoding": {"x": {"field": "at", "type": "temporal"}, "y": {"value": 0}, "text": {"field": "label"},
+                                 "color": {"value": "#E76F51"}},
+                })
     title = {"text": spec["title"], "fontSize": TITLE_SIZE}
     if spec.get("subtitle"):
         title["subtitle"] = spec["subtitle"]
@@ -134,9 +152,10 @@ def render_svg(spec: dict, theme: str = "") -> str:
     final = themed_spec(to_vegalite(copy.deepcopy(spec)), palette)
     config = final["config"]
     config["background"] = "transparent"  # transparent: the card behind it shows the app theme
-    config["axis"].update({"labelFontSize": LABEL_SIZE, "titleFontSize": LABEL_SIZE, "labelColor": palette["muted"], "titleColor": palette["muted"]})
-    config["legend"].update({"labelFontSize": LABEL_SIZE, "labelLimit": 120})
-    config["title"].update({"fontSize": TITLE_SIZE, "subtitleFontSize": LABEL_SIZE, "subtitleColor": palette["muted"]})
+    config["font"] = FONT
+    config["axis"].update({"labelFont": FONT, "titleFont": FONT, "labelFontSize": LABEL_SIZE, "titleFontSize": LABEL_SIZE, "labelColor": palette["muted"], "titleColor": palette["muted"]})
+    config["legend"].update({"labelFont": FONT, "titleFont": FONT, "labelFontSize": LABEL_SIZE, "labelLimit": 120})
+    config["title"].update({"anchor": "middle", "fontWeight": 600, "subtitleFontWeight": 400, "font": FONT, "subtitleFont": FONT, "fontSize": TITLE_SIZE, "subtitleFontSize": LABEL_SIZE, "subtitleColor": palette["muted"]})
     svg = render_vegalite_svg(final)
     _cache[key] = svg
     while len(_cache) > CACHE_SIZE:

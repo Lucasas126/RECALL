@@ -62,3 +62,47 @@ class RenderVegaLiteTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TypographyTests(unittest.TestCase):
+    def test_font_is_inter_everywhere(self):
+        svg = render_svg(spec(), "dark")
+        families = set(re.findall(r'font-family="([^"]+)"', svg))
+        self.assertTrue(families)
+        for family in families:
+            self.assertIn("Inter", family)
+        self.assertNotIn("Open Sans", svg)
+
+    def test_inter_ttf_is_bundled(self):
+        from src.utils.charts_theme import FONT_DIR
+        for name in ("Inter-Regular.ttf", "Inter-SemiBold.ttf", "LICENSE-OFL-Inter.txt"):
+            self.assertTrue((FONT_DIR / name).is_file(), name)
+
+    def test_title_centred_and_semibold(self):
+        vl = to_vegalite(spec())
+        self.assertEqual(vl["title"]["text"], "Tokens per day")
+        final_cfg = None
+        import src.observability.render_vegalite as rv
+        seen = {}
+        orig = rv.render_vegalite_svg
+        rv.render_vegalite_svg = lambda f: seen.setdefault("f", f) and "<svg/>"
+        try:
+            rv.render_svg(spec(kind="line"), "light")
+        finally:
+            rv.render_vegalite_svg = orig
+        final_cfg = seen["f"]["config"]["title"]
+        self.assertEqual(final_cfg["anchor"], "middle")
+        self.assertEqual(final_cfg["fontWeight"], 600)
+
+    def test_late_marker_label_flips_left_of_rule(self):
+        days = [f"2026-03-{d:02d}T00:00:00" for d in range(1, 11)]
+        chart = make_chart(
+            "t", "T", "line", "time", "count",
+            [{"key": "a", "label": "A", "points": [[d, i] for i, d in enumerate(days)]}],
+            markers=[{"at": days[1], "label": "Early", "kind": "release"}, {"at": days[9], "label": "Release 1.5.0", "kind": "release"}],
+            bucket="day",
+        )
+        texts = {l["data"]["values"][0]["label"]: l["mark"] for l in to_vegalite(chart)["layer"] if l["mark"]["type"] == "text"}
+        self.assertEqual(texts["Early"]["align"], "left")
+        self.assertEqual(texts["Release 1.5.0"]["align"], "right")
+        self.assertLess(texts["Release 1.5.0"]["dx"], 0)
