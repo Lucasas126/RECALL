@@ -2176,3 +2176,15 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
   #context-usage { position: static; }
   #context-usage-body { left: 0; right: auto; }
 }
+/* Phones: the dream, approval and context buttons sit close together on the left so the provider button (label and dots) gets the room; wider screens keep the ring next to the provider button */
+@media (max-width: 520px) {
+  #under-composer { gap: 0; }
+  #dream-running-toggle, #approval-mode-toggle, #context-usage-toggle { padding-left: 8px; padding-right: 8px; }
+  #context-usage { margin-left: 0; }
+  #context-usage:not([hidden]) + #claude-usage { margin-left: auto; }
+  #claude-usage { flex: 1 1 auto; }
+  #claude-usage-toggle { margin-left: auto; gap: 4px; padding-left: 4px; padding-right: 4px; }
+  #claude-usage-dots, #usage-dots-subscriptions { gap: 3px; }
+  #usage-dots-subscriptions.multi { gap: 5px; }
+  .usage-dot-group + .usage-dot-group { padding-left: 5px; }
+}
