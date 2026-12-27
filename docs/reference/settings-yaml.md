@@ -384,3 +384,8 @@ logging:
 
 Each process writes one JSON-lines file in the logs folder (`web.jsonl`, `telegram.jsonl`, `cli.jsonl`), rolled at local midnight to `<run>.YYYY-MM-DD.jsonl`. The environment variable `RECALL_LOG_LEVEL` overrides `level`. Records contain only technical data: the message template, arguments reduced to kinds and sizes, an allowlist of fields (`user_id`, `error_code`, `status_code`, `provider`, `model`, `tool`, `duration_ms`, `count`, ...) and, for exceptions, the type and code frames without the message. Cleanup removes only rotated files of this layout; older `<timestamp>_<run>` folders and any other file are never touched. Read the files with `python -m src.utils.logview`.
 
+```
+python -m src.utils.logview [web|telegram|cli] [--level WARNING] [--since 2h] [--user ID] [--follow] [--dir PATH]
+```
+
+prints `time LEVEL component event key=value ...`, oldest first; `--follow` (needs a run) keeps printing new lines of the live file.

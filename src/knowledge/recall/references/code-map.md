@@ -121,7 +121,7 @@ Paths are relative to the repository root. In Docker the same tree sits under `/
 
 | Path | Role |
 | --- | --- |
-| `src/utils/logger.py` | JSON-lines process logs |
+| `src/utils/logger.py`, `logjson.py`, `logview.py` | JSON-lines process logs, record allowlist, log reader |
 | `src/utils/i18n.py` | English/Spanish message catalog and `InputError` |
 | `src/utils/files.py` | atomic writes and file locks |
 | `src/utils/pdf.py` | PDF text and OCR |
