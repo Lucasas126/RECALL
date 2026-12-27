@@ -26,6 +26,35 @@ class SourceTests(unittest.TestCase):
             for spec in first["charts"]:
                 validate_chart(spec)
 
+    def test_performance_section_shape_and_gaps(self):
+        for range_key in ("7d", "90d"):
+            filters = MetricsFilter.for_range(range_key)
+            charts = {c["id"]: c for c in SyntheticSource(1).performance(filters)["charts"]}
+            self.assertEqual(list(charts), ["perf_response", "perf_ttft", "perf_speed", "perf_memory_latency", "perf_tools",
+                                            "perf_approval", "perf_samples"])
+            self.assertEqual([s["key"] for s in charts["perf_ttft"]["series"]], ["openrouter", "claude_subscription", "chatgpt_subscription"])
+            self.assertEqual([s["key"] for s in charts["perf_memory_latency"]["series"]], ["query_generation", "search"])
+            self.assertEqual(charts["perf_response"]["y"]["unit"], "ms")
+            self.assertTrue(charts["perf_response"]["markers"])
+            counts = [p[1] for p in charts["perf_samples"]["series"][0]["points"]]
+            p95 = [p[1] for p in next(s for s in charts["perf_response"]["series"] if s["key"] == "p95")["points"]]
+            self.assertTrue(any(n < 5 for n in counts))
+            for n, value in zip(counts, p95):
+                if n < 5:
+                    self.assertIsNone(value)
+                else:
+                    self.assertGreater(value, 0)
+            for chart in charts.values():
+                for series in chart["series"]:
+                    self.assertNotIn(0, [p[1] for p in series["points"] if chart["id"] != "perf_samples"])
+
+    def test_overview_has_median_response_chart(self):
+        ids = [c["id"] for c in SyntheticSource(1).overview(MetricsFilter.for_range("30d"))["charts"]]
+        self.assertIn("overview_response", ids)
+
+    def test_performance_is_after_tokens(self):
+        self.assertEqual(SECTIONS[SECTIONS.index("tokens") + 1], "performance")
+
     def test_bad_range_and_section(self):
         with self.assertRaises(ValueError):
             MetricsFilter.for_range("2d")
@@ -48,6 +77,12 @@ class DashboardApiTests(UiApiFixture):
         self.assertTrue(all(c["svg"].lstrip().startswith("<svg") for c in body["charts"]))
         overview = self.admin.get("/api/admin/dashboard/overview").json()
         self.assertEqual(overview["kpis"][0]["text"][-1], "M")
+
+    def test_admin_gets_performance_charts(self):
+        self.service.metrics_source = SyntheticSource(3)
+        body = self.admin.get("/api/admin/dashboard/performance?range=30d").json()
+        self.assertEqual(len(body["charts"]), 7)
+        self.assertTrue(all(c["svg"].lstrip().startswith("<svg") for c in body["charts"]))
 
     def test_non_admin_and_anonymous_are_refused(self):
         for section in SECTIONS:
