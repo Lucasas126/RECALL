@@ -740,6 +740,7 @@ _SPANISH = {
     "OpenRouter: {left} left": "OpenRouter: quedan {left}",
     "This week": "Esta semana",
     "This month": "Este mes",
+    "Pinned: always shown in the usage meter (Settings > Providers)": "Fijado: siempre visible en el medidor de uso (Ajustes > Proveedores)",
     "Key limit left": "Límite de la clave restante",
     "Usage colours": "Colores del uso",
     "By balance ($)": "Por saldo ($)",

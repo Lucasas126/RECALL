@@ -14885,10 +14885,24 @@ function openRouterDot(report, saved) {
   return { level, title };
 }
 
-function openRouterSection(report, saved) {
+// The pin that marks a provider kept in the meter by the "always show" setting; its tooltip says why it is there
+function usagePin() {
+  const pin = element("span", { className: "usage-pin", title: tr("Pinned: always shown in the usage meter (Settings > Providers)") });
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");   // drawn, not an emoji: it looks the same on every system
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", "M10.5 1.5 14.5 5.5 12.6 6.4 10.2 8.8 10.6 11.3 9.5 12.4 5.6 8.5 2.2 11.9 1.8 14.2 4.1 13.8 7.5 10.4 3.6 6.5 4.7 5.4 7.2 5.8 9.6 3.4Z");
+  path.setAttribute("fill", "currentColor");
+  svg.append(path);
+  pin.append(svg);
+  return pin;
+}
+
+function openRouterSection(report, saved, pinned = false) {
   const section = element("section", { className: "usage-provider usage-openrouter" });
   section.dataset.provider = "openrouter";
-  section.append(element("div", { className: "usage-account" }, element("span", { className: "usage-badge", textContent: "OR" }), element("span", { className: "usage-account-text", textContent: tr("OpenRouter") })));
+  section.append(element("div", { className: "usage-account" }, element("span", { className: "usage-badge", textContent: "OR" }), element("span", { className: "usage-account-text", textContent: tr("OpenRouter") }), ...(pinned ? [usagePin()] : [])));
   const balance = openRouterBalance(report);
   if (balance) {
     const percent = Math.round(balance.percent);
@@ -14970,6 +14984,7 @@ function renderUsage() {
     if (header) {
       const head = element("div", { className: "usage-account", title: header });
       head.append(element("span", { className: "usage-badge", textContent: provider.provider === "chatgpt_subscription" ? "GPT" : "CLA" }), element("span", { className: "usage-account-text", textContent: header }));
+      if (usageAlways()[provider.provider]) head.append(usagePin());
       section.append(head);
     }
     for (const item of provider.windows) {
@@ -14985,7 +15000,7 @@ function renderUsage() {
     }
     body.append(section);
   }
-  if (openRouter) body.append(openRouterSection(openRouter, state.preferences?.openrouter_levels));
+  if (openRouter) body.append(openRouterSection(openRouter, state.preferences?.openrouter_levels, state.preferences?.usage_show_openrouter === true));
 }
 
 let usageTimer = null;
