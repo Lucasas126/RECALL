@@ -5,6 +5,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Web: the pulsing "working" dot in the chat list stays centred and round: it now pulses by changing its radius (with a soft edge) instead of scaling, so it no longer wobbles off the pixel grid. Other dots are unchanged; browsers without typed CSS properties show the dot at a fixed size with the fade.
 - Fix: choosing a model (or sending) in a brand-new chat could fail with "unknown chat": a chat list already on its way, or another tab's, deleted the empty chat before the page had named it. A chat just created is now held as open for the lease time (one per agent, the next new chat replaces it), so empty chats still do not pile up and a really missing chat is still reported unknown.
 - Web: on a sent voice note or audio file the open-in-panel button now sits outside the rounded player box, clear of its border, so it no longer touches the edge or overflows the bubble (desktop and phone).
 - Web: on phones a sent voice note or audio file takes the full width of its row, even when it is the only one, and the message bubble widens to match; the open-in-panel button stays beside the player. Desktop and the composer are unchanged.
