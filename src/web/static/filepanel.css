@@ -193,9 +193,9 @@ a.attachment-name.file-card:hover { border-color: var(--accent); }
 .attachment-audio.file-card { flex-direction: row; align-items: center; min-width: 0; padding: 4px 10px 4px 6px; }   /* beats the column of the old media box: the open button sits at the right of the player */
 .attachment-audio.file-card > .audio-player { flex: 1 1 280px; width: auto; min-width: min(280px, 100%); }   /* the wave needs about 125px for its 44 bars: a narrower player drops the small ones (0.12.0 let it shrink to 48px) */
 /* A sent audio card (chat message, not the composer) is a bare row: the rounded box with its border, fill and padding is the
-   player itself, and the open button is a separate sibling outside it with a clear gap. The row prefers 320px (a wide enough
+   player itself, and the open button is a separate sibling outside it with a 6.5px gap (its centred icon then sits about 11px from the border, as far as the 1x does). The row prefers 320px (a wide enough
    wave) and shrinks with the bubble, never past it, so it does not overflow; the player gives way first (min-width 0). */
-.message-attachments > .attachment-audio.file-card { flex: 0 1 320px; width: 320px; max-width: 100%; gap: 12px; padding: 0; border: 0; background: none; }
+.message-attachments > .attachment-audio.file-card { flex: 0 1 320px; width: 320px; max-width: 100%; gap: 6.5px; padding: 0; border: 0; background: none; }
 .message-attachments > .attachment-audio.file-card > .audio-player { box-sizing: border-box; flex: 1 1 0; min-width: 0; padding: 4px 10px 4px 6px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised); }
 .message-attachments > .attachment-audio.file-card:hover > .audio-player { border-color: var(--accent); }
 .message-attachments > .attachment-audio.file-card > .attachment-open { margin-left: 0; flex: none; }
@@ -207,7 +207,7 @@ a.attachment-name.file-card:hover { border-color: var(--accent); }
   .msg.user:has(> .message-attachments > .attachment-audio) { width: 100%; max-width: 100%; box-sizing: border-box; margin-top: 32px; }   /* margin: room for the pencil above the bubble, on top of the gap between messages */
   .msg.user:has(> .message-attachments > .attachment-audio) > .msg-edit { right: 0; top: -30px; transform: none; }   /* its 28px box spans -30..-2: wholly above the bubble, clear of the card and the open button */
   .msg.user > .message-attachments > .attachment-audio.file-card { flex: 1 1 100%; width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; }
-  .msg.user > .message-attachments > .attachment-audio.file-card > .audio-player { flex: 1 1 0; width: auto; min-width: 0; }   /* the open button keeps its 12px gap and 22px, the player takes the rest */
+  .msg.user > .message-attachments > .attachment-audio.file-card > .audio-player { flex: 1 1 0; width: auto; min-width: 0; }   /* the open button keeps its 6.5px gap and 22px, the player takes the rest */
 }
 .pending-attachment.file-card button { margin-left: 2px; color: var(--muted); font-size: 1.1em; }
 .pending-attachment.file-card button:hover { color: var(--text); }
