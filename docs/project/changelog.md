@@ -5,6 +5,12 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+## 0.13.0 (27 December 2026)
+
+- Web: hidden diff tabs pause rendering and resume when selected. Returning to a diff by clicking its tab also restores focus for Esc.
+- Audio: sent recordings keep their order and waveform space. Seeking and stopping playback work consistently across the player and composer.
+- Terminal: process listings reuse unchanged records in a bounded cache and drop stale entries.
+
 - Web: the Appearance block of the settings (accent colour, the dark and light backgrounds, preset names, picker labels and notes) is translated to Spanish.
 - Web: Esc in a diff tab (not in a field, with no menu open) and Back to the Files tab return to the Files tab without closing the diff and focus the row it came from, at the same scroll, while the same project, section (staged / not staged), branch, commit and parent are shown; otherwise the Files tab is shown and nothing is read. A commit file returns to the commit detail. Up / Down move among the openable file rows. Nothing is stored.
 - Web: the "N of M chats" bar at the end of the sidebar chat list wraps onto several lines in a narrow sidebar instead of cutting the start of the label and pushing the "All" button past the edge.
