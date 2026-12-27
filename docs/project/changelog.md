@@ -5,6 +5,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Web: on a sent voice note or audio file the open-in-panel button now sits outside the rounded player box, 12px clear of its border, so it no longer touches the edge or overflows the bubble (desktop and phone).
 - Web: on phones a sent voice note or audio file takes the full width of its row, even when it is the only one, and the message bubble widens to match; the open-in-panel button stays beside the player. Desktop and the composer are unchanged.
 - Web: a subtle hover tint marks the line under the pointer in the text reader and in the code of unified and split diffs. Selection, copy, wrapping and the added and deleted colours are unchanged; touch screens get no hover.
 - Web: the local Changes list of a Git project shows every mark of a file in one centred column on the right (the staged mark keeps its outline). Group headers (Staged, Not staged...) are full-width buttons with a count; folding a group lasts until the project or agent changes, and survives a Git refresh. The folder of a file is shown beside its name when there is room.
