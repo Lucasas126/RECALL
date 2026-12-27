@@ -492,11 +492,20 @@ function tabDropIndex(centers, x) {
       gitHistory: (agent, rootId, path, { skip, tip } = {}) => request("git/history", { agent, root: rootId, path, skip, tip }).then((r) => r.json()),
       gitCommit: (agent, rootId, path, commit, parent) => request("git/commit", { agent, root: rootId, path, commit, parent }).then((r) => r.json()),
       // The conditional commit read: `validator` (the ETag of an earlier answer of the same commit and parent) makes an unchanged
-      // answer a 304 without a body. Never asks for the approval. Resolves {notModified, data, validator}.
-      async gitCommitConditional(agent, rootId, path, commit, parent, { validator, signal } = {}) {
-        const response = await request("git/commit", { agent, root: rootId, path, commit, parent }, {
-          signal, notModified: true, ask: false, ...(validator ? { headers: { "If-None-Match": validator } } : {}),
-        });
+      // answer a 304 without a body. An explicit read (the default) asks for the approval like any other and retries once WITHOUT the
+      // old validator (the grant changed, so nothing kept is vouched for); `ask: false` never opens the dialog. Resolves
+      // {notModified, data, validator}.
+      async gitCommitConditional(agent, rootId, path, commit, parent, { validator, signal, ask = true } = {}) {
+        const params = { agent, root: rootId, path, commit, parent };
+        const send = (tag) => request("git/commit", params, { signal, notModified: true, ask: false, ...(tag ? { headers: { "If-None-Match": tag } } : {}) });
+        let response;
+        try {
+          response = await send(validator);
+        } catch (error) {
+          if (!(ask && error.status === 403 && error.code === "approval_required" && error.backend)) throw error;
+          await grant(error.backend, agent);
+          response = await send(null);
+        }
         const notModified = response.status === 304;
         return { notModified, data: notModified ? null : await response.json(), validator: response.headers.get("ETag") || null };
       },

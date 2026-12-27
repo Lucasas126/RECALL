@@ -38,6 +38,7 @@
     // explorer, scoped to agent, root, project, commit and parent; at most CACHE_MAX (the oldest goes), dropped on any error,
     // on another agent or project and when disposed.
     const cache = new Map();
+    let scope = "";   // root|project of the kept answers, tracked apart from `state.place` (close() wipes that one)
     const cacheKey = (agent, place, commit, parent) => JSON.stringify([agent, place.root, place.path, commit, parent ?? null]);
     const remember = (key, data, validator) => {
       cache.delete(key);
@@ -47,8 +48,8 @@
     };
 
     // Forget everything (another agent): a late answer of the old state is dropped.
-    function reset(agent) { wipe(); cache.clear(); state.agent = agent || ""; emit(); }
-    function dispose() { wipe(); cache.clear(); emit(); }
+    function reset(agent) { wipe(); cache.clear(); scope = ""; state.agent = agent || ""; emit(); }
+    function dispose() { wipe(); cache.clear(); scope = ""; emit(); }
     // The person went back or left the section or project: an unfinished read is dropped.
     function close() { wipe(); emit(); }
 
@@ -73,7 +74,7 @@
         const got = data?.commit;
         const echoed = got && got.commit === commit && (data.parent ?? null) === (parent ?? null) && Array.isArray(got.parents) && got.parents.length === state.parents.length;
         if (!echoed) { cache.delete(ckey); throw Object.assign(new Error("answer"), { reason: "commit_unreadable", status: 502 }); }
-        remember(ckey, data, reply.validator || kept?.validator);
+        remember(ckey, data, reply.notModified ? reply.validator || kept.validator : reply.validator);
         Object.assign(state, { status: "ready", data, parents: got.parents });
         emit();
         return data;
@@ -91,7 +92,9 @@
       const commit = info?.commit;
       const parents = Array.isArray(info?.parents) ? info.parents : [];
       const place = { root: rootId, path: GitProjects.cleanPath(path) };
-      if (state.place && (state.place.root !== place.root || state.place.path !== place.path)) cache.clear();
+      const now = `${place.root}|${place.path}`;
+      if (scope !== now) cache.clear();
+      scope = now;
       wipe();
       Object.assign(state, { key: `${rootId}|${place.path}|${commit}`, place, commit: String(commit || ""), parents });
       if (!isFullOid(commit) || !parents.every(isFullOid)) {

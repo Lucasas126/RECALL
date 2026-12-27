@@ -610,3 +610,87 @@ test("the files client sends If-None-Match and reads a 304 without a body", asyn
   assert.deepEqual([again.notModified, again.validator, again.data], [true, 'W/"gc1-a"', null]);
   assert.ok(seen[1].url.includes("git/commit") && !("If-None-Match" in seen[0].headers));
 });
+
+// ---- review fixes
+test("a fresh 200 without a validator never inherits the previous one", async () => {
+  const { client, calls } = conditional((n) => (n === 1 ? full(answer(single, [hex(9)], 1), 'W/"gc1-a"') : n === 2 ? full(answer(single, [hex(9)], 1, [file("n.txt")]), null) : same('W/"gc1-a"')));
+  const ctl = make(client);
+  await ctl.open("backend:orion", "app", hist(single, [hex(9)]));
+  await ctl.open("backend:orion", "app", hist(single, [hex(9)]));
+  await ctl.open("backend:orion", "app", hist(single, [hex(9)]));
+  assert.deepEqual(calls.map((c) => c.validator), [null, 'W/"gc1-a"', null], "after a 200 with no tag nothing is kept");
+  assert.equal(ctl.state.status, "error", "the 304 nobody asked for is refused, the old answer is not shown");
+});
+
+test("a 304 without an ETag header falls back to the validator that was sent", async () => {
+  const { client } = conditional((n) => (n === 1 ? full(answer(single, [hex(9)], 1), 'W/"gc1-a"') : same(null)));
+  const ctl = make(client);
+  await ctl.open("backend:orion", "app", hist(single, [hex(9)]));
+  await ctl.open("backend:orion", "app", hist(single, [hex(9)]));
+  assert.equal(ctl.state.status, "ready");
+  const { client: c2, calls } = conditional((n) => (n === 1 ? full(answer(single, [hex(9)], 1), 'W/"gc1-a"') : same(null)));
+  const k = make(c2);
+  for (let i = 0; i < 3; i++) await k.open("backend:orion", "app", hist(single, [hex(9)]));
+  assert.equal(calls[2].validator, 'W/"gc1-a"');
+});
+
+test("close then another project then back does not reuse the first project's answers", async () => {
+  const { client, calls } = conditional((n) => full(answer(single, [hex(9)], 1), `W/"gc1-${n}"`));
+  const ctl = make(client);
+  await ctl.open("backend:orion", "app", hist(single, [hex(9)]));
+  ctl.close();
+  await ctl.open("backend:orion", "other", hist(single, [hex(9)]));
+  ctl.close();
+  await ctl.open("backend:orion", "app", hist(single, [hex(9)]));
+  assert.equal(calls[2].validator, null, "the project switch cleared the cache even through close()");
+});
+
+test("close then the same project keeps the answers", async () => {
+  const { client, calls } = conditional((n) => (n === 1 ? full(answer(single, [hex(9)], 1), 'W/"gc1-a"') : same('W/"gc1-a"')));
+  const ctl = make(client);
+  await ctl.open("backend:orion", "app", hist(single, [hex(9)]));
+  ctl.close();
+  await ctl.open("backend:orion", "app", hist(single, [hex(9)]));
+  assert.equal(calls[1].validator, 'W/"gc1-a"');
+  assert.equal(ctl.state.status, "ready");
+});
+
+function clientWith(fetchFn, confirm = async () => true) {
+  const fp = require(path.join(STATIC, "filepanel.js"));
+  return fp.createFilesClient({ fetchFn, confirm });
+}
+const resp = (status, headers = {}, body = {}) => ({ ok: status >= 200 && status < 300, status, headers: { get: (k) => headers[k] ?? null }, json: async () => body });
+
+test("an explicit commit read asks for the approval and retries once, without the old validator", async () => {
+  const seen = [];
+  let granted = false, prompts = 0;
+  const fetchFn = async (url, init = {}) => {
+    seen.push({ url, inm: init.headers?.["If-None-Match"] || null });
+    if (url.includes("/grant")) { granted = true; return resp(200); }
+    if (!granted) return resp(403, {}, { error: "approval_required", backend: "orion" });
+    return resp(200, { ETag: 'W/"gc1-z"' }, { ok: 1 });
+  };
+  const client = clientWith(fetchFn, async () => { prompts++; return true; });
+  const got = await client.gitCommitConditional("example_agent", "backend:orion", "app", single, 1, { validator: 'W/"gc1-old"' });
+  assert.equal(prompts, 1);
+  assert.deepEqual([got.notModified, got.validator, got.data], [false, 'W/"gc1-z"', { ok: 1 }]);
+  const commits = seen.filter((s) => s.url.includes("git/commit"));
+  assert.deepEqual(commits.map((s) => s.inm), ['W/"gc1-old"', null], "the retry after a grant change carries no old validator");
+});
+
+test("a background read (ask false) never prompts", async () => {
+  let prompts = 0;
+  const fetchFn = async () => resp(403, {}, { error: "approval_required", backend: "orion" });
+  const client = clientWith(fetchFn, async () => { prompts++; return true; });
+  await assert.rejects(client.gitCommitConditional("example_agent", "backend:orion", "app", single, 1, { ask: false }), (e) => e.status === 403);
+  assert.equal(prompts, 0);
+});
+
+test("a declined approval is an error and the controller drops its kept answers", async () => {
+  const { client, calls } = conditional((n) => (n === 1 ? full(answer(single, [hex(9)], 1), 'W/"gc1-a"') : n === 2 ? Promise.reject(fail(403, "declined", "declined")) : full(answer(single, [hex(9)], 1), 'W/"gc1-b"')));
+  const ctl = make(client);
+  await ctl.open("backend:orion", "app", hist(single, [hex(9)]));
+  await ctl.open("backend:orion", "app", hist(single, [hex(9)]));
+  await ctl.open("backend:orion", "app", hist(single, [hex(9)]));
+  assert.equal(calls[2].validator, null);
+});
