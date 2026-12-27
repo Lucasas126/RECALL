@@ -1059,6 +1059,13 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
+    @app.post("/api/agents/{agent_id}/chats/{chat_id}/errors/dismiss")
+    def dismiss_chat_errors(agent_id: str, chat_id: str, body: dict, owner: str = Depends(agent_owner)):
+        ids = body.get("ids")
+        if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+            raise HTTPException(400, "ids must be a list of error ids")
+        return service.dismiss_chat_errors(owner, agent_id, chat_id, ids)
+
     @app.post("/api/agents/{agent_id}/chats/{chat_id}/read")
     def mark_chat_read(agent_id: str, chat_id: str, owner: str = Depends(agent_owner)):
         return service.mark_chat_read(owner, agent_id, chat_id)

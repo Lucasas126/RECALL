@@ -118,7 +118,7 @@ from src.utils.avatars import USER_KEY, Avatar, AvatarStore, normalise_avatar
 from src.utils.data_files import data_extension, summarise
 from src.utils.chat_media import migrate_data_dir, mime_for
 from src.utils.uploads import UploadStore, UploadWriter
-from src.utils.i18n import InputError, UserMessageError, error_message, message
+from src.utils.i18n import InputError, UserMessageError, error_code, error_message, message
 from src.web.auth import verify_password
 
 logger = get_logger("service")
@@ -3516,6 +3516,7 @@ class ChatService:
         if media:
             run_meta["media"] = media
         run = run or _MessageRun(chat_id, text, attachments, stream)
+        self._dismiss_seen_errors(conversations, chat_id)
         run.text, run.attachments, run.meta = text, attachments, run_meta or None
         run.channel = channel if channel in ("web", "telegram") else None
         run.author = author
@@ -4751,6 +4752,7 @@ class ChatService:
                     self._work_reply(user_id, agent_id, slot, run)
             except Exception as exc:  # failures are delivered to any followers of the run
                 logger.exception("reply failed for %s/%s/%s", user_id, agent_id, chat_id)
+                self._store_reply_error(user_id, agent_id, run, exc)
                 run.events.put(exc)
             finally:
                 if run.compact is None:
@@ -4809,6 +4811,44 @@ class ChatService:
         with run_context(context):
             for event in self._run(user_id, agent_id, slot, run):
                 run.events.put(event)
+
+    @staticmethod
+    def _is_background(run: _MessageRun) -> bool:
+        """A run nobody was watching live: a queued batch, a system turn (wake, automation) or a Telegram message."""
+        return bool(run.queue_ids) or run.source is not None or run.channel != "web"
+
+    def _store_reply_error(self, user_id: str, agent_id: str, run: _MessageRun, exc: Exception) -> None:
+        """Keep the failure in the chat so its card survives a reload (code and short message only; the log has the rest)."""
+        try:
+            self._conversations(user_id, agent_id).append_error(
+                run.chat_id, error_code(exc), error_message(self.language(user_id), exc), background=self._is_background(run),
+            )
+            self.changes.publish(user_id, agent_id, run.chat_id, "turn")
+        except Exception:  # storing the card must never hide the failure itself
+            logger.warning("could not store the reply error of chat %s", run.chat_id, exc_info=True)
+
+    def _dismiss_seen_errors(self, conversations: ConversationsSource, chat_id: str) -> None:
+        """The person sent a message: hide the error cards of the chat, except a background failure not viewed yet.
+
+        "Viewed" is the chat's unread mark: it is set when a reply ends and cleared when the chat is opened."""
+        try:
+            pending = conversations.undismissed_errors(chat_id)
+            if not pending:
+                return
+            unviewed = conversations.has_unread(chat_id)
+            ids = [t["error_id"] for t in pending if not (t.get("background") and unviewed) and t.get("error_id")]
+            conversations.dismiss_errors(chat_id, ids)
+        except Exception:
+            logger.warning("could not dismiss the error cards of chat %s", chat_id, exc_info=True)
+
+    def dismiss_chat_errors(self, user_id: str, agent_id: str, chat_id: str, ids: list[str]) -> dict:
+        """The person closed error cards: hide those errors (they stay stored)."""
+        self._owned_agent(user_id, agent_id)
+        conversations = self._conversations(user_id, agent_id)
+        self._require_chat(conversations, chat_id)
+        known = {t["error_id"] for t in conversations.undismissed_errors(chat_id) if t.get("error_id")}
+        conversations.dismiss_errors(chat_id, [i for i in ids if i in known])
+        return {"dismissed": len([i for i in ids if i in known])}
 
     def _mark_unread(self, user_id: str, agent_id: str, chat_id: str) -> None:
         """A reply just ended: remember it on the server until the chat is opened, so it shows on any device.
