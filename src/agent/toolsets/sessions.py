@@ -120,6 +120,7 @@ def build_session_tools(agent: Agent) -> list[Callable[..., str]]:
 
 def render_chat_part(chat: str, turns: list[dict], from_turn: int, max_turns: int, text_offset: int = 0) -> str:
     """Turns `from_turn`.. of a chat as bounded text (at most `_PART_CHARS`), ending with how to continue."""
+    turns = [t for t in turns if t.get("role") not in ("error", "error_dismiss")]  # what the person saw fail is not conversation
     total = len(turns)
     start = max(1, int(from_turn or 1))
     count = max(1, min(int(max_turns or _TURNS_DEFAULT), _TURNS_MAX))
