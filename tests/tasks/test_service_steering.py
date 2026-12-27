@@ -305,7 +305,8 @@ class ServiceSteeringTests(SteeringFixture):
         from tests.support.auth_helpers import login
         from src.web.app import create_app
         import json
-        empty = self.service.create_chat("user-one", "agent-one")["id"]
+        with patch("src.service.chat._OPEN_CHAT_LEASE_SECONDS", 0):  # the page held it for as long as the lease lasts, and that ended
+            empty = self.service.create_chat("user-one", "agent-one")["id"]
         with patch("src.service.chat._EMPTY_CHAT_GRACE_SECONDS", 0):  # past the grace period
             self.service.list_chats("user-one", "agent-one")  # a second client lists without `keep`: the empty chat goes
         self.assertFalse(self.sources[("user-one", "agent-one")].exists_chat(empty))

@@ -16,7 +16,9 @@ class OpenChatLeaseTests(steering.SteeringFixture):
         patcher = patch("src.service.chat.monotonic", side_effect=lambda: self.now)
         patcher.start()
         self.addCleanup(patcher.stop)
-        
+        # the fixture's own chat was just created and is held for the page that asked for it; these tests start without one
+        self.service._slot(*self.key).open_leases.pop("created", None)
+
     def _list(self, keep: str | None, page: str | None = None) -> list[str]:
         return [chat["id"] for chat in self.service.list_chats("user-one", "agent-one", keep, page=page)]
 
@@ -73,3 +75,18 @@ class OpenChatLeaseTests(steering.SteeringFixture):
         other = self.source.create()
         self.assertNotIn(first, self._list(other, page="p2"))
         self.assertIn(second, self._list(other, page="p2"))
+
+    def test_a_just_created_chat_is_held_until_the_lease_ends_and_the_next_one_replaces_it(self) -> None:
+        first = self.service.create_chat("user-one", "agent-one")["id"]
+        self.assertIn(first, self._list(None))  # no page has named it yet
+        self.now += 121
+        self.assertNotIn(first, self._list(None))
+        second = self.service.create_chat("user-one", "agent-one")["id"]
+        third = self.service.create_chat("user-one", "agent-one")["id"]
+        self.assertNotIn(second, self._list(None))
+        self.assertIn(third, self._list(None))
+
+    def test_deleting_a_just_created_chat_works(self) -> None:
+        chat = self.service.create_chat("user-one", "agent-one")["id"]
+        self.service.delete_chat("user-one", "agent-one", chat)
+        self.assertNotIn(chat, self.source.chats())
