@@ -89,9 +89,198 @@
     return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(target.isContentEditable);
   }
 
+  // ------------------------------------------------------------------ DOM (runs only in the page)
+  // The rail lives in #messages-wrap, so every pane of the split view (each one is its own page) gets its own, sized by the
+  // pane and not by the window. `labels.nav()` and `labels.mark(n, total, text)` give the translated texts.
+  function mount({ wrap, box, labels }) {
+    const doc = wrap.ownerDocument;
+    const nav = doc.createElement("nav");
+    nav.className = "turn-rail";
+    nav.hidden = true;
+    const tip = doc.createElement("div");
+    tip.className = "turn-tip";
+    tip.setAttribute("aria-hidden", "true");
+    wrap.append(nav, tip);
+
+    let view = null;            // the chat view being followed
+    let bubbles = [];           // user bubbles of the loaded turns
+    let tops = [];              // their tops inside the scrolled content
+    let signature = "";
+    let current = -1;
+    let groups = [];
+    let track = 0;
+    let marks = [];
+    let frame = 0;
+    let mutations = null;
+    let resize = null;
+    let shown = -1;             // the turn the card describes
+
+    const fine = () => !(root.matchMedia && root.matchMedia("(pointer: coarse)").matches);
+
+    function measure() {
+      bubbles = view ? [...view.querySelectorAll(":scope > .msg.user:not(.queued-message)")] : [];
+      const base = box.getBoundingClientRect().top - box.scrollTop;
+      tops = bubbles.map((b) => b.getBoundingClientRect().top - base);
+    }
+
+    function paint() {
+      const show = shouldShow(bubbles.length);
+      wrap.classList.toggle("has-rail", show);
+      if (!show) { nav.hidden = true; groups = []; signature = ""; marks = []; nav.replaceChildren(); return; }
+      wrap.style.setProperty("--rail-right", `${Math.max(0, box.offsetWidth - box.clientWidth)}px`);
+      nav.hidden = false;
+      const lay = layout(bubbles.length, nav.clientHeight);
+      const sizes = turnSizes(tops, box.scrollHeight);
+      const lens = groupSizes(sizes, lay.groups).map((s) => Math.round(markLength(s) * 2) / 2);
+      const sig = `${bubbles.length}|${lay.groups.length}|${lay.pitch}|${lens.join(",")}`;
+      groups = lay.groups;
+      track = lay.track;
+      if (sig !== signature) {
+        signature = sig;
+        marks = groups.map((g, i) => {
+          const b = doc.createElement("button");
+          b.type = "button";
+          b.className = "turn-mark";
+          b.style.height = `${lay.pitch}px`;
+          b.dataset.group = String(i);
+          const dash = doc.createElement("span");
+          dash.style.width = `${lens[i]}px`;
+          b.append(dash);
+          return b;
+        });
+        nav.replaceChildren(...marks);
+        nav.setAttribute("aria-label", labels.nav());
+        for (let i = 0; i < marks.length; i++) marks[i].setAttribute("aria-label", labels.mark(groups[i].from + 1, bubbles.length, tipText(bubbles[groups[i].from].textContent)));
+      }
+      paintCurrent();
+    }
+
+    function paintCurrent() {
+      const at = groupOfTurn(groups, current);
+      marks.forEach((m, i) => m.classList.toggle("current", i === at));
+    }
+
+    function follow() {
+      const next = currentTurn(tops, box.scrollTop, box.scrollHeight - box.scrollTop - box.clientHeight < 4);
+      if (next === current) return;
+      current = next;
+      paintCurrent();
+    }
+
+    function schedule() {
+      if (frame) return;
+      frame = root.requestAnimationFrame(() => {
+        frame = 0;
+        measure();
+        paint();
+        current = -2;           // force the repaint of the current mark after a redraw
+        follow();
+      });
+    }
+
+    function goTo(turn, animate = false) {
+      if (turn < 0 || turn >= tops.length) return;
+      box.scrollTo({ top: Math.max(0, tops[turn] - REFERENCE_OFFSET_PX + 4), behavior: animate ? "smooth" : "auto" });
+    }
+
+    function showTip(turn, mark) {
+      if (turn < 0 || !bubbles[turn]) return hideTip();
+      shown = turn;
+      const wrapRect = wrap.getBoundingClientRect();
+      const markRect = mark.getBoundingClientRect();
+      const sb = Math.max(0, box.offsetWidth - box.clientWidth);
+      const width = Math.max(80, Math.min(240, wrapRect.width - COLUMN_PX - sb - 16));
+      tip.style.width = `${width}px`;
+      tip.replaceChildren();
+      const small = doc.createElement("small");
+      small.textContent = `${turn + 1} / ${bubbles.length}`;
+      tip.append(small, doc.createTextNode(tipText(bubbles[turn].textContent)));
+      tip.dataset.show = "1";
+      const centre = markRect.top - wrapRect.top + markRect.height / 2;
+      const h = tip.offsetHeight;
+      tip.style.top = `${Math.max(4, Math.min(wrapRect.height - h - 4, centre - h / 2))}px`;
+    }
+
+    function hideTip() { shown = -1; delete tip.dataset.show; }
+
+    const markAt = (event) => {
+      const rect = nav.getBoundingClientRect();
+      const first = marks[0]?.getBoundingClientRect();
+      if (!first) return null;
+      const y = event.clientY - first.top;
+      const g = Math.min(marks.length - 1, Math.max(0, Math.floor(y / (track / marks.length))));
+      return { g, mark: marks[g], rect };
+    };
+
+    // desktop: hover shows the card, a click jumps
+    nav.addEventListener("pointerover", (event) => {
+      if (event.pointerType === "touch" || !fine()) return;
+      const m = event.target.closest?.(".turn-mark");
+      if (m) showTip(groups[Number(m.dataset.group)].from, m);
+    });
+    nav.addEventListener("pointerleave", (event) => { if (event.pointerType !== "touch") hideTip(); });
+    nav.addEventListener("focusin", (event) => {
+      const m = event.target.closest?.(".turn-mark");
+      if (m && event.target.matches(":focus-visible")) showTip(groups[Number(m.dataset.group)].from, m);
+    });
+    nav.addEventListener("focusout", hideTip);
+    nav.addEventListener("click", (event) => {
+      if (event.detail === 0 || event.pointerType !== "touch") {
+        const m = event.target.closest?.(".turn-mark");
+        if (m) goTo(groups[Number(m.dataset.group)].from);
+      }
+    });
+
+    // touch: a drag that starts on the rail scrubs (the card follows the finger and the chat jumps with it)
+    let scrubbing = false;
+    const scrubTo = (event) => {
+      const hit = markAt(event);
+      if (!hit) return;
+      const turn = groups[hit.g].from;
+      showTip(turn, hit.mark);
+      goTo(turn);
+    };
+    nav.addEventListener("pointerdown", (event) => {
+      if (event.pointerType !== "touch") return;
+      scrubbing = true;
+      nav.setPointerCapture?.(event.pointerId);
+      scrubTo(event);
+    });
+    nav.addEventListener("pointermove", (event) => { if (scrubbing) scrubTo(event); });
+    const endScrub = () => { if (scrubbing) { scrubbing = false; hideTip(); } };
+    nav.addEventListener("pointerup", endScrub);
+    nav.addEventListener("pointercancel", endScrub);
+
+    // `[` and `]`
+    doc.addEventListener("keydown", (event) => {
+      if ((event.key !== "[" && event.key !== "]") || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return;
+      if (isTypingTarget(event.target) || isTypingTarget(doc.activeElement) || nav.hidden || doc.querySelector("dialog[open]")) return;
+      const next = stepTurn(current, event.key === "]" ? 1 : -1, tops.length);
+      if (next >= 0) { event.preventDefault(); goTo(next); }
+    });
+
+    box.addEventListener("scroll", () => { if (!frame) frame = root.requestAnimationFrame(() => { frame = 0; follow(); }); }, { passive: true });
+    if (typeof root.ResizeObserver !== "undefined") new root.ResizeObserver(schedule).observe(box);
+
+    return {
+      // follow another chat view (the page swaps it when a chat opens)
+      attach(next) {
+        mutations?.disconnect();
+        resize?.disconnect();
+        view = next;
+        hideTip();
+        mutations = new root.MutationObserver(schedule);
+        mutations.observe(next, { childList: true });
+        if (typeof root.ResizeObserver !== "undefined") { resize = new root.ResizeObserver(schedule); resize.observe(next); }
+        schedule();
+      },
+      refresh: schedule,
+    };
+  }
+
   const api = {
     MIN_TURNS, COLUMN_PX, MIN_MARK_PX, MAX_MARK_PX, MIN_PITCH_PX, MAX_PITCH_PX, TIP_CHARS, REFERENCE_OFFSET_PX,
-    shouldShow, markLength, turnSizes, layout, groupSizes, groupOfTurn, turnAtY, currentTurn, stepTurn, tipText, isTypingTarget,
+    shouldShow, markLength, turnSizes, layout, groupSizes, groupOfTurn, turnAtY, currentTurn, stepTurn, tipText, isTypingTarget, mount,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.TurnRail = api;

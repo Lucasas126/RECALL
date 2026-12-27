@@ -7254,9 +7254,16 @@ function isCurrent(request) {
 }
 
 // The queue box sits after the transcript: live replies append freely and queued items never count as stored turns.
+let turnRail = null;
+
 function mountChatView(container) {
   state.view = container;
   $("messages").replaceChildren(container, $("message-queue"));
+  turnRail ??= window.TurnRail.mount({
+    wrap: $("messages-wrap"), box: $("messages"),
+    labels: { nav: () => tr("Chat turns"), mark: (n, total, text) => tr("Turn {n} of {total}: {text}", { n, total, text }) },
+  });
+  turnRail.attach(container);
   // the 1 s timer drops a step that is off the page (its chat view was not mounted); show them ticking again
   for (const node of rewatchableSteps(container)) watchRunningStep(node);
   const queue = messageQueueForOpenChat();
