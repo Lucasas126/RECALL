@@ -5,6 +5,8 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Smart approval: the reviewer reads more context (last 10 user messages of up to 1500 characters, 8 steps with 300-character arguments and 200-character results, commands up to 6000 characters; `approval_review.max_input_chars` default 20000, your own value is kept). Its explanation is limited to 400 characters, stated in the prompt even with your own instructions: a longer one is rewritten (same verdict, within the attempts and timeout) or shortened to a complete sentence. `approval_explain` is unchanged.
+
 ## 0.13.2 (27 December 2026)
 
 - Web: the *Automatic compaction* switch in the context panel keeps its size (the global button padding squeezed it), the switch sits beside its title and trigger lines, and on small phones the panel spans the strip with even padding.

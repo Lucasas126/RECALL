@@ -320,13 +320,13 @@ approval_review:
   # zdr: true
   timeout_seconds: 20
   max_attempts: 3
-  max_input_chars: 12000
+  max_input_chars: 20000
 ```
 
-`model`, `api_key` and `zdr` work as in [approval explanations](#approval-explanations). It reads the last four user
+`model`, `api_key` and `zdr` work as in [approval explanations](#approval-explanations). It reads the last ten user
 messages, the last eight tool steps of the current reply and the action. The decision comes only from a forced `decide`
 tool call; text in tool results, files and web pages is data and never counts as authorisation. Any failure (provider
-error, `timeout_seconds` for all attempts together, no valid call after `max_attempts`) escalates: the card is shown.
+error, `timeout_seconds` for all attempts together, no valid call after `max_attempts`) escalates: the card is shown. The explanation is at most 400 characters: a longer valid answer is sent back once or more (within `max_attempts` and the timeout) to be rewritten with the same verdict and `enough_context`; if the rewrite fails, the first decision stands with its explanation shortened to a complete sentence or an ellipsis.
 
 The prompt is a fixed safety preamble plus a guidance part. Each user can replace the guidance with their own text (the
 `approval_review_prompt` preference or `user.yaml` key, at most 4000 characters, empty = the built-in guidance); the preamble can

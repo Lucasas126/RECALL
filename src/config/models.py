@@ -222,7 +222,7 @@ class ApprovalReviewConfig(BaseModel):
     zdr: Optional[bool] = Field(default=None, strict=True)  # OpenRouter only; None follows the user's require_zdr
     timeout_seconds: float = Field(default=20, gt=0)  # all attempts together; past it the action escalates
     max_attempts: int = Field(default=3, ge=1, strict=True)
-    max_input_chars: int = Field(default=12_000, ge=1, strict=True)
+    max_input_chars: int = Field(default=20_000, ge=1, strict=True)
 
     @field_validator("model")
     @classmethod
