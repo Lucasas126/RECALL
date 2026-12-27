@@ -4,6 +4,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 from src.terminal.backends import scrubbed_env
@@ -107,3 +108,86 @@ class RegistryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ListCacheTests(unittest.TestCase):
+    """`list` must not decode again records that did not change on disk."""
+
+    def setUp(self) -> None:
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.registry = ProcessRegistry(Path(self.dir.name))
+
+    def put(self, pid: str, **extra) -> dict:
+        record = {"id": pid, "user": "user-a", "chat_id": "c1", "state": "exited", "started": 1.0,
+                  "meta": {"tags": ["a"]}, **extra}
+        self.registry._save(record)
+        return record
+
+    def decodes_during(self, call) -> int:
+        import json as json_module
+        from unittest import mock
+        real = json_module.loads
+        with mock.patch("src.terminal.processes.json.loads", side_effect=real) as spy:
+            call()
+        return spy.call_count
+
+    def test_an_unchanged_record_is_not_decoded_again(self) -> None:
+        self.put("p0000000a")
+        self.put("p0000000b")
+        self.assertEqual(len(self.registry.list("user-a")), 2)
+        self.assertEqual(self.decodes_during(lambda: self.registry.list("user-a")), 0)
+
+    def test_a_record_replaced_by_another_writer_is_seen(self) -> None:
+        self.put("p0000000a")
+        self.registry.list("user-a")
+        self.put("p0000000a", state="lost", extra="x" * 50)
+        self.assertEqual(self.registry.list("user-a")[0]["state"], "lost")
+
+    def test_a_deleted_record_disappears(self) -> None:
+        self.put("p0000000a")
+        self.registry.list("user-a")
+        self.registry._record_path("user-a", "p0000000a").unlink()
+        self.assertEqual(self.registry.list("user-a"), [])
+
+    def test_a_returned_record_can_be_mutated_without_poisoning_the_cache(self) -> None:
+        self.put("p0000000a")
+        first = self.registry.list("user-a")[0]
+        first["state"] = "running"
+        first["meta"]["tags"].append("poison")
+        second = self.registry.list("user-a")[0]
+        self.assertEqual((second["state"], second["meta"]["tags"]), ("exited", ["a"]))
+
+    def test_the_cache_is_bounded(self) -> None:
+        from src.terminal import processes
+        for i in range(5):
+            self.put(f"p0000000{i}")
+        with unittest.mock.patch.object(processes, "LIST_CACHE_MAX", 3):
+            self.registry.list("user-a")
+        self.assertLessEqual(len(self.registry._list_cache), 3)
+
+    def test_the_cache_never_exceeds_its_bound_while_filling(self) -> None:
+        from src.terminal import processes
+        for i in range(6):
+            self.put(f"p0000000{i}")
+        sizes = []
+        real = processes._clone
+        def spy(value):
+            sizes.append(len(self.registry._list_cache))
+            return real(value)
+        with unittest.mock.patch.object(processes, "LIST_CACHE_MAX", 2), unittest.mock.patch.object(processes, "_clone", spy):
+            self.registry.list("user-a")
+        self.assertLessEqual(max(sizes), 2)
+        self.assertLessEqual(len(self.registry._list_cache), 2)
+
+    def test_the_signature_comes_from_the_content_read(self) -> None:
+        import os
+        self.put("p0000000a")
+        path = self.registry._record_path("user-a", "p0000000a")
+        real_stat = Path.stat
+        def stale_stat(self_path, *args, **kwargs):  # a path stat that lies about an old file
+            result = real_stat(self_path, *args, **kwargs)
+            return os.stat_result((result.st_mode, result.st_ino + 1, *tuple(result)[2:]))
+        with unittest.mock.patch.object(Path, "stat", stale_stat):
+            self.registry.list("user-a")
+        self.assertEqual(self.registry._list_cache[str(path)][0][3], os.stat(path).st_ino)

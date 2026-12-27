@@ -252,7 +252,25 @@
     };
   }
 
+  // What a drag carries: an existing chat {agentId, chatId} (the sidebar rows) or a chat still to be created {kind: "new",
+  // disposable} (the "New chat" buttons). Anything else is not ours.
+  const chatPayload = (agentId, chatId) => ({ agentId, chatId });
+  const newChatPayload = (disposable) => ({ kind: "new", disposable: Boolean(disposable) });
+  function parsePayload(raw) {
+    let data = null;
+    try { data = typeof raw === "string" ? JSON.parse(raw) : raw; } catch { return null; }
+    if (!data || typeof data !== "object") return null;
+    if (data.kind === "new") return { kind: "new", disposable: data.disposable === true };
+    if (data.kind === undefined && typeof data.agentId === "string" && typeof data.chatId === "string") return { kind: "chat", agentId: data.agentId, chatId: data.chatId };
+    return null;
+  }
+  // The pane that already shows the dragged chat (the focus zone); a chat that does not exist yet is never open anywhere.
+  function openIndexOf(split, payload) {
+    return payload && payload.kind !== "new" && payload.agentId ? findPane(split, payload.agentId, payload.chatId) : -1;
+  }
+
   const api = {
+    chatPayload, newChatPayload, parsePayload, openIndexOf,
     MIN_WINDOW_WIDTH, MIN_PANE_PX, SOFT_LIMIT, CHAT_MIME, MESSAGE_TYPE,
     paneKey, paneUrl, splitEligible, dropSide, dropZone, insertX, clampBarX, maxPanes, DROP_EDGE_SHARE, DROP_EDGE_MIN_PX, DROP_EDGE_MAX_PX, DROP_REPLACE_MIN_PX, REORDER_SHARE, equalSizes, normalizeSizes, emptyState, findPane,
     addPane, insertPane, replacePane, removePane, movePane, reorderTarget, replaceFocused, paneChatChanged, resizeSizes, loadSplit, saveSplit,
@@ -333,6 +351,14 @@
       const nodes = new Map();             // pane id -> { wrap, frame }
       const eligible = () => splitEligible({ width: root.innerWidth, finePointer: fine.matches, pane: false });
       const userId = () => state.user?.id;
+      // the "New chat" buttons: draggable like a row while the split is possible and the button works (the click handler
+      // refuses the same cases)
+      const newButtons = [["new-chat", false], ["new-disposable-chat", true]];
+      const newButtonUsable = (button) => !button.disabled && !state.modelBusy && !state.settingsBusy && !!state.user;
+      function decorateNewButtons() {
+        for (const [id] of newButtons) { const button = $(id); if (button) button.draggable = eligible() && newButtonUsable(button); }
+      }
+
 
       const view = document.createElement("div");
       view.id = "split-view";
@@ -547,7 +573,7 @@
         if (!split.panes.length) return null;
         const rects = paneRects();
         const room = split.panes.length < maxPanes(row.clientWidth);
-        return { zone: dropZone(event.clientX, rects, { canInsert: room, openIndex: chat ? findPane(split, chat.agentId, chat.chatId) : -1 }), rects, room };
+        return { zone: dropZone(event.clientX, rects, { canInsert: room, openIndex: openIndexOf(split, chat) }), rects, room };
       }
       function paneRects() {
         return split.panes.map((pane) => {
@@ -582,7 +608,8 @@
       const clearHint = () => { replaceBox.hidden = true; insertBar.hidden = true; };
 
       // Opens a chat as a new pane at the left or right end. The first drop turns the chat on screen into the first pane.
-      function dropChat(agentId, chatId, side, zone) {
+      // `anchor` is the chat that was on screen when the drag ended (a new chat is created after that and may change the page).
+      function dropChat(agentId, chatId, side, zone, anchor = null) {
         if (!eligible() || !state.user) return;
         if (zone && split.panes.length) {   // over open panes: replace one, or insert at the exact place
           const result = zone.mode === "insert" ? insertPane(split, { agentId, chatId }, zone.index) : replacePane(split, zone.index, agentId, chatId);
@@ -597,7 +624,7 @@
           return;
         }
         if (!split.panes.length) {
-          const here = state.chatId && state.agentId ? { agentId: state.agentId, chatId: state.chatId } : null;
+          const here = anchor ?? (state.chatId && state.agentId ? { agentId: state.agentId, chatId: state.chatId } : null);
           if (!here || (here.agentId === agentId && here.chatId === chatId)) return;   // nothing to put next to it
           setSplit({ panes: [{ ...here, size: 1 }], focus: paneKey(here.agentId, here.chatId) });
         }
@@ -605,6 +632,23 @@
         setSplit(result.split);
         sync();
         if (!result.added) focusPane(result.index);
+      }
+      // A "New chat" button dropped: the chat is created first (the agent of the preferences, as the click does), then it
+      // goes where the drop was. Nothing is created when the drop cannot be used; a failed creation shows its error and
+      // changes no pane. The chat on screen is read before creating, because creating can switch the page's agent.
+      let creatingNew = false;
+      async function dropNew(disposable, side, zone) {
+        if (!eligible() || !state.user || creatingNew) return;
+        if (zone && zone.mode === "focus") return;   // a chat that does not exist yet is never open in a pane
+        creatingNew = true;
+        try {
+          const anchor = !split.panes.length && state.chatId && state.agentId ? { agentId: state.agentId, chatId: state.chatId } : null;
+          const made = await createChatForPane({ disposable });
+          if (!made) return;
+          dropChat(made.agentId, made.chatId, side, zone, anchor);
+        } finally {
+          creatingNew = false;
+        }
       }
       function openSingle(agentId, chatId) { return openChatFromList({ agent_id: agentId, id: chatId }); }
 
@@ -650,6 +694,7 @@
       let activeHidden = false;
       function decorate() {
         const canDrag = eligible();
+        decorateNewButtons();
         const showing = visibleSplit();
         const wasShowing = activeHidden;
         activeHidden = showing;
@@ -687,14 +732,12 @@
       let dragged = null;                  // the chat being dragged, to know whether it is already open
       let overMain = false;                // the drag has been over the overlay: going back to the sidebar then hides it
       const hideDrop = () => { dragging = false; dragged = null; overMain = false; cool(); drop.hidden = true; drop.classList.remove("live"); dropNote.hidden = true; clearHint(); zoneLeft.classList.remove("hot"); zoneRight.classList.remove("hot"); };
-      list.addEventListener("dragstart", (event) => {
-        const li = event.target.closest?.("li");
-        const chat = li && rowChat(li);
-        if (!chat || !eligible()) return;
-        event.dataTransfer.setData(CHAT_MIME, JSON.stringify(chat));
+      // `payload` is what parsePayload gives: an existing chat, or a chat to create ({kind: "new"}, nothing to warm up)
+      function startDrag(event, payload) {
+        event.dataTransfer.setData(CHAT_MIME, JSON.stringify(payload.kind === "new" ? newChatPayload(payload.disposable) : chatPayload(payload.agentId, payload.chatId)));
         event.dataTransfer.effectAllowed = "move";
         dragging = true;
-        dragged = chat;
+        dragged = payload;
         // showing the overlay inside dragstart can cancel the drag in some browsers
         setTimeout(() => {
           if (!dragging) return;
@@ -706,10 +749,24 @@
           drop.style.setProperty("--zone-w", `calc(100% / ${n + 1})`);
           relabel();
           const here = !split.panes.length && state.chatId && state.agentId ? { agentId: state.agentId, chatId: state.chatId } : null;
-          if (here && !(here.agentId === chat.agentId && here.chatId === chat.chatId)) warmUp(here.agentId, here.chatId);
-          if (!(here && here.agentId === chat.agentId && here.chatId === chat.chatId)) warmUp(chat.agentId, chat.chatId);
+          if (payload.kind === "new") { if (here) warmUp(here.agentId, here.chatId); return; }
+          if (here && !(here.agentId === payload.agentId && here.chatId === payload.chatId)) warmUp(here.agentId, here.chatId);
+          if (!(here && here.agentId === payload.agentId && here.chatId === payload.chatId)) warmUp(payload.agentId, payload.chatId);
         }, 0);
+      }
+      list.addEventListener("dragstart", (event) => {
+        const li = event.target.closest?.("li");
+        const chat = li && rowChat(li);
+        if (!chat || !eligible()) return;
+        startDrag(event, { kind: "chat", ...chat });
       });
+      for (const [id, disposable] of newButtons) {
+        $(id).addEventListener("dragstart", (event) => {
+          if (!eligible() || !newButtonUsable($(id))) { event.preventDefault(); return; }
+          startDrag(event, { kind: "new", disposable });
+        });
+        $(id).addEventListener("dragend", hideDrop);
+      }
       list.addEventListener("dragend", hideDrop);
       // Safety nets: the row's own dragend never arrives when the row was re-rendered mid-drag, and a drag that ends over the
       // sidebar, outside the window or on any other target must not leave the hints on the panes.
@@ -743,9 +800,9 @@
         event.preventDefault();
         const side = dropSide(event.clientX, drop.getBoundingClientRect());
         const info = currentZone(event, dragged);
-        let chat = null;
-        try { chat = JSON.parse(event.dataTransfer.getData(CHAT_MIME)); } catch { chat = null; }
-        if (chat && typeof chat.agentId === "string" && typeof chat.chatId === "string") dropChat(chat.agentId, chat.chatId, side, info?.zone);
+        const payload = parsePayload(event.dataTransfer.getData(CHAT_MIME));
+        if (payload?.kind === "chat") dropChat(payload.agentId, payload.chatId, side, info?.zone);
+        else if (payload?.kind === "new") dropNew(payload.disposable, side, info?.zone);
         hideDrop();   // after the drop took the warm frames it needs; the others go
       });
 

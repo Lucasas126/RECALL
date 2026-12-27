@@ -269,6 +269,28 @@ class DreamApiTests(unittest.TestCase):
         sources.conversations().append(second, "assistant", "hi")
         self.assertEqual(pending()["aria"], 1)
 
+    def test_chat_list_poll_parses_no_transcript_but_its_digest_follows_the_pending_chats(self) -> None:
+        from unittest.mock import patch
+
+        sources = SourceRegistry.for_agent("user-a", "aria")
+        chats = sources.conversations()
+        first, second = chats.create(), chats.create()
+        for chat in (first, second):
+            chats.append(chat, "user", "hello")
+        digest = lambda: self.client.get("/api/chats").headers["X-Dreams-Rev"]
+        with patch.object(type(chats), "turn_count", side_effect=AssertionError("the list poll must not count turns")):
+            before = digest()
+            self.assertEqual(digest(), before)
+            sources.dream_state().update_state(lambda data: data["chats"].update({first: {"reviewed_until": 1}}))
+            after_review = digest()
+            self.assertNotEqual(after_review, before)  # a watermark moved
+            chats.append(second, "assistant", "hi")
+            after_turn = digest()
+            self.assertNotEqual(after_turn, after_review)  # a transcript grew
+            chats.set_disposable(second, True)
+            self.assertNotEqual(digest(), after_turn)  # a disposable chat leaves the count
+        self.assertEqual(self.client.get("/api/dreams").json()[0]["pending"], 0)
+
     def test_running_dream_of_another_process_is_found_through_the_lock(self) -> None:
         state = SourceRegistry.for_agent("user-a", "aria").dream_state()
         self.assertIsNone(self.dream.running("user-a", "aria"))

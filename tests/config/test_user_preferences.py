@@ -48,22 +48,84 @@ class AppearancePreferencesTests(unittest.TestCase):
             with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                 UserPreferences.model_validate({field: value})
 
-    def test_background_round_trips_and_is_validated(self) -> None:
+    def test_background_slots_round_trip_and_are_validated(self) -> None:
         with TemporaryDirectory() as folder:
             (Path(folder) / "user-one").mkdir()
             store = UserPreferencesStore(Path(folder))
-            store.update("user-one", UserPreferences.model_validate({"background_color": "#1A2b3C", "background_mode": "dark"}))
+            store.update("user-one", UserPreferences.model_validate({"background_dark": "#1A2b3C"}))
             saved = store.get("user-one")
-            self.assertEqual((saved.background_color, saved.background_mode), ("#1A2b3C", "dark"))
-            store.update("user-one", UserPreferences.model_validate({"background_color": None, "background_mode": None}))
+            self.assertEqual((saved.background_dark, saved.background_light), ("#1A2b3C", None))
+            store.update("user-one", UserPreferences.model_validate({"background_dark": None, "background_light": "#fafafa"}))
             saved = store.get("user-one")
-            self.assertEqual((saved.background_color, saved.background_mode), (None, None))
+            self.assertEqual((saved.background_dark, saved.background_light), (None, "#fafafa"))
         for field, value in [
-            ("background_color", "#fff"), ("background_color", "red"), ("background_color", "#12345g"), ("background_color", 0x123456),
-            ("background_mode", "system"), ("background_mode", "Dark"), ("background_mode", True),
+            ("background_dark", "#fff"), ("background_light", "red"), ("background_dark", "#12345g"), ("background_light", 0x123456),
         ]:
             with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                 UserPreferences.model_validate({field: value})
+
+    def test_legacy_single_background_keys_are_ignored(self) -> None:
+        with TemporaryDirectory() as folder:
+            (Path(folder) / "user-one").mkdir()
+            store = UserPreferencesStore(Path(folder))
+            (Path(folder) / "user-one" / "preferences.json").write_text(
+                '{"background_color": "#1a2b3c", "background_mode": "dark", "background_light": "#fafafa"}', encoding="utf-8")
+            loaded = store.get("user-one")
+            self.assertEqual((loaded.background_dark, loaded.background_light), (None, "#fafafa"))
+            store.update("user-one", UserPreferences.model_validate({"background_color": "#000000", "background_mode": "light"}))
+            self.assertNotIn("background_color", store._path("user-one").read_text(encoding="utf-8"))
+
+    LEGACY_FILE = (
+        '{"background_color": "#1a2b3c", "background_mode": "dark", "theme": "dark", "accent": "blue", '
+        '"background_dark": "#101820", "notify_sound": true}\n'
+    )
+
+    def test_legacy_background_file_loads_without_being_rewritten(self) -> None:
+        with TemporaryDirectory() as folder:
+            (Path(folder) / "user-one").mkdir()
+            store = UserPreferencesStore(Path(folder))
+            path = Path(folder) / "user-one" / "preferences.json"
+            path.write_text(self.LEGACY_FILE, encoding="utf-8")
+            first = store.get("user-one")
+            self.assertEqual((first.theme, first.accent, first.notify_sound), ("dark", "blue", True))
+            self.assertEqual((first.background_dark, first.background_light), ("#101820", None))  # the per-theme slot stays
+            self.assertEqual(store.get("user-one"), first)
+            self.assertEqual(path.read_text(encoding="utf-8"), self.LEGACY_FILE)  # reading never migrates or rewrites
+
+    def test_unrelated_update_keeps_the_other_fields_and_drops_only_the_obsolete_keys(self) -> None:
+        import json
+
+        with TemporaryDirectory() as folder:
+            (Path(folder) / "user-one").mkdir()
+            store = UserPreferencesStore(Path(folder))
+            path = Path(folder) / "user-one" / "preferences.json"
+            path.write_text(self.LEGACY_FILE, encoding="utf-8")
+            store.update("user-one", UserPreferences.model_validate({"date_order": "ymd"}))
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(saved, {
+                "theme": "dark", "accent": "blue", "background_dark": "#101820", "notify_sound": True, "date_order": "ymd",
+            })
+            reloaded = UserPreferencesStore(Path(folder)).get("user-one")  # a fresh store, as after a restart
+            self.assertEqual((reloaded.theme, reloaded.accent, reloaded.background_dark, reloaded.date_order), ("dark", "blue", "#101820", "ymd"))
+            self.assertTrue(reloaded.notify_sound)
+
+    def test_no_file_gives_the_defaults_and_reading_creates_nothing(self) -> None:
+        with TemporaryDirectory() as folder:
+            (Path(folder) / "user-one").mkdir()
+            store = UserPreferencesStore(Path(folder))
+            loaded = store.get("user-one")
+            self.assertEqual(loaded, UserPreferences())
+            self.assertEqual((loaded.background_dark, loaded.background_light, loaded.theme), (None, None, None))
+            self.assertFalse((Path(folder) / "user-one" / "preferences.json").exists())
+
+    def test_invalid_obsolete_values_are_ignored_not_validated(self) -> None:
+        with TemporaryDirectory() as folder:
+            (Path(folder) / "user-one").mkdir()
+            store = UserPreferencesStore(Path(folder))
+            (Path(folder) / "user-one" / "preferences.json").write_text(
+                '{"background_color": "not a colour", "background_mode": 7, "background_light": "#fafafa"}', encoding="utf-8")
+            loaded = store.get("user-one")
+            self.assertEqual((loaded.background_dark, loaded.background_light), (None, "#fafafa"))
 
     def test_defaults_are_unset(self) -> None:
         preferences = UserPreferences()
@@ -85,7 +147,7 @@ class UserPreferencesStorageTests(unittest.TestCase):
         self.assertEqual(prefs.model_dump(), {
             "show_thinking": True, "show_agent_avatar": True, "auto_fold_steps": True, "early_voice_transcription": False, "paste_as_file_chars": None, "paste_as_file_lines": None, "language": "en", "agent_id": None,
             "default_llm_model": None, "default_stt_model": None, "stt_language": None, "stt_prompt": None, "associative_max_matches": None, "associative_palace_slots": None, "disposable_retention_days": None,
-            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "background_color": None, "background_mode": None, "date_order": None, "time_format": None, "openrouter_levels": None, "usage_show_openrouter": False, "usage_show_claude": False, "usage_show_chatgpt": False, "notify_sound": False, "dreams_show_hidden": False,
+            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "background_dark": None, "background_light": None, "date_order": None, "time_format": None, "openrouter_levels": None, "usage_show_openrouter": False, "usage_show_claude": False, "usage_show_chatgpt": False, "notify_sound": False, "dreams_show_hidden": False,
         })
         self.assertEqual(prefs.model_fields_set, set())
         self.assertEqual(list(self.path.parent.iterdir()), [])
@@ -208,7 +270,7 @@ class UserPreferencesStorageTests(unittest.TestCase):
         self.assertEqual(self.store.get("user-one").model_dump(), {
             "show_thinking": False, "show_agent_avatar": True, "auto_fold_steps": True, "early_voice_transcription": False, "paste_as_file_chars": None, "paste_as_file_lines": None, "language": "es", "agent_id": "agent-b",
             "default_llm_model": None, "default_stt_model": None, "stt_language": None, "stt_prompt": None, "associative_max_matches": None, "associative_palace_slots": None, "disposable_retention_days": None,
-            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "background_color": None, "background_mode": None, "date_order": None, "time_format": None, "openrouter_levels": None, "usage_show_openrouter": False, "usage_show_claude": False, "usage_show_chatgpt": False, "notify_sound": False, "dreams_show_hidden": False,
+            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "background_dark": None, "background_light": None, "date_order": None, "time_format": None, "openrouter_levels": None, "usage_show_openrouter": False, "usage_show_claude": False, "usage_show_chatgpt": False, "notify_sound": False, "dreams_show_hidden": False,
         })
 
     def test_concurrent_process_updates_preserve_other_fields(self) -> None:
@@ -222,7 +284,7 @@ class UserPreferencesStorageTests(unittest.TestCase):
         self.assertEqual(self.store.get("user-one").model_dump(), {
             "show_thinking": False, "show_agent_avatar": True, "auto_fold_steps": True, "early_voice_transcription": False, "paste_as_file_chars": None, "paste_as_file_lines": None, "language": "es", "agent_id": "agent-b",
             "default_llm_model": None, "default_stt_model": None, "stt_language": None, "stt_prompt": None, "associative_max_matches": None, "associative_palace_slots": None, "disposable_retention_days": None,
-            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "background_color": None, "background_mode": None, "date_order": None, "time_format": None, "openrouter_levels": None, "usage_show_openrouter": False, "usage_show_claude": False, "usage_show_chatgpt": False, "notify_sound": False, "dreams_show_hidden": False,
+            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "background_dark": None, "background_light": None, "date_order": None, "time_format": None, "openrouter_levels": None, "usage_show_openrouter": False, "usage_show_claude": False, "usage_show_chatgpt": False, "notify_sound": False, "dreams_show_hidden": False,
         })
 
     def test_user_yaml_and_favorites_are_not_rewritten(self) -> None:
@@ -364,7 +426,7 @@ class UserPreferencesWebTests(unittest.TestCase):
             "show_thinking": True, "show_agent_avatar": True, "auto_fold_steps": True, "early_voice_transcription": False, "paste_as_file_chars": None, "paste_as_file_lines": None, "language": "es", "agent_id": "agent-a",
             "default_llm_model": "openai/gpt-4o-mini", "default_stt_model": "openai/whisper-large-v3-turbo", "stt_language": None, "stt_prompt": None,
             "associative_max_matches": None, "associative_palace_slots": None, "disposable_retention_days": None,
-            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "background_color": None, "background_mode": None, "date_order": None, "time_format": None, "openrouter_levels": None, "usage_show_openrouter": False, "usage_show_claude": False, "usage_show_chatgpt": False, "notify_sound": False, "dreams_show_hidden": False, "orchestrator_default": False,
+            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "background_dark": None, "background_light": None, "date_order": None, "time_format": None, "openrouter_levels": None, "usage_show_openrouter": False, "usage_show_claude": False, "usage_show_chatgpt": False, "notify_sound": False, "dreams_show_hidden": False, "orchestrator_default": False,
         })
         self.assertFalse(self.path.exists())
         self.factory.assert_not_called()
@@ -380,7 +442,7 @@ class UserPreferencesWebTests(unittest.TestCase):
             "show_thinking": False, "show_agent_avatar": True, "auto_fold_steps": True, "early_voice_transcription": False, "paste_as_file_chars": None, "paste_as_file_lines": None, "language": "en", "agent_id": "agent-b",
             "default_llm_model": "openai/gpt-4o-mini", "default_stt_model": "openai/whisper-large-v3-turbo", "stt_language": None, "stt_prompt": None,
             "associative_max_matches": None, "associative_palace_slots": None, "disposable_retention_days": None,
-            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "background_color": None, "background_mode": None, "date_order": None, "time_format": None, "openrouter_levels": None, "usage_show_openrouter": False, "usage_show_claude": False, "usage_show_chatgpt": False, "notify_sound": False, "dreams_show_hidden": False, "orchestrator_default": False,
+            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "background_dark": None, "background_light": None, "date_order": None, "time_format": None, "openrouter_levels": None, "usage_show_openrouter": False, "usage_show_claude": False, "usage_show_chatgpt": False, "notify_sound": False, "dreams_show_hidden": False, "orchestrator_default": False,
         })
         self.assertEqual(ChatService().get_preferences("user-one"), self.client.get(self.url).json())
 
@@ -392,7 +454,7 @@ class UserPreferencesWebTests(unittest.TestCase):
             "show_thinking": False, "show_agent_avatar": True, "auto_fold_steps": True, "early_voice_transcription": False, "paste_as_file_chars": None, "paste_as_file_lines": None, "language": "en", "agent_id": "agent-b",
             "default_llm_model": "openai/gpt-4o-mini", "default_stt_model": "openai/whisper-large-v3-turbo", "stt_language": None, "stt_prompt": None,
             "associative_max_matches": None, "associative_palace_slots": None, "disposable_retention_days": None,
-            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "background_color": None, "background_mode": None, "date_order": None, "time_format": None, "openrouter_levels": None, "usage_show_openrouter": False, "usage_show_claude": False, "usage_show_chatgpt": False, "notify_sound": False, "dreams_show_hidden": False, "orchestrator_default": False,
+            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "background_dark": None, "background_light": None, "date_order": None, "time_format": None, "openrouter_levels": None, "usage_show_openrouter": False, "usage_show_claude": False, "usage_show_chatgpt": False, "notify_sound": False, "dreams_show_hidden": False, "orchestrator_default": False,
         })
         self.client.patch(self.url, json={"agent_id": "agent-a"})
         response = self.client.patch(self.url, json={"agent_id": None})
@@ -444,7 +506,7 @@ class UserPreferencesWebTests(unittest.TestCase):
             "show_thinking": True, "show_agent_avatar": True, "auto_fold_steps": True, "early_voice_transcription": False, "paste_as_file_chars": None, "paste_as_file_lines": None, "language": "en", "agent_id": "agent-c",
             "default_llm_model": "openai/gpt-4o-mini", "default_stt_model": "openai/whisper-large-v3-turbo", "stt_language": None, "stt_prompt": None,
             "associative_max_matches": None, "associative_palace_slots": None, "disposable_retention_days": None,
-            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "background_color": None, "background_mode": None, "date_order": None, "time_format": None, "openrouter_levels": None, "usage_show_openrouter": False, "usage_show_claude": False, "usage_show_chatgpt": False, "notify_sound": False, "dreams_show_hidden": False, "orchestrator_default": False,
+            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "background_dark": None, "background_light": None, "date_order": None, "time_format": None, "openrouter_levels": None, "usage_show_openrouter": False, "usage_show_claude": False, "usage_show_chatgpt": False, "notify_sound": False, "dreams_show_hidden": False, "orchestrator_default": False,
         })
         self.client.patch(self.url, json={"language": "es"})
         login(self.client, "user-one")
@@ -452,7 +514,7 @@ class UserPreferencesWebTests(unittest.TestCase):
             "show_thinking": False, "show_agent_avatar": True, "auto_fold_steps": True, "early_voice_transcription": False, "paste_as_file_chars": None, "paste_as_file_lines": None, "language": "en", "agent_id": "agent-b",
             "default_llm_model": "openai/gpt-4o-mini", "default_stt_model": "openai/whisper-large-v3-turbo", "stt_language": None, "stt_prompt": None,
             "associative_max_matches": None, "associative_palace_slots": None, "disposable_retention_days": None,
-            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "background_color": None, "background_mode": None, "date_order": None, "time_format": None, "openrouter_levels": None, "usage_show_openrouter": False, "usage_show_claude": False, "usage_show_chatgpt": False, "notify_sound": False, "dreams_show_hidden": False, "orchestrator_default": False,
+            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "background_dark": None, "background_light": None, "date_order": None, "time_format": None, "openrouter_levels": None, "usage_show_openrouter": False, "usage_show_claude": False, "usage_show_chatgpt": False, "notify_sound": False, "dreams_show_hidden": False, "orchestrator_default": False,
         })
 
     def test_foreign_or_missing_agent_is_rejected_before_preferences_are_changed(self) -> None:
@@ -465,7 +527,7 @@ class UserPreferencesWebTests(unittest.TestCase):
                     "show_thinking": True, "show_agent_avatar": True, "auto_fold_steps": True, "early_voice_transcription": False, "paste_as_file_chars": None, "paste_as_file_lines": None, "language": "en", "agent_id": "agent-a",
                     "default_llm_model": "openai/gpt-4o-mini", "default_stt_model": "openai/whisper-large-v3-turbo", "stt_language": None, "stt_prompt": None,
             "associative_max_matches": None, "associative_palace_slots": None, "disposable_retention_days": None,
-            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "background_color": None, "background_mode": None, "date_order": None, "time_format": None, "openrouter_levels": None, "usage_show_openrouter": False, "usage_show_claude": False, "usage_show_chatgpt": False, "notify_sound": False, "dreams_show_hidden": False, "orchestrator_default": False,
+            "orchestrator": None, "default_agent_id": None, "core_agent_id": None, "avatar_style": "circle", "approval_mode": None, "approval_timeout_minutes": None, "approval_review_prompt": None, "theme": None, "accent": None, "accent_color": None, "background_dark": None, "background_light": None, "date_order": None, "time_format": None, "openrouter_levels": None, "usage_show_openrouter": False, "usage_show_claude": False, "usage_show_chatgpt": False, "notify_sound": False, "dreams_show_hidden": False, "orchestrator_default": False,
                 })
         self.users["user-one"].agents = ["agent-a"]
         def load_agent(user: str, agent: str) -> AgentConfig:
@@ -551,6 +613,56 @@ class UserPreferencesWebTests(unittest.TestCase):
         self.assertEqual(slot.agent.chat_id, "existing-chat")
         slot.agent.assert_not_called()
         self.factory.assert_not_called()
+
+    def test_api_reads_a_legacy_background_file_without_rewriting_it(self) -> None:
+        legacy = '{"background_color": "#1a2b3c", "background_mode": "dark", "theme": "light", "background_light": "#fafafa"}\n'
+        self.path.write_text(legacy, encoding="utf-8")
+        body = self.client.get(self.url).json()
+        self.assertEqual((body["theme"], body["background_light"], body["background_dark"]), ("light", "#fafafa", None))
+        self.assertNotIn("background_color", body)
+        self.assertNotIn("background_mode", body)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), legacy)
+
+    def test_api_without_a_file_answers_the_defaults_and_writes_nothing(self) -> None:
+        self.assertFalse(self.path.exists())
+        body = self.client.get(self.url).json()
+        self.assertEqual((body["theme"], body["background_dark"], body["background_light"]), (None, None, None))
+        self.assertFalse(self.path.exists())
+
+    def test_api_patch_with_old_client_keys_applies_only_the_supported_setting(self) -> None:
+        import json
+
+        self.path.write_text('{"theme": "dark", "accent": "green", "background_dark": "#101820", "notify_sound": true}\n', encoding="utf-8")
+        response = self.client.patch(self.url, json={"background_color": "#000000", "background_mode": "light", "background_light": "#fafafa"})
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertNotIn("background_color", body)
+        self.assertNotIn("background_mode", body)
+        self.assertEqual((body["background_light"], body["background_dark"], body["theme"], body["accent"]), ("#fafafa", "#101820", "dark", "green"))
+        saved = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual(saved, {"theme": "dark", "accent": "green", "background_dark": "#101820", "notify_sound": True, "background_light": "#fafafa"})
+        again = self.client.get(self.url).json()  # a reload sees the same thing
+        self.assertEqual((again["background_light"], again["background_dark"], again["notify_sound"]), ("#fafafa", "#101820", True))
+
+    def test_api_patch_with_only_old_client_keys_changes_nothing_that_matters(self) -> None:
+        self.path.write_text('{"background_dark": "#101820", "accent": "blue"}\n', encoding="utf-8")
+        response = self.client.patch(self.url, json={"background_color": "#000000", "background_mode": "dark"})
+        self.assertEqual(response.status_code, 200, response.text)
+        body = self.client.get(self.url).json()
+        self.assertEqual((body["background_dark"], body["background_light"], body["accent"]), ("#101820", None, "blue"))
+        self.assertNotIn("background_color", self.path.read_text(encoding="utf-8"))
+
+    def test_per_theme_backgrounds_survive_unrelated_patches_and_are_per_user(self) -> None:
+        self.client.patch(self.url, json={"background_dark": "#101820", "background_light": "#fafafa"})
+        self.client.patch(self.url, json={"time_format": "12h"})
+        self.client.patch(self.url, json={"background_dark": None})  # reset one theme only
+        body = self.client.get(self.url).json()
+        self.assertEqual((body["background_dark"], body["background_light"], body["time_format"]), (None, "#fafafa", "12h"))
+        other = TestClient(self.client.app)
+        other.__enter__()
+        self.addCleanup(other.__exit__, None, None, None)
+        login(other, "user-two")
+        self.assertEqual((other.get(self.url).json()["background_light"]), None)  # another user does not inherit it
 
 
 if __name__ == "__main__":

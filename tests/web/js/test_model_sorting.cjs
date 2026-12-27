@@ -8,7 +8,8 @@ const vm = require("node:vm");
 const METHODS = new Set(["closest", "remove", "removeChild", "removeEventListener", "insertBefore", "prepend",
   "before", "after", "scrollIntoView", "blur", "click", "select", "getAttribute", "removeAttribute",
   "hasAttribute", "matches", "contains", "dispatchEvent", "getBoundingClientRect", "appendChild", "cloneNode",
-  "setSelectionRange", "scrollTo", "animate", "toggleAttribute", "querySelector", "getElementsByTagName"]);
+  "setSelectionRange", "scrollTo", "animate", "toggleAttribute", "querySelector", "getElementsByTagName",
+  "insertAdjacentHTML"]);
 
 function pickerHarness() {
   const elements = new Map();
@@ -669,6 +670,29 @@ test("session reset clears favorite filter and capability choices", () => {
   assert.equal(elements.get("model-filters-label").textContent, "Filters");
   assert.equal(elements.get("model-sort").value, "favorites");
   for (const id of ["model-tools", "model-images", "model-reasoning"]) assert.equal(elements.get(id).checked, false);
+});
+
+test("session reset clears the dream indicator of the previous login", () => {
+  const { elements, state, context, reset } = pickerHarness();
+  const render = vm.runInContext("renderRunningDreams", context);
+  const item = { agent_id: "nova", agent_name: "Nova", hidden: false, running: { session_id: "s1", cancelling: false }, pending: 3, trigger: null };
+  vm.runInContext("dreamsRevSeen = 'rev-user-a'; dreamsWanted = 'rev-next';", context);
+  render([item]);
+  assert.equal(elements.get("dream-running").hidden, false);
+  assert.equal(elements.get("dream-running-dot").hidden, false);
+  assert.equal(elements.get("dream-running-label").textContent, "Dreaming: Nova");
+  assert.equal(elements.get("dream-running-body").children.length, 2);   // head and one row
+  const session = state.session;
+  reset();
+  assert.equal(state.session, session + 1);
+  assert.equal(vm.runInContext("dreamsRevSeen", context), null);   // the next login fetches its own overview
+  assert.equal(vm.runInContext("dreamsWanted", context), null);
+  assert.deepEqual(JSON.parse(JSON.stringify(vm.runInContext("dreamItems", context))), []);
+  assert.equal(elements.get("dream-running").hidden, true);
+  assert.equal(elements.get("dream-running-dot").hidden, true);
+  assert.equal(elements.get("dream-running-label").textContent, "Dreams");
+  assert.equal(elements.get("dream-running-body").children.length, 1);   // only the head, no row of the old user
+  assert.ok(!JSON.stringify(elements.get("dream-running-body").children.map((c) => c.textContent)).includes("Nova"));
 });
 
 test("initial catalog loading never activates the favorites filter and sorts saved IDs first", async () => {

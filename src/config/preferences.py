@@ -113,10 +113,10 @@ class UserPreferences(BaseModel):
     theme: Literal["light", "dark"] | None = None
     accent: Literal["pink", "blue", "orange", "green", "violet", "cyan", "custom"] | None = None
     accent_color: Annotated[str, Field(strict=True, pattern=r"^#[0-9a-fA-F]{6}$")] | None = None
-    # custom background colour (#rrggbb) and whether it is a dark or a light base (the app cannot tell, and the base picks the
-    # text and the derived surface colours); None means the theme's own background
-    background_color: Annotated[str, Field(strict=True, pattern=r"^#[0-9a-fA-F]{6}$")] | None = None
-    background_mode: Literal["dark", "light"] | None = None
+    # custom background colour (#rrggbb) for each theme: the dark theme and the light theme have one optional slot each, and the
+    # active theme applies its own; None means that theme's own background
+    background_dark: Annotated[str, Field(strict=True, pattern=r"^#[0-9a-fA-F]{6}$")] | None = None
+    background_light: Annotated[str, Field(strict=True, pattern=r"^#[0-9a-fA-F]{6}$")] | None = None
     # how the web UI writes dates and times (chat list, message times); None follows the default (day/month/year, 24 h)
     date_order: Literal["dmy", "mdy", "ymd"] | None = None
     time_format: Literal["24h", "12h"] | None = None
@@ -130,6 +130,15 @@ class UserPreferences(BaseModel):
     notify_sound: bool = Field(default=False, strict=True)
     # whether the dreams indicator under the composer also lists hidden agents (one with a running dream is always listed)
     dreams_show_hidden: bool = Field(default=False, strict=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_legacy_background(cls, data: object) -> object:
+        # the single background (`background_color` + `background_mode`) was replaced by one slot per theme: files and requests
+        # that still carry the old keys keep loading, and the old values are ignored
+        if isinstance(data, dict) and ("background_color" in data or "background_mode" in data):
+            return {key: value for key, value in data.items() if key not in ("background_color", "background_mode")}
+        return data
 
     @field_validator("accent", mode="before")
     @classmethod
