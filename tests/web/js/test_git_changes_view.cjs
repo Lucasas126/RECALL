@@ -375,3 +375,14 @@ test("the badge column is one fixed track and the folder wraps to its own narrow
   assert.match(css, /\.fp-chgroup\s+\.fp-chghead[^{]*\{[^}]*width:\s*100%/);
   assert.match(css, /\.fp-chghead:focus-visible/);
 });
+
+test("button rows keep the padding of plain rows, so badges of buttons and divs share one x position", () => {
+  const css = fs.readFileSync(path.join(STATIC, "filepanel.css"), "utf8");
+  const pad = (css.match(/\.fp-chrow\s*\{[^}]*padding:\s*([^;]+);/) || [])[1];
+  assert.ok(pad, "the row padding");
+  for (const sel of ["fp-chopen", "fp-chfold"]) {
+    const rule = css.match(new RegExp(`button\\.${sel}:not\\(\\.icon-btn\\)[^{]*\\{([^}]*)\\}`));
+    assert.ok(rule, sel);
+    assert.ok(rule[1].includes(`padding: ${pad}`), `${sel} sets the same padding as .fp-chrow, beating the global button rule`);
+  }
+});

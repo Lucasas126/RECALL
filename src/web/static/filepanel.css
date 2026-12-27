@@ -299,10 +299,10 @@ button.fp-agenttab[aria-selected="true"]:not(.icon-btn):not(.link):not(.primary)
 .fp-chgcount { flex-shrink: 0; padding: 0 6px; border-radius: 999px; background: var(--line); color: var(--muted); font-family: var(--mono); font-size: var(--s-2); font-weight: 400; letter-spacing: normal; }
 .fp-chrows { list-style: none; margin: 0; padding: 2px 4px; }
 .fp-chrow { display: grid; grid-template-columns: minmax(0, 1fr) var(--ch-b); align-items: center; column-gap: var(--ch-gap); width: 100%; min-height: 30px; padding: 3px 8px; border-radius: var(--radius-sm); }
-button.fp-chfold, button.fp-chfold:not(.icon-btn):not(.link):not(.primary) { border: 0; background: none; color: var(--text); text-align: left; cursor: pointer; font-weight: 400; }
+button.fp-chfold, button.fp-chfold:not(.icon-btn):not(.link):not(.primary) { padding: 3px 8px; border: 0; background: none; color: var(--text); text-align: left; cursor: pointer; font-weight: 400; }
 button.fp-chfold:hover:not(:disabled) { background: var(--raised); }
 .fp-chfold .fp-chcount { grid-column: 2 / -1; justify-self: end; color: var(--muted); font-size: var(--s-2); }
-button.fp-chopen, button.fp-chopen:not(.icon-btn):not(.link):not(.primary) { border: 0; background: none; color: var(--text); text-align: left; cursor: pointer; font: inherit; font-weight: 400; }
+button.fp-chopen, button.fp-chopen:not(.icon-btn):not(.link):not(.primary) { padding: 3px 8px; border: 0; background: none; color: var(--text); text-align: left; cursor: pointer; font: inherit; font-weight: 400; }
 button.fp-chopen:hover:not(:disabled) { background: var(--raised); }
 button.fp-chopen.fp-chrow-dif { font-family: var(--mono); letter-spacing: normal; }
 .fp-chname { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
