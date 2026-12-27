@@ -330,6 +330,28 @@ class ChatModelWebTests(ModelFixture):
         login(self.client, "user-one")
         self.url = f"/api/agents/agent-one/chats/{self.chat}/model"
 
+    def test_a_new_empty_chat_survives_a_list_before_the_page_names_it(self) -> None:
+        # The page creates a chat, and a chat list already on its way (or another tab's poll) names no chat as open:
+        # the new empty chat must not be pruned before the page's first request for it (a model pick, a send).
+        created = self.client.post("/api/agents/agent-one/chats")
+        self.assertEqual(created.status_code, 201)
+        chat = created.json()["id"]
+        self.assertEqual(self.client.get("/api/chats").status_code, 200)
+        picked = self.client.put(f"/api/agents/agent-one/chats/{chat}/model", json={"model_id": "vendor/alpha"})
+        self.assertEqual(picked.status_code, 200, picked.text)
+        self.assertEqual(self.client.get(f"/api/agents/agent-one/chats/{chat}").status_code, 200)
+
+    def test_a_missing_chat_is_still_reported_unknown_when_picking_a_model(self) -> None:
+        missing = f"/api/agents/agent-one/chats/{'0' * 8}-missing/model"
+        self.assertEqual(self.client.put(missing, json={"model_id": "vendor/alpha"}).status_code, 404)
+
+    def test_only_the_newest_created_chat_is_held_so_empty_chats_do_not_pile_up(self) -> None:
+        first = self.client.post("/api/agents/agent-one/chats").json()["id"]
+        second = self.client.post("/api/agents/agent-one/chats").json()["id"]
+        self.client.get("/api/chats")
+        self.assertFalse(self.service._conversations("user-one", "agent-one").exists_chat(first))
+        self.assertTrue(self.service._conversations("user-one", "agent-one").exists_chat(second))
+
     def test_select_model_and_reopen_chat(self) -> None:
         response = self.client.put(self.url, json={"model_id": "vendor/alpha"})
         self.assertEqual(response.status_code, 200)

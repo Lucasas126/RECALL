@@ -150,6 +150,7 @@ _NEW_CHAT_ATTEMPTS = 3  # chats `send_in_new_chat` creates at most before giving
 _EMPTY_CHAT_GRACE_SECONDS = 0  # no grace: an empty chat is pruned at once; a page that loses its empty chat keeps the draft and sends in a new one
 _MAINTENANCE_SECONDS = 30  # least time between two runs of the chat list's housekeeping (expiry, process recovery)
 _OPEN_CHAT_LEASE_SECONDS = 120  # a chat named as `keep` by a list request counts as open in some page for this long (each poll renews it)
+_CREATED_LEASE = "created"  # lease holder of the chat an agent created last (see `_create_locked`)
 _REWIND_WAIT_SECONDS = 30  # how long an edit waits for a cancelled reply to stop
 _NAMING_TITLE_CHARS = 35
 _NAMING_PROMPT = (
@@ -2455,7 +2456,12 @@ class ChatService:
         """The body of `create_chat`; call with `slot.state` held."""
         conversations = self._conversations(user_id, agent_id)
         conversations.prune_empty(self._kept_chats(slot), grace=_EMPTY_CHAT_GRACE_SECONDS)
-        return conversations.summary(conversations.create(disposable=disposable, origin=origin), self._retention_days(user_id))
+        chat_id = conversations.create(disposable=disposable, origin=origin)
+        # The page that asked for it has not named it in a list yet (its first request is the model pick or the send), and
+        # a list already on its way, or another tab's, would delete it as empty: hold it as "just created". One holder
+        # per agent, so the next new chat replaces it and empty chats still do not pile up.
+        slot.open_leases[_CREATED_LEASE] = (chat_id, monotonic() + _OPEN_CHAT_LEASE_SECONDS)
+        return conversations.summary(chat_id, self._retention_days(user_id))
 
     def write_automation_report(
         self, user_id: str, agent_id: str, *, title: str, goal: str, answer: str, task_id: str = "", model: str | None = None,
