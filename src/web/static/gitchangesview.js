@@ -16,7 +16,8 @@
     const row = el(opens ? "button" : "div", opens ? "fp-chrow fp-chrow-dif fp-chopen" : "fp-chrow fp-chrow-dif");
     if (opens) {
       row.type = "button";
-      row.addEventListener("click", (event) => on.openCompare(e, event));
+      row.dataset.gp = `row:diff:${e.path}`;   // the row a diff tab came from, so Esc / Back can focus it again
+      row.addEventListener("click", (event) => on.openCompare(e, event, row.dataset.gp));
       row.addEventListener("dblclick", () => on.keepCompare(e));
     } else row.setAttribute("role", "group");
     row.setAttribute("aria-label", f.label);
@@ -185,13 +186,14 @@
       }
       return c;
     };
-    const fileRow = (entry, name, depth, staged, unstaged, withFolder) => {
+    const fileRow = (entry, name, depth, staged, unstaged, withFolder, section) => {
       // a tracked, textual change opens as a diff tab: a real button (Enter and Space work natively), nothing else is clickable
       const opens = Boolean(on.canOpen && on.canOpen(entry));
       const row = el(opens ? "button" : "div", opens ? "fp-chrow fp-chopen" : "fp-chrow");
       if (opens) {
         row.type = "button";
-        row.addEventListener("click", (event) => on.openChange(entry, event));
+        row.dataset.gp = `row:${section}:${entry.path}`;   // section: staged / unstaged / conflicts group or "tree"
+        row.addEventListener("click", (event) => on.openChange(entry, event, row.dataset.gp));
         row.addEventListener("dblclick", () => on.keepChange(entry));
       } else row.setAttribute("role", "group");
       row.setAttribute("aria-label", [entry.path, entry.orig_path ? t("renamed from {path}", { path: entry.orig_path }) : "", [staged, unstaged].filter(Boolean).map((m) => m.label).join("; ")].filter(Boolean).join(". "));
@@ -216,7 +218,7 @@
         const li = el("li");
         li.setAttribute("role", "treeitem");
         if (r.type === "dir") { li.setAttribute("aria-expanded", String(r.open)); li.append(foldRow(h, r, on)); }
-        else li.append(fileRow(r.entry, r.name, r.depth + 1, r.staged, r.unstaged, false));
+        else li.append(fileRow(r.entry, r.name, r.depth + 1, r.staged, r.unstaged, false, "tree"));
         ul.append(li);
       }
       wrap.append(ul);
@@ -230,7 +232,7 @@
           const e = item.entry;
           const staged = g.id === "staged" ? item.mark : null;
           const unstaged = g.id === "staged" ? null : item.mark;
-          li.append(fileRow(e, e.path.replace(/\/$/, "").split("/").pop() + (e.is_dir ? "/" : ""), 0, staged, unstaged, true));
+          li.append(fileRow(e, e.path.replace(/\/$/, "").split("/").pop() + (e.is_dir ? "/" : ""), 0, staged, unstaged, true, g.id));
           ul.append(li);
         }
         wrap.append(hd, ul);

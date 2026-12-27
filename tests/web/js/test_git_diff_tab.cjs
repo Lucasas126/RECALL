@@ -282,6 +282,7 @@ function fakeViewer(opts = {}) {
     setLayout(x) { v.calls.push(["layout", x]); v.state.wanted = x; v.state.layout = v.state.splitAvailable ? x : "unified"; v.opts.onChange?.(v.state); },
     next() { v.calls.push(["next"]); v.state.block = Math.min(v.state.block + 1, v.state.blocks - 1); v.opts.onChange?.(v.state); return true; },
     previous() { v.calls.push(["previous"]); v.state.block = Math.max(v.state.block - 1, 0); v.opts.onChange?.(v.state); return true; },
+    setActive(x) { v.calls.push(["active", x]); },
     show(a) { if (v.fail) throw v.fail; v.shown.push(a); }, cancel() { v.cancelled++; }, destroy() { v.destroyed++; }, state: { status: "idle", layout: "unified", wanted: "unified", wrap: false, splitAvailable: false, block: -1, blocks: 0 } };
   return v;
 }
@@ -1054,4 +1055,81 @@ test("toolbar sync: a progress or resize notice from the viewer steals no focus,
   r.viewer.state.splitAvailable = true;
   r.viewer.opts.onChange(r.viewer.state);
   assert.equal(r.ctl.element.all((x) => x.focused).length, 0, "no element took focus");
+});
+
+// ---- focus transfer: opening a diff from a Git list leaves focus inside the diff tab, so Esc (bound on the panel) works
+test("focus: the tab has a stable focus target while loading; focusContent moves there, then to the viewer once ready", async () => {
+  const r = trig();
+  assert.equal(r.ctl.element.attrs.tabindex, "-1", "the tab itself can hold focus");
+  r.ctl.load();
+  r.ctl.focusContent();
+  assert.equal(r.ctl.element.focused, true, "loading: the scoped diff target");
+  assert.equal(r.viewer.element.focused, false);
+  r.requests[0].d.resolve(answer("src/a.py", "net"));
+  await settle();
+  assert.equal(r.viewer.element.focused, true, "the answer arrived while the tab still held focus: the viewer takes it");
+  const w = await loaded();
+  w.viewer.element.focused = false;
+  w.ctl.focusContent();
+  assert.equal(w.viewer.element.focused, true, "already ready: straight to the viewer");
+});
+
+test("focus: a late answer never steals focus that the person moved elsewhere", async () => {
+  const r = trig();
+  r.ctl.load();
+  r.ctl.focusContent();
+  r.ctl.element.focused = false;   // focus went to another place (a tab, the chat, a field)
+  r.requests[0].d.resolve(answer("src/a.py", "net"));
+  await settle();
+  assert.equal(r.viewer.element.focused, false);
+  assert.equal(r.ctl.element.focused, false);
+});
+
+test("focus: an error keeps the focus on the tab; a refresh keeps focus inside instead of dropping it with the hidden viewer", async () => {
+  const bad = trig();
+  bad.ctl.load();
+  bad.ctl.focusContent();
+  bad.requests[0].d.reject(Object.assign(new Error("x"), { reason: "file_diff_not_found" }));
+  await settle();
+  assert.equal(bad.ctl.element.focused, true);
+  assert.equal(bad.viewer.element.focused, false);
+  const r = await loaded();
+  r.viewer.element.focused = true;
+  r.ctl.load();   // Refresh while the viewer has focus: the viewer is hidden while reading
+  assert.equal(r.ctl.element.focused, true);
+  r.requests[1].d.resolve(answer("src/a.py", "net"));
+  await settle();
+  assert.equal(r.viewer.element.focused, true, "and back on the viewer when the new answer is drawn");
+});
+
+test("focus: mountPanel gives the panel a focusContent that the explorer calls after opening", () => {
+  const src = fs.readFileSync(path.join(STATIC, "filepanel.js"), "utf8");
+  assert.match(src, /focusContent/);
+  const mount = fs.readFileSync(path.join(STATIC, "gitdifftab.js"), "utf8");
+  assert.match(mount, /entry\.focusContent\s*=/);
+});
+
+test("setActive on the controller reaches the viewer and is ignored once disposed; mountPanel exposes it on the entry", async () => {
+  const { viewer, ctl } = rig();
+  ctl.setActive(false); ctl.setActive(true);
+  assert.deepEqual(viewer.calls.filter((c) => c[0] === "active"), [["active", false], ["active", true]]);
+  ctl.dispose(); ctl.setActive(false);
+  assert.equal(viewer.calls.filter((c) => c[0] === "active").length, 2);
+  const tab = { id: "d1", agent: "example_agent", root: "backend:orion", path: "app", diff: { file: "src/a.py", kind: "net", mixed: false } };
+  const entry = { docBody: el("div") };
+  const v = fakeViewer();
+  gd.mountPanel({ store: {}, tab, entry, client: {}, t, el, createViewer: () => v, hooks: {} });
+  entry.setActive(false);
+  assert.deepEqual(v.calls.at(-1), ["active", false]);
+});
+
+test("focus: only a real click on a tab button moves focus into its diff content; keys, drag, close and restore do not", () => {
+  const src = fs.readFileSync(path.join(STATIC, "filepanel.js"), "utf8");
+  const click = src.match(/button\.addEventListener\("click", \(event\) => \{[^\n]*\n?[\s\S]*?\}\);\n/);
+  assert.ok(click, "the tab click handler is a function of the event");
+  assert.match(click[0], /activate\(item\.id\)/);
+  assert.match(click[0], /event\.detail\s*>\s*0/);          // a keyboard Enter or Space click has detail 0
+  assert.match(click[0], /focusContent\?\.\(\)/);
+  assert.doesNotMatch(src.match(/function activate\([\s\S]*?\n    \}\n/)[0], /focusContent/);   // activate itself (restore, history, keys) never takes focus
+  assert.doesNotMatch(src.match(/function closeTab\([\s\S]*?\n    \}\n/)[0], /focusContent/);
 });

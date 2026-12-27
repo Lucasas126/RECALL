@@ -275,7 +275,12 @@
       else if (!on && has) rootEl.className = rootEl.className.split(" ").filter((c) => c !== cls).join(" ");
     };
 
-    const stop = () => { token++; if (pending != null) { unlater(pending); pending = null; } run = null; };
+    // Activation is separate from the life of a run: a viewer that is not active (its tab is hidden) keeps the run, its progress and
+    // its DOM, but queues no drawing. `wake` numbers the queued step, so a callback of an earlier queueing can never draw again.
+    let active = true, wake = 0, saved = null;
+    state.active = true;
+    const queue = () => { const w = ++wake; const mine = run.mine; pending = later(() => step(mine, w)); };
+    const stop = () => { token++; wake++; if (pending != null) { unlater(pending); pending = null; } run = null; };
     const gapText = (r) => {
       const base = t(r.hidden === 1 ? "1 unchanged line" : "{n} unchanged lines", { n: r.hidden });
       return r.section ? `${base} \u00b7 ${r.section}` : base;
@@ -328,7 +333,7 @@
       run = { mine, m, body, status, at: 0, rows: state.layout === "split" ? splitRows(m.rows) : m.rows };
       Object.assign(state, { status: "drawing", drawn: 0, total: m.lines });
       status.textContent = t("Showing {n} of {total} lines…", { n: 0, total: m.lines });
-      pending = later(() => step(mine));
+      if (active) queue();   // inactive: the run waits for setActive(true)
       return m;
     }
 
@@ -438,8 +443,8 @@
       return (r.left ? 1 : 0) + (r.right && r.right.kind !== "context" ? 1 : 0) || 1;
     }
 
-    function step(mine) {
-      if (mine !== token || !run) return;   // a stale callback of a cancelled or replaced run draws nothing
+    function step(mine, w) {
+      if (mine !== token || !run || w !== wake || !active) return;   // a stale callback of a cancelled, replaced or paused run draws nothing
       pending = null;
       const { m, body, status } = run;
       const grid = el("div", "dv-grid");
@@ -456,7 +461,7 @@
       restoreScroll(run.at >= rows.length);
       if (run.at < rows.length) {
         status.textContent = t("Showing {n} of {total} lines…", { n: state.drawn, total: state.total });
-        pending = later(() => step(mine));
+        queue();
         return;
       }
       state.status = "done";
@@ -556,13 +561,32 @@
       panelWidth = width;
       relayout();
     }
+    // Pauses or resumes the drawing of the tab's viewer. Pausing keeps the run, the cells drawn and the scroll; resuming queues one
+    // step and puts the scroll back. A finished, cancelled or destroyed viewer has no run, so nothing restarts.
+    function setActive(on) {
+      if (typeof on !== "boolean") throw new Error("invalid active: use true or false");
+      if (state.status === "destroyed" || on === active) return;
+      active = on;
+      state.active = on;
+      if (!on) {
+        saved = [rootEl.scrollTop, rootEl.scrollLeft];   // read before the caller hides the panel: a hidden box reads 0
+        wake++;
+        if (pending != null) { unlater(pending); pending = null; }
+        return;
+      }
+      if (saved && (saved[0] || saved[1])) { rootEl.scrollTop = saved[0]; rootEl.scrollLeft = saved[1]; }
+      saved = null;
+      if (run && pending == null) queue();
+    }
     function unwatch() { if (observer) { observer.disconnect(); observer = null; } }
     function watch(panel) {
       if (state.status === "destroyed") throw new Error("the diff viewer is destroyed");
       if (typeof RO !== "function") throw new Error("watch needs a ResizeObserver");
       unwatch();
-      setPanelWidth(panel.clientWidth);
-      observer = new RO((entries) => { for (const e of entries) setPanelWidth(e.target.clientWidth); });
+      // a hidden panel measures 0: that is not a resize, the last real width stays
+      const seen = (width) => { if (width > 0) setPanelWidth(width); };
+      seen(panel.clientWidth);
+      observer = new RO((entries) => { for (const e of entries) seen(e.target.clientWidth); });
       observer.observe(panel);
     }
 
@@ -578,7 +602,7 @@
       state.status = "destroyed";
     }
 
-    return { element: rootEl, state, show, next, previous, position, cancel: cancelDrawing, setWrap, setLayout, setPanelWidth, watch, unwatch, destroy };
+    return { element: rootEl, state, show, next, previous, position, cancel: cancelDrawing, setWrap, setLayout, setPanelWidth, setActive, watch, unwatch, destroy };
   }
 
   const api = { prepare, splitRows, intraline, languageOf, EMPHASIS_MAX_SPANS, HIGHLIGHT_MAX_CHARS, INTRALINE_MAX_CHARS, INTRALINE_MAX_TOKENS, createDiffViewer, DEFAULT_CHUNK, SPLIT_MIN_WIDTH };

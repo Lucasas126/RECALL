@@ -1052,26 +1052,38 @@ test("emphasis budget: once a pair does not fit, later pairs stay omitted even i
 });
 
 test("emphasis budget: the same result however it is drawn: chunk size, split layout, cancel and redraw", () => {
+  // One 30k-line DOM at a time: each case is summarised, then its viewer is destroyed and released, so the
+  // peak memory is a single view and not five.
   const shape = (v) => v.element.all((n) => n.has("dv-code")).map((c) => c.all((n) => n.has("dv-ch")).length).join(",");
-  const a = budgetView(); a.v.show(pairsAnswer(15001)); a.s.drain();
-  const b = budgetView({ chunk: 37 }); b.v.show(pairsAnswer(15001)); b.s.drain();
-  assert.equal(spans(b.v), 30000); assert.equal(limitNotices(b.v), 1);
-  assert.equal(shape(b.v), shape(a.v));
+  const summary = (v) => ({ spans: spans(v), notices: limitNotices(v), shape: shape(v),
+    coded: v.element.all((n) => n.has("dv-code") && n.all((x) => x.has("dv-ch")).length).length });
+  const run = (opts, setup, draw) => {
+    const { s, v } = budgetView(opts);
+    if (setup) setup(v);
+    v.show(pairsAnswer(15001)); draw(s, v);
+    const out = summary(v);
+    v.destroy();
+    return out;
+  };
+  const a = run({}, null, (s) => s.drain());
+  const b = run({ chunk: 37 }, null, (s) => s.drain());
+  assert.equal(b.spans, 30000); assert.equal(b.notices, 1);
+  assert.equal(b.shape, a.shape);
   // split draws the lines in pairs: the same pairs are emphasised
-  const c = budgetView({ chunk: 500 }); c.v.setLayout("split"); c.v.setPanelWidth(900); c.v.show(pairsAnswer(15001)); c.s.drain();
-  assert.equal(spans(c.v), 30000); assert.equal(limitNotices(c.v), 1);
-  assert.equal(c.v.element.all((n) => n.has("dv-code") && n.all((x) => x.has("dv-ch")).length).length, 30000);
+  const split = (v) => { v.setLayout("split"); v.setPanelWidth(900); };
+  const c = run({ chunk: 500 }, split, (s) => s.drain());
+  assert.equal(c.spans, 30000); assert.equal(c.notices, 1);
+  assert.equal(c.coded, 30000);
   // layout switch in the middle of the draw: redraw from the model gives the same budget and still one notice
-  const d = budgetView({ chunk: 500 }); d.v.setLayout("split"); d.v.setPanelWidth(900); d.v.show(pairsAnswer(15001));
-  for (let i = 0; i < 20; i++) d.s.step();
-  d.v.setPanelWidth(500); d.s.drain();
-  assert.equal(spans(d.v), 30000); assert.equal(limitNotices(d.v), 1);
+  const d = run({ chunk: 500 }, split, (s, v) => { for (let i = 0; i < 20; i++) s.step(); v.setPanelWidth(500); s.drain(); });
+  assert.equal(d.spans, 30000); assert.equal(d.notices, 1);
   // cancelled in the middle, then shown again: fresh budget, same result
-  const e = budgetView({ chunk: 500 }); e.v.show(pairsAnswer(15001));
-  for (let i = 0; i < 40; i++) e.s.step();
-  e.v.cancel();
-  e.v.show(pairsAnswer(15001)); e.s.drain();
-  assert.equal(spans(e.v), 30000); assert.equal(limitNotices(e.v), 1);
+  const { s, v } = budgetView({ chunk: 500 }); v.show(pairsAnswer(15001));
+  for (let i = 0; i < 40; i++) s.step();
+  v.cancel();
+  v.show(pairsAnswer(15001)); s.drain();
+  const e = summary(v); v.destroy();
+  assert.equal(e.spans, 30000); assert.equal(e.notices, 1);
 });
 
 test("emphasis budget: the notice appears when the limit is reached, not before, and stays through a relayout", () => {
@@ -1151,4 +1163,101 @@ test("onChange: the caller hears about wrap, layout, panel width, navigation and
   const n = seen.length;
   v.setWrap(true); v.setLayout("unified"); v.setPanelWidth(100);
   assert.equal(seen.length, n, "nothing is announced after destroy");
+});
+
+// ---- activation: a hidden tab keeps its run but draws nothing; resuming continues the same run without repeats
+const big = (n) => answer([hunk(1, n, 1, n, Array.from({ length: n }, (_, i) => ln("context", `line ${i}`, i + 1, i + 1)))]);
+const cellsOf = (v) => v.element.all((n) => n.has("dv-code")).length;
+
+test("setActive(false) keeps the run and the drawn cells; nothing is queued until setActive(true); then the same run goes on", () => {
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, chunk: 10, ...s, hljs: null });
+  v.show(big(50)); s.step(); s.step();
+  assert.equal(v.state.drawn, 20);
+  v.setActive(false);
+  assert.equal(s.pending, 0);
+  assert.equal(v.state.status, "drawing"); assert.equal(v.state.active, false);
+  assert.equal(s.step(), false);
+  assert.equal(cellsOf(v), 20);
+  v.setActive(true);
+  assert.equal(s.pending, 1);
+  s.drain();
+  assert.equal(v.state.status, "done"); assert.equal(v.state.drawn, 50); assert.equal(cellsOf(v), 50);   // no line twice, none lost
+});
+
+test("activation is idempotent and rapid resume never queues two steps or lets an older callback draw", () => {
+  const calls = []; let id = 0;
+  const v = dv.createDiffViewer({ el, t, chunk: 10, hljs: null, schedule: (f) => { calls.push({ f, id: ++id, live: true }); return id; }, cancel: (i) => { const c = calls.find((x) => x.id === i); if (c) c.live = false; } });
+  v.show(big(50));
+  const first = calls[0];
+  v.setActive(false); v.setActive(false);
+  v.setActive(true); v.setActive(true);
+  assert.equal(calls.filter((c) => c.live).length, 1);
+  first.f();                               // the callback queued before the pause fires late anyway
+  assert.equal(v.state.drawn, 0);
+  v.setActive(false); v.setActive(true);   // rapid toggles
+  calls.filter((c) => c !== calls.at(-1)).forEach((c) => c.f());
+  assert.equal(v.state.drawn, 0);
+  calls.at(-1).f();
+  assert.equal(v.state.drawn, 10);
+  assert.throws(() => v.setActive("yes"), /invalid active/);
+});
+
+test("show while inactive prepares the run but draws only after setActive(true); a refresh replaces it without double work", () => {
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, chunk: 10, ...s, hljs: null });
+  v.setActive(false);
+  v.show(big(30)); v.show(big(40));
+  assert.equal(s.pending, 0); assert.equal(v.state.drawn, 0); assert.equal(cellsOf(v), 0);
+  assert.equal(v.state.status, "drawing");
+  v.setActive(true);
+  s.drain();
+  assert.equal(v.state.status, "done"); assert.equal(cellsOf(v), 40);
+});
+
+test("a finished, cancelled or destroyed viewer is never restarted by activation", () => {
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, chunk: 10, ...s, hljs: null });
+  v.show(big(10)); s.drain();
+  v.setActive(false); v.setActive(true);
+  assert.equal(s.pending, 0); assert.equal(v.state.status, "done");
+  v.show(big(50)); s.step(); v.cancel();
+  assert.equal(v.state.status, "cancelled");
+  v.setActive(false); v.setActive(true);
+  assert.equal(s.pending, 0); assert.equal(v.state.status, "cancelled"); assert.equal(v.state.drawn, 10);
+  const d = dv.createDiffViewer({ el, t, chunk: 10, ...s, hljs: null });
+  d.show(big(50)); d.setActive(false); d.destroy();
+  d.setActive(true);
+  assert.equal(s.pending, 0); assert.equal(d.state.status, "destroyed");
+});
+
+test("resume puts back the scroll read when it was paused, even when hiding resets it", () => {
+  const s = sched();
+  const v = dv.createDiffViewer({ el, t, chunk: 10, ...s, hljs: null });
+  v.show(big(50)); s.step();
+  v.element.scrollTop = 40; v.element.scrollLeft = 7;
+  v.setActive(false);
+  v.element.scrollTop = 0; v.element.scrollLeft = 0;   // a hidden box forgets it
+  v.setActive(true);
+  assert.deepEqual([v.element.scrollTop, v.element.scrollLeft], [40, 7]);
+  s.drain();
+  assert.equal(v.state.status, "done");
+});
+
+test("watch ignores zero-width observations (a hidden panel) and follows real resizes", () => {
+  const s = sched(); let cb; const made = [];
+  class RO { constructor(fn) { cb = fn; made.push(this); } observe() {} disconnect() {} }
+  const v = dv.createDiffViewer({ el, t, chunk: 10, ...s, hljs: null, ResizeObserver: RO });
+  v.setLayout("split");
+  const panel = { clientWidth: 900 };
+  v.watch(panel);
+  assert.equal(v.state.layout, "split");
+  v.show(big(50)); s.step();
+  cb([{ target: { clientWidth: 0 } }]);                  // hidden: not a resize, the drawn run stays
+  assert.equal(v.state.layout, "split"); assert.equal(v.state.drawn, 10); assert.equal(s.pending, 1);
+  cb([{ target: { clientWidth: 400 } }]);                // a real one redraws
+  assert.equal(v.state.layout, "unified");
+  const z = dv.createDiffViewer({ el, t, ...s, hljs: null, ResizeObserver: RO });
+  z.watch({ clientWidth: 0 });
+  assert.equal(z.state.splitAvailable, false);
 });
