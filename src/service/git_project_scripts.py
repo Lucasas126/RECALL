@@ -460,6 +460,28 @@ _FILE_STATE = _FILE_DIFF_PATH + r"""
 case "$statekind" in staged|unstaged|net) ;; *) exit 22;; esac
 fsheadoid=$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) || fsheadoid=-
 command -v sha256sum >/dev/null 2>&1 || exit 11
+# Only the entry of exactly `path` counts. A literal pathspec naming a directory lists every descendant (`ls-files`) or the
+# subtree id (`ls-tree`), and `stat` of a directory moves with its children: any of those would leak the state of files this
+# grant never named. So the listing is cut at a fixed size (the producer gets SIGPIPE, rc 141 is accepted) and only the LEADING
+# lines that end in exactly `<TAB>path` are kept, which are genuine records because a file and a directory of one name never
+# coexist in the index (a conflict has at most 3 stages of the file itself). Anything that is not a regular file blob in HEAD or
+# on disk contributes the stable marker `nonfile`, never an id, size or time.
+fstab=$(printf '\t')
+fsexact() {
+  tr '\000' '\n' | head -n 4 | while IFS= read -r fsl; do
+    case "$fsl" in
+      *"$fstab$path") if [ "$1" = tree ]; then
+          case "$fsl" in "100644 blob "*|"100755 blob "*) printf '%s\n' "$fsl";; *) printf 'nonfile\n';; esac
+        else printf '%s\n' "$fsl"; fi;;
+      *) break;;
+    esac
+  done
+}
+fscut() {
+  { "$@" 2>/dev/null; echo $? > "$tmp/fs.cut"; } | head -c 32768 | fsexact "$fsway"
+  fscr=$(cat "$tmp/fs.cut" 2>/dev/null)
+  [ "$fscr" = 0 ] || [ "$fscr" = 141 ]
+}
 fswt() {
   rest=$path
   cur=.
@@ -470,15 +492,16 @@ fswt() {
     if [ -L "$cur" ]; then printf 'link\n'; return 0; fi
     if [ ! -e "$cur" ]; then printf 'absent\n'; return 0; fi
   done
+  if [ ! -f "$cur" ]; then printf 'nonfile\n'; return 0; fi
   stat -c '%F:%d:%i:%s:%Y.%y:%Z.%z:%f' -- "$cur" 2>/dev/null
 }
 fsmaterial() {
   if [ "$statekind" != unstaged ]; then
     printf 'head %s\n' "$fsheadoid"
-    if [ "$fsheadoid" != - ]; then git ls-tree -z "$fsheadoid" -- "$path" 2>/dev/null || return 1; fi
+    if [ "$fsheadoid" != - ]; then fsway=tree fscut git ls-tree -z "$fsheadoid" -- "$path" || return 1; fi
   fi
   printf '\nindex\n'
-  git ls-files -s -z -- "$path" 2>/dev/null || return 1
+  fsway=index fscut git ls-files -s -z -- "$path" || return 1
   if [ "$statekind" != staged ]; then printf '\nworktree\n'; fswt || return 1; fi
 }
 { fsmaterial; echo $? > "$tmp/fs.rc"; } | sha256sum > "$tmp/fs.out" 2>/dev/null

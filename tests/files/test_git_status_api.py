@@ -365,6 +365,109 @@ class StatusApiTests(PanelFixture):
         (self.repo / "new.txt").write_text("2")
         self.assertNotEqual(self.state(file="new.txt"), first)
 
+    def _tree(self) -> None:
+        (self.repo / "d" / "sub").mkdir(parents=True)
+        (self.repo / "d" / "x.txt").write_text("x")
+        (self.repo / "d" / "sub" / "y.txt").write_text("y")
+        git(self.repo, "add", ".")
+        git(self.repo, "commit", "-q", "-m", "tree")
+
+    def test_a_directory_path_ignores_every_descendant(self) -> None:
+        self._tree()
+        for kind in ("staged", "unstaged", "net"):
+            with self.subTest(kind=kind):
+                before = self.state(file="d", kind=kind)
+                (self.repo / "d" / "x.txt").write_text("changed")
+                (self.repo / "d" / "sub" / "y.txt").write_text("changed too")
+                (self.repo / "d" / "new.txt").write_text("n")
+                git(self.repo, "add", "-A")
+                self.assertEqual(self.state(file="d", kind=kind), before)
+                git(self.repo, "reset", "-q", "--hard")
+                git(self.repo, "clean", "-fdq")
+
+    def test_an_indexed_directory_absent_on_disk_ignores_its_children(self) -> None:
+        self._tree()
+        import shutil
+        shutil.rmtree(self.repo / "d")
+        before = {k: self.state(file="d", kind=k) for k in ("staged", "unstaged", "net")}
+        git(self.repo, "rm", "-q", "-r", "--cached", "d/sub")
+        git(self.repo, "reset", "-q", "--hard", "HEAD")
+        shutil.rmtree(self.repo / "d")
+        git(self.repo, "rm", "-q", "--cached", "d/x.txt")
+        for k, v in before.items():
+            self.assertEqual(self.state(file="d", kind=k), v, k)
+
+    def test_a_directory_state_is_stable_and_not_a_file_state(self) -> None:
+        self._tree()
+        self.assertEqual(self.state(file="d", kind="net"), self.state(file="d", kind="net"))
+        self.assertNotEqual(self.state(file="d", kind="net"), self.state(file="a.txt", kind="net"))
+
+    def test_a_file_replaced_by_a_directory_is_a_stable_marker(self) -> None:
+        (self.repo / "a.txt").unlink()
+        (self.repo / "a.txt").mkdir()
+        (self.repo / "a.txt" / "c").write_text("1")
+        before = self.state(kind="net")
+        (self.repo / "a.txt" / "c").write_text("22")
+        (self.repo / "a.txt" / "e").write_text("3")
+        self.assertEqual(self.state(kind="net"), before)
+        self.assertNotEqual(before, self.state(file="b.txt", kind="net"))
+
+    def test_a_directory_replaced_by_a_file_is_a_file_state(self) -> None:
+        self._tree()
+        import shutil
+        shutil.rmtree(self.repo / "d")
+        (self.repo / "d").write_text("1")
+        first = self.state(file="d")
+        (self.repo / "d").write_text("22")
+        self.assertNotEqual(self.state(file="d"), first)
+
+    def test_symlinks_are_exact_and_do_not_follow(self) -> None:
+        (self.repo / "real").mkdir()
+        (self.repo / "real" / "f").write_text("1")
+        (self.repo / "ln").symlink_to("real")
+        (self.repo / "fl").symlink_to("a.txt")
+        git(self.repo, "add", ".")
+        git(self.repo, "commit", "-q", "-m", "links")
+        for name in ("ln", "fl", "ln/f"):
+            with self.subTest(name=name):
+                before = self.state(file=name, kind="net")
+                (self.repo / "real" / "f").write_text("22")
+                self.edit("one\nmore\n")
+                self.assertEqual(self.state(file=name, kind="net"), before)
+
+    def test_pathspec_magic_is_literal(self) -> None:
+        self._tree()
+        for name in ("*", "d/*", ":(top)d", "d/x.tx?", "[a].txt"):
+            with self.subTest(name=name):
+                before = self.state(file=name, kind="net")
+                self.edit("one\nmore\n")
+                (self.repo / "d" / "x.txt").write_text("changed")
+                self.assertEqual(self.state(file=name, kind="net"), before)
+                git(self.repo, "reset", "-q", "--hard")
+
+    def test_a_large_directory_is_bounded_and_does_not_fail(self) -> None:
+        (self.repo / "big").mkdir()
+        for i in range(600):
+            (self.repo / "big" / ("n" * 80 + str(i))).write_text("1")
+        git(self.repo, "add", ".")
+        git(self.repo, "commit", "-q", "-m", "big")
+        before = self.state(file="big", kind="net")
+        (self.repo / "big" / ("n" * 80 + "5")).write_text("22")
+        self.assertEqual(self.state(file="big", kind="net"), before)
+
+    def test_a_conflicted_file_state_follows_its_own_stages(self) -> None:
+        git(self.repo, "checkout", "-q", "-b", "other")
+        self.edit("other\n")
+        git(self.repo, "commit", "-q", "-am", "o")
+        git(self.repo, "checkout", "-q", "main")
+        self.edit("main\n")
+        git(self.repo, "commit", "-q", "-am", "m")
+        try:
+            git(self.repo, "merge", "other")
+        except Exception:
+            pass
+        self.assertRegex(self.state(kind="net"), r"^fs1-")
+
     def test_a_change_to_another_file_does_not_change_the_state(self) -> None:
         self.edit("one\nx\n")
         before = self.state()
