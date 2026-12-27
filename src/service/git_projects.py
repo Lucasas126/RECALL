@@ -25,7 +25,7 @@ from src.service.git_history import (GitHistoryError, HistoryRequestError, Histo
 from src.service.git_diff import MAX_PATCH_BYTES
 from src.service.git_file_diff import FileDiffTooLarge, GitFileDiffError, decode_file_diff, decode_staged_compare
 from src.service.git_project_scripts import (BRANCH_FILE_DIFF, COMMIT_DIFF, COMMIT_FILE_DIFF, COMMON, COMPARE_DIFF, HISTORY, NET_FILE_DIFF,
-                                             READ, ROOT, STAGED_COMPARE, STAGED_FILE_DIFF, STATUS, UNSTAGED_FILE_DIFF, VERIFY, assign)
+                                             FILE_STATE, READ, ROOT, STAGED_COMPARE, STAGED_FILE_DIFF, STATUS, STATUS_FILE, UNSTAGED_FILE_DIFF, VERIFY, assign)
 from src.service.git_status import GitStatusError, StatusTooLarge, decode_envelope, parse_status
 
 STATUS_MAX_ENTRIES = 5000  # records of one status answer
@@ -270,38 +270,96 @@ def _hider(session, project: str, base: str):
     return hide
 
 
-def status(panel, root: str, path: str) -> dict:
-    """Working tree status of the project folder `path`: the same validated scope as `discover`, one fixed bounded Git run.
+FILE_STATE_KINDS = ("staged", "unstaged", "net")
+FILE_STATE_VERSION = "fs1"
+_FILE_STATE_LINE = re.compile(r"@FILESTATE 1 ([0-9a-f]{64})\n")
 
-    Protected paths (either side of a rename) are left out and `partial` says so; submodules are never traversed and are
-    declared in `exclusions`. There is no "clean" answer: an empty `entries` with `partial` false and the declared
-    exclusions is all the caller may conclude.
-    """
+
+def file_state_request(file: str, kind: str) -> tuple[str, str] | None:
+    """(file, kind) of an active-file check, or None when neither is given; both are validated before any backend is contacted."""
+    if not file and not kind:
+        return None
+    if not file or kind not in FILE_STATE_KINDS:
+        raise _invalid_diff()
+    return file_diff_path(file), kind
+
+
+def _file_state(digest: str, file: str, kind: str) -> str:
+    """The opaque validator of one active file: the script's digest bound to the file and the mode, nothing readable from it."""
+    material = f"{FILE_STATE_VERSION}\0{kind}\0{file}\0{digest}".encode()
+    return f"{FILE_STATE_VERSION}-{hashlib.sha256(material).hexdigest()[:32]}"
+
+
+def _split_file_state(stdout: str, file: str, kind: str) -> tuple[str, str]:
+    """(validator, the rest of the output) of a script answer that starts with the file state line."""
+    match = _FILE_STATE_LINE.match(stdout or "")
+    if match is None:
+        raise FileError(502, "cannot read the status", code="status_unreadable")
+    return _file_state(match.group(1), file, kind), stdout[match.end():]
+
+
+def file_state(panel, root: str, path: str, file: str, kind: str) -> str:
+    """The file state validator read on its own, as the baseline of a diff read (same scope, protected paths and audit)."""
     path, session, base, project, _, common, _, scope = _scope(panel, root, path)
-    result = panel._run(session, "file_panel_git_status", "git project status",
-                        scope + assign(common=common, limit=STATUS_RAW_LIMIT) + STATUS)
+    if _hider(session, project, base)(file):
+        raise FileError(403, "protected path", code="protected_path")
+    result = panel._run(session, "file_panel_git_file_state", "git file state",
+                        scope + assign(common=common, limit=STATUS_RAW_LIMIT, path=file, statekind=kind) + FILE_STATE)
+    _checked(result)
+    return _split_file_state(result.stdout, file, kind)[0]
+
+
+def _checked(result) -> None:
     if result.exit_code != 0:
+        if result.exit_code == 22:
+            raise _invalid_diff("invalid_path", "invalid path")
         status_code, message, code = _STATUS_ERRORS.get(result.exit_code) or _ERRORS.get(
             result.exit_code, (400, "cannot read the project", "git_failed"))
         raise FileError(status_code, message, code=code)
     if getattr(result, "truncated", False):
         raise _unsupported()
+
+
+def status(panel, root: str, path: str, file: str = "", kind: str = "") -> tuple[dict, str | None]:
+    """(answer, file state) of the working tree status of the project folder `path`; the state only when `file` and `kind` ask.
+
+    The same validated scope as `discover`, one fixed bounded Git run. Protected paths (either side of a rename) are left out and
+    `partial` says so; submodules are never traversed and are declared in `exclusions`. There is no "clean" answer: an empty
+    `entries` with `partial` false and the declared exclusions is all the caller may conclude. With a `file` and a `kind`
+    (`staged`, `unstaged` or `net`) the same run also returns the active file state (see `_FILE_STATE`): a metadata digest, never the
+    diff, and a protected file is refused.
+    """
+    asked = file_state_request(file, kind)
+    path, session, base, project, _, common, _, scope = _scope(panel, root, path)
+    values = dict(common=common, limit=STATUS_RAW_LIMIT)
+    script = STATUS
+    if asked:
+        if _hider(session, project, base)(asked[0]):
+            raise FileError(403, "protected path", code="protected_path")
+        values.update(path=asked[0], statekind=asked[1])
+        script = STATUS_FILE
+    result = panel._run(session, "file_panel_git_status", "git project status", scope + assign(**values) + script)
+    _checked(result)
+    state = None
+    out = result.stdout
+    if asked:
+        state, out = _split_file_state(out, *asked)
     hide = _hider(session, project, base)
 
     try:
-        parsed = parse_status(decode_envelope(result.stdout, STATUS_RAW_LIMIT), hide, STATUS_MAX_ENTRIES)
+        parsed = parse_status(decode_envelope(out, STATUS_RAW_LIMIT), hide, STATUS_MAX_ENTRIES)
     except StatusTooLarge:
         raise FileError(*_STATUS_ERRORS[12][:2], code=_STATUS_ERRORS[12][2]) from None
     except GitStatusError:
         raise FileError(502, "cannot read the status", code="status_unreadable") from None
-    state = "detached" if parsed.detached else ("unborn" if parsed.unborn else "branch")
+    head_state = "detached" if parsed.detached else ("unborn" if parsed.unborn else "branch")
     return {
-        "root": root, "path": path, "head": {"state": state, "branch": parsed.head, "commit": parsed.oid},
+        "root": root, "path": path, "head": {"state": head_state, "branch": parsed.head, "commit": parsed.oid},
         "upstream": parsed.upstream, "ahead": parsed.ahead, "behind": parsed.behind,
         "entries": [{"path": e.path, "kind": e.kind, "staged": e.staged, "unstaged": e.unstaged, "orig_path": e.orig_path,
                      "is_dir": e.is_dir, "conflict": e.conflict} for e in parsed.entries],
         "partial": parsed.partial, "exclusions": ["submodules"],
-    }
+    }, state
 
 
 STATUS_VALIDATOR_VERSION = "gs1"

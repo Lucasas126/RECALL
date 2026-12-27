@@ -147,10 +147,15 @@ class FilePanel:
 
         return discover(self, root, path)
 
-    def git_status(self, root: str, path: str) -> dict:
+    def git_status(self, root: str, path: str, file: str = "", kind: str = "") -> tuple[dict, str | None]:
         from src.service.git_projects import status
 
-        return status(self, root, path)
+        return status(self, root, path, file, kind)
+
+    def git_file_state(self, root: str, path: str, file: str, kind: str) -> str:
+        from src.service.git_projects import file_state
+
+        return file_state(self, root, path, file, kind)
 
     def git_compare(self, root: str, path: str, ref: str = "") -> dict:
         from src.service.git_projects import compare

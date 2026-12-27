@@ -213,7 +213,7 @@ printf '%s' "$enc" | base64 -d | cmp -s - "$tmp/out" || exit 11
 #   @STATUS 1 / @BYTES <n raw bytes> / @DATA / <one base64 line, no wrapping, empty when n is 0> / @END
 # Failure prints nothing on stdout: 9 unsafe config or layout, 10 no git, 11 git failed, 12 output over `limit`,
 # 13 partial clone (Git could fetch lazily).
-STATUS = _HELPERS + r"""
+_STATUS_TEMPLATE = _HELPERS + r"""
 case "$limit" in ''|*[!0-9]*) exit 9;; esac
 ( """ + STATUS_PREFLIGHT_BODY + r""" )
 [ "$?" = 0 ] || exit 9
@@ -222,7 +222,7 @@ cd -P -- "$root" 2>/dev/null || exit 9
 """ + _NO_PARTIAL + r"""
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/recall-status.XXXXXX") || exit 11
 trap 'rm -rf "$tmp"' EXIT
-{
+@FILESTATE@{
   git -c status.renames=true -c status.showUntrackedFiles=normal -c status.submoduleSummary=false \
     -c diff.ignoreSubmodules=all -c core.quotePath=false status --porcelain=v2 -z --branch --untracked-files=normal \
     --ignore-submodules=all 2>/dev/null
@@ -447,6 +447,63 @@ case "$lc" in .git|.git/*|*/.git|*/.git/*) exit 22;; esac
 unset GIT_DIFF_OPTS GIT_ICASE_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS
 export GIT_LITERAL_PATHSPECS=1
 """
+
+
+# The state of the active file of a `staged`, `unstaged` or `net` diff: a digest of the cheap metadata that diff depends on, never of
+# its content or of any other file. needs: root (the current folder), tmp, limit (digits), path (one literal relative file) and
+# statekind. Inputs: staged = the HEAD id, the HEAD entry and the index entry of the path; unstaged = the index entry and the
+# identity of the working tree path; net = all three. The working tree identity is one `stat` of the path (type, device, inode, size,
+# mtime and ctime with sub-second digits, mode) when no component is a symlink, `link` when one is, `absent` when a component is
+# missing; no file is opened or read. Exit 22 invalid path or kind, 11 anything inconsistent. Prints one line:
+#   @FILESTATE 1 <64 hex>
+_FILE_STATE = _FILE_DIFF_PATH + r"""
+case "$statekind" in staged|unstaged|net) ;; *) exit 22;; esac
+fsheadoid=$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) || fsheadoid=-
+command -v sha256sum >/dev/null 2>&1 || exit 11
+fswt() {
+  rest=$path
+  cur=.
+  while [ -n "$rest" ]; do
+    part=${rest%%/*}
+    if [ "$part" = "$rest" ]; then rest=; else rest=${rest#*/}; fi
+    cur=$cur/$part
+    if [ -L "$cur" ]; then printf 'link\n'; return 0; fi
+    if [ ! -e "$cur" ]; then printf 'absent\n'; return 0; fi
+  done
+  stat -c '%F:%d:%i:%s:%Y.%y:%Z.%z:%f' -- "$cur" 2>/dev/null
+}
+fsmaterial() {
+  if [ "$statekind" != unstaged ]; then
+    printf 'head %s\n' "$fsheadoid"
+    if [ "$fsheadoid" != - ]; then git ls-tree -z "$fsheadoid" -- "$path" 2>/dev/null || return 1; fi
+  fi
+  printf '\nindex\n'
+  git ls-files -s -z -- "$path" 2>/dev/null || return 1
+  if [ "$statekind" != staged ]; then printf '\nworktree\n'; fswt || return 1; fi
+}
+{ fsmaterial; echo $? > "$tmp/fs.rc"; } | sha256sum > "$tmp/fs.out" 2>/dev/null
+[ "$(cat "$tmp/fs.rc" 2>/dev/null)" = 0 ] || exit 11
+read -r fsdigest fsrest < "$tmp/fs.out" || exit 11
+[ "${#fsdigest}" = 64 ] && [ "$fsrest" = "-" ] || exit 11
+printf '@FILESTATE 1 %s\n' "$fsdigest"
+"""
+
+STATUS = _STATUS_TEMPLATE.replace("@FILESTATE@", "")
+# `STATUS` plus the file state of `path` and `statekind`, printed first: the single run of a conditional status poll.
+STATUS_FILE = _STATUS_TEMPLATE.replace("@FILESTATE@", _FILE_STATE)
+
+# needs: base, root, gitdir, common, limit, path, statekind. Only the file state line, taken before a `staged`, `unstaged` or `net`
+# diff read: the same preflight, pinned Git and partial clone refusal as `STATUS`, so the baseline and the poll agree.
+FILE_STATE = _HELPERS + r"""
+case "$limit" in ''|*[!0-9]*) exit 9;; esac
+( """ + STATUS_PREFLIGHT_BODY + r""" )
+[ "$?" = 0 ] || exit 9
+""" + _PINNED + r"""
+cd -P -- "$root" 2>/dev/null || exit 9
+""" + _NO_PARTIAL + r"""
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/recall-fstate.XXXXXX") || exit 11
+trap 'rm -rf "$tmp"' EXIT
+""" + _FILE_STATE
 
 # Shared start of the worktree and index diff scripts: the path rules, then pins HEAD (`headoid`) and refuses shallow.
 _FILE_DIFF_START = _FILE_DIFF_PATH + r"""

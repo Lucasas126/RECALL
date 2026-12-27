@@ -13,10 +13,11 @@ from pydantic import BaseModel, ConfigDict
 
 from src.config.git_pins import GitPinsFull, validate_pin
 from src.service.files import BACKEND_PREFIX, FileError, FileGrants, FilePanel
-from src.service.git_projects import status_validator
+from src.service.git_projects import FILE_STATE_KINDS, file_diff_request, status_validator
 from src.utils.file_kinds import file_kind
 
 SID_KEY = "files_sid"
+FILE_STATE_HEADER = "X-Git-File-State"
 
 
 class GrantIn(BaseModel):
@@ -119,18 +120,23 @@ def build_router(service, current_user: Callable, grants: FileGrants) -> APIRout
         return await run_in_threadpool(lambda: respond(lambda: panel(request, agent, owner).git_project(root, path)))
 
     @router.get("/api/files/git/status")
-    async def git_status(request: Request, root: str = "", path: str = "", agent: str = Depends(agent_param),
-                         owner: str = Depends(owner_of)):
+    async def git_status(request: Request, root: str = "", path: str = "", file: str = "", kind: str = "",
+                         agent: str = Depends(agent_param), owner: str = Depends(owner_of)):
         """The status; with `If-None-Match` of a validator from an earlier answer, 304 when the answer is unchanged.
 
-        The whole request runs first (grant, scope, protected paths, audit, bounded read), so an error is never a 304.
+        With `file` and `kind` (`staged`, `unstaged`, `net`) the same run also returns `X-Git-File-State`, the opaque state of
+        that file's diff inputs, on a 200 and on a 304. The whole request runs first (grant, scope, protected paths, audit,
+        bounded read), so an error is never a 304.
         """
         def run():
-            answer = respond(lambda: panel(request, agent, owner).git_status(root, path))
-            if not isinstance(answer, dict):
-                return answer
+            try:
+                answer, state = panel(request, agent, owner).git_status(root, path, file, kind)
+            except FileError as exc:
+                return JSONResponse(exc.body, status_code=exc.status)
             tag = f'W/"{status_validator(answer)}"'
             headers = {"ETag": tag, "Cache-Control": "private, no-store"}
+            if state is not None:
+                headers[FILE_STATE_HEADER] = state
             if matches_validator(request.headers.get("if-none-match"), tag):
                 return Response(status_code=304, headers=headers)
             return JSONResponse(answer, headers=headers)
@@ -156,8 +162,20 @@ def build_router(service, current_user: Callable, grants: FileGrants) -> APIRout
                        commit: str = "", parent: str = "", agent: str = Depends(agent_param), owner: str = Depends(owner_of)):
         """The diff of one tracked file; private content, so no response (error included) may be cached."""
         def run():
-            answer = respond(lambda: panel(request, agent, owner).git_file_diff(root, path, file, kind, ref, commit, parent))
-            response = answer if isinstance(answer, Response) else JSONResponse(answer)
+            def read():
+                file_diff_request(file, kind, ref, commit, parent)  # invalid requests are refused before any backend is contacted
+                active = panel(request, agent, owner)
+                # the baseline is taken before the diff: an edit in between shows as a change at the next poll, never as a miss
+                state = active.git_file_state(root, path, file, kind) if kind in FILE_STATE_KINDS else None
+                return active.git_file_diff(root, path, file, kind, ref, commit, parent), state
+            answer = respond(read)
+            if isinstance(answer, tuple):
+                answer, state = answer
+                response = JSONResponse(answer)
+                if state is not None:
+                    response.headers[FILE_STATE_HEADER] = state
+            else:
+                response = answer
             response.headers["Cache-Control"] = "no-store"
             return response
         return await run_in_threadpool(run)

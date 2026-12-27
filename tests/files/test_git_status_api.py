@@ -271,6 +271,150 @@ class StatusApiTests(PanelFixture):
         self.assertEqual((full.status_code, short.status_code), (200, 304))
         self.assertGreater(len(full.content), 50 * len(short.content) + 1000)
 
+    # ------------------------------------------------------------------ active file state (header, same single poll)
+    HEADER = "x-git-file-state"
+    DIFF = "/api/files/git/diff"
+
+    def poll(self, file="a.txt", kind="unstaged", validator=None, path="proj"):
+        params = {"agent": AGENT, "root": "backend:atlas", "path": path}
+        if file is not None:
+            params["file"] = file
+        if kind is not None:
+            params["kind"] = kind
+        return self.client.get(URL, params=params, headers={"If-None-Match": validator} if validator else {})
+
+    def state(self, **kw):
+        r = self.poll(**kw)
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.headers[self.HEADER]
+
+    def edit(self, text, name="a.txt"):
+        (self.repo / name).write_text(text)
+
+    def test_plain_status_has_no_file_state(self) -> None:
+        self.assertNotIn(self.HEADER, self.get().headers)
+
+    def test_file_state_header_is_opaque_and_versioned(self) -> None:
+        self.edit("one\nmore\n")
+        tag = self.state()
+        self.assertRegex(tag, r"^fs1-[0-9a-f]{32}$")
+        oids = git(self.repo, "rev-parse", "HEAD", "HEAD:a.txt").split()
+        for secret in (*oids, "a.txt", "proj"):
+            self.assertNotIn(secret, tag)
+
+    def test_repeated_edits_with_the_same_status_change_only_the_file_state(self) -> None:
+        self.edit("one\nx\n")
+        first = self.poll()
+        self.edit("one\ny\n")  # same size, same ` M` code
+        second = self.poll(validator=first.headers["etag"])
+        self.assertEqual(second.status_code, 304)  # the list did not change
+        self.assertEqual(second.headers["etag"], first.headers["etag"])
+        self.assertNotEqual(second.headers[self.HEADER], first.headers[self.HEADER])  # header present on a 304
+
+    def test_unchanged_file_keeps_the_same_state(self) -> None:
+        self.edit("one\nx\n")
+        self.assertEqual(self.state(), self.state())
+
+    def test_diff_response_is_the_baseline_of_the_poll(self) -> None:
+        self.edit("one\nx\n")
+        git(self.repo, "add", "a.txt")
+        self.edit("one\nx\ny\n")
+        for kind in ("staged", "unstaged", "net"):
+            with self.subTest(kind=kind):
+                d = self.client.get(self.DIFF, params={"agent": AGENT, "root": "backend:atlas", "path": "proj", "file": "a.txt", "kind": kind})
+                self.assertEqual(d.status_code, 200, d.text)
+                self.assertNotIn("file_state", d.text)
+                self.assertEqual(d.headers[self.HEADER], self.state(kind=kind))
+
+    def test_an_edit_after_the_diff_read_is_seen_by_the_next_poll(self) -> None:
+        self.edit("one\nx\n")
+        d = self.client.get(self.DIFF, params={"agent": AGENT, "root": "backend:atlas", "path": "proj", "file": "a.txt", "kind": "unstaged"})
+        self.edit("one\ny\n")
+        self.assertNotEqual(d.headers[self.HEADER], self.state())
+
+    def test_other_kinds_and_branch_diffs_have_no_file_state(self) -> None:
+        self.edit("one\nx\n")
+        git(self.repo, "checkout", "-q", "-b", "topic")
+        git(self.repo, "commit", "-q", "-am", "t")
+        d = self.client.get(self.DIFF, params={"agent": AGENT, "root": "backend:atlas", "path": "proj", "file": "a.txt", "kind": "branch", "ref": "main"})
+        self.assertNotIn(self.HEADER, d.headers)
+
+    def test_modes_are_distinct_and_follow_their_own_inputs(self) -> None:
+        self.edit("one\nx\n")
+        git(self.repo, "add", "a.txt")
+        staged, unstaged, net = (self.state(kind=k) for k in ("staged", "unstaged", "net"))
+        self.assertEqual(len({staged, unstaged, net}), 3)
+        self.edit("one\nxy\n")  # the working tree only
+        self.assertEqual(self.state(kind="staged"), staged)
+        self.assertNotEqual(self.state(kind="unstaged"), unstaged)
+        self.assertNotEqual(self.state(kind="net"), net)
+        git(self.repo, "add", "a.txt")  # the index only
+        self.assertNotEqual(self.state(kind="staged"), staged)
+
+    def test_disappearance_and_untracked_files_have_a_state(self) -> None:
+        self.edit("one\nx\n")
+        before = self.state()
+        (self.repo / "a.txt").unlink()
+        gone = self.state()
+        self.assertNotEqual(gone, before)
+        self.edit("one\nx\n")
+        self.assertNotEqual(self.state(), gone)
+        self.assertNotEqual(self.state(file="new.txt"), self.state(file="a.txt"))
+        (self.repo / "new.txt").write_text("1")
+        first = self.state(file="new.txt")
+        (self.repo / "new.txt").write_text("2")
+        self.assertNotEqual(self.state(file="new.txt"), first)
+
+    def test_a_change_to_another_file_does_not_change_the_state(self) -> None:
+        self.edit("one\nx\n")
+        before = self.state()
+        self.edit("two\nx\n", "b.txt")
+        self.assertEqual(self.state(), before)
+
+    def test_protected_file_is_refused_and_a_hidden_edit_is_invisible(self) -> None:
+        self.session.rules = Mock(reason=lambda path, cwd=".": "secret" if "vault" in path else None)
+        (self.repo / "vault").mkdir()
+        (self.repo / "vault" / "u").write_text("u")
+        r = self.poll(file="vault/u")  # the project is resolved first (that is what says the path is protected), nothing more runs
+        self.assertEqual((r.status_code, r.json()["code"]), (403, "protected_path"))
+        self.assertNotIn(self.HEADER, r.headers)
+        self.assertNotIn("file_panel_git_status", self.audit.read_text())
+        d = self.client.get(self.DIFF, params={"agent": AGENT, "root": "backend:atlas", "path": "proj", "file": "vault/u", "kind": "net"})
+        self.assertEqual(d.status_code, 403)
+        self.assertNotIn("file_panel_git_file_state", self.audit.read_text())
+
+    def test_a_poll_is_the_same_three_audited_runs_as_a_plain_status(self) -> None:
+        self.get()
+        plain = self.audit.read_text().count("\n")
+        self.poll()
+        self.assertEqual(self.audit.read_text().count("\n") - plain, plain)
+        self.assertEqual(self.audit.read_text().count("file_panel_git_status"), 2)
+
+    def test_bad_pairs_kinds_and_paths_are_400_before_any_backend(self) -> None:
+        self.session.backend.run = Mock(side_effect=AssertionError("must not run"))
+        cases = [dict(file="a.txt", kind=None), dict(file=None, kind="net"), dict(file="a.txt", kind="branch"),
+                 dict(file="a.txt", kind="commit"), dict(file="a.txt", kind="bogus"), dict(file="../x", kind="net"),
+                 dict(file="/etc/passwd", kind="net"), dict(file=".git/config", kind="net"), dict(file="a\nb", kind="net")]
+        for case in cases:
+            with self.subTest(case=case):
+                r = self.poll(**case)
+                self.assertEqual(r.status_code, 400, r.text)
+                self.assertNotIn(self.HEADER, r.headers)
+
+    def test_revoked_grant_error_and_audit_failure_have_no_state_and_no_304(self) -> None:
+        self.edit("one\nx\n")
+        r = self.poll()
+        with patch("src.service.files.audit_writable", return_value=False):
+            blocked = self.poll(validator=r.headers["etag"])
+        self.assertEqual(blocked.status_code, 403)
+        self.assertNotIn(self.HEADER, blocked.headers)
+        (self.work / "plain").mkdir()
+        self.assertEqual(self.poll(path="plain", validator="*").status_code, 400)
+        self.grants._grants.clear()
+        denied = self.poll(validator=r.headers["etag"])
+        self.assertEqual(denied.status_code, 403)
+        self.assertNotIn(self.HEADER, denied.headers)
+
     def test_hostile_inputs(self) -> None:
         self.session.backend.run = Mock(side_effect=AssertionError("must not run"))
         for path in ("../x", "/etc", "a/../../b", "p\x00q", "p\nq"):
