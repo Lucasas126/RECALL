@@ -14887,7 +14887,8 @@ function openRouterDot(report, saved) {
 
 function openRouterSection(report, saved) {
   const section = element("section", { className: "usage-provider usage-openrouter" });
-  section.append(element("div", { className: "usage-account", textContent: tr("OpenRouter") }));
+  section.dataset.provider = "openrouter";
+  section.append(element("div", { className: "usage-account" }, element("span", { className: "usage-badge", textContent: "OR" }), element("span", { className: "usage-account-text", textContent: tr("OpenRouter") })));
   const balance = openRouterBalance(report);
   if (balance) {
     const percent = Math.round(balance.percent);
@@ -14926,6 +14927,7 @@ function renderUsage() {
   $("usage-dots-subscriptions").hidden = !shown.subscriptions;
   $("usage-dots-separator").hidden = !shown.separator;
   $("usage-dot-openrouter").hidden = !shown.openrouter;
+  $("usage-or-tag").hidden = !shown.openrouter;
   if (!providers.length && !openRouter) body.append(element("p", { className: "model-note", textContent: profileText("noUsage") }));
   // with two or more subscriptions the collapsed button shows one tagged pair of dots per provider
   const group = $("usage-dots-subscriptions");

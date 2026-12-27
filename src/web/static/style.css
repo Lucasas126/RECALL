@@ -2151,6 +2151,10 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 #claude-usage { --prov-claude: var(--accent); --prov-chatgpt: #5aa9c7; }
 .usage-provider[data-provider="claude_subscription"], .usage-dot-group[data-provider="claude_subscription"] { --prov: var(--prov-claude); }
 .usage-provider[data-provider="chatgpt_subscription"], .usage-dot-group[data-provider="chatgpt_subscription"] { --prov: var(--prov-chatgpt); }
+#claude-usage { --prov-or: #9b87f5; }
+.usage-provider[data-provider="openrouter"] { --prov: var(--prov-or); }
+#usage-or-tag { color: var(--prov-or); margin-right: 4px; }
+#usage-or-tag[hidden] { display: none; }
 #usage-dots-subscriptions.multi { gap: 8px; }
 .usage-dot-group { display: inline-flex; align-items: center; gap: 4px; }
 .usage-dot-group + .usage-dot-group { padding-left: 8px; border-left: 1px solid var(--line-strong); }
