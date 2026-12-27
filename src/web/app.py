@@ -16,6 +16,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
 from src.config.agents import AgentConflict, MaxLevelConflict, UnknownApprovalRule
@@ -64,6 +65,10 @@ logger = get_logger("web")
 
 _STATIC = Path(__file__).parent / "static"
 _SESSION_KEY = "user_id"
+_GZIP_MIN_BYTES = 1024
+_GZIP_LEVEL = 5
+# Starlette's defaults already skip text/event-stream, audio, video, zip and common images; add what it lacks.
+_NO_GZIP_CONTENT_TYPES = (*DEFAULT_EXCLUDED_CONTENT_TYPES, "application/pdf", "application/x-ndjson", "font/*")
 _SESSION_RENEWED_KEY = "renewed_at"
 VOICE_TRANSCRIPTION_MAX_BYTES = 10 * 1024 * 1024  # the web UI's own limit for one recording
 SESSION_MAX_AGE = 60 * 60 * 24 * 30  # a session lasts 30 days from the last renewal
@@ -389,6 +394,15 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
         same_site="lax",  # "strict" would drop the cookie when arriving from an outside link
         https_only=False,
         max_age=SESSION_MAX_AGE,
+    )
+
+    # Outermost, so it also covers static files and JSON. Event streams (text/event-stream, every live stream of
+    # the API) and already-compressed media are skipped; Range (206) answers are never touched.
+    app.add_middleware(
+        GZipMiddleware,
+        minimum_size=_GZIP_MIN_BYTES,
+        compresslevel=_GZIP_LEVEL,
+        exclude_content_types=_NO_GZIP_CONTENT_TYPES,
     )
 
     def current_user(request: Request) -> str:
