@@ -5,6 +5,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Errors: provider failures that happen while a reply runs (Claude login expired or missing, Claude Code missing or too old, plan limits, ChatGPT sign-in, access, quota or connection, Ollama down, a missing API key) now carry a stable error code. The chat shows its friendly card with the fixing action, translated, instead of the raw English technical text; Telegram and REST show the same short message. The technical detail still goes to the server log. New codes: `claude_too_old`, `chatgpt_access_denied`, `chatgpt_unreachable`.
 - Logs: `httpx`, `httpcore`, `telegram`, `hpack` and `urllib3` stay at WARNING whatever the app log level, so request URLs (the Telegram Bot API puts the bot token in them) and payloads no longer reach the log files. Existing log files are not touched.
 - Smart approval: the reviewer reads more context (last 10 user messages of up to 1500 characters, 8 steps with 300-character arguments and 200-character results, commands up to 6000 characters; `approval_review.max_input_chars` default 20000, your own value is kept). Its explanation is limited to 400 characters, stated in the prompt even with your own instructions: a longer one is rewritten (same verdict, within the attempts and timeout) or shortened to a complete sentence. `approval_explain` is unchanged.
 

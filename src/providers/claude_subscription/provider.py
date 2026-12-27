@@ -308,7 +308,7 @@ class ClaudeSubscriptionProvider(LLMProvider):
             if "does not support this model" in detail:
                 raise ClaudeCodeTooOld(f"{detail[:300]} {native.UPDATE_HINT}")
             if admission.status == 429:
-                raise ClaudeSubscriptionError(f"Claude plan limit or rate limit reached: {detail[:300]}")
+                raise ClaudeSubscriptionError(f"Claude plan limit or rate limit reached: {detail[:300]}", **native.PLAN_LIMIT)
             raise ClaudeSubscriptionError(f"Claude request failed (status {admission.status}): {detail[:500]}")
         result_text = str((result or {}).get("result") or "")
         problem = native_error or (result_text if (result or {}).get("is_error") else "")
@@ -318,7 +318,7 @@ class ClaudeSubscriptionProvider(LLMProvider):
             raise ClaudeCodeTooOld(f"{problem[:300]} {native.UPDATE_HINT}")
         if native_error:
             prefix = "Claude plan limit reached" if native_code == "rate_limit" else "Claude Code error"
-            raise ClaudeSubscriptionError(f"{prefix}: {native_error[:500]}")
+            raise ClaudeSubscriptionError(f"{prefix}: {native_error[:500]}", **(native.PLAN_LIMIT if native_code == "rate_limit" else {}))
         if result is None:
             raise ClaudeSubscriptionError(f"Claude Code exited without an answer{native.stderr_tail(stderr)}")
         has_calls = any(block.get("type") == "tool_use" for a in assistants for block in a.get("content") or [])

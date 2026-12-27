@@ -17,6 +17,8 @@ Each process run writes a new folder `logs/<YYYYmmdd_HHMMSS+zzzz>_<run>/` where 
 | `claude_not_installed` | Claude Code is missing on the RECALL host | install it, or choose another model |
 | `claude_no_own_login` | no `claude_subscription.claude_config_dir` inside the user's own config folder, and not in `claude_subscription.default_login_users` (`settings.yaml`) | ask the administrator for a login folder |
 | `claude_not_logged_in` | Claude Code is logged out | run `claude auth login` on the RECALL host |
+| `claude_too_old` | installed Claude Code does not support the model | run `claude update` on the host |
+| `chatgpt_not_signed_in`, `chatgpt_access_denied`, `chatgpt_quota`, `chatgpt_unreachable` | ChatGPT sign-in missing or expired, account refused, plan limit, or unreachable | sign in again in Settings > Providers, or wait |
 | `provider_unavailable` | Claude Code did not report its login state | run `claude auth status` on the host |
 | `model_unavailable` | the model is not in the provider's catalog | choose another model |
 | `rate_limited` | the upstream provider answered 429 | wait, or choose another model |
