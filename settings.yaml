@@ -132,7 +132,7 @@ approval_review:
   # zdr: false                 # optional override of the user's require_zdr
   timeout_seconds: 20          # all attempts together; past it the card is shown
   max_attempts: 3              # tries to get a valid decision; then the card is shown
-  max_input_chars: 12000       # conversation context shown to the model
+  max_input_chars: 20000       # conversation context shown to the model
 
 # MCP servers offered to every user; each user connects their own account in Settings,
 # and each agent enables the servers it needs (see docs/user-guide/mcp.md)
