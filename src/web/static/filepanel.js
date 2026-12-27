@@ -472,6 +472,19 @@ function tabDropIndex(centers, x) {
         throw error;
       }
     }
+    async function conditional(endpoint, params, { validator, signal, ask = true } = {}) {
+      const send = (tag) => request(endpoint, params, { signal, notModified: true, ask: false, ...(tag ? { headers: { "If-None-Match": tag } } : {}) });
+      let response;
+      try {
+        response = await send(validator);
+      } catch (error) {
+        if (!(ask && error.status === 403 && error.code === "approval_required" && error.backend)) throw error;
+        await grant(error.backend, params && params.agent);
+        response = await send(null);
+      }
+      const notModified = response.status === 304;
+      return { notModified, data: notModified ? null : await response.json(), validator: response.headers.get("ETag") || null };
+    }
     return {
       url,
       grant,
@@ -491,24 +504,13 @@ function tabDropIndex(centers, x) {
       }).then((r) => r.json()),
       gitHistory: (agent, rootId, path, { skip, tip } = {}) => request("git/history", { agent, root: rootId, path, skip, tip }).then((r) => r.json()),
       gitCommit: (agent, rootId, path, commit, parent) => request("git/commit", { agent, root: rootId, path, commit, parent }).then((r) => r.json()),
-      // The conditional commit read: `validator` (the ETag of an earlier answer of the same commit and parent) makes an unchanged
-      // answer a 304 without a body. An explicit read (the default) asks for the approval like any other and retries once WITHOUT the
-      // old validator (the grant changed, so nothing kept is vouched for); `ask: false` never opens the dialog. Resolves
-      // {notModified, data, validator}.
-      async gitCommitConditional(agent, rootId, path, commit, parent, { validator, signal, ask = true } = {}) {
-        const params = { agent, root: rootId, path, commit, parent };
-        const send = (tag) => request("git/commit", params, { signal, notModified: true, ask: false, ...(tag ? { headers: { "If-None-Match": tag } } : {}) });
-        let response;
-        try {
-          response = await send(validator);
-        } catch (error) {
-          if (!(ask && error.status === 403 && error.code === "approval_required" && error.backend)) throw error;
-          await grant(error.backend, agent);
-          response = await send(null);
-        }
-        const notModified = response.status === 304;
-        return { notModified, data: notModified ? null : await response.json(), validator: response.headers.get("ETag") || null };
-      },
+      // The conditional reads of immutable-looking answers (commit detail, commit file diff): `validator` (the ETag of an earlier
+      // answer of the same request) makes an unchanged answer a 304 without a body. An explicit read (the default) asks for the
+      // approval like any other and retries once WITHOUT the old validator (the grant changed, so nothing kept is vouched for);
+      // `ask: false` never opens the dialog. Resolves {notModified, data, validator}.
+      gitCommitConditional: (agent, rootId, path, commit, parent, opts = {}) => conditional("git/commit", { agent, root: rootId, path, commit, parent }, opts),
+      gitDiffConditional: (agent, rootId, path, { file, kind, ref, commit, parent }, opts = {}) =>
+        conditional("git/diff", { agent, root: rootId, path, file, kind, ...(kind === "branch" ? { ref } : {}), ...(kind === "commit" ? { commit, ...(parent == null ? {} : { parent }) } : {}) }, opts),
       gitCompare: (agent, rootId, path, ref) => request("git/compare", { agent, root: rootId, path, ref }).then((r) => r.json()),
       // the diff of ONE tracked file (GET only); `signal` aborts it
       // `onFileState(value)` is called with the X-Git-File-State header of a local kind's answer (the baseline of the background check)

@@ -1347,3 +1347,100 @@ test("the panel wires the check through hooks.shown (panel open, this tab active
   assert.match(src, /shown: \(\) => isOpen\(\) && store\.active === tab\.id && document\.visibilityState !== "hidden"/);
   assert.match(src, /for \(const entry of panels\.values\(\)\) entry\.syncWatch\?\.\(\)/);
 });
+
+// ---- revalidation of a commit file diff: a kept answer is shown only after the server said 304 to its validator
+function commitRig(script, { parent = 1 } = {}) {
+  const tab = { agent: "example_agent", root: "backend:orion", path: "app", diff: { file: "src/a.py", kind: "commit", mixed: false, commit: "a".repeat(40), parent } };
+  const calls = [];
+  const client = { gitDiffConditional: (agent, root, repo, request, opts = {}) => { calls.push({ request, validator: opts.validator || null, signal: opts.signal }); return script(calls.length, request); } };
+  const viewer = fakeViewer();
+  const ctl = gd.createDiffTab({ client, t, el, tab, createViewer: () => viewer });
+  return { tab, calls, viewer, ctl };
+}
+const commitAnswer = (extra = {}) => answer("src/a.py", "commit", { commit: "a".repeat(40), parent: 1, base: "b".repeat(40), ...extra });
+const okReply = (data, validator) => ({ notModified: false, data, validator });
+const sameReply = (validator) => ({ notModified: true, data: null, validator });
+
+test("commit diff: a reload sends the validator and draws the kept answer only after a 304", async () => {
+  const d = deferred();
+  const { calls, viewer, ctl } = commitRig((n) => (n === 1 ? okReply(commitAnswer(), 'W/"gd1-a"') : d.promise));
+  ctl.load(); await settle();
+  assert.equal(ctl.state.status, "ready");
+  const shownBefore = viewer.shown.length;
+  ctl.load(); await settle();
+  assert.equal(ctl.state.status, "loading");
+  assert.equal(viewer.shown.length, shownBefore, "nothing is drawn while the revalidation runs");
+  d.resolve(sameReply('W/"gd1-a"')); await settle();
+  assert.equal(ctl.state.status, "ready");
+  assert.equal(viewer.shown.length, shownBefore + 1);
+  assert.deepEqual(calls.map((c) => c.validator), [null, 'W/"gd1-a"']);
+});
+
+test("commit diff: a changed answer replaces the kept one; a 200 without a tag keeps nothing", async () => {
+  const { calls, ctl } = commitRig((n) => (n === 1 ? okReply(commitAnswer(), 'W/"gd1-a"') : n === 2 ? okReply(commitAnswer({ changed: false }), null) : okReply(commitAnswer(), 'W/"gd1-c"')));
+  for (let i = 0; i < 3; i++) { ctl.load(); await settle(); }
+  assert.deepEqual(calls.map((c) => c.validator), [null, 'W/"gd1-a"', null]);
+});
+
+test("commit diff: an error or a 304 nobody asked for drops everything kept", async () => {
+  const { calls, ctl } = commitRig((n) => (n === 1 ? okReply(commitAnswer(), 'W/"gd1-a"') : n === 2 ? Promise.reject(Object.assign(new Error("x"), { status: 403, code: "approval_required" })) : n === 3 ? sameReply("x") : okReply(commitAnswer(), 'W/"gd1-z"')));
+  ctl.load(); await settle();
+  ctl.load(); await settle();
+  assert.equal(ctl.state.status, "error");
+  ctl.load(); await settle();
+  assert.equal(calls[2].validator, null);
+  assert.equal(ctl.state.status, "error", "the unrequested 304 is refused");
+});
+
+test("commit diff: the kept answers are bounded in count and bytes and dropped on dispose", async () => {
+  const { tab, calls, ctl } = commitRig((n) => okReply(commitAnswer({ pad: "x".repeat(n === 5 ? 2 * 1024 * 1024 : 10) }), `W/"gd1-${n}"`));
+  ctl.load(); await settle();
+  for (let i = 0; i < 6; i++) { tab.diff.file = `src/f${i}.py`; ctl.load(); await settle(); }
+  const last = calls.length;
+  tab.diff.file = "src/a.py"; ctl.load(); await settle();
+  assert.equal(calls[last].validator, null, "the oldest of more than four was dropped");
+  ctl.dispose();
+  tab.diff.file = "src/a.py"; ctl.load(); await settle();
+  assert.equal(calls.length, last + 1, "a disposed controller reads nothing");
+});
+
+test("commit diff: parent and file scope the validator; other kinds never use the conditional call", async () => {
+  const { tab, calls, ctl } = commitRig((n) => okReply(commitAnswer({ parent: tab2.diff.parent, file: tab2.diff.file }), `W/"gd1-${n}"`));
+  var tab2 = tab;
+  ctl.load(); await settle();
+  tab.diff.parent = 2; ctl.load(); await settle();
+  assert.equal(calls[1].validator, null);
+  const plain = rig({ kind: "unstaged", mixed: false });
+  plain.ctl.load();
+  assert.equal(plain.requests.length, 1, "a local kind still reads with gitDiff");
+});
+
+test("commit diff: a late 304 of a cancelled read is dropped", async () => {
+  const d = deferred();
+  const { viewer, ctl } = commitRig((n) => (n === 1 ? okReply(commitAnswer(), 'W/"gd1-a"') : d.promise));
+  ctl.load(); await settle();
+  const shown = viewer.shown.length;
+  ctl.load(); ctl.dispose();
+  d.resolve(sameReply('W/"gd1-a"')); await settle();
+  assert.equal(viewer.shown.length, shown);
+});
+
+test("the files client: conditional diff sends If-None-Match, reads a 304, retries a grant without the validator, never asks in the background", async () => {
+  const seen = []; let granted = false, prompts = 0;
+  const hdr = (h) => ({ get: (k) => h[k] ?? null });
+  const mk = (rules) => fp.createFilesClient({ fetchFn: async (url, init = {}) => { seen.push({ url, inm: init.headers?.["If-None-Match"] || null }); return rules(url, init); }, confirm: async () => { prompts++; return true; } });
+  const c1 = mk((url, init) => (init.headers?.["If-None-Match"] ? { ok: false, status: 304, headers: hdr({ ETag: 'W/"gd1-a"' }), json: async () => { throw new Error("no body"); } } : { ok: true, status: 200, headers: hdr({ ETag: 'W/"gd1-a"' }), json: async () => ({ ok: 1 }) }));
+  const req = { file: "a.py", kind: "commit", commit: "a".repeat(40), parent: 1 };
+  assert.deepEqual((({ notModified, validator, data }) => [notModified, validator, data])(await c1.gitDiffConditional("example_agent", "backend:orion", "app", req)), [false, 'W/"gd1-a"', { ok: 1 }]);
+  assert.equal((await c1.gitDiffConditional("example_agent", "backend:orion", "app", req, { validator: 'W/"gd1-a"' })).notModified, true);
+  assert.ok(seen[0].url.includes("kind=commit") && seen[0].url.includes("parent=1"));
+  seen.length = 0;
+  const c2 = mk((url) => (url.includes("/grant") ? (granted = true, { ok: true, status: 200, headers: hdr({}), json: async () => ({}) }) : granted ? { ok: true, status: 200, headers: hdr({ ETag: 'W/"gd1-b"' }), json: async () => ({ ok: 2 }) } : { ok: false, status: 403, headers: hdr({}), json: async () => ({ error: "approval_required", backend: "orion" }) }));
+  const got = await c2.gitDiffConditional("example_agent", "backend:orion", "app", req, { validator: 'W/"gd1-old"' });
+  assert.equal(prompts, 1);
+  assert.deepEqual(seen.filter((s) => s.url.includes("git/diff")).map((s) => s.inm), ['W/"gd1-old"', null]);
+  assert.equal(got.data.ok, 2);
+  granted = false; prompts = 0;
+  await assert.rejects(c2.gitDiffConditional("example_agent", "backend:orion", "app", req, { ask: false }), (e) => e.status === 403);
+  assert.equal(prompts, 0);
+});

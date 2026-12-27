@@ -7,6 +7,7 @@
   const defaultT = (text, values) => String(text).replace(/\{(\w+)\}/g, (_, key) => values?.[key] ?? "");
   const KINDS = ["staged", "unstaged", "net"];
   const BRANCH = "branch", COMMIT = "commit";
+  const KEEP_MAX = 4, KEEP_BYTES = 1024 * 1024;
   const FULL_OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
   const MAX_PARENT = 999;
   const validCommit = (commit) => typeof commit === "string" && FULL_OID.test(commit);
@@ -117,6 +118,23 @@
     const state = { status: "idle", error: null, baseline: null, stale: false };
     const viewer = createViewer({ onChange: () => syncToolbar() });
     viewer.element.hidden = true;
+    // Commit diffs kept only to be revalidated (never shown before the server confirms them with a 304): in memory for this tab, at
+    // most KEEP_MAX answers and KEEP_BYTES of text, keyed by agent, root, project, commit, parent and file; dropped on any error and
+    // when the tab is disposed.
+    const kept = new Map();
+    let keptBytes = 0;
+    const keptKey = (r) => JSON.stringify([tab.agent, tab.root, tab.path, r.commit, r.parent ?? null, r.file]);
+    const keptClear = () => { kept.clear(); keptBytes = 0; };
+    function keptPut(key, answer, validator) {
+      const old = kept.get(key);
+      if (old) { keptBytes -= old.size; kept.delete(key); }
+      if (!validator) return;
+      const size = JSON.stringify(answer).length;
+      if (size > KEEP_BYTES) return;
+      kept.set(key, { answer, validator, size });
+      keptBytes += size;
+      while (kept.size > KEEP_MAX || keptBytes > KEEP_BYTES) { const first = kept.keys().next().value; keptBytes -= kept.get(first).size; kept.delete(first); }
+    }
     let token = 0, abort = null, focusKind = null, wantViewer = false, shown = null, pendingKeep = null, wasStale = false;
     const LOCAL = (kind) => KINDS.includes(kind);
     function setStale(on) { if (state.stale === on) return; state.stale = on; onStale(on); onLife(); }
@@ -269,7 +287,22 @@
       try { request = requestOf({ file: tab.diff.file, kind: want, ref: tab.diff.ref, commit: tab.diff.commit, parent: tab.diff.parent }); } catch (error) { fail(Object.assign(error, invalidReason(want)), mine); return; }
       let pending;
       const onFileState = LOCAL(want) ? (value) => { if (value && token === mine) state.baseline = { file: request.file, kind: want, value }; } : undefined;
-      try { pending = Promise.resolve(client.gitDiff(tab.agent, tab.root, tab.path, request, { signal: ctl.signal, onFileState })); } catch (error) { fail(error, mine); return; }
+      const key = want === COMMIT && typeof client.gitDiffConditional === "function" ? keptKey(request) : null;
+      const before = key ? kept.get(key) : null;
+      try {
+        pending = key
+          ? Promise.resolve(client.gitDiffConditional(tab.agent, tab.root, tab.path, request, { signal: ctl.signal, ...(before ? { validator: before.validator } : {}) })).then((reply) => {
+            if (token !== mine) return null;
+            if (reply.notModified) {
+              if (!before) throw Object.assign(new Error("unexpected answer"), { reason: "unexpected_answer" });   // a 304 nobody asked for
+              keptPut(key, before.answer, reply.validator || before.validator);
+              return before.answer;
+            }
+            keptPut(key, reply.data, reply.validator);
+            return reply.data;
+          })
+          : Promise.resolve(client.gitDiff(tab.agent, tab.root, tab.path, request, { signal: ctl.signal, onFileState }));
+      } catch (error) { if (key) keptClear(); fail(error, mine); return; }
       pending.then((answer) => {
         if (token !== mine) return;
         if (!answer || answer.kind !== want || answer.file !== tab.diff.file || (want === BRANCH && !answeredRef(answer, request.ref)) || (want === COMMIT && !answeredCommit(answer, request))) throw Object.assign(new Error("unexpected answer"), { reason: "unexpected_answer" });
@@ -294,6 +327,7 @@
     function fail(error, mine) {
       if (token !== mine || state.status === "disposed") return;
       if (error?.name === "AbortError") return;
+      keptClear();
       state.status = "error";
       state.error = error;
       state.baseline = null;
@@ -319,6 +353,7 @@
     function dispose() {
       if (state.status === "disposed") return;
       stop();
+      keptClear();
       state.status = "disposed";
       onLife();
       viewer.destroy();
