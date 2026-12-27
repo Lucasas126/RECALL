@@ -22,3 +22,13 @@ test("the dreams indicator is one global block: it moves to the split footer nex
   // alone in the single-chat strip it must not push the approval mode to the middle
   assert.doesNotMatch(css.match(/^#dream-running \{[^}]*\}/m)[0], /margin-(left|right):\s*auto/);
 });
+
+test("sidebar footer icon buttons stay circular while they shrink, with no special case for the automations button", () => {
+  const rule = (css.match(/\.sidebar-footer > \.icon-btn\s*\{([^}]*)\}/) || [])[1] || "";
+  assert.match(rule, /aspect-ratio:\s*1\s*\/\s*1/);
+  assert.match(rule, /height:\s*auto/);
+  assert.match(rule, /flex:\s*0 1 36px/);
+  assert.match(rule, /min-width:\s*30px/);
+  assert.doesNotMatch(css, /#tasks-open\[aria-haspopup\]/);
+  assert.match(css, /@container \(max-width: 205px\)\s*\{\s*#user-avatar\s*\{\s*display:\s*none/);
+});

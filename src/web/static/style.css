@@ -568,7 +568,6 @@ details.msg.task-wake { align-self: flex-start; padding: 6px 12px; border-style:
 .tasks-row-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tasks-row-meta { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--muted); font-size: .9em; }
 .tasks-parent { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; text-align: left; }
-#tasks-open[aria-haspopup] { flex: none; }
 #task-dialog-messages { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
 @media (max-width: 800px) {
   #task-dialog, #tasks-dialog { width: calc(100vw - 16px); height: calc(100dvh - 16px); max-height: none; padding: 12px; }
@@ -864,7 +863,7 @@ details.thinking { border-left: 2px solid var(--line); padding-left: 10px; displ
 .sidebar-footer #user-name { flex: 1; min-width: 0; margin-right: 4px; }
 /* A narrow side panel never hides a button: they shrink first (down to 30px), then the avatar gives way. */
 .sidebar-footer { container-type: inline-size; }
-.sidebar-footer > .icon-btn { width: auto; flex: 0 1 36px; min-width: 30px; }
+.sidebar-footer > .icon-btn { width: auto; height: auto; aspect-ratio: 1 / 1; flex: 0 1 36px; min-width: 30px; }   /* the height follows the width, so a shrunk button stays a circle */
 @container (max-width: 205px) { #user-avatar { display: none; } }
 
 /* Composer: one card with the input and the chat options as compact chips */
