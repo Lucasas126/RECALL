@@ -1721,7 +1721,8 @@ html.resizing-sidebar #app { transition: none; }
 .approval-denied { margin: 0; padding: 4px 8px; border: 1px solid var(--danger); border-radius: 6px; color: var(--danger); font-size: .9em; font-weight: 600; overflow-wrap: anywhere; }
 
 /* Model profiles: keep the quick switch and quota metrics in separate regions. */
-#claude-usage { max-width: 65%; min-width: 0; }
+#claude-usage { flex: 0 1 auto; max-width: 65%; min-width: 0; }   /* may shrink: with three providers the dots plus the label overflowed a 360 px strip and widened the whole page */
+#usage-dots-subscriptions, #claude-usage-dots, #usage-or-tag, .usage-dot, #usage-dots-separator { flex: none; }
 #claude-usage-toggle { gap: 7px; max-width: 100%; }
 #usage-profile-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #claude-usage-dots[hidden], .profile-row-model[hidden] { display: none; }
