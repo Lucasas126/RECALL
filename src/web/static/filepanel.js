@@ -1546,7 +1546,7 @@ function tabDropIndex(centers, x) {
     // ---- explorer of the chat on screen
     const filesShown = () => isOpen() && store.active === "files";
     const main = createExplorer({ agent: currentAgent, mount: () => (shared.on ? null : filesBody), shown: () => !shared.on && filesShown() });
-    const syncRefreshes = () => { main.syncRefresh(); for (const entry of shared.sections.values()) entry.explorer.syncRefresh(); };
+    const syncRefreshes = () => { main.syncRefresh(); for (const entry of shared.sections.values()) entry.explorer.syncRefresh(); for (const entry of panels.values()) entry.syncWatch?.(); };
     function ensureExplorer() {
       if (shared.on) { shared.sections.get(shared.sel.selected)?.explorer.ensure(); return; }
       main.ensure();
@@ -1700,6 +1700,7 @@ function tabDropIndex(centers, x) {
             show: (id) => activate(id), close: (id) => closeTab(id), tabsChanged: () => renderTabs(),
             retitle: (changed) => { docName.textContent = changed.name; },
             stale: (on) => entry.setStale(on),
+            shown: () => isOpen() && store.active === tab.id && document.visibilityState !== "hidden",
           },
         });
       }

@@ -109,7 +109,7 @@
   // One descendant: a DOM selector in the browser, a predicate on the tiny fake DOM of the tests.
   const pick = (node, test, selector) => (typeof node.querySelector === "function" ? node.querySelector(selector) : node.all(test)[0]);
 
-  function createDiffTab({ client, t = defaultT, el, icon = null, tab, createViewer, onSelect = () => {}, onStale = () => {} }) {
+  function createDiffTab({ client, t = defaultT, el, icon = null, tab, createViewer, onSelect = () => {}, onStale = () => {}, onLife = () => {} }) {
     const element = el("div", "fp-diff");
     element.setAttribute("tabindex", "-1");   // a stable place for the focus while the diff is read or when it fails (no tab stop)
     // `baseline`: the X-Git-File-State of the answer on screen ({ file, kind, value }), only for a local kind; `stale`: the file
@@ -119,7 +119,7 @@
     viewer.element.hidden = true;
     let token = 0, abort = null, focusKind = null, wantViewer = false, shown = null, pendingKeep = null, wasStale = false;
     const LOCAL = (kind) => KINDS.includes(kind);
-    function setStale(on) { if (state.stale === on) return; state.stale = on; onStale(on); }
+    function setStale(on) { if (state.stale === on) return; state.stale = on; onStale(on); onLife(); }
     // The file changed since the drawn answer was read (only against the baseline it was asked for).
     function markStale(from) {
       if (state.status !== "ready" || !state.baseline || !from || from.file !== state.baseline.file || from.kind !== state.baseline.kind) return false;
@@ -257,6 +257,7 @@
       wasStale = wasStale || state.stale;
       state.baseline = null;
       setStale(false);
+      onLife();
       state.status = "loading";
       state.error = null;
       if (!wantViewer && holdsFocus()) wantViewer = true;   // a refresh: the viewer is hidden while reading, so keep the focus in the tab
@@ -287,6 +288,7 @@
         viewer.element.hidden = false;
         if (wantViewer && holdsFocus()) viewer.element.focus?.();
         wantViewer = false;
+        onLife();
       }).catch((error) => fail(error, mine));
     }
     function fail(error, mine) {
@@ -297,6 +299,7 @@
       state.baseline = null;
       pendingKeep = null;
       shown = null;
+      onLife();
       element.removeAttribute("aria-busy");
       viewer.element.hidden = true;
       wantViewer = false;
@@ -317,6 +320,7 @@
       if (state.status === "disposed") return;
       stop();
       state.status = "disposed";
+      onLife();
       viewer.destroy();
       element.replaceChildren();
       element.removeAttribute("aria-busy");
@@ -324,13 +328,45 @@
     return { element, state, load, markStale, select, focusSelector, focusContent, setActive, dispose };
   }
 
+  // The background check of one open local diff (staged, unstaged or net): while the tab is shown (`shown()`), it reads the status
+  // with the file and kind of the diff on screen (the status refresh of gitstatusrefresh.js, one read at a time, 3 s apart, no
+  // approval dialog) and compares the X-Git-File-State with the baseline of the drawn answer. A difference only marks the tab
+  // stale; it never reloads. Call `sync()` whenever the controller, the tab or its visibility changed. A baseline-less, failed,
+  // loading, stale or non-local diff has no check; a new baseline starts a new one (an old read can not decide for it).
+  function createStaleWatch({ client, ctl, tab, shown, Refresh, timers }) {
+    let cur = null;
+    function drop() { if (cur) { cur.refresh.dispose(); cur = null; } }
+    function start(base, key) {
+      const place = { root: tab.root, path: tab.path };
+      const changes = { state: { agent: tab.agent, key: "diff", status: "ready", data: {}, place }, applyRefresh(data) { changes.state.data = data; return true; } };
+      const refresh = Refresh.createStatusRefresh({ client, changes, timers, onFileState: (value, target) => {
+        if (target && target.file === base.file && target.kind === base.kind && value !== base.value) { drop(); ctl.markStale({ file: base.file, kind: base.kind }); }
+      } });
+      refresh.setTarget({ file: base.file, kind: base.kind });
+      cur = { key, refresh };
+    }
+    function sync() {
+      const base = ctl.state.baseline;
+      const want = ctl.state.status === "ready" && !ctl.state.stale && base && KINDS.includes(tab.diff.kind) && base.kind === tab.diff.kind && base.file === tab.diff.file;
+      if (!want) { drop(); return; }
+      const key = `${base.file}|${base.kind}|${base.value}`;
+      if (cur && cur.key !== key) drop();
+      if (!cur) start(base, key);
+      cur.refresh.setView({ visible: Boolean(shown()), open: true });
+    }
+    return { sync, dispose: drop, running: () => Boolean(cur) };
+  }
+
   // The panel of a diff tab: a controller mounted in the document body of `entry`. The selector retargets the tab in the store;
   // `hooks` are what only the panel can do: show(id), close(id), tabsChanged(), retitle(tab). Null for a tab without a diff.
   function mountPanel({ store, tab, entry, client, t = defaultT, el, icon = null, createViewer, hooks }) {
     if (!tab?.diff) return null;
+    const Refresh = root.GitStatusRefresh;
+    const watch = Refresh && hooks.shown ? createStaleWatch({ client, tab, shown: hooks.shown, Refresh, timers: hooks.timers, ctl: { get state() { return ctl.state; }, markStale: (from) => ctl.markStale(from) } }) : null;
     const ctl = createDiffTab({
       client, t, el, icon, tab, createViewer,
       onStale: (on) => hooks.stale?.(on),
+      onLife: () => watch?.sync(),
       onSelect(kind) {
         const result = store.retarget(tab.id, { kind }, tabName(tab.diff.file, kind, t, nameExtra(tab.diff)));
         if (!result) return;
@@ -344,11 +380,12 @@
     entry.render = () => ctl.load();
     entry.focusContent = () => ctl.focusContent();
     entry.setActive = (on) => ctl.setActive(on);
-    entry.dispose = () => ctl.dispose();
+    entry.dispose = () => { watch?.dispose(); ctl.dispose(); };
+    entry.syncWatch = () => watch?.sync();
     return ctl;
   }
 
-  const api = { mountPanel, plan, branchPlan, commitPlan, nameExtra, validRef, requestOf, card, tabName, title, createDiffTab, KINDS };
+  const api = { createStaleWatch, mountPanel, plan, branchPlan, commitPlan, nameExtra, validRef, requestOf, card, tabName, title, createDiffTab, KINDS };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.GitDiffTab = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

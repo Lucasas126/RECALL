@@ -1239,3 +1239,111 @@ test("reload: another kind of the same file starts at the top", async () => {
   await readWith(r, 1, "fs1-staged", "staged");
   assert.equal(r.shownWith[1], null);
 });
+
+// ---- G05.3: the background check of the open local diff
+const { createStatusRefresh } = require(path.join(STATIC, "gitstatusrefresh.js"));
+function watchRig({ shownNow = true, kind = "unstaged" } = {}) {
+  const r = staleRig(kind);
+  const polls = [];
+  const client = { gitStatusConditional: (agent, root, repo, opts) => { const d = deferred(); polls.push({ agent, root, repo, opts, d }); opts.signal?.addEventListener?.("abort", () => d.reject(Object.assign(new Error("aborted"), { name: "AbortError" }))); return d.promise; } };
+  const timers = { list: [], set(fn) { const x = { fn, live: true }; this.list.push(x); return x; }, clear(x) { x.live = false; } };
+  const flags = { shown: shownNow };
+  const watch = gd.createStaleWatch({ client, tab: r.tab, shown: () => flags.shown, Refresh: { createStatusRefresh }, timers, ctl: { get state() { return r.ctl.state; }, markStale: (f) => r.ctl.markStale(f) } });
+  return { ...r, polls, timers, flags, watch, fire: () => timers.list.filter((x) => x.live).pop().fn() };
+}
+const flushP = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+
+test("watch: starts only with a baseline of the drawn local diff, polls with its file and kind, and a changed state marks it stale once", async () => {
+  const w = watchRig();
+  w.ctl.load();
+  w.watch.sync();
+  assert.equal(w.watch.running(), false, "nothing drawn yet");
+  await readWith(w, 0, "fs1-one");
+  w.watch.sync();
+  assert.equal(w.watch.running(), true);
+  assert.equal(w.polls.length, 1, "immediate read");
+  assert.deepEqual([w.polls[0].opts.file, w.polls[0].opts.kind], ["src/a.py", "unstaged"]);
+  w.polls[0].d.resolve({ notModified: false, data: {}, validator: 'W/"x"', fileState: "fs1-one" });
+  await flushP();
+  assert.equal(w.ctl.state.stale, false, "same state: nothing");
+  w.fire();
+  w.polls[1].d.resolve({ notModified: true, data: null, validator: 'W/"x"', fileState: "fs1-two" });
+  await flushP();
+  assert.equal(w.ctl.state.stale, true);
+  assert.equal(w.watch.running(), false, "the watch stops: the person reloads");
+  assert.equal(w.requests.length, 1, "the diff itself was not read again");
+  assert.equal(w.viewer.shown.length, 1);
+});
+
+test("watch: hidden tab polls nothing and cancels the read; showing it again resumes at once", async () => {
+  const w = watchRig();
+  w.ctl.load();
+  await readWith(w, 0, "fs1-one");
+  w.watch.sync();
+  assert.equal(w.polls.length, 1);
+  w.flags.shown = false;
+  w.watch.sync();
+  assert.equal(w.polls[0].opts.signal.aborted, true);
+  w.flags.shown = true;
+  w.watch.sync();
+  assert.equal(w.polls.length, 2);
+  w.watch.sync();
+  assert.equal(w.polls.length, 2, "the same view again does not read twice");
+});
+
+test("watch: a new baseline (reload) restarts it; an answer asked against the old one cannot mark the new diff", async () => {
+  const w = watchRig();
+  w.ctl.load();
+  await readWith(w, 0, "fs1-one");
+  w.watch.sync();
+  const old = w.polls[0];
+  w.ctl.load();
+  w.watch.sync();
+  assert.equal(w.watch.running(), false, "loading: no check");
+  assert.equal(old.opts.signal.aborted, true);
+  old.d.resolve({ notModified: false, data: {}, validator: null, fileState: "fs1-zzz" });
+  await readWith(w, 1, "fs1-two");
+  w.watch.sync();
+  assert.equal(w.ctl.state.stale, false);
+  assert.equal(w.polls.length, 2);
+  assert.equal(w.watch.running(), true);
+});
+
+test("watch: branch, commit, error and no-header diffs never start a check; dispose stops it", async () => {
+  const b = watchRig({ kind: "branch" });
+  b.tab.diff.ref = "main";
+  b.ctl.load();
+  b.requests[0].d.resolve(answer("src/a.py", "branch", { reference: { name: "main", commit: "a".repeat(40) }, merge_base: "b".repeat(40) }));
+  await settle();
+  b.watch.sync();
+  assert.equal(b.watch.running(), false);
+  const n = watchRig();
+  n.ctl.load();
+  await readWith(n, 0, undefined);
+  n.watch.sync();
+  assert.equal(n.watch.running(), false);
+  const w = watchRig();
+  w.ctl.load();
+  await readWith(w, 0, "fs1-one");
+  w.watch.sync();
+  w.watch.dispose();
+  assert.equal(w.polls[0].opts.signal.aborted, true);
+  assert.equal(w.watch.running(), false);
+});
+
+test("watch: a revoked access (4xx) stops quietly: no dialog, the diff stays and is not marked", async () => {
+  const w = watchRig();
+  w.ctl.load();
+  await readWith(w, 0, "fs1-one");
+  w.watch.sync();
+  w.polls[0].d.reject(Object.assign(new Error("approval_required"), { status: 403 }));
+  await flushP();
+  assert.equal(w.ctl.state.stale, false);
+  assert.equal(w.ctl.state.status, "ready");
+});
+
+test("the panel wires the check through hooks.shown (panel open, this tab active, page visible) and disposes it", () => {
+  const src = fs.readFileSync(path.join(STATIC, "filepanel.js"), "utf8");
+  assert.match(src, /shown: \(\) => isOpen\(\) && store\.active === tab\.id && document\.visibilityState !== "hidden"/);
+  assert.match(src, /for \(const entry of panels\.values\(\)\) entry\.syncWatch\?\.\(\)/);
+});
