@@ -252,6 +252,8 @@ _SPANISH = {
     "only your own messages can be edited": "Solo se pueden editar tus propios mensajes.",
     "Could not rewind chat {chat_id}.": "No se ha podido retroceder el chat {chat_id}.",
     "the chat is still replying; try again in a moment": "El chat sigue respondiendo; inténtalo de nuevo en un momento.",
+    "Could not read automatic compaction for chat {chat_id}.": "No se ha podido leer la compactación automática del chat {chat_id}.",
+    "Could not save automatic compaction for chat {chat_id}.": "No se ha podido guardar la compactación automática del chat {chat_id}.",
     "Could not read title for chat {chat_id}.": "No se ha podido leer el título del chat {chat_id}.",
     "Could not save title for chat {chat_id}.": "No se ha podido guardar el título del chat {chat_id}.",
     "Tool groups": "Grupos de herramientas",
