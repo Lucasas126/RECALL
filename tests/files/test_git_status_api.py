@@ -181,6 +181,96 @@ class StatusApiTests(PanelFixture):
         r = self.get()
         self.assertEqual((r.status_code, r.json()["code"]), (400, "partial_clone_unsupported"))
 
+    def conditional(self, validator, path="proj"):
+        return self.client.get(URL, params={"agent": AGENT, "root": "backend:atlas", "path": path},
+                               headers={"If-None-Match": validator} if validator is not None else {})
+
+    def test_plain_get_has_a_private_validator_and_the_same_body(self) -> None:
+        r = self.get()
+        self.assertEqual(r.status_code, 200)
+        self.assertRegex(r.headers["etag"], r'^W/"gs1-[0-9a-f]{32}"$')
+        self.assertEqual(r.headers["cache-control"], "private, no-store")
+        self.assertEqual(set(r.json()), {"root", "path", "head", "upstream", "ahead", "behind", "entries", "partial", "exclusions"})
+
+    def test_unchanged_status_answers_304_without_a_body(self) -> None:
+        tag = self.get().headers["etag"]
+        before = self.audit.read_text().count("file_panel_git_status")
+        r = self.conditional(tag)
+        self.assertEqual((r.status_code, r.content), (304, b""))
+        self.assertEqual(r.headers["etag"], tag)
+        self.assertEqual(r.headers["cache-control"], "private, no-store")
+        self.assertEqual(self.audit.read_text().count("file_panel_git_status"), before + 1)
+
+    def test_changed_status_answers_200_with_a_new_validator(self) -> None:
+        tag = self.get().headers["etag"]
+        (self.repo / "new.txt").write_text("x")
+        r = self.conditional(tag)
+        self.assertEqual(r.status_code, 200)
+        self.assertNotEqual(r.headers["etag"], tag)
+        self.assertEqual(self.conditional(r.headers["etag"]).status_code, 304)
+        git(self.repo, "add", "new.txt")
+        self.assertEqual(self.conditional(r.headers["etag"]).status_code, 200)
+
+    def test_validator_depends_on_the_project_path(self) -> None:
+        inner = self.work / "inner"
+        inner.mkdir()
+        git(inner, "init", "-q", "-b", "main")
+        tag = self.get().headers["etag"]
+        self.assertNotEqual(self.get("inner").headers["etag"], tag)
+        self.assertEqual(self.conditional(tag, "inner").status_code, 200)
+
+    def test_hidden_only_change_keeps_the_public_validator(self) -> None:
+        self.session.rules = Mock(reason=lambda path, cwd=".": "secret" if "vault" in path else None)
+        tag = self.get().headers["etag"]
+        (self.repo / "vault").mkdir()
+        (self.repo / "vault" / "u").write_text("u")
+        r = self.conditional(tag)
+        self.assertEqual(r.status_code, 200)  # partial flips to true: that is public
+        (self.repo / "vault" / "v").write_text("v")
+        tag = r.headers["etag"]
+        self.assertEqual(self.conditional(tag).status_code, 304)
+        self.assertNotIn("vault", self.get().text)
+
+    def test_revoked_grant_and_errors_are_never_304(self) -> None:
+        tag = self.get().headers["etag"]
+        self.grants._grants.clear()
+        self.session.backend.run = Mock(side_effect=AssertionError("must not run"))
+        r = self.conditional(tag)
+        self.assertEqual(r.status_code, 403)
+        self.assertNotIn("etag", r.headers)
+        self.assertEqual(self.conditional("*").status_code, 403)
+
+    def test_error_from_the_repository_is_never_304(self) -> None:
+        (self.work / "plain").mkdir()
+        r = self.conditional("*", "plain")
+        self.assertEqual((r.status_code, r.json()["code"]), (400, "not_git_repository"))
+        self.assertNotIn("etag", r.headers)
+
+    def test_unwritable_audit_blocks_before_a_304(self) -> None:
+        tag = self.get().headers["etag"]
+        with patch("src.service.files.audit_writable", return_value=False):
+            self.assertEqual(self.conditional(tag).status_code, 403)
+
+    def test_malformed_or_other_validators_get_the_full_answer(self) -> None:
+        tag = self.get().headers["etag"]
+        for bad in ("", "garbage", tag.replace("gs1-", "gs2-"), tag[:-2] + '"', "W/", "," , tag + "x", '"' + "0" * 40 + '"'):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.conditional(bad).status_code, 200)
+
+    def test_validator_lists_wildcard_and_strong_form_match(self) -> None:
+        tag = self.get().headers["etag"]
+        self.assertEqual(self.conditional('"other", ' + tag).status_code, 304)
+        self.assertEqual(self.conditional(tag[2:]).status_code, 304)
+        self.assertEqual(self.conditional("*").status_code, 304)
+
+    def test_response_sizes_of_a_synthetic_status(self) -> None:
+        for i in range(200):
+            (self.repo / f"file{i:03}.txt").write_text("x")
+        full = self.get()
+        short = self.conditional(full.headers["etag"])
+        self.assertEqual((full.status_code, short.status_code), (200, 304))
+        self.assertGreater(len(full.content), 50 * len(short.content) + 1000)
+
     def test_hostile_inputs(self) -> None:
         self.session.backend.run = Mock(side_effect=AssertionError("must not run"))
         for path in ("../x", "/etc", "a/../../b", "p\x00q", "p\nq"):

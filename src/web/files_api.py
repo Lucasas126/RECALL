@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict
 
 from src.config.git_pins import GitPinsFull, validate_pin
 from src.service.files import BACKEND_PREFIX, FileError, FileGrants, FilePanel
+from src.service.git_projects import status_validator
 from src.utils.file_kinds import file_kind
 
 SID_KEY = "files_sid"
@@ -34,6 +35,18 @@ def session_id(request: Request) -> str:
     if not sid:
         sid = request.session[SID_KEY] = uuid.uuid4().hex
     return sid
+
+
+def matches_validator(header: str | None, tag: str) -> bool:
+    """Weak comparison of an `If-None-Match` value (a list of entity tags or `*`) with `tag`; malformed items never match."""
+    if not header:
+        return False
+    opaque = tag.removeprefix("W/")
+    for item in header.split(","):
+        item = item.strip()
+        if item == "*" or item.removeprefix("W/") == opaque:
+            return True
+    return False
 
 
 def load_panel(service, agent: str, owner: str, grants: FileGrants, sid: str) -> FilePanel:
@@ -108,7 +121,20 @@ def build_router(service, current_user: Callable, grants: FileGrants) -> APIRout
     @router.get("/api/files/git/status")
     async def git_status(request: Request, root: str = "", path: str = "", agent: str = Depends(agent_param),
                          owner: str = Depends(owner_of)):
-        return await run_in_threadpool(lambda: respond(lambda: panel(request, agent, owner).git_status(root, path)))
+        """The status; with `If-None-Match` of a validator from an earlier answer, 304 when the answer is unchanged.
+
+        The whole request runs first (grant, scope, protected paths, audit, bounded read), so an error is never a 304.
+        """
+        def run():
+            answer = respond(lambda: panel(request, agent, owner).git_status(root, path))
+            if not isinstance(answer, dict):
+                return answer
+            tag = f'W/"{status_validator(answer)}"'
+            headers = {"ETag": tag, "Cache-Control": "private, no-store"}
+            if matches_validator(request.headers.get("if-none-match"), tag):
+                return Response(status_code=304, headers=headers)
+            return JSONResponse(answer, headers=headers)
+        return await run_in_threadpool(run)
 
     @router.get("/api/files/git/compare")
     async def git_compare(request: Request, root: str = "", path: str = "", ref: str = "", agent: str = Depends(agent_param),

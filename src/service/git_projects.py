@@ -11,6 +11,8 @@ Nothing is written; user and system Git configuration, hooks, pager, prompts and
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import posixpath
 import re
 
@@ -300,6 +302,19 @@ def status(panel, root: str, path: str) -> dict:
                      "is_dir": e.is_dir, "conflict": e.conflict} for e in parsed.entries],
         "partial": parsed.partial, "exclusions": ["submodules"],
     }
+
+
+STATUS_VALIDATOR_VERSION = "gs1"
+
+
+def status_validator(answer: dict) -> str:
+    """Opaque validator of one status answer: a digest of its canonical public form, so it changes exactly when the answer does.
+
+    Only the filtered answer is hashed (never raw Git output or anything protected). It says nothing about file contents: the
+    same entries can hide new edits.
+    """
+    canonical = json.dumps(answer, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return f"{STATUS_VALIDATOR_VERSION}-{hashlib.sha256(canonical.encode('ascii')).hexdigest()[:32]}"
 
 
 COMPARE_DEFAULT_REF = "main"

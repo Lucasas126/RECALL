@@ -5,6 +5,8 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- File panel API: `GET /api/files/git/status` answers with a weak `ETag` (a digest of the filtered public answer) and `Cache-Control: private, no-store`, and replies `304` with no body to a matching `If-None-Match`. All checks, the bounded read and the audit still run on every request; plain requests are unchanged. The tag covers the status list only, not file contents.
+
 ## 0.13.2 (27 December 2026)
 
 - Web: the *Automatic compaction* switch in the context panel keeps its size (the global button padding squeezed it), the switch sits beside its title and trigger lines, and on small phones the panel spans the strip with even padding.
