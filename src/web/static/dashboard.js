@@ -13,8 +13,13 @@
     ["requests_per_min", "Requests per minute", "count", null],
     ["http_p95_ms", "HTTP latency p95", "ms", true],
     ["error_rate", "Server errors (5xx)", "percent", true],
+    ["encoded_ratio", "Sent per byte before encoding", "ratio", true],
+    ["bytes_per_web_turn", "Response bytes per web turn (aggregate)", "bytes", null],
+    ["web_turns", "Web turns", "count", null],
+    ["reads_p50", "Reads after a reply p50 (approximate)", "count", null],
+    ["reads_p95", "Reads after a reply p95 (approximate)", "count", null],
   ];
-  const NET_CHARTS = ["net_bytes_request", "net_requests", "net_latency", "net_rss", "net_cpu"];
+  const NET_CHARTS = ["net_bytes_request", "net_requests", "net_latency", "net_encoding", "net_bytes_turn", "net_reads", "net_rss", "net_cpu"];
   // window choices: "<kind>:<days>"; kinds last (ends now) and prev (the same length just before)
   const NET_WINDOWS = [["last:7", "Last 7 days"], ["prev:7", "Previous 7 days"], ["last:1", "Last 24 hours"], ["prev:1", "Previous 24 hours"], ["last:30", "Last 30 days"], ["prev:30", "Previous 30 days"]];
   const RANGES = [["7d", "7 days"], ["30d", "30 days"], ["90d", "90 days"], ["1y", "1 year"]];
@@ -67,6 +72,7 @@
       for (const [limit, suffix] of [[2 ** 30, "GB"], [2 ** 20, "MB"], [2 ** 10, "KB"]]) if (Math.abs(value) >= limit) return `${(value / limit).toFixed(1)} ${suffix}`;
       return `${value.toFixed(0)} B`;
     }
+    if (unit === "ratio") return value.toFixed(2);
     if (unit === "ms") return Math.abs(value) >= 1000 ? `${(value / 1000).toFixed(1)} s` : `${value.toFixed(0)} ms`;
     if (Math.abs(value) >= 1000) return `${(value / 1000).toFixed(1).replace(/\.0$/, "")}k`;
     return Number.isInteger(value) ? String(value) : value.toFixed(1);
@@ -90,7 +96,8 @@
     const percentText = pct === null ? "" : `${pct === "0.0" ? "" : sign(percent)}${pct}%`;
     // a change that rounds to zero is neutral: no sign and no better or worse colour
     const verdict = lowerIsBetter === null || flat ? "" : (delta < 0) === lowerIsBetter ? "better" : "worse";
-    return { available: true, from: formatValue(a, unit), to: formatValue(b, unit), deltaText, percentText, verdict };
+    const samples = (row.a?.samples ?? null) === null ? "" : `${row.a.samples.toLocaleString("en")} / ${(row.b?.samples ?? 0).toLocaleString("en")}`;
+    return { available: true, from: formatValue(a, unit), to: formatValue(b, unit), deltaText, percentText, verdict, samples };
   }
 
   // GET with If-None-Match: a 304 returns the JSON kept for that URL. `conditional(url, etag)` resolves
@@ -369,6 +376,7 @@
       values.append(view.from, svgIcon("M5 12h14M13 6l6 6-6 6"), view.to);
       const delta = el("span", `dash-delta ${view.verdict}`.trim(), [view.deltaText, view.percentText && `(${view.percentText})`].filter(Boolean).join(" "));
       card.append(values, delta);
+      if (view.samples) card.append(el("small", "dash-kpi-samples", tr("samples A / B: {samples}", { samples: view.samples })));
       return card;
     }
 
@@ -413,6 +421,12 @@
       const drawn = (wanted.length ? wanted : data.charts).map(netChartCard);
       grid.append(...drawn);
       body.append(grid);
+      for (const table of data.tables || []) {
+        const card = el("section", "dash-card");
+        const title = table.window ? `${reasonText(table.title)} (${tr("Window")} ${table.window})` : reasonText(table.title);
+        card.append(el("h3", "dash-card-title", title), dataTable(table.columns, table.rows));
+        body.append(card);
+      }
       const foot = el("p", "dash-net-foot");
       foot.append(coverageText(tr("Window A"), compare.windows.a), el("br"), coverageText(tr("Window B"), compare.windows.b), el("br"),
         tr("HTTP bodies after compression, headers and TLS excluded"));

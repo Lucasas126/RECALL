@@ -395,6 +395,11 @@ Turns and reads after replies (schema v7), exact semantics:
 - Recording never raises: a failure in any step is counted and the request or stream continues.
 - Both tables are deleted with the same `detail_days` rule.
 
+Dashboard use (admin Overview and Network tabs; no new settings):
+
+- Overview adds finished turns by channel (web, telegram, task, automation, dream, other) and the number of distinct users who had a turn in the window (a count of users with turns, not of users present). Both follow the user filter; with no turn the cards say so instead of showing 0.
+- Network adds, per window: a table of response sizes and counts by declared route template (top 20 by bytes, the rest in one row; requests without a template are grouped as static files or by route group, never by path); a table of bytes before and after encoding by traffic kind and a "sent per byte before encoding" ratio over responses that know both sizes (older rows and unknown sizes are left out, identity is exactly 1); reads after a reply p50 and p95 over windows that were not cut short by a stop (labelled approximate, with the sample count); and response bytes per web turn, an aggregate of all non-dashboard traffic divided by web turns, not the cost of one message (no value when there is no web turn). HTTP and reply rows carry no user, so the Network tab ignores the user filter. The A/B comparison shows the same metrics with the sample count of each window.
+
 ## logging
 
 ```yaml

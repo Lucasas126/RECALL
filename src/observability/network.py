@@ -17,6 +17,9 @@ from src.observability.deployments import deployments_section
 from src.observability.process_charts import STOP_COLUMNS, STOP_LABEL, process_charts, unexpected_stops
 from src.observability.process_sampler import DEFAULT_INTERVAL_S
 from src.observability.source import NO_DATA, MetricsFilter, NullSource
+from src.observability.traffic import (
+    PAIRED_COLUMNS, kind_table, reads_series, reads_stats, reads_value, route_table, web_turns, web_turns_by_point,
+)
 from src.observability.store import ObservabilityStore
 
 _FEW_SAMPLES: Final = f"fewer than {MIN_PERCENTILE_SAMPLES} samples"
@@ -31,7 +34,7 @@ def _aggregate(conn, params: dict) -> list[dict]:
         "SELECT CAST((s.at - :origin) / :size AS INTEGER) AS b, COALESCE(r.deployment_id, 0) AS dep, s.route AS route,"
         " s.stream AS st, count(*) AS n, total(s.response_bytes) AS bytes, count(s.response_bytes) AS nb,"
         " total(s.incomplete) AS inc, total(s.status = 304) AS n304, total(s.status >= 400 AND s.status < 500) AS n4,"
-        " total(s.status >= 500) AS n5, count(s.status) AS ns, min(s.at) AS first_at" + _FROM + " GROUP BY b, dep, route, st",
+        " total(s.status >= 500) AS n5, count(s.status) AS ns," + PAIRED_COLUMNS + " min(s.at) AS first_at" + _FROM + " GROUP BY b, dep, route, st",
         params,
     )
     names = [c[0] for c in cur.description]
@@ -65,6 +68,8 @@ class _Group:
         self.n = self.inc = self.n304 = self.n4 = self.n5 = self.ns = self.nb = 0
         self.bytes = 0.0
         self.streams = self.stream_inc = 0
+        self.pn = 0
+        self.pre = self.sent = 0.0
         self.first_at = math.inf
         self.route_bytes: dict[str, float] = defaultdict(float)
 
@@ -77,6 +82,9 @@ class _Group:
         self.ns += row["ns"]
         self.nb += row["nb"]
         self.bytes += row["bytes"]
+        self.pn += int(row["pn"])
+        self.pre += row["pre"]
+        self.sent += row["sent"]
         if row["st"]:
             self.streams += row["n"]
             self.stream_inc += int(row["inc"])
@@ -113,6 +121,8 @@ class StoreSource(CallsSections, NullSource):
         hours = int((end - 1) // 3600 - start // 3600) + 1
         covered = conn.execute("SELECT count(DISTINCT CAST(s.at / 3600 AS INTEGER))" + _FROM, params).fetchone()[0]
         n_http, n_stream = http["n"], stream["n"]
+        reads = reads_stats(conn, params)
+        turns = web_turns(conn, start, end)
         metrics = {
             "response_bytes": (total.bytes if total.nb else None, total.nb, "bytes", "response bytes (known sizes)"),
             "requests_per_min": (_ratio(total.n, span, 60) if total.n else None, total.n, "count", "requests per minute"),
@@ -126,8 +136,18 @@ class StoreSource(CallsSections, NullSource):
             "streams_finished": (total.streams if total.n else None, total.n, "count", "finished streams"),
             "stream_p50_ms": (stream[50] * 1000 if stream.get(50) is not None else None, n_stream, "ms", "stream duration p50"),
             "stream_p95_ms": (None if stream.get(95) is None or n_stream < MIN_PERCENTILE_SAMPLES else stream[95] * 1000, n_stream, "ms", "stream duration p95"),
+            "encoded_ratio": (_ratio(total.sent, total.pre), total.pn, "ratio", "sent bytes per byte before encoding"),
+            "reads_p50": (reads_value(reads, 50), reads["n"], "count", "reads after a reply p50 (approximate)"),
+            "reads_p95": (reads_value(reads, 95), reads["n"], "count", "reads after a reply p95 (approximate)"),
+            "web_turns": (turns or None, turns, "count", "web turns"),
+            "bytes_per_web_turn": (_ratio(total.bytes, turns) if total.nb else None, turns, "bytes", "response bytes per web turn (aggregate ratio)"),
         }
-        return {
+        reasons = {
+            "encoded_ratio": "no response knows its size before and after encoding",
+            "reads_p50": "no complete reply window recorded", "reads_p95": _FEW_SAMPLES if reads["n"] else "no complete reply window recorded",
+            "web_turns": "no web turn recorded", "bytes_per_web_turn": "no web turn recorded" if not turns else "no sample with a usable value",
+        }
+        return {"reasons": reasons, "reads": reads,
             "start": start, "end": end, "samples": total.n, "hours": hours, "covered_hours": covered,
             "builds": dict(builds), "metrics": metrics,
         }
@@ -146,17 +166,17 @@ class StoreSource(CallsSections, NullSource):
         start, end = self._span(filters)
         if filters.windows is None:
             built = self._built(start, end, filters)
-            return built if isinstance(built, dict) else {"kpis": self._kpis(built[0]), "tables": [], "charts": built[1]}
+            return built if isinstance(built, dict) else {"kpis": self._kpis(built[0]), "tables": built[2], "charts": built[1]}
         spans = [self._span(MetricsFilter(None, lo, hi, "day")) for lo, hi in filters.windows]
         if filters.overlay:
             built = [self._built(lo, hi, filters) for lo, hi in spans]
             if any(isinstance(item, dict) for item in built):
                 return next(item for item in built if isinstance(item, dict))
-            return {"kpis": self._kpis(built[1][0]), "tables": [], "charts": self._overlay(built[0][1], built[1][1], spans[0][1], spans[1][1])}
+            return {"kpis": self._kpis(built[1][0]), "tables": built[1][2], "charts": self._overlay(built[0][1], built[1][1], spans[0][1], spans[1][1])}
         built = self._built(start, end, filters)
         if isinstance(built, dict):
             return built
-        return {"kpis": self._kpis(built[0]), "tables": [], "charts": self._with_bands(built[1], *spans)}
+        return {"kpis": self._kpis(built[0]), "tables": built[2], "charts": self._with_bands(built[1], *spans)}
 
     def _built(self, start: float, end: float, filters: MetricsFilter):
         size = choose_bucket_seconds(end - start)
@@ -172,7 +192,27 @@ class StoreSource(CallsSections, NullSource):
             pcts = _percentiles(conn, params, by_bucket=True)
             markers = self._markers(conn, start, end)
             process = process_charts(conn, start, end, origin, size, markers, self._bucket_name(size))
-        return stats, self._charts(groups, pcts, origin, size, start, end, markers, filters, process)
+            reads, cut = reads_series(conn, params, (origin, size, start, end))
+            turns = web_turns_by_point(conn, params)
+            tables = self._tables(conn, params, filters)
+        return stats, self._charts(groups, pcts, origin, size, start, end, markers, filters, process + self._reads_chart(reads, cut, markers, size), turns), tables
+
+    def _tables(self, conn, params: dict, filters: MetricsFilter) -> list[dict]:
+        """Route and encoding tables: of the whole range, or of each compared window when A and B are given."""
+        if filters.windows is None:
+            return [route_table(conn, params), kind_table(conn, params)]
+        out = []
+        for key, (lo, hi) in zip("ab", filters.windows):
+            lo, hi = self._span(MetricsFilter(None, lo, hi, "day"))
+            window = {**params, "start": lo, "end": hi}
+            out += [route_table(conn, window, key), kind_table(conn, window, key)]
+        return out
+
+    def _reads_chart(self, series: list[dict], cut: int, markers: list[dict], size: int) -> list[dict]:
+        note = "Chat reads seen from the same cookie in the 10 s after a reply; a tab sharing the cookie counts too. Windows cut short by a stop are left out."
+        return [make_chart("net_reads", "Reads after a reply (approximate)", "line", "time", "count", series, subtitle=note,
+                           empty_reason=None if series else "no complete reply window recorded", markers=markers,
+                           bucket=self._bucket_name(size))]
 
     @staticmethod
     def _bucket_name(size: int) -> str | None:
@@ -246,11 +286,11 @@ class StoreSource(CallsSections, NullSource):
         for key, (value, samples, unit, label) in stats["metrics"].items():
             kpi: dict[str, Any] = {"id": key, "label": label, "value": value, "unit": unit, "samples": samples}
             if value is None:
-                kpi["reason"] = NO_DATA if not samples else _FEW_SAMPLES if key.endswith("p95_ms") else "no sample with a usable value"
+                kpi["reason"] = stats["reasons"].get(key) or (NO_DATA if not samples else _FEW_SAMPLES if key.endswith("p95_ms") else "no sample with a usable value")
             kpis.append(kpi)
         return kpis
 
-    def _charts(self, groups, pcts, origin, size, start, end, markers, filters, process) -> list[dict]:
+    def _charts(self, groups, pcts, origin, size, start, end, markers, filters, process, turns) -> list[dict]:
         keys = sorted(groups)
         # x of a point: the bucket start, or the first sample when a later build shares the bucket (never merged)
         xs: dict[tuple[int, int], float] = {}
@@ -315,6 +355,11 @@ class StoreSource(CallsSections, NullSource):
             make_chart("net_stream_duration", "Stream duration", "line", "time", "ms",
                        [line("p50", "p50", pc(1, 50)), line("p95", "p95", pc(1, 95))], **common),
             *process,
+            make_chart("net_encoding", "Sent bytes per byte before encoding", "line", "time", "ratio",
+                       [line("ratio", "Sent / before encoding", lambda k, g: _ratio(g.sent, g.pre))], subtitle="Only responses with both sizes known; 1 means not compressed", **common),
+            make_chart("net_bytes_turn", "Response bytes per web turn", "line", "time", "bytes",
+                       [line("bytes_turn", "Bytes per web turn", lambda k, g: _ratio(g.bytes, turns.get(k)) if g.nb else None)],
+                       subtitle="Aggregate ratio over all traffic, not the cost of one message", **common),
             make_chart("net_samples", "Samples per point", "bar", "time", "count",
                        [series("samples", "Samples", lambda k, g: g.n)], **common),
         ]
@@ -342,13 +387,17 @@ class StoreSource(CallsSections, NullSource):
                 "coverage": {"hours": st["hours"], "hours_with_samples": st["covered_hours"],
                              "share": _ratio(st["covered_hours"], st["hours"])},
             }
-        metrics = [self._compare_row(key, stats[0]["metrics"][key], stats[1]["metrics"][key]) for key in stats[0]["metrics"]]
+        metrics = [self._compare_row(key, stats[0]["metrics"][key], stats[1]["metrics"][key], (stats[0]["reasons"].get(key), stats[1]["reasons"].get(key))) for key in stats[0]["metrics"]]
         return {"windows": windows, "metrics": metrics}
 
     @staticmethod
-    def _compare_row(key: str, a: tuple, b: tuple) -> dict:
+    def _compare_row(key: str, a: tuple, b: tuple, reasons: tuple = (None, None)) -> dict:
         (va, na, unit, label), (vb, nb, _, _) = a, b
         delta = None if va is None or vb is None else vb - va
         percent = None if delta is None or va == 0 else delta / abs(va) * 100
-        return {"id": key, "label": label, "unit": unit, "a": {"value": va, "samples": na}, "b": {"value": vb, "samples": nb},
-                "delta": delta, "percent": percent}
+        row = {"id": key, "label": label, "unit": unit, "a": {"value": va, "samples": na}, "b": {"value": vb, "samples": nb},
+               "delta": delta, "percent": percent}
+        missing = [r for r, v in zip(reasons, (va, vb)) if v is None and r]
+        if missing:
+            row["reason"] = missing[0]
+        return row

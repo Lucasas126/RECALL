@@ -135,3 +135,16 @@ test("an empty chart reason wraps to at most two lines and is never cut without 
   assert.equal(long.length, 2);
   assert.ok(long[1].endsWith("\u2026") && long[1].length <= 56);
 });
+
+test("ratio unit, samples of both windows and the reasons of an unknown comparison", () => {
+  assert.equal(D.formatValue(0.4167, "ratio"), "0.42");
+  assert.equal(D.formatValue(1, "ratio"), "1.00");
+  const known = D.kpiView({ a: { value: 0.5, samples: 1200 }, b: { value: 1, samples: 3 }, delta: 0.5, percent: 100 }, "ratio", true);
+  assert.equal(known.samples, "1,200 / 3");
+  assert.equal(known.verdict, "worse");
+  // no denominator in A: the server's reason is shown, never a zero or an infinite change
+  const none = D.kpiView({ a: { value: null, samples: 0 }, b: { value: 4000, samples: 2 }, delta: null, percent: null, reason: "no web turn recorded" }, "bytes", null);
+  assert.deepEqual(none, { available: false, reason: "no web turn recorded" });
+  assert.deepEqual(D.NET_KPIS.map(([id]) => id).slice(4), ["encoded_ratio", "bytes_per_web_turn", "web_turns", "reads_p50", "reads_p95"]);
+  assert.deepEqual(D.NET_CHARTS.filter((id) => ["net_encoding", "net_bytes_turn", "net_reads"].includes(id)).length, 3);
+});

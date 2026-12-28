@@ -7,7 +7,7 @@ from typing import Any, Final
 
 KINDS: Final = ("line", "stacked_area", "stacked_bar", "bar", "kpi")
 X_TYPES: Final = ("time", "category")
-UNITS: Final = ("tokens", "count", "percent", "ms", "bytes", "rate")  # rate: a per-minute (or per-second) rate shown as a plain decimal
+UNITS: Final = ("tokens", "count", "percent", "ms", "bytes", "rate", "ratio")  # rate: a per-minute (or per-second) rate shown as a plain decimal
 STACKS: Final = ("none", "absolute", "normalized")
 MARKER_KINDS: Final = ("release", "rollback", "restart", "config", "note", "reset")
 BUCKETS: Final = ("hour", "day", "week")
@@ -145,6 +145,8 @@ def format_number(value: float | int | None, unit: str = "count") -> str:
         return f"{value:.0f} B"
     if unit == "usd":
         return f"${value:.2f}" if abs(value) >= 1 else f"${value:.4f}"
+    if unit == "ratio":
+        return f"{value:.2f}"
     if unit == "rate":
         return f"{value:.2f}".rstrip("0").rstrip(".") if abs(value) < 100 else f"{value:.0f}"
     if unit == "ms":

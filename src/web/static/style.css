@@ -2235,6 +2235,7 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 .dash-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
 .dash-kpi { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
 .dash-kpi-label { font-size: var(--s-1); color: var(--muted); }
+.dash-kpi-samples { font-size: var(--s-1); color: var(--muted); }
 .dash-kpi-value { font-size: var(--s2); font-weight: 600; }
 .dash-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 0; align-items: stretch; padding: 8px 6px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
 .dash-card { display: flex; flex-direction: column; justify-content: center; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); min-width: 0; margin-top: 0; }
