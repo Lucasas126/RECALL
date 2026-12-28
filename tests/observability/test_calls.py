@@ -157,6 +157,32 @@ class TokensTests(CallsFixture):
         self.assertIn("Cost reported", cost["label"])
 
 
+class TokenSubtitleTests(CallsFixture):
+    def test_missing_usage_warning_survives_truncated_points(self):
+        run = self.run_for()
+        self.insert(*[call(run, NOW.timestamp() - 86400 * 360 + i * 1800, tin=None, tout=None) for i in range(1200)])
+        far = MetricsFilter(None, NOW - timedelta(days=365), NOW, "week")
+        from src.observability import calls
+        original = calls.MAX_POINTS
+        calls.MAX_POINTS = 3
+        try:
+            import src.observability.buckets as buckets
+            buckets_max, buckets.MAX_POINTS = buckets.MAX_POINTS, 3
+            try:
+                subtitle = self.chart(self.source.tokens(far), "tokens_area")["subtitle"]
+            finally:
+                buckets.MAX_POINTS = buckets_max
+        finally:
+            calls.MAX_POINTS = original
+        self.assertIn("calls without usage are not counted", subtitle)
+        self.assertIn("showing the latest 3 points", subtitle)
+
+    def test_subtitle_without_unknown_usage_has_no_warning(self):
+        self.insert(call(self.run_for(), T0))
+        subtitle = self.chart(self.section("tokens"), "tokens_area")["subtitle"]
+        self.assertNotIn("without usage", subtitle)
+
+
 class PerformanceTests(CallsFixture):
     def test_nearest_rank_percentiles(self):
         run = self.run_for()

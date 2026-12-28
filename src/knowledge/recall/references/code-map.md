@@ -139,4 +139,5 @@ Paths are relative to the repository root. In Docker the same tree sits under `/
 - why a config is rejected: `src/config/models.py`
 - why a write is refused: `src/agent/toolsets/common.py` and the `Source` flags in `src/core/sources/registry.py`
 - why a command was denied: `src/terminal/policy.py`, `src/terminal/session.py`
+- why a dashboard figure is missing or "Not available": `src/observability/calls.py` (model calls) and `src/observability/network.py` (network, system); unknown values are null with a reason, never 0
 - tests: `tests/` (standard `unittest`, one file per area)

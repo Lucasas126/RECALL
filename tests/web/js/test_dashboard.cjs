@@ -97,3 +97,19 @@ test("a delta that rounds to zero carries no sign", () => {
   assert.equal(D.kpiView({ a: { value: 1000 }, b: { value: 1000.4 }, delta: 0.4, percent: 0 }, "bytes", true).deltaText, "0 B");
   assert.equal(D.kpiView({ a: { value: 5 }, b: { value: 7 }, delta: 2, percent: 40 }, "rate", null).deltaText, "+2");
 });
+
+test("a generic KPI with a null value is not available with its reason, never 0", () => {
+  assert.deepEqual(D.kpiDisplay({ value: null, text: "\u2013", reason: "no call reported token usage" }), { available: false, reason: "no call reported token usage" });
+  assert.equal(D.kpiDisplay({ value: null }).available, false);
+  assert.ok(D.kpiDisplay({ value: null }).reason);
+  assert.deepEqual(D.kpiDisplay({ value: 0, text: "0" }), { available: true, text: "0" });
+  assert.equal(D.kpiDisplay({ value: 12, text: "12" }).text, "12");
+});
+
+test("the generic KPI card exposes the reason by keyboard and touch", () => {
+  const source = require("node:fs").readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", "dashboard.js"), "utf8");
+  const card = source.slice(source.indexOf("function kpiCard"), source.indexOf("function dataTable"));
+  for (const part of ["tabIndex = 0", "aria-describedby", "aria-expanded", 'addEventListener("click"', "keydown", "value.title", 'tr("Not available")']) {
+    assert.ok(card.includes(part), part);
+  }
+});

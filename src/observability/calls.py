@@ -212,8 +212,15 @@ class CallsSections:
     def _tokens_by_function(self, win: _Window, cid: str) -> dict:
         names = self._ranked(win.by_fn)
         return make_chart(cid, "Tokens by function", win.stacked, "time", "tokens", self._token_series(win, win.by_fn, names),
-                          stack="absolute", subtitle=win.note or "Input plus output as reported; calls without usage are not counted",
-                          **win.common)
+                          stack="absolute", subtitle=self._token_subtitle(win), **win.common)
+
+    @staticmethod
+    def _token_subtitle(win: _Window) -> str:
+        """The usage caveat (with the count when some calls reported none) and, when cut, the truncation note."""
+        unknown = win.total.unknown
+        text = (f"Input plus output as reported; {unknown} calls without usage are not counted" if unknown
+                else "Input plus output as reported")
+        return f"{text}; {win.note}" if win.note else text
 
     @staticmethod
     def _tokens_kpis(win: _Window) -> list[dict]:

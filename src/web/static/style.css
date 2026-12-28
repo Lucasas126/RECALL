@@ -2264,6 +2264,8 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 .dash-delta.worse { color: var(--accent); }
 .dash-na { color: var(--muted); font-weight: 400; cursor: help; }
 .dash-net-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.dash-na:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+.dash-na-reason { color: var(--muted); font-size: var(--s-1); }
 .dash-na-small { font-size: var(--s-1); margin: 0; }
 .dash-card-empty { min-height: 160px; align-items: flex-start; }
 .dash-net-foot { margin: 0; font-size: var(--s-2); color: var(--muted); }

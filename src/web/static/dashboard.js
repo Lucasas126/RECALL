@@ -118,7 +118,13 @@
     return rows;
   }
 
-  const api = { SECTIONS, KIND_WORDS, markerRows, RANGES, NET_TITLES, NET_WINDOWS, NET_KPIS, NET_CHARTS, dashboardUrl, formatCell, resolveWindow, compareUrl, spanOf, formatValue, kpiView, cachedJson };
+  // What a generic KPI card shows: an unknown value (null) is never 0, it is "not available" with the server's reason.
+  function kpiDisplay(kpi) {
+    if (kpi.value === null || kpi.value === undefined) return { available: false, reason: kpi.reason || "no data" };
+    return { available: true, text: kpi.text };
+  }
+
+  const api = { kpiDisplay, SECTIONS, KIND_WORDS, markerRows, RANGES, NET_TITLES, NET_WINDOWS, NET_KPIS, NET_CHARTS, dashboardUrl, formatCell, resolveWindow, compareUrl, spanOf, formatValue, kpiView, cachedJson };
 
   api.mount = function mount({ $, tr, api: request, conditional, sanitizeSvg, theme, users }) {
     const view = $("dashboard-view");
@@ -166,7 +172,27 @@
 
     function kpiCard(kpi) {
       const card = el("div", "dash-kpi");
-      card.append(el("span", "dash-kpi-label", kpi.label), el("strong", "dash-kpi-value", kpi.text));
+      const shown = kpiDisplay(kpi);
+      card.append(el("span", "dash-kpi-label", tr(kpi.label)));
+      if (shown.available) {
+        card.append(el("strong", "dash-kpi-value", shown.text));
+        return card;
+      }
+      // reachable by keyboard, announced with its reason, and a tap or Enter shows the reason (a tooltip alone never shows on touch)
+      const reason = reasonText(shown.reason);
+      const value = el("strong", "dash-kpi-value dash-na", tr("Not available"));
+      const why = el("small", "dash-na-reason", reason);
+      why.hidden = true;
+      why.id = `kpi-why-${kpi.id}`;
+      value.tabIndex = 0;
+      value.title = reason;
+      value.setAttribute("role", "button");
+      value.setAttribute("aria-describedby", why.id);
+      value.setAttribute("aria-expanded", "false");
+      const toggle = () => { why.hidden = !why.hidden; value.setAttribute("aria-expanded", String(!why.hidden)); };
+      value.addEventListener("click", toggle);
+      value.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggle(); } });
+      card.append(value, why);
       return card;
     }
 
