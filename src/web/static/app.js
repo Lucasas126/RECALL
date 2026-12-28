@@ -1631,6 +1631,7 @@ function notifyAudioPlayer({ getCtor, sounds, setTimer, clearTimer, idleMs = 300
 
 function showLogin() {
   globalThis.SplitView?.reset?.();
+  userEvents?.stop();
   resetStreams();
   state.user = null;
   state.agentId = null;
@@ -15285,17 +15286,215 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !$("context-usage-body").hidden) { setContextOpen(false); $("context-usage-toggle").focus(); }
 });
 
+// ---- the person's change stream (`GET /api/events`): a push notice for the chat list, invitations, agents and preferences.
+// Only the top-level visible page opens it; split panes get the same notices and the health from it by postMessage (same
+// origin), so a split costs one stream. While it is open and healthy the list polls below slow down; closed, broken,
+// unsupported or hidden, they return to their original intervals, so a missed notice costs at most the old delay.
+const USER_EVENTS_URL = "/api/events";
+const USER_EVENT_KINDS = ["chats", "agents", "invitations", "preferences"];  // tasks and processes are not pushed yet: their own polls stay
+const USER_EVENTS_DEBOUNCE_MS = 200;
+const USER_EVENTS_MIN_GAP_MS = 1000;       // between two flushes: a busy reply must not turn into a request storm
+const USER_EVENTS_BACKOFF_MS = [2000, 5000, 15000, 30000, 60000, 120000];
+const USER_EVENTS_STABLE_MS = 30000;       // a stream that lived this long was healthy: its end starts the backoff over
+const USER_EVENTS_AWAY_MS = 5000;          // hidden for less than this: coming back needs no catch-up
+const USER_EVENTS_PANE_FRESH_MS = 20000;   // a pane trusts the owner's "healthy" this long
+const USER_EVENTS_MAX_PANES = 2;           // more panes: their chat streams and this one would leave the browser few of its 6 connections to one server
+const CHAT_LIST_PUSH_POLL_MS = 30000;
+const INVITATIONS_PUSH_POLL_MS = 60000;
+
+// Reconnect delay after the `failures`-th failure in a row: a bounded step with +-50% jitter.
+function userEventsBackoff(failures, random) {
+  const base = USER_EVENTS_BACKOFF_MS[Math.min(Math.max(failures, 1), USER_EVENTS_BACKOFF_MS.length) - 1];
+  return Math.round(base * (0.5 + random()));
+}
+
+// Whether a list poll runs at this tick (pure): the original rhythm without a healthy stream, a slow one with it.
+function listPollDue({ pane, tick, healthy, now, last, healthyMs }) {
+  if (healthy) return now - last >= healthyMs;
+  return !pane || tick % PANE_LIST_EVERY === 0;
+}
+
+// What a batch of notices makes this page refresh (pure). A pane only keeps its chat's title and dot and its settings;
+// open settings are never overwritten (the refresh waits for them to close), nor are preferences this page just saved.
+function userEventActions(kinds, { pane, settingsOpen, preferencesAt, now }) {
+  const wanted = new Set(kinds.filter((kind) => USER_EVENT_KINDS.includes(kind)));
+  const actions = { chats: wanted.has("chats"), agents: !pane && wanted.has("agents"), invitations: !pane && wanted.has("invitations"), preferences: false, deferPreferences: false };
+  if (wanted.has("preferences")) {
+    if (settingsOpen) actions.deferPreferences = true;
+    else actions.preferences = now - preferencesAt >= 3000;
+  }
+  return actions;
+}
+
+// A message from the page that owns the layout to a pane (pure): `{healthy, kinds}`, or null for anything else.
+function paneEventsMessage(event, { origin, parent }) {
+  const data = event?.data;
+  if (event?.origin !== origin || event.source !== parent || data?.type !== "recall-split" || data.action !== "events") return null;
+  return { healthy: data.healthy === true, kinds: Array.isArray(data.kinds) ? data.kinds.filter((kind) => USER_EVENT_KINDS.includes(kind)) : [] };
+}
+
+// The stream's lifecycle with everything it touches passed in (tests drive it with a fake EventSource and clock):
+// env = { wanted() -> session key or null, open(url) -> EventSource, now, setTimeout, clearTimeout, random, onChange(kinds), onHealth(healthy) }
+function createUserEvents(env) {
+  let source = null;
+  let key = null;
+  let healthy = false;
+  let failures = 0;
+  let retryAt = 0;
+  let openedAt = 0;
+  let everOpened = false;
+  let catchUp = false;
+  let hiddenAt = 0;
+  let timer = null;
+  let lastFlush = -Infinity;
+  const pending = new Set();
+
+  const setHealthy = (value) => {
+    if (healthy === value) return;
+    healthy = value;
+    env.onHealth(value);
+  };
+  const close = () => {
+    const old = source;
+    source = null;
+    setHealthy(false);
+    old?.close();
+  };
+  const reset = () => {  // logout or another session: nothing carries over
+    close();
+    env.clearTimeout(timer);
+    timer = null;
+    pending.clear();
+    key = null;
+    failures = retryAt = 0;
+    everOpened = catchUp = false;
+  };
+  const flush = () => {
+    timer = null;
+    const kinds = [...pending];
+    pending.clear();
+    lastFlush = env.now();
+    if (kinds.length) env.onChange(kinds);
+  };
+  const queue = (kinds) => {
+    for (const kind of kinds) if (USER_EVENT_KINDS.includes(kind)) pending.add(kind);
+    if (!pending.size || timer !== null) return;
+    timer = env.setTimeout(flush, Math.max(USER_EVENTS_DEBOUNCE_MS, lastFlush + USER_EVENTS_MIN_GAP_MS - env.now()));
+  };
+  const failed = (failedSource) => {
+    if (source !== failedSource) return;
+    if (healthy && env.now() - openedAt >= USER_EVENTS_STABLE_MS) failures = 0;
+    close();
+    failures += 1;
+    retryAt = env.now() + userEventsBackoff(failures, env.random);
+    catchUp = everOpened;  // what changed while it was down is read once when it is back
+  };
+  const open = () => {
+    const opened = env.open(USER_EVENTS_URL);
+    source = opened;
+    opened.onopen = () => {
+      if (source !== opened) return;
+      openedAt = env.now();
+      setHealthy(true);
+      if (catchUp) { catchUp = false; queue(["chats", "invitations", "preferences"]); }
+      everOpened = true;
+    };
+    opened.addEventListener("change", (event) => {
+      if (source !== opened) return;
+      let kinds = [];
+      try { kinds = JSON.parse(event.data)?.kinds ?? []; } catch { /* a malformed notice is ignored */ }
+      if (Array.isArray(kinds)) queue(kinds);
+    });
+    opened.onerror = () => failed(opened);
+  };
+  return {
+    healthy: () => healthy,
+    // Brings the stream in line with the page: call at ticks and on visibility changes.
+    sync() {
+      const wanted = env.wanted();
+      if (key !== null && wanted !== null && wanted !== key) reset();  // another session
+      if (source && wanted === null) {  // hidden, logged out or unsupported: no stream; coming back reads what was missed
+        close();
+        hiddenAt = env.now();
+        catchUp = everOpened;
+      }
+      if (wanted === null) return;
+      if (catchUp && hiddenAt && env.now() - hiddenAt < USER_EVENTS_AWAY_MS) catchUp = false;
+      if (source || env.now() < retryAt) return;
+      key = wanted;
+      open();
+    },
+    stop: reset,
+    online() { retryAt = 0; },  // the network is back: no reason to wait out the backoff
+  };
+}
+
 // the chat list shows which chats are working, waiting for an approval or have an unread answer: keep it current
 // A split-view pane looks every PANE_LIST_EVERY-th tick (it only needs its own chat's title and dot; the page that owns
 // the layout draws the list): every pane polling at the full rate made N times the work for the same answer.
 const PANE_LIST_EVERY = 5;
 let chatListTick = 0;
+let chatListAt = 0;
+let invitationsAt = 0;
+let deferredPreferences = false;
+const paneEvents = { healthy: false, at: 0 };
+const userEvents = IS_PANE ? null : createUserEvents({
+  wanted: () => (state.user && !document.hidden && typeof EventSource !== "undefined"
+    && (globalThis.SplitView?.state?.()?.panes?.length ?? 0) <= USER_EVENTS_MAX_PANES ? state.session : null),
+  open: (url) => new EventSource(url),
+  now: () => Date.now(),
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (id) => clearTimeout(id),
+  random: () => Math.random(),
+  onChange: (kinds) => { globalThis.SplitView?.broadcast?.({ action: "events", healthy: true, kinds }); runUserEvents(kinds); },
+  onHealth: (healthy) => { if (!healthy) globalThis.SplitView?.broadcast?.({ action: "events", healthy: false, kinds: [] }); },
+});
+
+function userEventsHealthy() {
+  if (IS_PANE) return paneEvents.healthy && Date.now() - paneEvents.at < USER_EVENTS_PANE_FRESH_MS;
+  return userEvents.healthy();
+}
+
+function runUserEvents(kinds) {
+  if (!state.user || document.hidden) return;
+  const actions = userEventActions(kinds, { pane: IS_PANE, settingsOpen: Boolean(state.settingsOriginal), preferencesAt: state.preferencesAt, now: Date.now() });
+  if (actions.chats) { chatListAt = Date.now(); refreshChats().catch(() => {}); }
+  if (actions.invitations) { invitationsAt = Date.now(); refreshInvitations(); }
+  if (actions.agents) void refreshAgentsAfterTool();
+  if (actions.preferences) refreshPreferences({ models: false }).catch(() => {});
+  if (actions.deferPreferences) deferredPreferences = true;
+}
+
+if (IS_PANE) {
+  window.addEventListener("message", (event) => {
+    const message = paneEventsMessage(event, { origin: window.location.origin, parent: window.parent });
+    if (!message) return;
+    paneEvents.healthy = message.healthy;
+    paneEvents.at = Date.now();
+    if (message.kinds.length) setTimeout(() => runUserEvents(message.kinds), Math.random() * 300);  // panes do not all ask at once
+  });
+}
+
+document.addEventListener("visibilitychange", () => userEvents?.sync());
+window.addEventListener("online", () => { userEvents?.online(); userEvents?.sync(); });
+
 setInterval(() => {
   chatListTick += 1;
-  if (IS_PANE && chatListTick % PANE_LIST_EVERY !== 0) return;
+  userEvents?.sync();
+  const healthy = userEventsHealthy();
+  if (!IS_PANE && healthy) globalThis.SplitView?.broadcast?.({ action: "events", healthy: true, kinds: [] });  // keeps the panes' trust fresh
   if (document.hidden || !state.user || document.querySelector("#chat-list .rename-input") || !$("chat-title-input").hidden) return;
-  refreshChats().catch(() => {});
-  if (!IS_PANE) refreshInvitations();   // the invitations are the owner page's
+  const now = Date.now();
+  if (deferredPreferences && !state.settingsOriginal) { deferredPreferences = false; refreshPreferences({ models: false }).catch(() => {}); }
+  if (listPollDue({ pane: IS_PANE, tick: chatListTick, healthy, now, last: chatListAt, healthyMs: CHAT_LIST_PUSH_POLL_MS })) {
+    chatListAt = now;
+    refreshChats().catch(() => {});
+  }
+  // the invitations are the owner page's
+  if (!IS_PANE && listPollDue({ pane: false, tick: chatListTick, healthy, now, last: invitationsAt, healthyMs: INVITATIONS_PUSH_POLL_MS })) {
+    invitationsAt = now;
+    refreshInvitations();
+  }
 }, 4000);
 
 // Any open chat: what another member of a shared agent, or the same person on another device or tab, sends and the
