@@ -8,7 +8,7 @@ const vm = require("node:vm");
 
 const source = readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", "app.js"), "utf8");
 const block = source.slice(source.indexOf("const USER_EVENTS_URL"), source.indexOf("// the chat list shows which chats are working"));
-const code = `const PANE_LIST_EVERY = 5;\n${block}\nthis.api = { userEventsBackoff, listPollDue, userEventActions, paneEventsMessage, createUserEvents, MAX: USER_EVENTS_MAX_PANES };`;
+const code = `const PANE_LIST_EVERY = 5;\n${block}\nthis.api = { userEventsBackoff, listPollDue, userEventActions, paneEventsMessage, createUserEvents, idleLookDelay, readRecently, MAX: USER_EVENTS_MAX_PANES };`;
 const { api } = (() => { const context = vm.createContext({}); vm.runInContext(code, context); return context; })();
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
@@ -87,7 +87,7 @@ test("a failure marks it unhealthy, backs off with growth, and the reconnect cat
   assert.equal(FakeSource.all.length, 3);
   h.last().open();
   h.advance(200);
-  assert.deepEqual(plain(h.log.changes), [["chats", "agents", "invitations", "preferences"]]);
+  assert.deepEqual(plain(h.log.changes), [ALL]);
 });
 
 test("backoff is bounded and jittered", () => {
@@ -111,7 +111,7 @@ test("repeated cap evictions do not reconnect faster", () => {
   assert.ok(waits[3] > waits[0], `waits grow: ${waits}`);
 });
 
-const ALL = ["chats", "agents", "invitations", "preferences"];
+const ALL = ["chats", "agents", "invitations", "preferences", "tasks", "processes"];
 
 test("hidden or offline closes the stream; coming back catches up on every kind, however short the absence", () => {
   const h = harness();
@@ -202,31 +202,58 @@ test("actions: nothing is dropped; a rename or saving settings defers instead", 
   const ctx = { pane: false, settingsBusy: false, editingTitle: false };
   const every = ["chats", "invitations", "agents", "preferences"];
   assert.deepEqual(plain(api.userEventActions(every, ctx)),
-    { chats: false, agents: true, invitations: true, preferences: true, deferred: [] });
-  assert.deepEqual(plain(api.userEventActions([...every, "tasks"], { ...ctx, pane: true })),
-    { chats: true, agents: false, invitations: false, preferences: true, deferred: [] });
+    { chats: false, agents: true, invitations: true, preferences: true, tasks: false, processes: false, deferred: [] });
+  assert.deepEqual(plain(api.userEventActions([...every, "tasks", "unknown"], { ...ctx, pane: true })),
+    { chats: true, agents: false, invitations: false, preferences: true, tasks: true, processes: false, deferred: [] });
   assert.deepEqual(plain(api.userEventActions(every, { ...ctx, editingTitle: true })),
-    { chats: false, agents: false, invitations: true, preferences: true, deferred: ["agents"] });
+    { chats: false, agents: false, invitations: true, preferences: true, tasks: false, processes: false, deferred: ["agents"] });
   assert.deepEqual(plain(api.userEventActions(every, { ...ctx, settingsBusy: true })),
-    { chats: false, agents: true, invitations: true, preferences: false, deferred: ["preferences"] });
+    { chats: false, agents: true, invitations: true, preferences: false, tasks: false, processes: false, deferred: ["preferences"] });
   assert.deepEqual(plain(api.userEventActions(["preferences"], ctx)).preferences, true, "a read just before does not suppress it");
 });
 
 test("agents and chats together read the chat list once: the agents refresh already ends with it", () => {
   const ctx = { pane: false, settingsBusy: false, editingTitle: false };
   assert.deepEqual(plain(api.userEventActions(["chats", "agents"], ctx)),
-    { chats: false, agents: true, invitations: false, preferences: false, deferred: [] });
+    { chats: false, agents: true, invitations: false, preferences: false, tasks: false, processes: false, deferred: [] });
   assert.equal(api.userEventActions(["chats"], ctx).chats, true);
   assert.equal(api.userEventActions(["agents"], ctx).chats, false);
   assert.equal(api.userEventActions(["chats", "agents"], { ...ctx, pane: true }).chats, true, "a pane has no agents refresh");
   assert.deepEqual(plain(api.userEventActions(["chats", "agents"], { ...ctx, editingTitle: true }).deferred), ["agents"]);
 });
 
+test("tasks and processes notices ask for their views, in a pane too, and never defer", () => {
+  const ctx = { pane: false, settingsBusy: true, editingTitle: true };
+  const a = plain(api.userEventActions(["tasks", "processes"], ctx));
+  assert.deepEqual([a.tasks, a.processes, a.chats, a.deferred], [true, true, false, []]);
+  const pane = plain(api.userEventActions(["tasks", "processes"], { ...ctx, pane: true }));
+  assert.deepEqual([pane.tasks, pane.processes], [true, true]);
+  const none = plain(api.userEventActions(["chats"], { pane: false, settingsBusy: false, editingTitle: false }));
+  assert.deepEqual([none.tasks, none.processes], [false, false]);
+});
+
+test("idle looks slow to 30 s only with a healthy stream; running-work cadences are not passed through it", () => {
+  assert.equal(api.idleLookDelay(true, 12000), 30000);
+  assert.equal(api.idleLookDelay(false, 12000), 12000);
+  assert.equal(api.idleLookDelay(true, 60000), 60000, "never faster than the original");
+});
+
+test("a notice right after a read of the same view is not read again", () => {
+  assert.equal(api.readRecently(1000, 1500), true);
+  assert.equal(api.readRecently(1000, 3000), false);
+});
+
+test("a pane relays tasks and processes kinds", () => {
+  const parent = {};
+  const event = { origin: "https://app.example", source: parent, data: { type: "recall-split", action: "events", healthy: true, kinds: ["tasks", "processes", "other"] } };
+  assert.deepEqual(plain(api.paneEventsMessage(event, { origin: "https://app.example", parent })), { healthy: true, kinds: ["tasks", "processes"] });
+});
+
 test("split relay: a pane accepts only its owner page, same origin, the events action", () => {
   const parent = {};
-  const ok = { origin: "https://app.example", source: parent, data: { type: "recall-split", action: "events", healthy: true, kinds: ["chats", "tasks"] } };
+  const ok = { origin: "https://app.example", source: parent, data: { type: "recall-split", action: "events", healthy: true, kinds: ["chats", "tasks", "unknown"] } };
   const accept = (event) => api.paneEventsMessage(event, { origin: "https://app.example", parent });
-  assert.deepEqual(plain(accept(ok)), { healthy: true, kinds: ["chats"] });
+  assert.deepEqual(plain(accept(ok)), { healthy: true, kinds: ["chats", "tasks"] });
   assert.equal(accept({ ...ok, origin: "https://other.example" }), null);
   assert.equal(accept({ ...ok, source: {} }), null);
   assert.equal(accept({ ...ok, data: { ...ok.data, action: "layout" } }), null);
@@ -235,4 +262,86 @@ test("split relay: a pane accepts only its owner page, same origin, the events a
 
 test("more panes than the cap leaves no stream (the owner keeps its original polls)", () => {
   assert.equal(api.MAX, 2);
+});
+
+// runUserEvents with the page's refreshes replaced by counters
+function wired(overrides = {}) {
+  const calls = [];
+  const start = source.indexOf("const editingChatTitle");
+  const end = source.indexOf("if (IS_PANE) {\n  window.addEventListener(\"message\"");
+  const context = vm.createContext({
+    state: { user: { id: "u" }, session: 1, settingsOriginal: null, settingsBusy: false }, IS_PANE: false,
+    document: { hidden: false, querySelector: () => null }, $: () => ({ hidden: true }),
+    navigator: { onLine: true }, Date, USER_EVENT_KINDS: ["chats", "agents", "invitations", "preferences", "tasks", "processes"],
+    userEventActions: api.userEventActions, readRecently: api.readRecently, deferredEvents: null,
+    chatListAt: 0, invitationsAt: 0, taskPollLast: 0, processPanel: { last: 0 },
+    refreshChats: () => { calls.push("chats"); return Promise.resolve(); }, refreshInvitations: () => calls.push("invitations"),
+    refreshAgentsAfterTool: () => calls.push("agents"), refreshPreferences: () => { calls.push("preferences"); return Promise.resolve(); },
+    ensureTaskPolling: () => calls.push("tasks"), pollProcesses: () => calls.push("processes"), ...overrides,
+  });
+  vm.runInContext(`${source.slice(start, end)}\nthis.run = runUserEvents;`, context);
+  return { context, calls };
+}
+
+test("a tasks and processes notice runs the existing refreshes once", () => {
+  const { context, calls } = wired();
+  context.run(["tasks", "processes"], 1);
+  assert.deepEqual(calls, ["tasks", "processes"]);
+});
+
+test("a notice right after a read of the same view is skipped; an old read is not", () => {
+  const recent = wired({ taskPollLast: Date.now(), processPanel: { last: Date.now() } });
+  recent.context.run(["tasks", "processes"], 1);
+  assert.deepEqual(recent.calls, []);
+  const old = wired({ taskPollLast: Date.now() - 60000, processPanel: { last: Date.now() - 60000 } });
+  old.context.run(["tasks", "processes"], 1);
+  assert.deepEqual(old.calls, ["tasks", "processes"]);
+});
+
+test("a notice for another session, a hidden page or no user does nothing", () => {
+  const stale = wired();
+  stale.context.run(["tasks", "chats"], 2);
+  assert.deepEqual(stale.calls, []);
+  const hidden = wired({ document: { hidden: true, querySelector: () => null } });
+  hidden.context.run(["tasks"], 1);
+  assert.deepEqual(hidden.calls, []);
+  const out = wired({ state: { user: null, session: 1 } });
+  out.context.run(["tasks"], 1);
+  assert.deepEqual(out.calls, []);
+});
+
+test("a lost notice costs one idle look at the original cadence once the stream is unhealthy", () => {
+  assert.equal(api.idleLookDelay(false, 12000), 12000);
+  assert.equal(api.idleLookDelay(true, 12000), 30000);
+});
+
+function taskLoop(overrides = {}) {
+  const timers = [];
+  const calls = [];
+  const start = source.indexOf("// The stream stopped being healthy while a slow idle look");
+  const end = source.indexOf("// A wake turn is being answered");
+  const context = vm.createContext({
+    state: { user: { id: "u" }, session: 1, agentId: "a", chatId: "c" }, Date, TASK_IDLE_POLL_MS: 12000,
+    document: { hidden: false }, navigator: { onLine: true }, browserOffline: () => false,
+    taskPollIdle: true, taskPollRunning: false, taskPollTimer: 7, taskPollLast: Date.now(),
+    clearTimeout: (id) => calls.push(`clear:${id}`), setTimeout: (fn, ms) => { timers.push(ms); return 99; },
+    taskPoll: () => calls.push("poll"), ...overrides,
+  });
+  vm.runInContext(`${source.slice(start, end)}\nthis.rearm = rearmIdleTaskPoll; this.idle = idleTaskPoll;`, context);
+  return { context, timers, calls };
+}
+
+test("when the stream stops being healthy a waiting slow idle look returns to the original cadence", () => {
+  const { context, timers, calls } = taskLoop({ taskPollLast: Date.now() - 5000 });
+  context.rearm();
+  assert.deepEqual(calls, ["clear:7"]);
+  assert.ok(timers[0] > 6000 && timers[0] <= 7000, `waits what is left of the original delay: ${timers}`);
+});
+
+test("rearming leaves a look that follows running work, a running poll and a logged-out page alone", () => {
+  for (const override of [{ taskPollIdle: false }, { taskPollRunning: true }, { taskPollTimer: null }, { state: { user: null } }]) {
+    const { context, timers, calls } = taskLoop(override);
+    context.rearm();
+    assert.deepEqual([calls, timers], [[], []], JSON.stringify(override));
+  }
 });

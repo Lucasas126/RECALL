@@ -8754,6 +8754,8 @@ const taskCards = new Set();
 let taskListed = null;          // chat key of the last fetched task list
 let taskPollTimer = null;
 let taskPollRunning = false;
+let taskPollLast = 0;
+let taskPollIdle = false;   // the pending timer is an idle look (never one that follows running work)
 let taskPollAgain = false;
 let wakeAttaching = false;
 
@@ -9001,8 +9003,8 @@ function renderProcesses(processes) {
 const PROCESS_IDLE_POLL_MS = 12000;
 async function pollProcesses(force = false) {
   const { agentId, chatId, session } = state;
-  if (!state.user || !agentId || !chatId || document.hidden || processPanel.busy || chatPruned(agentId, chatId)) return;
-  if (!force && !processPanel.ids.length && !isGenerating(agentId, chatId) && Date.now() - processPanel.last < PROCESS_IDLE_POLL_MS) return;
+  if (!state.user || !agentId || !chatId || document.hidden || processPanel.busy || browserOffline() || chatPruned(agentId, chatId)) return;
+  if (!force && !processPanel.ids.length && !isGenerating(agentId, chatId) && Date.now() - processPanel.last < idleLookDelay(userEventsHealthy(), PROCESS_IDLE_POLL_MS)) return;
   processPanel.busy = true;
   processPanel.last = Date.now();
   try {
@@ -9054,8 +9056,14 @@ function ensureTaskPolling() {
 }
 
 async function taskPoll() {
+  if (browserOffline()) {  // nothing to ask; the network's return catches up
+    taskPollIdle = true;
+    taskPollTimer = setTimeout(idleTaskPoll, TASK_IDLE_POLL_MS);
+    return;
+  }
   taskPollRunning = true;
   taskPollAgain = false;
+  taskPollLast = Date.now();
   const { agentId, chatId, session } = state;
   let again = false;
   try {
@@ -9080,9 +9088,18 @@ async function taskPoll() {
   }
   taskPollRunning = false;
   // nothing runs: keep a slow look so a task the server revives meanwhile (`task_send` on a finished one) shows up
-  const delay = nextTaskPollDelay({ again, pollAgain: taskPollAgain, open: Boolean(state.user && state.agentId && state.chatId) });
+  const delay = nextTaskPollDelay({ again, pollAgain: taskPollAgain, open: Boolean(state.user && state.agentId && state.chatId) }, idleLookDelay(userEventsHealthy(), TASK_IDLE_POLL_MS));
   // an idle look is skipped while the tab is hidden; `visibilitychange` polls at once when it comes back
+  taskPollIdle = !again && !taskPollAgain;
   taskPollTimer = delay === null ? null : setTimeout(again || taskPollAgain ? taskPoll : idleTaskPoll, delay);
+}
+
+// The stream stopped being healthy while a slow idle look was waiting: bring it back to the original cadence.
+function rearmIdleTaskPoll() {
+  if (!taskPollIdle || taskPollRunning || taskPollTimer === null || !state.user) return;
+  const wait = Math.max(0, taskPollLast + TASK_IDLE_POLL_MS - Date.now());
+  clearTimeout(taskPollTimer);
+  taskPollTimer = setTimeout(idleTaskPoll, wait);
 }
 
 function idleTaskPoll() {
@@ -15291,7 +15308,7 @@ document.addEventListener("keydown", (event) => {
 // origin), so a split costs one stream. While it is open and healthy the list polls below slow down; closed, broken,
 // unsupported or hidden, they return to their original intervals, so a missed notice costs at most the old delay.
 const USER_EVENTS_URL = "/api/events";
-const USER_EVENT_KINDS = ["chats", "agents", "invitations", "preferences"];  // tasks and processes are not pushed yet: their own polls stay
+const USER_EVENT_KINDS = ["chats", "agents", "invitations", "preferences", "tasks", "processes"];
 const USER_EVENTS_DEBOUNCE_MS = 200;
 const USER_EVENTS_MIN_GAP_MS = 1000;       // between two flushes: a busy reply must not turn into a request storm
 const USER_EVENTS_BACKOFF_MS = [2000, 5000, 15000, 30000, 60000, 120000];
@@ -15300,6 +15317,24 @@ const USER_EVENTS_PANE_FRESH_MS = 20000;   // a pane trusts the owner's "healthy
 const USER_EVENTS_MAX_PANES = 2;           // more panes: their chat streams and this one would leave the browser few of its 6 connections to one server
 const CHAT_LIST_PUSH_POLL_MS = 30000;
 const INVITATIONS_PUSH_POLL_MS = 60000;
+const IDLE_PUSH_POLL_MS = 30000;           // the idle looks at tasks and processes while the stream is healthy
+const READ_AGAIN_GAP_MS = 1500;            // a notice right after a read of the same thing adds nothing
+
+// Delay of an idle look (pure): slow with a healthy stream, the original one otherwise. Looks that follow running work
+// keep their own cadence and never use this.
+function idleLookDelay(healthy, originalMs) {
+  return healthy ? Math.max(originalMs, IDLE_PUSH_POLL_MS) : originalMs;
+}
+
+// A notice that arrives right after the same read (a reconnect catch-up next to a tab coming back) is not read twice.
+function readRecently(last, now) {
+  return now - last < READ_AGAIN_GAP_MS;
+}
+
+// No look while the browser says it is offline: it would only fail, and the return of the network catches up once.
+function browserOffline() {
+  return typeof navigator !== "undefined" && navigator.onLine === false;
+}
 
 // Reconnect delay after the `failures`-th failure in a row: a bounded step with +-50% jitter.
 function userEventsBackoff(failures, random) {
@@ -15318,7 +15353,7 @@ function listPollDue({ pane, tick, healthy, now, last, healthyMs }) {
 // `deferred` and runs when the edit ends.
 function userEventActions(kinds, { pane, settingsBusy, editingTitle }) {
   const wanted = new Set(kinds.filter((kind) => USER_EVENT_KINDS.includes(kind)));
-  const actions = { chats: false, agents: false, invitations: !pane && wanted.has("invitations"), preferences: false, deferred: [] };
+  const actions = { chats: false, agents: false, invitations: !pane && wanted.has("invitations"), preferences: false, tasks: wanted.has("tasks"), processes: wanted.has("processes"), deferred: [] };
   // the agents refresh ends with a chat list read of its own: asking for both would read the list twice
   const agents = !pane && wanted.has("agents");
   const lists = agents ? ["agents"] : wanted.has("chats") ? ["chats"] : [];
@@ -15469,6 +15504,9 @@ function runUserEvents(kinds, session = state.session) {
   if (actions.invitations) { invitationsAt = Date.now(); refreshInvitations(); }
   if (actions.agents) void refreshAgentsAfterTool();
   if (actions.preferences) refreshPreferences({ models: false }).catch(() => {});
+  // the open chat's own views: their existing refreshes, once, and not again right after a read of the same thing
+  if (actions.tasks && !readRecently(taskPollLast, Date.now())) ensureTaskPolling();
+  if (actions.processes && !readRecently(processPanel.last, Date.now())) void pollProcesses(true);
 }
 
 if (IS_PANE) {
@@ -15491,7 +15529,8 @@ setInterval(() => {
   userEvents?.sync();
   const healthy = userEventsHealthy();
   if (!IS_PANE && healthy) globalThis.SplitView?.broadcast?.({ action: "events", healthy: true, kinds: [] });  // keeps the panes' trust fresh
-  if (document.hidden || !state.user || document.querySelector("#chat-list .rename-input") || !$("chat-title-input").hidden) return;
+  if (!healthy) rearmIdleTaskPoll();
+  if (browserOffline() || document.hidden || !state.user || document.querySelector("#chat-list .rename-input") || !$("chat-title-input").hidden) return;
   const now = Date.now();
   if (deferredEvents) {
     const held = deferredEvents;
