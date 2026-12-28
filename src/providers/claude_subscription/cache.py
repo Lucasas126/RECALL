@@ -15,11 +15,13 @@ newest message when the tool-result frame could not be restored, never anything 
 """
 from __future__ import annotations
 
+import logging
 import copy
 import json
 import re
 
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 
 logger = get_logger("provider-claude-subscription")
 
@@ -431,7 +433,6 @@ def strip_account_reminder(payload: bytes) -> bytes:
 
 
 _REMINDER_MARK = "# userEmail"
-_MAX_SHAPES = 5
 
 
 def _reminder_position(text: str, at: int) -> str:
@@ -490,7 +491,7 @@ def leaked_reminder_shapes(payload: bytes) -> list[str]:
 
 
 def log_account_reminder(before: bytes, after: bytes) -> None:
-    """Diagnostics only: one INFO line with how many reminders were removed and the shape of any left.
+    """Diagnostics only: INFO with how many reminders were removed, WARNING with how many are left (counts only).
 
     Skips at once when the raw request holds no `userEmail`. Never logs message content or the address,
     never alters the payload and never raises.
@@ -500,8 +501,9 @@ def log_account_reminder(before: bytes, after: bytes) -> None:
             return
         removed = max(before.count(_REMINDER_MARK.encode()) - after.count(_REMINDER_MARK.encode()), 0)
         shapes = leaked_reminder_shapes(after) if _REMINDER_MARK.encode() in after else []
-        shown = " | ".join(shapes[:_MAX_SHAPES]) + (f" | +{len(shapes) - _MAX_SHAPES} more" if len(shapes) > _MAX_SHAPES else "")
-        logger.info("account reminder: removed=%d leaked=%d%s", removed, len(shapes), f" shapes: {shown}" if shapes else "")
+        log_event(logger, logging.INFO, "account reminder removed", provider="claude_subscription", count=removed)
+        if shapes:
+            log_event(logger, logging.WARNING, "account reminder leaked", provider="claude_subscription", count=len(shapes))
     except Exception:  # diagnostics must never affect a request
         logger.debug("account reminder diagnostics failed", exc_info=True)
 
