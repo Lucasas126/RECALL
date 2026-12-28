@@ -19,8 +19,10 @@ from langgraph.graph import END, START, StateGraph
 
 from src.agent.state import AgentState
 from src.providers.openrouter_chat import OpenRouterChatModel
+from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 
-logger = logging.getLogger(__name__)
+logger = get_logger("graph")
 
 DEFAULT_SYSTEM_PROMPT = (
     "You are RECALL, a helpful AI assistant with memory capabilities. "
@@ -57,7 +59,7 @@ def build_graph(
         """Core LLM node: prepend system prompt and call the model."""
         messages = [SystemMessage(content=system_prompt)] + state["messages"]
         response = llm.invoke(messages)
-        logger.debug("LLM response: %s", response.content[:120])
+        log_event(logger, logging.DEBUG, "agent.graph.responded")
         return {"messages": [response]}
 
     # ------------------------------------------------------------------ graph

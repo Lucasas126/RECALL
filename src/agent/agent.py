@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
 from datetime import datetime
 from time import monotonic, perf_counter
@@ -39,6 +40,7 @@ from src.core.sources.conversations import ChatTask
 from src.core.timeline import TimelineBuilder
 from src.core.sources.registry import SourceRegistry
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 from src.providers.provider import (
     LLMProvider,
     UnsupportedModalityError,
@@ -250,10 +252,7 @@ class Agent:
         self._max_context = None  # model context window, fetched lazily from the provider
         self._max_context_failed_at: Optional[float] = None  # monotonic time of the last failed lookup
         self.open_chat(chat_id)
-        logger.debug(
-            "initialized agent user=%s agent=%s provider=%s model=%s",
-            config.user_id, config.id, config.provider_name, config.models.chat,
-        )
+        log_event(logger, logging.DEBUG, "agent.initialized", user_id=config.user_id)
 
     def _chat_kind(self, chat_id: Optional[str]) -> tuple[bool, ChatTask | None]:
         """Whether the chat is disposable and, for a subagent task's chat, its stored mark."""
@@ -451,10 +450,7 @@ class Agent:
             sources, recall_knowledge=config.recall_knowledge, space_members=config.space_members,
             overrides=config.memory_limits,
         )
-        logger.debug(
-            "loaded agent user=%s agent=%s provider=%s model=%s",
-            config.user_id, config.id, config.provider_name, config.models.chat,
-        )
+        log_event(logger, logging.DEBUG, "agent.loaded", user_id=config.user_id)
         return cls(config, provider, chat_id, mcp, sources=sources, profile=profile)
 
     @property
@@ -539,9 +535,8 @@ class Agent:
         results = self.index.query(
             query, top_k, exclude_chat=exclude_chat, only_source=only_source, only_chat=only_chat, **extra,
         )
-        logger.debug(
-            "query_memory %r -> %d hits (%.0f ms)", query, len(results), (perf_counter() - queried_at) * 1000,
-        )
+        log_event(logger, logging.DEBUG, "agent.memory.queried", user_id=self.config.user_id, count=len(results),
+                  duration_ms=round((perf_counter() - queried_at) * 1000))
         return results
 
     def queue_image(self, label: str, data_url: str) -> bool:
@@ -612,7 +607,7 @@ class Agent:
         self._validate_modalities(attachments)
         user_content = self._user_content(user_input, attachments)
         ts = datetime.now().astimezone().isoformat(timespec="seconds")
-        logger.info("invoke user=%s agent=%s stream=%s", self.config.user_id, self.config.id, stream)
+        log_event(logger, logging.INFO, "agent.turn.started", user_id=self.config.user_id)
         self._turn_started_at = perf_counter()
         # without memory, each turn starts fresh from the system prompt
         if not self.config.has_memory and not continuation:
@@ -839,10 +834,8 @@ class Agent:
                 if not paused:
                     break
                 partial = reply
-                logger.info(
-                    "memory hit paused the reply after %.0f ms (%d chars written); continuing with the hint",
-                    (perf_counter() - self._turn_started_at) * 1000, len(partial),
-                )
+                log_event(logger, logging.INFO, "agent.reply.paused_for_memory", user_id=self.config.user_id,
+                          duration_ms=round((perf_counter() - self._turn_started_at) * 1000), size_bytes=len(partial))
                 yield from self._take_assoc_result()
                 self._carried_reasoning += reasoning
                 if partial.strip():
@@ -887,7 +880,7 @@ class Agent:
         try:
             return self._steer() or None
         except Exception:
-            logger.warning("could not take the queued message of chat %s", self.chat_id, exc_info=True)
+            logger.warning("agent.steer.failed", exc_info=True)
             return None
 
     def _reset_segment(self) -> None:
@@ -949,10 +942,10 @@ class Agent:
         if job.failed or not getattr(result, "searched", True):
             self._assoc_outcome = "skipped"  # failed, or the proposal said no lookup was needed
         elif not suggestion:
-            logger.info("associative recall found nothing (%.0f ms)", waited)
+            log_event(logger, logging.INFO, "agent.memory.found_nothing", user_id=self.config.user_id, duration_ms=round(waited))
             self._assoc_outcome = "none"
         else:
-            logger.info("associative recall ready: %d fragment(s) after %.0f ms", count, waited)
+            log_event(logger, logging.INFO, "agent.memory.ready", user_id=self.config.user_id, count=count, duration_ms=round(waited))
             self._assoc_suggestion, self._assoc_match_count = suggestion, count
             self._assoc_outcome = "found"
         yield ("memory", self.memory_event())
@@ -982,7 +975,7 @@ class Agent:
                 self._assoc_query = getattr(job.result(), "query", None)
             else:
                 self._assoc_outcome = "skipped"  # failed, late or interrupted: its result was never used
-                logger.info("associative recall not used: %s", "still running" if not job.ready() else "arrived too late")
+                log_event(logger, logging.INFO, "agent.memory.unused" if job.ready() else "agent.memory.unfinished", user_id=self.config.user_id)
         job.cancel()
         self._assoc_span = (job.started_at, job.finished_at or perf_counter())
 
@@ -1109,6 +1102,7 @@ class Agent:
             yield "tool_start", {"id": call_id, "name": name, "arguments": args}
             handler = self._tool_handlers.get(name)
             failed = False
+            tool_started_at = perf_counter()
             if (run := current_run()) is not None:
                 run.auto_approval = None
             if self._disposable and (name in self._blocked_tools() or name in self._mcp_tool_names):  # defence in depth: the specs already omit these
@@ -1132,7 +1126,9 @@ class Agent:
                     raise
                 except Exception as e:  # surfaced back to the model, not fatal
                     result, failed = f"error: {e}", True
-            logger.info("tool %s(%s)", name, args)
+            log_event(logger, logging.WARNING if failed else logging.INFO,
+                      "agent.tool.failed" if failed else "agent.tool.completed",
+                      user_id=self.config.user_id, duration_ms=round((perf_counter() - tool_started_at) * 1000))
             if isinstance(result, str):
                 result = cap_result(result, round_limit(round_chars))  # later results of a big round are cut harder
                 round_chars += len(result)
@@ -1187,7 +1183,7 @@ class Agent:
             )
             self._checkpointed = True
         except Exception:  # a failed checkpoint must never break the reply
-            logger.warning("could not checkpoint the running reply of chat %s", self.chat_id, exc_info=True)
+            logger.warning("agent.checkpoint.failed", exc_info=True)
 
     def _remember_interrupted(self, reply: str, reasoning: str) -> None:
         pending: dict[str, dict] = {}
@@ -1528,7 +1524,7 @@ class Agent:
         try:
             summary = compaction.summarise(provider, model, text, zdr=zdr)
         except Exception:
-            logger.warning("compaction summary failed once for chat %s; retrying", self.chat_id, exc_info=True)
+            logger.warning("agent.compaction.retry", exc_info=True)
             summary = compaction.summarise(provider, model, text, zdr=zdr)
         previous = len(compaction.summary_message(self._summary)["content"]) // 4 if self._summary else 0
         after = max(0, total - cut.summarised_tokens - previous) + len(compaction.summary_message(summary)["content"]) // 4
@@ -1542,10 +1538,7 @@ class Agent:
         self._ctx_input_tokens = after
         self._prev_breakdown = None
         self._log_turn(compaction.COMPACTION_ROLE, summary, **compaction.record(result, covers))
-        logger.info(
-            "compacted chat %s/%s/%s: %d -> %d tokens with %s%s", self.config.user_id, self.config.id,
-            self.chat_id, total, after, model, " (manual)" if manual else "",
-        )
+        log_event(logger, logging.INFO, "agent.compaction.completed", user_id=self.config.user_id, count=max(0, total - after))
         return result
 
     def _guard_context(self) -> None:
@@ -1560,7 +1553,7 @@ class Agent:
                 self.compact()
                 return
             except Exception:
-                logger.exception("compaction failed for chat %s", self.chat_id)
+                logger.error("agent.compaction.failed", exc_info=True)
         self._ensure_max_context()
         window = self._max_context or 0
         if not window or self._context_tokens() < window * compaction.HARD_LIMIT_PERCENT // 100:
@@ -1571,7 +1564,7 @@ class Agent:
             self.messages = [self.messages[0], *self.messages[cut.start:]]
             self._truncated = True
             self._ctx_input_tokens = None
-            logger.warning("context of chat %s cut at the hard limit (compaction unavailable)", self.chat_id)
+            log_event(logger, logging.WARNING, "agent.context.cut", user_id=self.config.user_id)
 
     def _context(self) -> list[dict]:
         """The messages actually sent to the model: the compaction summary and a cutoff marker when they apply."""
@@ -1678,7 +1671,7 @@ class Agent:
         self._prev_breakdown = breakdown
         self.last_usage = usage.format_context(breakdown, approx, self._max_context or None)
         self.last_usage_data = usage.structured(breakdown, approx, self._max_context or None)
-        logger.info("usage\n%s", self.last_usage)
+        log_event(logger, logging.INFO, "agent.usage.recorded", user_id=self.config.user_id, count=breakdown["in"])
 
     def _track_usage(self, context: list[dict], reply: str, reasoning: str, api_usage) -> None:
         """Split this turn's real in/out tokens and record how loaded the context now is."""
@@ -1687,7 +1680,7 @@ class Agent:
         completion_tokens = api_usage.get("completion_tokens")
         breakdown, approx = usage.turn_breakdown(context, reply, reasoning, prompt_tokens, completion_tokens, self._tool_specs or None)
         if approx:
-            logger.warning("token usage approximated with chars/4 (provider returned no usage)")
+            log_event(logger, logging.WARNING, "agent.usage.approximated", user_id=self.config.user_id)
         self._ensure_max_context()
         self.last_usage = usage.format_turn(
             breakdown, self._prev_breakdown, approx, self._max_context or None,
@@ -1699,4 +1692,4 @@ class Agent:
             cost=api_usage.get("cost"), latency=self._latency_data(breakdown["out"]),
         )
         self._ctx_input_tokens = breakdown["in"]  # for the next reconstruct
-        logger.info("usage\n%s", self.last_usage)
+        log_event(logger, logging.INFO, "agent.usage.recorded", user_id=self.config.user_id, count=breakdown["in"])

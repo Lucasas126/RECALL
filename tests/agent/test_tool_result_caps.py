@@ -204,7 +204,7 @@ class SafetyNetTests(unittest.TestCase):
         instance._tool_handlers = {"big": lambda: "z" * 5_000_000}
         instance._mcp_tool_names = frozenset()
         instance._pending_images, instance.outbox, instance._turn_files = [], [], []
-        instance.config = SimpleNamespace(level=None, has_memory=False)
+        instance.config = SimpleNamespace(user_id="user-a", level=None, has_memory=False)
         instance._checkpoint = lambda: None
         instance._flush_tool_images = lambda: None
         from unittest.mock import patch
@@ -227,7 +227,7 @@ class SafetyNetTests(unittest.TestCase):
         instance._tool_handlers = handlers
         instance._mcp_tool_names = frozenset()
         instance._pending_images, instance.outbox, instance._turn_files = [], [], []
-        instance.config = SimpleNamespace(level=None, has_memory=False)
+        instance.config = SimpleNamespace(user_id="user-a", level=None, has_memory=False)
         instance._checkpoint = lambda: None
         instance._flush_tool_images = lambda: None
         with patch.object(agent_module, "tool_allowed", return_value=True):
