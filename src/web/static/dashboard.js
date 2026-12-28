@@ -9,12 +9,11 @@
   const DAY = 86400000;
   // KPI cards of the network section: metric id, label, unit, whether lower is better (null: no judgement)
   const NET_KPIS = [
-    ["bytes_per_message", "Download per message", "bytes", true],
     ["bytes_per_request", "Download per request", "bytes", true],
     ["requests_per_min", "Requests per minute", "count", null],
     ["http_p95_ms", "HTTP latency p95", "ms", true],
+    ["error_rate", "Server errors (5xx)", "percent", true],
   ];
-  const NET_TITLES = { net_bytes_request: "Download per request", net_requests: "Requests per minute", net_latency: "HTTP latency (streams excluded)", net_rss: "Process memory (RSS)", net_cpu: "Process CPU" };
   const NET_CHARTS = ["net_bytes_request", "net_requests", "net_latency", "net_rss", "net_cpu"];
   // window choices: "<kind>:<days>"; kinds last (ends now) and prev (the same length just before)
   const NET_WINDOWS = [["last:7", "Last 7 days"], ["prev:7", "Previous 7 days"], ["last:1", "Last 24 hours"], ["prev:1", "Previous 24 hours"], ["last:30", "Last 30 days"], ["prev:30", "Previous 30 days"]];
@@ -127,7 +126,7 @@
     return { available: true, text: kpi.text };
   }
 
-  const api = { kpiDisplay, SECTIONS, KIND_WORDS, markerRows, RANGES, NET_TITLES, NET_WINDOWS, NET_KPIS, NET_CHARTS, dashboardUrl, formatCell, resolveWindow, compareUrl, spanOf, formatValue, kpiView, cachedJson };
+  const api = { kpiDisplay, SECTIONS, KIND_WORDS, markerRows, RANGES, NET_WINDOWS, NET_KPIS, NET_CHARTS, dashboardUrl, formatCell, resolveWindow, compareUrl, spanOf, formatValue, kpiView, cachedJson };
 
   // The reason of an empty chart as at most `maxLines` lines of `width` characters; the last is cut with an ellipsis, never clipped by the box.
   api.wrapReason = function wrapReason(text, width = 56, maxLines = 2) {
@@ -404,14 +403,13 @@
       body.append(bar);
       const rows = new Map(compare.metrics.map((row) => [row.id, row]));
       const kpis = el("div", "dash-kpis");
-      kpis.append(...NET_KPIS.map((kpi) => netKpiCard(kpi, rows)));
+      kpis.append(...NET_KPIS.filter(([id]) => rows.has(id)).map((kpi) => netKpiCard(kpi, rows)));
       body.append(kpis);
       const grid = el("div", "dash-grid dash-net-grid");
       const byId = new Map(data.charts.map((chart) => [chart.spec.id, chart]));
-      // no samples in the range: the server sends one empty chart; every card then says why it is not available
-      const why = data.charts[0]?.spec.empty_reason;
-      const absent = (id) => ({ spec: { id, title: NET_TITLES[id], series: [], empty_reason: why } });
-      grid.append(...NET_CHARTS.map((id) => netChartCard(byId.get(id) || absent(id))));
+      // only what the server returned: the chosen charts, or its own empty chart when the windows hold no samples
+      const wanted = NET_CHARTS.map((id) => byId.get(id)).filter(Boolean);
+      grid.append(...(wanted.length ? wanted : data.charts).map(netChartCard));
       body.append(grid);
       const foot = el("p", "dash-net-foot");
       foot.append(coverageText(tr("Window A"), compare.windows.a), el("br"), coverageText(tr("Window B"), compare.windows.b), el("br"),

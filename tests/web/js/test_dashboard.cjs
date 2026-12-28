@@ -40,8 +40,8 @@ test("windows are cut to the minute, A before B, and deployment windows frame th
 });
 
 test("a null KPI is never shown as zero and keeps its reason", () => {
-  const nullRow = { a: { value: null, samples: 0 }, b: { value: null, samples: 0 }, delta: null, percent: null, reason: "denominator not instrumented yet" };
-  assert.deepEqual(D.kpiView(nullRow, "bytes", true), { available: false, reason: "denominator not instrumented yet" });
+  const nullRow = { a: { value: null, samples: 0 }, b: { value: null, samples: 0 }, delta: null, percent: null, reason: "no sample with a usable value" };
+  assert.deepEqual(D.kpiView(nullRow, "bytes", true), { available: false, reason: "no sample with a usable value" });
   assert.equal(D.kpiView(undefined, "bytes", true).available, false);
   const half = { a: { value: 5 }, b: { value: null }, delta: null, percent: null };
   assert.deepEqual(D.kpiView(half, "ms", true), { available: false, reason: "no data in window B" });
