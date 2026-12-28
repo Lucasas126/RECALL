@@ -142,3 +142,34 @@ class GitRouteTests(base.AsyncFixture):
                 body = client.get(f"/api/tasks/{live.task_id}/git").json()
             self.assertEqual(calls, [base.AGENT])
             self.assertEqual(body["git"]["state"], "not_git")
+
+    def test_a_failed_read_answers_with_its_status_and_caches_nothing(self) -> None:
+        from fastapi.testclient import TestClient
+        from src.service.files import FileError
+        from src.web.app import create_app
+        from tests.support.auth_helpers import login
+
+        self.child_behavior = "slow"
+        live = self.start()
+        self.addCleanup(lambda: (self.release_child.set(), base.until(lambda: live.done.is_set())))
+        self.manager._observe(USER, live.task_id, "box", "proj")
+        with TestClient(create_app(self.service)) as client:
+            login(client, USER)
+            with patch("src.web.files_api.load_panel", return_value=object()), \
+                    patch("src.service.task_git.resolve_folder", side_effect=FileError(504, "timed out")):
+                reply = client.get(f"/api/tasks/{live.task_id}/git")
+        self.assertEqual(reply.status_code, 504)
+        self.assertNotIn("git", self.record(live.task_id)["observed"][0])
+
+    def test_a_new_folder_after_a_resolved_one_is_resolved_alone(self) -> None:
+        self.child_behavior = "slow"
+        live = self.start()
+        self.addCleanup(lambda: (self.release_child.set(), base.until(lambda: live.done.is_set())))
+        self.manager._observe(USER, live.task_id, "box", "old")
+        refused = {"state": "not_git", "resolved_at": "t"}
+        with patch("src.service.task_git.resolve_folder", return_value=refused) as resolve:
+            self.manager.resolve_git(USER, live.task_id, object())
+            self.manager._observe(USER, live.task_id, "box", "new")
+            first = self.manager.resolve_git(USER, live.task_id, object())
+        self.assertEqual([c.args[2] for c in resolve.call_args_list], ["old", "new"])
+        self.assertEqual((first["git"]["state"], first["git"]["pending"]), ("not_git", False))

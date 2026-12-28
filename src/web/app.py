@@ -1296,7 +1296,12 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
         def panel_for(agent: str, owner: str):
             return load_panel(service, agent, owner, file_grants, session_id(request))
 
-        return service.resolve_task_git(user_id, task_id, panel_for, refresh=refresh)
+        from src.service.files import FileError
+
+        try:
+            return service.resolve_task_git(user_id, task_id, panel_for, refresh=refresh)
+        except FileError as exc:  # a failed or timed-out read: nothing was cached, the card offers a retry
+            return JSONResponse(exc.body, status_code=exc.status)
 
     @app.post("/api/tasks/{task_id}/steer")
     def steer_task(task_id: str, body: TaskSteerIn, user_id: str = Depends(current_user)):

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
 from src.service import task_git
 from src.service.files import FileError
@@ -62,6 +63,14 @@ class ResolveTests(DiscoveryTests):
         got = self.resolve()
         self.assertEqual(got, {"state": "no_access", "resolved_at": "t"})
 
+    def test_a_transient_failure_is_raised_and_not_cached_as_no_access(self) -> None:
+        self.repo()
+        for status, code in ((504, None), (500, "git_failed")):
+            error = FileError(status, "timed out", **({"code": code} if code else {}))
+            with patch("src.service.git_projects.discover", side_effect=error):
+                with self.assertRaises(FileError):
+                    self.resolve()
+
     def test_pending_resolves_only_what_is_not_cached(self) -> None:
         self.repo()
         items = [{"backend": "atlas", "folder": "proj", "first_ts": "t", "last_ts": "t", "count": 1},
@@ -87,9 +96,33 @@ class ViewTests(unittest.TestCase):
     def test_unresolved_or_refused_states(self) -> None:
         raw = {"backend": "atlas", "folder": "x", "first_ts": "t", "last_ts": "t", "count": 1}
         self.assertEqual(task_git.view([raw])["state"], "pending")
+        self.assertEqual(task_git.view([raw])["pending"], True)
         self.assertEqual(task_git.view([{**raw, "git": {"state": "protected"}}]), {
-            "state": "protected", "origin": "observed", "backend": "atlas", "extra_folders": []})
+            "state": "protected", "origin": "observed", "backend": "atlas", "extra_folders": [], "pending": False, "folders": 1})
         self.assertNotIn("folder", task_git.view([{**raw, "git": {"state": "protected"}}]))
+
+    def raw(self, folder="new"):
+        return {"backend": "atlas", "folder": folder, "first_ts": "t", "last_ts": "t", "count": 1}
+
+    def test_a_new_folder_after_a_refused_one_is_pending_not_refused(self) -> None:
+        for refused in ("not_git", "protected", "no_access"):
+            out = task_git.view([{**self.raw("old"), "git": {"state": refused}}, self.raw()])
+            self.assertEqual((out["state"], out["pending"], out["folders"]), ("pending", True, 2), refused)
+
+    def test_a_new_folder_next_to_a_project_keeps_it_and_flags_pending(self) -> None:
+        out = task_git.view([self.entry("a", 3), self.raw()])
+        self.assertEqual((out["state"], out["project"], out["pending"], out["folders"]), ("ok", "a", True, 2))
+
+    def test_everything_resolved_is_not_pending(self) -> None:
+        out = task_git.view([self.entry("a", 3)])
+        self.assertEqual((out["pending"], out["folders"]), (False, 1))
+        out = task_git.view([{**self.raw("old"), "git": {"state": "not_git"}}])
+        self.assertEqual((out["state"], out["pending"]), ("not_git", False))
+
+    def test_the_view_names_no_folder_of_a_refused_or_pending_entry(self) -> None:
+        out = task_git.view([{**self.raw("secret-dir"), "git": {"state": "protected"}}, self.raw("other-dir")])
+        self.assertNotIn("secret-dir", repr(out))
+        self.assertNotIn("other-dir", repr(out))
 
     def test_two_folders_of_one_project_are_not_extra(self) -> None:
         out = task_git.view([self.entry("a", 3), self.entry("a", 1)])

@@ -51,6 +51,8 @@ def resolve_folder(panel, backend: str, folder: str, now: str, previous: dict | 
             if code == "not_project_root" and path:
                 path = path.rpartition("/")[0]
                 continue
+            if exc.status >= 500 or code == "git_failed":  # a timeout or a failed run says nothing about access: not cached
+                raise
             state = _REFUSALS.get(code, "no_access")
             return {"state": state, "resolved_at": now}
         head = found["head"]
@@ -75,14 +77,21 @@ def resolve_pending(panel, observed: list[dict], now: str, *, refresh: bool = Fa
 
 
 def view(observed: list[dict]) -> dict | None:
-    """The `git` field of a task view, from cached answers only (never runs discovery); None when nothing was observed."""
+    """The `git` field of a task view, from cached answers only (never runs discovery); None when nothing was observed.
+
+    `pending` is true while any observed folder has no answer yet (a new folder after others were resolved included),
+    `folders` counts the observed folders: the card reads the pair to know when to ask again. Refused and unresolved
+    folders are never named.
+    """
     if not observed:
         return None
+    waiting = any("git" not in e for e in observed)
     primary, others = pick(observed)
     if primary is None:
         states = [(e.get("git") or {}).get("state") for e in observed]
-        state = next((s for s in ("protected", "no_access", "not_git") if s in states), "pending")
-        return {"state": state, "origin": "observed", "backend": observed[0]["backend"], "extra_folders": []}
+        state = "pending" if waiting else next((s for s in ("protected", "no_access", "not_git") if s in states), "not_git")
+        return {"state": state, "origin": "observed", "backend": observed[0]["backend"], "extra_folders": [],
+                "pending": waiting, "folders": len(observed)}
     git = primary["git"]
     extra, seen = [], {(primary["backend"], git["project"])}
     for entry in others:
@@ -94,4 +103,5 @@ def view(observed: list[dict]) -> dict | None:
         "state": "ok", "origin": "observed", "backend": primary["backend"], "project": git["project"],
         "branch": git.get("branch"), "worktree": git.get("worktree"),
         "commit_short": (git.get("commit") or "")[:8] or None, "extra_folders": extra,
+        "pending": waiting, "folders": len(observed),
     }
