@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import difflib
 import hashlib
 import json
@@ -32,6 +33,7 @@ from src.providers.cancellation import CancellationToken, GenerationCancelled
 from src.providers.provider import LLMProvider
 from src.providers.tavily import TavilyClient
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 
 logger = get_logger("dream")
 
@@ -563,7 +565,7 @@ class DreamRunner:
             if not notes:
                 failed = "the summary model returned no notes"
         except Exception as exc:  # the session goes on with the progress note alone
-            logger.exception("dream session %s: compaction summary failed", self.session_id)
+            log_event(logger, logging.ERROR, "dream.session.compaction_failed", exc_info=True)
             failed = f"{type(exc).__name__}: {exc}"
         if failed:
             notes = previous or "(the notes of the earlier part could not be written; check the journal and the palace)"
@@ -695,7 +697,7 @@ class DreamRunner:
         try:
             return self._state.cancel_requested(self.session_id)
         except OSError:
-            logger.exception("could not read the cancel request of dream session %s", self.session_id)
+            log_event(logger, logging.ERROR, "dream.session.cancel_read_failed", exc_info=True)
             return False
 
     def _wrap_up_due(self, warned: set[str], tokens: int, last_input: int) -> tuple[str, str, dict] | None:
@@ -752,10 +754,7 @@ class DreamRunner:
                 token.cancel()
                 worker.join(self._abort_grace)
                 if worker.is_alive():
-                    logger.warning(
-                        "dream session %s: the aborted model call is still running; its reply will be discarded",
-                        self.session_id,
-                    )
+                    log_event(logger, logging.WARNING, "dream.session.aborted_call_running")
                 return _ModelOutcome(aborted=True, thread_ended=not worker.is_alive())
             self._stop.wait(max(0.0, min(self._poll, self._deadline - self._monotonic())))
 
@@ -948,7 +947,7 @@ class DreamRunner:
                     continue
                 break
         except Exception as exc:  # the session is recorded as failed; chats keep working
-            logger.exception("dream session %s failed for %s/%s", self.session_id, self.config.user_id, self.config.id)
+            log_event(logger, logging.ERROR, "dream.session.failed", user_id=self.config.user_id, exc_info=True)
             status, error = "failed", f"{type(exc).__name__}: {exc}"
             errors += 1
             self._safe_event("error", steps, message=error)
@@ -957,7 +956,7 @@ class DreamRunner:
             try:
                 index.reconcile(folders=False)  # index what the session wrote, in the background
             except Exception:  # indexing never changes the session's outcome
-                logger.exception("could not queue the index reconcile after dream session %s", self.session_id)
+                log_event(logger, logging.ERROR, "dream.session.reconcile_queue_failed", exc_info=True)
         pending_after = self._safe_pending()
         finished_at = self._now()
         summary = {
@@ -992,15 +991,12 @@ class DreamRunner:
         try:
             self._state.write_summary(self.session_id, summary)
         except OSError:
-            logger.exception("could not write the summary of dream session %s", self.session_id)
+            log_event(logger, logging.ERROR, "dream.session.summary_write_failed", exc_info=True)
         try:
             self._state.clear_cancel(self.session_id)
         except OSError:
-            logger.exception("could not clear the cancel request of dream session %s", self.session_id)
-        logger.info(
-            "dream session %s for %s/%s ended: %s (%d steps, %d tokens)",
-            self.session_id, self.config.user_id, self.config.id, status, steps, tokens_in + tokens_out,
-        )
+            log_event(logger, logging.ERROR, "dream.session.cancel_clear_failed", exc_info=True)
+        log_event(logger, logging.INFO, "dream.session.ended", user_id=self.config.user_id, count=steps)
         return summary
 
     @staticmethod
@@ -1022,18 +1018,18 @@ class DreamRunner:
         try:
             self._event(kind, step, **data)
         except OSError:
-            logger.exception("could not trace dream session %s", self.session_id)
+            log_event(logger, logging.ERROR, "dream.session.trace_failed", exc_info=True)
 
     def _safe_changes(self, before: dict[str, str] | None) -> tuple[list[dict], dict[str, str]]:
         try:
             return _changes(before, _snapshot(self.sources)) if before is not None else ([], {})
         except OSError:
-            logger.exception("could not compare files after dream session %s", self.session_id)
+            log_event(logger, logging.ERROR, "dream.session.file_compare_failed", exc_info=True)
             return [], {}
 
     def _safe_pending(self) -> int | None:
         try:
             return len(self._queue.pending())
         except (OSError, RuntimeError):
-            logger.exception("could not count pending chats after dream session %s", self.session_id)
+            log_event(logger, logging.ERROR, "dream.session.pending_count_failed", exc_info=True)
             return None

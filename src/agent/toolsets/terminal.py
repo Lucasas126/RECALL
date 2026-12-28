@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import threading
 from typing import Annotated, Callable
 
@@ -20,6 +21,7 @@ from src.terminal.rules import RuleSet
 from src.terminal.session import TerminalSession
 from src.utils.i18n import InputError
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 from src.utils.uploads import UploadStore, sanitise_name
 
 logger = get_logger("terminal")
@@ -80,7 +82,7 @@ def live_rules_provider(config: ResolvedAgent) -> Callable[[], RuleSet]:
                     user = store.user(user_id)
                     agent = store.load(user_id, agent_id)
                 except (OSError, ValueError, ValidationError, AgentConfigError, yaml.YAMLError) as exc:
-                    logger.warning("approval rules of %s/%s not reloaded, keeping the previous ones: %s", user_id, agent_id, exc)
+                    log_event(logger, logging.WARNING, "terminal.approval.rules_reload_failed", user_id=user_id, error_type=type(exc).__name__)
                 else:
                     state["rules"] = RuleSet.build(APPROVAL_RULES, user.approval_rules, agent.approval_rules)
             return state["rules"]

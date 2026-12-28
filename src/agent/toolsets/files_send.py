@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import base64
 import mimetypes
 from typing import TYPE_CHECKING, Annotated, Callable
@@ -10,6 +11,7 @@ from src.agent.toolsets.fileaccess import FileAccessError, fetch_file
 from src.config.settings import CONFIG_DIR, DATA_DIR, TELEGRAM_ALLOWED_USERS_ENV
 from src.config.spaces import notification_targets
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 from src.utils.uploads import UploadStore
 from src.providers.telegram_notify import TelegramNotifier
 
@@ -43,7 +45,7 @@ def _keep_copy(user_id: str, chat_id: str | None, name: str, data: bytes) -> str
     try:
         return UploadStore(DATA_DIR).save(user_id, chat_id, name, data).name
     except Exception:
-        logger.warning("could not keep a copy of %s for the file panel", name, exc_info=True)
+        log_event(logger, logging.WARNING, "files_send.copy_failed", exc_info=True)
         return None
 
 
@@ -113,7 +115,7 @@ def build_files_send_tools(
                 delivered += 1
             except Exception as exc:  # one member's failure never stops the others
                 notify_module._forget_slot(person, agent_id)
-                logger.warning("send_file to Telegram failed for %s/%s (member %s): %s", user_id, agent_id, person, exc)
+                log_event(logger, logging.WARNING, "files_send.telegram_failed", user_id=user_id, error_type=type(exc).__name__)
                 errors.append(f"Telegram did not accept the file ({exc})")
         if not delivered:
             return f"error: {errors[0]}"
