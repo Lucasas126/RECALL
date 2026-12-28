@@ -512,7 +512,8 @@ details.action pre { margin: 0; padding: 10px 12px; background: var(--code-bg); 
 .task-git-badge { font-size: .85em; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); }
 .task-git-extra { font-size: .85em; padding: 0 8px; border: 1px solid var(--warn-line); border-radius: 999px; color: var(--warn); background: var(--warn-bg); }
 .task-git-note { margin-top: 4px; font-size: .85em; color: var(--muted); }
-.task-actions .task-git-open { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.task-actions .task-git-open, .task-actions .task-stop, .task-actions .task-steer-toggle, .task-actions .task-open, .task-tray-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.task-actions button .icon, .task-tray-actions button .icon { width: 14px; height: 14px; }
 .task-actions .task-git-open[hidden] { display: none; }
 .task-actions .task-git-open:disabled { cursor: not-allowed; opacity: .65; }
 .task-steer-form[hidden], .task-actions button[hidden], .task-result-block[hidden], .task-error[hidden] { display: none; }

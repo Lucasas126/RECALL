@@ -22,6 +22,7 @@ const ICONS = {
   eyeOff: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24\"/><path d=\"M1 1l22 22\"/></svg>",
   pause: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M8 5v14M16 5v14\"/></svg>",
   play: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M7 4.5v15l12-7.5z\"/></svg>",
+  chat: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z\"/></svg>",
   open: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M7 17 17 7\"/><path d=\"M8 7h9v9\"/></svg>",
   moon: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z\"/></svg>",
 };
@@ -8851,17 +8852,18 @@ function taskCardStep(action) {
   result.append(resultLabel, resultText);
   const error = element("div", { className: "task-error", hidden: true });
   error.setAttribute("role", "alert");
-  const button = (text, className, handler) => {
+  const button = (text, className, handler, icon) => {
     const node = element("button", { type: "button", className, textContent: text });
     node.addEventListener("click", handler);
+    if (icon) taskButtonIcon(node, icon, text);
     return node;
   };
-  const stop = button(tr("Stop"), "secondary task-stop", () => taskStop(card, error));
+  const stop = button(tr("Stop"), "secondary task-stop", () => taskStop(card, error), ICONS.stop);
   const steer = button(tr("Steer"), "secondary task-steer-toggle", () => {
     form.hidden = !form.hidden;
     if (!form.hidden) field.focus();
-  });
-  const open = button(tr("Open chat"), "secondary task-open", () => openTaskChat(card._taskId));
+  }, ICONS.pencil);
+  const open = button(tr("Open chat"), "secondary task-open", () => openTaskChat(card._taskId), ICONS.chat);
   const field = element("input", { type: "text", className: "task-steer-input", maxLength: 2000, placeholder: tr("Tell the worker what to change") });
   field.setAttribute("aria-label", tr("Steer"));
   const send = button(tr("Send"), "primary task-steer-send", () => taskSteer(card, field, form, error));
@@ -8998,7 +9000,21 @@ function showTaskError(box, err) {
   box.hidden = false;
 }
 
+// A task button with an inline icon before its label (the icon is a fixed SVG of ICONS, the label is plain text).
+function taskButtonIcon(node, icon, text) {
+  node.replaceChildren();
+  node.insertAdjacentHTML("beforeend", icon);
+  node.append(text);
+  return node;
+}
+
+// Stopping ends the worker at once, so it asks first (a danger confirmation); Cancel does nothing and focus returns to Stop.
 async function taskStop(card, box) {
+  const confirmed = await confirmDialog({
+    title: tr("Stop the task?"), message: tr("The worker stops now and the unsaved progress of its current step may be lost."),
+    confirmLabel: tr("Stop"), cancelLabel: tr("Cancel"), danger: true,
+  });
+  if (!confirmed) return;
   box.hidden = true;
   try {
     await api(taskUrl(card._taskId, "/stop"), { method: "POST" });
@@ -9056,9 +9072,10 @@ function renderTaskTray() {
     const handle = { _taskId: row.id };
     const error = element("div", { className: "task-error", hidden: true });
     error.setAttribute("role", "alert");
-    const button = (text, className, handler) => {
+    const button = (text, className, handler, icon) => {
       const node = element("button", { type: "button", className, textContent: text });
       node.addEventListener("click", handler);
+      if (icon) taskButtonIcon(node, icon, text);
       return node;
     };
     const field = element("input", { type: "text", className: "task-steer-input", maxLength: 2000, placeholder: tr("Tell the worker what to change") });
@@ -9072,12 +9089,12 @@ function renderTaskTray() {
       }
     });
     form.append(field, send);
-    const stop = button(tr("Stop"), "secondary task-stop", () => taskStop(handle, error));
+    const stop = button(tr("Stop"), "secondary task-stop", () => taskStop(handle, error), ICONS.stop);
     const steer = button(tr("Steer"), "secondary task-steer-toggle", () => {
       form.hidden = !form.hidden;
       if (!form.hidden) field.focus();
-    });
-    const open = button(tr("Open chat"), "secondary task-open", () => openTaskChat(row.id));
+    }, ICONS.pencil);
+    const open = button(tr("Open chat"), "secondary task-open", () => openTaskChat(row.id), ICONS.chat);
     open.hidden = !row.canOpenChat;
     const time = element("span", { className: "process-time task-tray-time", textContent: taskTrayTime(row) });
     const item = element("li", { className: "task-tray-row" },

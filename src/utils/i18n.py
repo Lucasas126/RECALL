@@ -1544,6 +1544,8 @@ _SPANISH = {
     "task {task_id} cannot be stopped from here (status: {status})": "La tarea {task_id} no se puede detener desde aquí (estado: {status})",
     "Done": "Hecha",
     "Stop": "Detener",
+    "Stop the task?": "¿Detener la tarea?",
+    "The worker stops now and the unsaved progress of its current step may be lost.": "El worker se detiene ahora y el progreso sin guardar de su paso actual puede perderse.",
     "Steer": "Corregir",
     "Send": "Enviar",
     "Open chat": "Abrir chat",
