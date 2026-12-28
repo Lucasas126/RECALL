@@ -15,9 +15,9 @@ from src.observability.buckets import (
     MAX_POINTS, MIN_PERCENTILE_SAMPLES, Layout, bucket_name, choose_bucket_seconds, cut_span, deployment_markers, rank, ratio,
 )
 from src.observability.charts import empty_chart, make_chart
+from src.observability.kpis import FEW_SAMPLES, kpi as _kpi, percentile_kpi as _percentile_kpi, percentile_of as _p
 from src.observability.source import NO_DATA, MetricsFilter
 
-FEW_SAMPLES: Final = f"fewer than {MIN_PERCENTILE_SAMPLES} samples"
 NOT_CHAT_DATA: Final = "chats are not recorded with model calls"
 MAX_TABLE_ROWS: Final = 50
 PROVIDER_LABELS: Final = {
@@ -47,27 +47,6 @@ def _label(key: str) -> str:
 
 def _stamp(ts: float) -> str:
     return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-
-
-def _p(entry: dict | None, pct: int):
-    """A percentile of one group: null when unknown, and for p95 under the minimum sample count."""
-    if not entry or entry.get(pct) is None or (pct == 95 and entry["n"] < MIN_PERCENTILE_SAMPLES):
-        return None
-    return entry[pct]
-
-
-def _kpi(id: str, label: str, value, unit: str, samples: int, reason: str | None = None) -> dict:
-    kpi: dict[str, Any] = {"id": id, "label": label, "value": value, "unit": unit, "samples": samples}
-    if value is None:
-        kpi["reason"] = reason or NO_DATA
-    return kpi
-
-
-def _percentile_kpi(id: str, label: str, entry: dict | None, pct: int, what: str) -> dict:
-    n = entry["n"] if entry else 0
-    value = _p(entry, pct)
-    reason = f"no {what} recorded" if not n else FEW_SAMPLES
-    return _kpi(id, label, value, "ms", n, reason)
 
 
 class _Acc:
