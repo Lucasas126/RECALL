@@ -943,6 +943,8 @@ class Agent:
         self._assoc_taken = True
         result = job.result()
         suggestion, count = result
+        if suggestion:
+            job.settle(True)
         if not job.failed:
             self._assoc_query = getattr(result, "query", None)
             self._assoc_fragments = list(getattr(result, "fragments", None) or []) if suggestion else []
@@ -978,6 +980,7 @@ class Agent:
             return
         self._assoc_job = None
         if not self._assoc_taken:
+            job.settle(False)  # a hit that was never taken is late
             if job.ready() and not job.failed and not job.result()[0] and getattr(job.result(), "searched", True):
                 self._assoc_outcome = "none"
                 self._assoc_query = getattr(job.result(), "query", None)

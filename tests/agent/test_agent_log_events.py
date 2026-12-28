@@ -117,6 +117,8 @@ class AssociativeLogTests(unittest.TestCase):
         job._lock, job._done = threading.Lock(), threading.Event()
         job.failed, job.finished_at, job._result = False, None, (None, 0)
         job._waker = job._cut_ok = None
+        job._step = job._use = None
+        job._use_recorded, job._mode = False, "sequential"
         with JsonCapture() as cap, patch.object(associative, "recall", side_effect=RuntimeError("CANARY-ERROR")):
             job._run()
         self.assertTrue(job.failed)
