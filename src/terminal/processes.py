@@ -181,7 +181,7 @@ class ProcessRegistry:
             try:
                 callback(dict(record))
             except Exception:
-                logger.exception("process seen hook failed")
+                logger.error("processes.seen_hook_failed", exc_info=True)
 
     # ---- start
     def start_local(
@@ -270,7 +270,7 @@ class ProcessRegistry:
             try:
                 callback(dict(current))
             except Exception:  # a hook must never break the watcher
-                logger.exception("process finish hook failed")
+                logger.error("processes.finish_hook_failed", exc_info=True)
 
     # ---- use
     def read(self, user_id: str, process_id: str, tail: int = 50, start: int | None = None) -> dict:
@@ -325,7 +325,7 @@ class ProcessRegistry:
             try:
                 live.remote_stop()
             except Exception:  # an unreachable host must not stop us killing the local side
-                logger.exception("remote stop failed")
+                logger.error("processes.remote_stop_failed", exc_info=True)
         kill_tree(live.proc)
 
     def stop_chat(self, user_id: str, chat_id: str) -> int:

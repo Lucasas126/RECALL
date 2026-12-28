@@ -369,14 +369,14 @@ def _safe_apply(callback, rules: list) -> None:
     try:
         callback(rules)
     except Exception:  # the rule is saved; the running agent picks it up with its next rebuild
-        logger.exception("could not add the learned rules to the running agent")
+        logger.error("terminal.approval.rules_apply_failed", exc_info=True)
 
 
 def _safe(callback, value: bool) -> None:
     try:
         callback(value)
     except Exception:
-        logger.exception("approval wait callback failed")
+        logger.error("terminal.approval.wait_callback_failed", exc_info=True)
 
 
 def _is_cancelled(token: Any) -> bool:
