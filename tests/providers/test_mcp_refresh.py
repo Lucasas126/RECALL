@@ -136,7 +136,7 @@ class McpRefreshTests(unittest.TestCase):
         self._connect("user-one")
         with self.assertLogs("recall.mcp", "INFO") as logs:
             self.assertEqual(self.manager.refresh_idle(), 1)
-        self.assertEqual(len([r for r in logs.output if "refreshed MCP server fake for user user-one" in r]), 1)
+        self.assertEqual(len([r for r in logs.records if r.getMessage() == "mcp.server.refreshed"]), 1)
 
 
 class McpRefreshLoopTests(unittest.TestCase):

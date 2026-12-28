@@ -161,7 +161,7 @@ whose YAML references a server no longer in the catalog is an error.
 - Server processes (or http sessions) start lazily on the first turn that needs
   them and are reused by all of that user's agents and chats. They stop when the web or Telegram
   service, or the CLI, exits (on Windows a Job Object also stops them if RECALL is
-  killed). Server output is logged to `logs/mcp_<server>_<user>.log`.
+  killed). Server stderr is discarded. A sign-in command's stdout and stderr are read in memory only, to find the sign-in URL, and never written to disk; RECALL logs only fixed events (`mcp.server.started`, `mcp.auth.completed`, ...) with the user id, a count, a duration or an error category in the process JSONL log. Files `logs/mcp_<server>_<user>.log` from older versions are no longer written or cleaned up automatically; delete them if you do not need them.
 - MCP tools are refreshed at the start of every turn, so connecting or
   disconnecting an account applies to open chats without restarting. Tools are
   named `<server_id>__<tool>` (for example `google_calendar__list-events`) and use
