@@ -8887,6 +8887,7 @@ function taskCardStep(action) {
   gitOpen.addEventListener("click", () => taskGitOpen(card, error));
   const buttons = element("div", { className: "task-actions" }, stop, steer, open, gitOpen);
   card.append(summary, result, gitLine, gitNote, buttons, form, error);
+  card.addEventListener("toggle", () => taskGitToggle(card));
   card._parts = { title, target, badge, tokens, activity, resultText, result, stop, steer, open, form, error, gitLine, gitIcon, gitText, gitSha, gitBadge, gitExtra, gitNote, gitOpen };
   card._action = action;
   card._taskId = taskActionId(action);
@@ -8925,11 +8926,50 @@ function refreshTaskCard(card) {
   paintTaskGit(card, view);
 }
 
-// The Git line, chip and button of a card. Draws what the task view already holds; the one read of the project happens
-// when the card shows a `pending` state (once per card and task) or when the button is pressed.
+// The Git line, chip and button of a card. The task list only carries a neutral state (no Git metadata); the detail of the
+// project comes from `GET /api/tasks/<id>/git`, is checked against the current authorization, and lives only in
+// `card._gitDetail` (never in `taskRecords`, which every poll replaces). It is read once when the card is expanded, once more
+// when the observed count changes while it is open, and again on reopen or on the button; never by a poll or a hidden card.
+function taskGitScope(card) {
+  return `${state.agentId}:${state.chatId}:${card._taskId}`;
+}
+
+// Forget the private detail and drop any answer still on its way.
+function taskGitClear(card) {
+  card._gitDetail = null;
+  card._gitAsked = null;
+  card._gitFailed = null;
+  card._gitSeq = (card._gitSeq || 0) + 1;
+}
+
+// A card that is expanded asks again from scratch; a collapsed one forgets.
+function taskGitToggle(card) {
+  taskGitClear(card);
+  refreshTaskCard(card);
+}
+
+// For a grant that was lost: every card forgets its detail.
+function taskGitInvalidateAll() {
+  for (const card of [...taskCards]) {
+    taskGitClear(card);
+    refreshTaskCard(card);
+  }
+}
+
 function paintTaskGit(card, view) {
   const parts = card._parts;
-  const git = taskGitState(taskRecords.get(card._taskId)?.git, view.running);
+  const scope = taskGitScope(card);
+  if (card._gitScope !== scope) {   // another task, chat or agent: nothing of the old one stays
+    taskGitClear(card);
+    card._gitScope = scope;
+  }
+  const listed = taskRecords.get(card._taskId)?.git;
+  if (!listed || !card.open) taskGitClear(card);   // collapsed or no observation: no private detail kept
+  const key = `${card._taskId}:${Number(listed?.folders) || 0}`;
+  const wanted = Boolean(listed?.pending || listed?.state === "pending") && card.open && Boolean(card._taskId) && card.isConnected;
+  const ask = wanted && card._gitAsked !== key;
+  if (ask && card._gitAsked) { card._gitDetail = null; card._gitSeq = (card._gitSeq || 0) + 1; }   // the observed set changed
+  const git = taskGitState(card._gitDetail ?? listed, view.running);
   card._git = git;
   parts.gitLine.hidden = !git;
   parts.gitNote.hidden = !git || !git.note || !git.canOpen;
@@ -8955,26 +8995,30 @@ function paintTaskGit(card, view) {
   parts.gitOpen.append(failed ? tr("Try again") : tr("Open in the Git viewer"));
   parts.gitOpen.disabled = !git.canOpen && !failed;
   parts.gitOpen.title = failed ? tr("Could not read the Git project") : git.refused ? tr(git.refused) : git.state === "pending" ? tr("Looking for the project…") : tr("Uncommitted changes in the folder may include other work.");
-  // one read per set of observed folders (`folders` counts them): a new folder asks again, a repaint or a poll does not
-  const key = `${card._taskId}:${git.folders}`;
-  if (git.pending && card._gitAsked !== key && card._taskId && card.isConnected) taskGitLoad(card, false, key).catch(() => {});
+  // one read per expansion and per observed count (`folders`): a changed count asks again and drops the old detail
+  if (ask) taskGitLoad(card, false, key).catch(() => {});
 }
 
-// Read the task's Git projects (`GET /api/tasks/<id>/git`); a late answer for another task is dropped, a failure is shown on
-// the card (`_gitFailed`) and never retried by itself. Never on a timer.
+// Read the task's Git detail (`GET /api/tasks/<id>/git`) into the card only. An answer that arrives after the card was
+// collapsed, changed task or asked again is dropped; any failure (denied, grant lost, error) clears the detail and shows
+// the failure on the card; never retried by itself, never on a timer.
 async function taskGitLoad(card, refresh, key = null) {
   const id = card._taskId;
   if (!id) return null;
-  card._gitAsked = key ?? `${id}:${taskRecords.get(id)?.git?.folders ?? 0}`;
+  card._gitAsked = key ?? `${id}:${Number(taskRecords.get(id)?.git?.folders) || 0}`;
+  const seq = card._gitSeq = (card._gitSeq || 0) + 1;
+  const scope = taskGitScope(card);
+  const current = () => card._gitSeq === seq && taskGitScope(card) === scope;
   try {
     const data = await api(taskUrl(id, "/git") + (refresh ? "?refresh=true" : ""));
-    if (card._taskId !== id) return null;
+    if (!current()) return null;
     card._gitFailed = null;
-    taskRecords.set(id, { ...taskRecords.get(id), ...data });
+    card._gitDetail = data?.git && typeof data.git === "object" ? data.git : null;
     refreshTaskCard(card);
     return data;
   } catch (err) {
-    if (card._taskId === id) {
+    if (current()) {
+      card._gitDetail = null;
       card._gitFailed = id;
       refreshTaskCard(card);
     }

@@ -8,7 +8,7 @@ const vm = require("node:vm");
 // run against fake nodes and a fake api.
 const source = readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", "app.js"), "utf8");
 const pure = source.slice(source.indexOf("// ---- task cards: pure helpers"), source.indexOf("// ---- end task cards"));
-const dom = source.slice(source.indexOf("function paintTaskGit"), source.indexOf("function refreshTaskCards"));
+const dom = source.slice(source.indexOf("function taskGitScope"), source.indexOf("function refreshTaskCards"));
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
 function node() {
@@ -22,7 +22,7 @@ function load({ answer } = {}) {
   const taskRecords = new Map();
   const ICONS = { gitBranch: "<svg id=branch></svg>", lock: "<svg id=lock></svg>" };
   const context = vm.createContext({
-    ICONS, taskRecords, console,
+    ICONS, taskRecords, taskCards: new Set(), state: { agentId: "example_agent", chatId: "c" }, console,
     tr: (template, values = {}) => template.replace(/\{(\w+)\}/g, (_, k) => values[k]),
     taskUrl: (id, suffix = "") => `/api/tasks/${id}${suffix}`,
     api: async (url) => { calls.push(url); return answer(url); },
@@ -31,9 +31,10 @@ function load({ answer } = {}) {
     FilePanel: { openGitProject: async (...args) => { opened.push(args); return true; } },
   });
   context.globalThis = context;
-  vm.runInContext(`${pure}\n${dom}\nObject.assign(this, { taskGitState, paintTaskGit, taskGitLoad, taskGitOpen });`, context);
+  vm.runInContext(`${pure}\n${dom}\nObject.assign(this, { taskGitState, paintTaskGit, taskGitLoad, taskGitOpen, taskGitToggle, taskGitInvalidateAll });`, context);
   const parts = Object.fromEntries(["gitLine", "gitIcon", "gitText", "gitSha", "gitBadge", "gitExtra", "gitNote", "gitOpen"].map((k) => [k, node()]));
-  const card = { _parts: parts, _taskId: "t1", isConnected: true, _running: false };
+  const card = { _parts: parts, _taskId: "t1", isConnected: true, open: true, _running: false };
+  context.taskCards.add(card);
   return { context, card, parts, calls, opened, errors, taskRecords };
 }
 
@@ -204,4 +205,87 @@ test("a refused project is not opened by the button and the answer names no fold
   taskRecords.set("t1", { id: "t1", git: ok, parent: { agent_id: "example_agent" } });
   await context.taskGitOpen(card, {});
   assert.equal(opened.length, 0);
+});
+
+const listedPending = (folders) => ({ id: "t1", git: { state: "pending", origin: "observed", extra_folders: [], pending: true, folders } });
+const detailFor = (git) => ({ id: "t1", git: { ...git, pending: false, folders: 1 } });
+
+test("the authorized detail stays on the card and a poll replacing the record does not leak or reread it", async () => {
+  const { context, card, parts, taskRecords, calls } = load({ answer: async () => detailFor(ok) });
+  taskRecords.set("t1", listedPending(1));
+  context.paintTaskGit(card, { running: false });
+  await settle();
+  assert.equal(parts.gitText.textContent, "proj on main");
+  assert.deepEqual(plain(taskRecords.get("t1").git).state, "pending", "the shared record never holds the detail");
+  taskRecords.set("t1", listedPending(1));   // a poll replaces the whole record
+  context.paintTaskGit(card, { running: false });
+  await settle();
+  assert.equal(parts.gitText.textContent, "proj on main");
+  assert.equal(calls.length, 1);
+});
+
+test("a collapsed or hidden card never reads and forgets its detail", async () => {
+  const { context, card, parts, taskRecords, calls } = load({ answer: async () => detailFor(ok) });
+  card.open = false;
+  taskRecords.set("t1", listedPending(1));
+  context.paintTaskGit(card, { running: false });
+  await settle();
+  assert.equal(calls.length, 0);
+  card.open = true;
+  context.taskGitToggle(card);
+  await settle();
+  assert.equal(calls.length, 1);
+  assert.equal(parts.gitText.textContent, "proj on main");
+  card.open = false;
+  context.taskGitToggle(card);
+  assert.equal(parts.gitText.textContent, "Looking for the project…");
+  assert.equal(card._gitDetail, null);
+  card.open = true;
+  context.taskGitToggle(card);   // reopen revalidates
+  await settle();
+  assert.equal(calls.length, 2);
+});
+
+test("a changed count while open reads once and drops the old detail at once", async () => {
+  const { context, card, parts, taskRecords, calls } = load({ answer: async () => detailFor(ok) });
+  taskRecords.set("t1", listedPending(1));
+  context.paintTaskGit(card, { running: false });
+  await settle();
+  taskRecords.set("t1", listedPending(2));
+  context.paintTaskGit(card, { running: false });
+  assert.equal(card._gitDetail, null);
+  assert.equal(parts.gitText.textContent, "Looking for the project…");
+  context.paintTaskGit(card, { running: false });
+  await settle();
+  assert.equal(calls.length, 2);
+});
+
+test("a task or agent change clears the detail and a stale answer is dropped", async () => {
+  const releases = [];
+  const { context, card, parts, taskRecords } = load({ answer: () => new Promise((r) => { releases.push(r); }) });
+  taskRecords.set("t1", listedPending(1));
+  context.paintTaskGit(card, { running: false });
+  context.state.agentId = "other_agent";
+  context.paintTaskGit(card, { running: false });   // scope changed: clears and asks again for the new scope
+  releases[0](detailFor(ok));
+  await settle();
+  assert.notEqual(parts.gitText.textContent, "proj on main", "the first answer belongs to the old scope");
+});
+
+test("a denied or failed read and a lost grant clear the detail", async () => {
+  let fail = false;
+  const { context, card, parts, taskRecords } = load({ answer: async () => { if (fail) { const e = new Error("denied"); e.status = 403; throw e; } return detailFor(ok); } });
+  taskRecords.set("t1", listedPending(1));
+  context.paintTaskGit(card, { running: false });
+  await settle();
+  assert.equal(parts.gitText.textContent, "proj on main");
+  fail = true;
+  await assert.rejects(context.taskGitLoad(card, true));
+  assert.equal(card._gitDetail, null);
+  assert.equal(parts.gitText.textContent, "Could not read the Git project");
+  fail = false;
+  await context.taskGitLoad(card, true);
+  assert.equal(card._gitDetail.state, "ok");
+  context.taskGitInvalidateAll();   // grant lost: cards forget, then ask once as listed again
+  assert.equal(card._gitDetail, null);
 });
