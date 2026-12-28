@@ -372,6 +372,19 @@ required before a title is generated. Behavior:
   title is trimmed to one line of 1-60 characters (otherwise `400`) and replaces the
   stored one; automatic naming never overwrites an existing title
 
+## observability
+
+```yaml
+observability:
+  enabled: true          # false: nothing is recorded and no file or folder is created
+  db_path: null          # null: <data_dir>/.observability/obs.sqlite3
+  detail_days: 90        # per-request samples older than this are deleted
+  writer_capacity: 2048  # samples queued in memory; further ones are dropped and counted
+  writer_batch_size: 100 # samples stored per transaction (at most writer_capacity)
+```
+
+Each web and Telegram process opens a local SQLite store (WAL), records one run (role, version, build), counts HTTP exchanges with a passive ASGI middleware (outermost layer of the web app) and writes them in batches from one background thread. The default folder `.observability` sits directly in the data folder, beside the per-user folders: it is not a valid user or agent id, and uploads cleanup, chat media walks and user folder pickers skip or refuse it. Only counts, byte sizes, a fixed route group, method, status and durations are stored: no URLs, headers, payloads, paths or user ids. The environment variable `RECALL_OBSERVABILITY` (`0` or `1`) overrides `enabled`. If the store cannot be opened or started, one registered log event (`observability.unavailable`) is written and the process continues without metrics. A clean shutdown flushes the writer and records a clean stop; a run without a stop stays open. A retention thread deletes samples older than `detail_days` in batches of 500 with short transactions (first pass a minute after start, then hourly); runs and deployments are kept. Writer counters (written, dropped, lag) are available in code only; there is no UI or API yet.
+
 ## logging
 
 ```yaml
