@@ -25,9 +25,31 @@ MARKER_COLOR = "#E76F51"
 POINTS_MAX = 40  # lines show a dot per point only below this many points; denser lines are plain
 
 
+_BYTE_UNITS = ((1 << 30, "GB"), (1 << 20, "MB"), (1 << 10, "KB"))  # binary steps, the same as format_number and the KPI cards
+
+
+def _byte_scale(spec: dict) -> tuple[int, str]:
+    """Divisor and unit name of a byte axis: the largest drawn value (stack total when stacked) picks KB, MB or GB."""
+    if spec["y"]["unit"] != "bytes" or spec["y"].get("stack") == "normalized":
+        return 1, ""
+    if spec["kind"] in ("stacked_area", "stacked_bar") and spec["y"].get("stack", "none") != "none":
+        totals: dict = {}
+        for s in spec["series"]:
+            for x, y in s["points"]:
+                totals[x] = totals.get(x, 0) + (y or 0)
+        top = max(totals.values(), default=0)
+    else:
+        top = max((abs(y) for s in spec["series"] for _, y in s["points"] if y is not None), default=0)
+    for limit, name in _BYTE_UNITS:
+        if top >= limit:
+            return limit, name
+    return 1, "B"
+
+
 def _rows(spec: dict) -> list[dict]:
+    divisor, _ = _byte_scale(spec)
     return [
-        {"x": x, "y": y, "series": s["label"]}
+        {"x": x, "y": y if y is None or divisor == 1 else y / divisor, "series": s["label"]}
         for s in spec["series"] for x, y in s["points"]
     ]
 
@@ -38,6 +60,9 @@ def _y_axis(spec: dict) -> dict:
     title = spec["y"].get("label") or unit
     if stack == "normalized":
         return {"title": f"{title} (%)", "format": ".0%"}
+    name = _byte_scale(spec)[1]
+    if name:
+        return {"title": name, "format": ",.2~f"}
     return {"title": title, "format": _AXIS_FORMAT[unit]}
 
 

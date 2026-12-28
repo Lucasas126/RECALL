@@ -132,6 +132,16 @@ class PolishTests(unittest.TestCase):
         axis = to_vegalite(self.line(10, [], unit="rate", y_label="req/min"))["layer"][0]["encoding"]["y"]["axis"]
         self.assertEqual((axis["title"], axis["format"]), ("req/min", ",.2~f"))
 
+    def test_byte_axis_uses_the_unit_of_the_kpi_cards(self):
+        pts = [["2026-03-01T00:00:00", 5 * 1024], ["2026-03-02T00:00:00", 20 * 1024]]
+        spec = make_chart("b", "B", "line", "time", "bytes", [{"key": "a", "label": "A", "points": pts}])
+        vl = to_vegalite(spec)
+        self.assertEqual((vl["layer"][0]["encoding"]["y"]["axis"]["title"], [r["y"] for r in vl["data"]["values"]]), ("KB", [5, 20]))
+        big = make_chart("b", "B", "line", "time", "bytes", [{"key": "a", "label": "A", "points": [["2026-03-01T00:00:00", 3 * 2**20]]}])
+        self.assertEqual(to_vegalite(big)["layer"][0]["encoding"]["y"]["axis"]["title"], "MB")
+        small = make_chart("b", "B", "line", "time", "bytes", [{"key": "a", "label": "A", "points": [["2026-03-01T00:00:00", 90]]}])
+        self.assertEqual(to_vegalite(small)["layer"][0]["encoding"]["y"]["axis"]["title"], "B")
+
     def test_bands_are_validated_and_drawn(self):
         band = {"start": "2026-03-01T00:00:00", "end": "2026-03-01T12:00:00", "label": "A"}
         spec = self.line(30, [], bands=[band])

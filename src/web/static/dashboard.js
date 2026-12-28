@@ -83,7 +83,9 @@
     }
     const delta = row.delta, percent = row.percent;
     const sign = (n) => (n > 0 ? "+" : n < 0 ? "\u2212" : "");
-    const deltaText = delta === 0 ? "0" : `${sign(delta)}${formatValue(Math.abs(delta), unit)}`;
+    // a change that rounds to zero in the shown unit reads "0.0" or "0 B", never "-0.0"
+    const shown = formatValue(Math.abs(delta), unit);
+    const deltaText = delta === 0 ? "0" : /^0(\.0+)?(\s|$)/.test(shown) ? shown : `${sign(delta)}${shown}`;
     const percentText = percent === null || percent === undefined ? "" : `${sign(percent)}${Math.abs(percent).toFixed(1)}%`;
     const verdict = lowerIsBetter === null || delta === 0 ? "" : (delta < 0) === lowerIsBetter ? "better" : "worse";
     return { available: true, from: formatValue(a, unit), to: formatValue(b, unit), deltaText, percentText, verdict };

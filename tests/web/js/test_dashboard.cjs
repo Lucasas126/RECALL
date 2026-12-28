@@ -89,3 +89,11 @@ test("a marker tooltip lists kind, version, build, local time and process", () =
   const shifted = D.markerRows({ at: "-3600", kind: "release", info: { run_kind: "deploy", effective_at: "real", window: "A" } }, tr, (iso) => iso);
   assert.deepEqual(shifted.slice(-2), [["Effective", "real"], ["Window", "A"]]);
 });
+
+test("a delta that rounds to zero carries no sign", () => {
+  const tiny = D.kpiView({ a: { value: 0.7 }, b: { value: 0.65 }, delta: -0.04, percent: -0.2 }, "rate", null);
+  assert.equal(tiny.deltaText, "0.0");
+  assert.equal(tiny.percentText, "\u22120.2%");
+  assert.equal(D.kpiView({ a: { value: 1000 }, b: { value: 1000.4 }, delta: 0.4, percent: 0 }, "bytes", true).deltaText, "0 B");
+  assert.equal(D.kpiView({ a: { value: 5 }, b: { value: 7 }, delta: 2, percent: 40 }, "rate", null).deltaText, "+2");
+});
