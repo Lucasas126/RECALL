@@ -566,6 +566,18 @@ function nearBottom(scrollHeight, scrollTop, clientHeight, slack = 30) {
   return scrollHeight - scrollTop - clientHeight <= slack;
 }
 
+// Whether a streamed "text" event carries reply text the reader can see (a string or content parts; blank chunks do not count).
+function isVisibleReplyText(chunk) {
+  if (Array.isArray(chunk)) return chunk.some((part) => part?.type === "text" && typeof part.text === "string" && part.text.trim() !== "");
+  return typeof chunk === "string" && chunk.trim() !== "";
+}
+
+// The "Jump to latest" button: hidden near the bottom (which also clears the flag); `fresh` is true while visible reply text
+// arrived below a reader who is above the bottom.
+function jumpLatestView(near, flagged) {
+  return { hidden: near, fresh: !near && flagged, flagged: !near && flagged };
+}
+
 // Which section is shown and which tab is pressed; an unknown name falls back to the first section.
 function settingsSectionView(active) {
   const names = Object.keys(SETTINGS_SECTIONS);
@@ -10724,15 +10736,28 @@ function renderAgentsEmpty() {
 // and nothing moves the view until the user comes back near the bottom or clicks "Jump to latest". `force` (sending,
 // opening a chat, rendering its history) always goes to the bottom and sticks.
 let stuckToBottom = true;
+// visible reply text arrived while the reader was above the bottom: the button takes the accent until they return
+let newReplyBelow = false;
 
 function updateJumpLatest() {
   const box = $("messages");
-  $("jump-latest").hidden = nearBottom(box.scrollHeight, box.scrollTop, box.clientHeight);
+  const view = jumpLatestView(nearBottom(box.scrollHeight, box.scrollTop, box.clientHeight), newReplyBelow);
+  newReplyBelow = view.flagged;
+  const button = $("jump-latest");
+  button.hidden = view.hidden;
+  button.classList.toggle("fresh", view.fresh);
+}
+
+// a streamed reply text of the open chat reached a reader above the bottom
+function noteReplyBelow(request, chunk) {
+  if (!isCurrent(request) || stuckToBottom || !isVisibleReplyText(chunk)) return;
+  newReplyBelow = true;
+  updateJumpLatest();
 }
 
 function scrollDown(force = false) {
   const box = $("messages");
-  if (force) stuckToBottom = true;
+  if (force) { stuckToBottom = true; newReplyBelow = false; }
   if (stuckToBottom) box.scrollTop = box.scrollHeight;
   updateJumpLatest();
 }
@@ -12258,7 +12283,7 @@ function handleEvent(raw, request) {
   const payload = data ? JSON.parse(data) : "";
   if (event !== "delivered" && event !== "transcript" && event !== "done") reply.reveal?.();
   if (event === "turn_metadata") reply.turnMetadata?.(payload);
-  else if (event === "text") reply.text(payload);
+  else if (event === "text") { reply.text(payload); noteReplyBelow(request, payload); }
   else if (event === "reasoning") reply.thinking(payload);
   else if (event === "tool_start") reply.toolStart(payload);
   else if (event === "tool") {
