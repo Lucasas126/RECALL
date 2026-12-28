@@ -14,9 +14,8 @@ from uuid import uuid4
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
-from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
+from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES
 from starlette.middleware.sessions import SessionMiddleware
 
 from src.config.agents import AgentConflict, MaxLevelConflict, UnknownApprovalRule
@@ -59,6 +58,9 @@ from src.utils.uploads import UploadTooLarge
 from src.utils.i18n import InputError, error_code, error_message, message, messages
 from src.utils.version import app_build, app_version, version_info
 from src.web.assets import static_stamp, version_css, version_html
+from src.web.static_cache import (
+    GZIP_LEVEL, GZIP_MIN_BYTES, CachedStaticFiles, PrecompressedAwareGZipMiddleware, StaticCache, make_entry, respond,
+)
 from src.config.settings import WEB_SESSION_SECRET_ENV
 from src.service.files import FileGrants
 from src.service.live import MAX_CHAT_SLOTS
@@ -68,8 +70,8 @@ logger = get_logger("web")
 
 _STATIC = Path(__file__).parent / "static"
 _SESSION_KEY = "user_id"
-_GZIP_MIN_BYTES = 1024
-_GZIP_LEVEL = 5
+_GZIP_MIN_BYTES = GZIP_MIN_BYTES
+_GZIP_LEVEL = GZIP_LEVEL
 # Starlette's defaults already skip text/event-stream, audio, video, zip and common images; add what it lacks.
 _NO_GZIP_CONTENT_TYPES = (*DEFAULT_EXCLUDED_CONTENT_TYPES, "application/pdf", "application/x-ndjson", "font/*")
 _SESSION_RENEWED_KEY = "renewed_at"
@@ -452,9 +454,10 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
     )
 
     # Outermost, so it also covers static files and JSON. Event streams (text/event-stream, every live stream of
-    # the API) and already-compressed media are skipped; Range (206) answers are never touched.
+    # the API) and already-compressed media are skipped; Range (206) answers are never touched. Frontend files served
+    # from the in-memory cache (src/web/static_cache.py) carry their own gzip copy and pass through.
     app.add_middleware(
-        GZipMiddleware,
+        PrecompressedAwareGZipMiddleware,
         minimum_size=_GZIP_MIN_BYTES,
         compresslevel=_GZIP_LEVEL,
         exclude_content_types=_NO_GZIP_CONTENT_TYPES,
@@ -1408,30 +1411,43 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
 
     # ------------------------------------------------------------------ frontend
 
+    static_cache = StaticCache()
+
+    def _cached(request: Request, key: str, path: Path, media_type: str, rewrite):
+        """The file at `path` after `rewrite(text, stamp)`, built and gzipped once per stamp and file state."""
+        stamp = static_stamp(_STATIC)
+        info = path.stat()
+
+        def build():
+            text = path.read_text(encoding="utf-8")
+            return make_entry(rewrite(text, stamp).encode("utf-8"), stamp, mtime_ns=info.st_mtime_ns, size=info.st_size)
+
+        entry = static_cache.get(key, stamp, build, mtime_ns=info.st_mtime_ns, size=info.st_size)
+        return respond(request, entry, media_type)
+
     @app.get("/")
-    def index():
-        return _versioned_page()
+    def index(request: Request):
+        return _versioned_page(request)
 
     @app.get("/static/index.html", include_in_schema=False)
-    def index_file():
-        return _versioned_page()
+    def index_file(request: Request):
+        return _versioned_page(request)
 
     @app.get("/static/style.css", include_in_schema=False)
-    def stylesheet():
+    def stylesheet(request: Request):
         """The stylesheet with its font and art URLs versioned like the page's, so those stay cached as well."""
-        text = (_STATIC / "style.css").read_text(encoding="utf-8")
-        return Response(version_css(text, static_stamp(_STATIC)), media_type="text/css")
+        return _cached(request, "style.css", _STATIC / "style.css", "text/css; charset=utf-8", version_css)
 
-    def _versioned_page() -> Response:
-        text = (_STATIC / "index.html").read_text(encoding="utf-8")
-        return Response(version_html(text, static_stamp(_STATIC)), media_type="text/html")
+    def _versioned_page(request: Request) -> Response:
+        return _cached(request, "index.html", _STATIC / "index.html", "text/html; charset=utf-8", version_html)
 
     @app.get("/sw.js", include_in_schema=False)
-    def service_worker():
+    def service_worker(request: Request):
         """The service worker, from the root so its scope is the whole app; the cache name carries the version."""
-        stamp = static_stamp(_STATIC)
-        source = (_STATIC.parent / "sw.js").read_text(encoding="utf-8").replace("__RECALL_VERSION__", stamp)
-        return Response(source, media_type="application/javascript", headers={"Cache-Control": "no-cache"})
+        return _cached(
+            request, "sw.js", _STATIC.parent / "sw.js", "application/javascript; charset=utf-8",
+            lambda text, stamp: text.replace("__RECALL_VERSION__", stamp),
+        )
 
     # Browsers ask for these two at the site root even when the page does not link them.
     @app.get("/favicon.ico", include_in_schema=False)
@@ -1442,7 +1458,9 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
     def apple_touch_icon():
         return FileResponse(_STATIC / "icons" / "apple-touch-icon-180.png")
 
-    app.mount("/static", StaticFiles(directory=_STATIC), name="static")
+    app.mount(
+        "/static", CachedStaticFiles(directory=_STATIC, cache=static_cache, stamp=lambda: static_stamp(_STATIC)), name="static",
+    )
     return app
 
 
