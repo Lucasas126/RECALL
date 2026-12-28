@@ -5,6 +5,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Web: the frontend is cached for a year. The page names every script, stylesheet, font and icon with `?v=<version-build>` (in a source checkout the stamp also follows file edits), and those URLs are served `immutable`, so a reload makes no request for them and a release downloads only what changed. The page, `/sw.js` and unversioned URLs still revalidate, and a page of the previous version keeps loading its own files. The service worker precaches the versioned files without downloading them twice and serves them cache-first; the page itself stays network-first, so the update banner works as before.
 - Web: a finished reply no longer makes the page read the open chat twice (and its summary twice more): the end of the reply carries the stored user turn indexes and turn count (`done` event, `stored`), so the edit buttons and live sync need no extra request; a send no longer re-reads the preferences when they were read in the last two minutes. A reply from another tab or a shared agent still shows.
 - Web: the frontend and JSON answers are gzip-compressed when the browser accepts it (bodies of 1 KiB or more). Event streams, media, fonts and Range answers are never compressed, so live updates still arrive event by event. A cold load shrinks from about 1.5 MB to about 400 KB.
 
