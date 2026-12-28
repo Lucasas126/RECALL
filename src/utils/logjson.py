@@ -26,6 +26,7 @@ ALLOWED_FIELDS = (
 REDACTED = "<redacted>"
 MAX_STR = 120
 MAX_FRAMES = 15
+MAX_ARGS = 16       # positional arguments shown per record
 MAX_NUMBER = 10**15
 _SAFE_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]{0,79}$")
 _USER_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -149,30 +150,46 @@ def _type_name(value: Any) -> str:
     return name if isinstance(name, str) and _SAFE_NAME.match(name) else "object"
 
 
-def safe_arg(value: Any) -> Any:
-    """A log argument rendered without its content: numbers keep their value, the rest only its kind and size."""
-    if value is None or isinstance(value, bool):
-        return value
-    if isinstance(value, (int, float)):
-        number = _number(value)
-        return REDACTED if number is None else number
+def safe_arg(value: Any) -> str:
+    """A log argument reduced to its kind (and a size for text and containers); its value is never kept."""
+    if value is None:
+        return "<none>"
+    if isinstance(value, bool):
+        return "<bool>"
+    if isinstance(value, int):
+        return "<int>"
+    if isinstance(value, float):
+        return "<float>"
     if isinstance(value, str):
         return f"<str len={str.__len__(value)}>"
-    if isinstance(value, (bytes, bytearray)):
-        return f"<bytes len={len(bytes(value))}>"
+    if isinstance(value, bytes):
+        return f"<bytes len={bytes.__len__(value)}>"
+    if isinstance(value, bytearray):
+        return f"<bytes len={bytearray.__len__(value)}>"
     if isinstance(value, dict):
         return f"<dict n={dict.__len__(value)}>"
-    if isinstance(value, (list, tuple, set, frozenset)):
-        return f"<list n={len(tuple(value))}>"
-    return f"<{_type_name(value)}>"
+    if isinstance(value, list):
+        return f"<list n={list.__len__(value)}>"
+    if isinstance(value, tuple):
+        return f"<list n={tuple.__len__(value)}>"
+    if isinstance(value, set):
+        return f"<list n={set.__len__(value)}>"
+    if isinstance(value, frozenset):
+        return f"<list n={frozenset.__len__(value)}>"
+    return "<other>"
 
 
 def safe_args(args: Any) -> list | None:
-    """The record's arguments in safe form, or None when there are none."""
+    """The record's arguments in safe form (at most MAX_ARGS, then a count of the rest), or None when there are none."""
     if args is None or (isinstance(args, tuple) and not args):
         return None
-    if isinstance(args, dict):
-        return [safe_arg(args)]
+    if isinstance(args, tuple):
+        total = tuple.__len__(args)
+        out = [safe_arg(item) for item in args[:MAX_ARGS]]
+        if total > MAX_ARGS:
+            out.append(f"<more n={total - MAX_ARGS}>")
+        return out
+    return [safe_arg(args)]
     if isinstance(args, tuple):
         return [safe_arg(item) for item in args]
     return [safe_arg(args)]
