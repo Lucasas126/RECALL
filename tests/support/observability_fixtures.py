@@ -168,3 +168,10 @@ class SyntheticSource:
         return {"kpis": [], "tables": [{"id": "deploys", "title": "Deployments", "columns": ["Date", "Version", "Result"], "rows": rows}],
                 "charts": [make_chart("deploy_tokens", "Tokens around releases", "line", "time", "tokens",
                                       self._series("dep", ("chat",), filters, 100_000), markers=marks, bucket=filters.bucket)]}
+
+    def network(self, filters: MetricsFilter) -> dict:
+        steps = _steps(filters)
+        return {"kpis": [], "tables": [], "charts": [
+            make_chart("net_bytes_route", "Response bytes by route group", "line", "time", "bytes",
+                       self._series("net", ("chats", "static"), filters, 5_000_000), bucket=filters.bucket),
+        ] if steps else []}
