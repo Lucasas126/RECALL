@@ -1,7 +1,7 @@
 """Folders a task's worker works in, recorded in the task record."""
 from __future__ import annotations
 
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tests.tasks import test_subagents_async as base
 from src.service import task_git
@@ -111,14 +111,47 @@ class GitFieldTests(base.AsyncFixture):
         self.addCleanup(lambda: (self.release_child.set(), base.until(lambda: live.done.is_set())))
         self.manager._observe(USER, live.task_id, "box", "proj")
         answers = {"state": "ok", "project": "proj", "branch": "main", "worktree": None, "commit": "a" * 40, "resolved_at": "t"}
-        with patch("src.service.task_git.resolve_folder", return_value=answers) as resolve:
-            out = self.manager.resolve_git(USER, live.task_id, object())
-            self.manager.resolve_git(USER, live.task_id, object())
+        panel = Mock()
+        with patch("src.service.task_git.resolve_folder", return_value=answers) as resolve, \
+                patch("src.service.git_projects._scope"):
+            out = self.manager.resolve_git(USER, live.task_id, panel)
+            self.manager.resolve_git(USER, live.task_id, panel)
         self.assertEqual(resolve.call_count, 1)
         self.assertEqual((out["git"]["project"], out["git"]["commit_short"]), ("proj", "aaaaaaaa"))
         from src.service.tasks import TaskError
         with self.assertRaises(TaskError):
-            self.manager.resolve_git("user-two", live.task_id, object())
+            self.manager.resolve_git("user-two", live.task_id, panel)
+
+    def test_ordinary_views_are_a_nameless_hint_even_after_resolving(self) -> None:
+        self.child_behavior = "slow"
+        live = self.start()
+        self.addCleanup(lambda: (self.release_child.set(), base.until(lambda: live.done.is_set())))
+        self.manager._observe(USER, live.task_id, "box", "proj")
+        answers = {"state": "ok", "project": "proj", "branch": "main", "worktree": None, "commit": "a" * 40, "resolved_at": "t"}
+        with patch("src.service.task_git.resolve_folder", return_value=answers):
+            self.manager.resolve_git(USER, live.task_id, Mock())
+        hint = {"state": "pending", "origin": "observed", "extra_folders": [], "pending": True, "folders": 1}
+        self.assertEqual(self.service.get_task(USER, live.task_id)["git"], hint)
+        self.assertEqual(self.service.list_tasks(USER, None)["tasks"][0]["git"], hint)
+
+    def test_a_refusal_of_one_session_is_neither_stored_nor_shown_to_another(self) -> None:
+        self.child_behavior = "slow"
+        live = self.start()
+        self.addCleanup(lambda: (self.release_child.set(), base.until(lambda: live.done.is_set())))
+        self.manager._observe(USER, live.task_id, "box", "proj")
+        from src.service.files import FileError
+        denied = Mock()
+        denied.backend_session.side_effect = FileError(403, "no grant")
+        self.assertEqual(self.manager.resolve_git(USER, live.task_id, denied)["git"]["state"], "no_access")
+        self.assertNotIn("git", self.record(live.task_id)["observed"][0])
+        answers = {"state": "ok", "project": "proj", "branch": "main", "worktree": None, "commit": "a" * 40, "resolved_at": "t"}
+        with patch("src.service.task_git.resolve_folder", return_value=answers):
+            other = self.manager.resolve_git(USER, live.task_id, Mock())
+        self.assertEqual(other["git"]["project"], "proj")
+        with patch("src.service.git_projects._scope"):
+            self.assertEqual(self.manager.resolve_git(USER, live.task_id, Mock())["git"]["project"], "proj")
+        self.assertEqual(self.manager.resolve_git(USER, live.task_id, denied)["git"]["state"], "no_access")
+        self.assertEqual(self.record(live.task_id)["observed"][0]["git"]["state"], "ok")
 
 
 class GitRouteTests(base.AsyncFixture):
@@ -137,7 +170,7 @@ class GitRouteTests(base.AsyncFixture):
             login(client, USER)
             calls = []
             git = {"state": "not_git", "resolved_at": "t"}
-            with patch("src.web.files_api.load_panel", side_effect=lambda *a: calls.append(a[1]) or object()), \
+            with patch("src.web.files_api.load_panel", side_effect=lambda *a: calls.append(a[1]) or Mock()), \
                     patch("src.service.task_git.resolve_folder", return_value=git):
                 body = client.get(f"/api/tasks/{live.task_id}/git").json()
             self.assertEqual(calls, [base.AGENT])
@@ -155,7 +188,7 @@ class GitRouteTests(base.AsyncFixture):
         self.manager._observe(USER, live.task_id, "box", "proj")
         with TestClient(create_app(self.service)) as client:
             login(client, USER)
-            with patch("src.web.files_api.load_panel", return_value=object()), \
+            with patch("src.web.files_api.load_panel", return_value=Mock()), \
                     patch("src.service.task_git.resolve_folder", side_effect=FileError(504, "timed out")):
                 reply = client.get(f"/api/tasks/{live.task_id}/git")
         self.assertEqual(reply.status_code, 504)
@@ -168,8 +201,8 @@ class GitRouteTests(base.AsyncFixture):
         self.manager._observe(USER, live.task_id, "box", "old")
         refused = {"state": "not_git", "resolved_at": "t"}
         with patch("src.service.task_git.resolve_folder", return_value=refused) as resolve:
-            self.manager.resolve_git(USER, live.task_id, object())
+            self.manager.resolve_git(USER, live.task_id, Mock())
             self.manager._observe(USER, live.task_id, "box", "new")
-            first = self.manager.resolve_git(USER, live.task_id, object())
+            first = self.manager.resolve_git(USER, live.task_id, Mock())
         self.assertEqual([c.args[2] for c in resolve.call_args_list], ["old", "new"])
         self.assertEqual((first["git"]["state"], first["git"]["pending"]), ("not_git", False))

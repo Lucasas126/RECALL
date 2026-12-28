@@ -2307,18 +2307,24 @@ class TaskManager:
 
         Only folders without a cached answer are resolved, unless `refresh`; the HEAD of the first resolution is kept.
         """
-        observed = copy.deepcopy(self._record(user_id, task_id, None).get("observed") or [])
+        record = self._record(user_id, task_id, None)
+        observed = copy.deepcopy(record.get("observed") or [])
         found = task_git.resolve_pending(panel, observed, _now(), refresh=refresh)
+        keep = [(index, git) for index, git in found if git["state"] in task_git.STORED]
 
         def change(record: dict) -> bool | None:
             stored = record.get("observed") or []
-            for index, git in found:
+            for index, git in keep:
                 if index < len(stored) and (stored[index]["backend"], stored[index]["folder"]) == (observed[index]["backend"], observed[index]["folder"]):
                     stored[index]["git"] = git
-            return bool(found)
+            return bool(keep)
 
         self.store.update(user_id, task_id, change, final_ok=True)
-        return self.detail(user_id, task_id)
+        for index, git in found:  # this session's answers, refusals included, only in this reply
+            observed[index]["git"] = git
+        out = self.detail(user_id, task_id)
+        out["git"] = task_git.resolved_view(observed)
+        return out
 
     def detail(self, user_id: str, task_id: str) -> dict:
         """One of the user's tasks, in full; raises TaskError when it does not exist."""

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 MAX_FOLDERS = 20  # distinct (backend, folder) pairs kept per task
 STATES = ("ok", "no_access", "protected", "not_git")
+STORED = ("ok", "not_git")  # the answers kept in the record: a refusal belongs to one session, not to the folder
 
 
 def record_folder(observed: list[dict], backend: str, folder: str, first: str, last: str, count: int = 1) -> None:
@@ -67,17 +68,60 @@ def resolve_folder(panel, backend: str, folder: str, now: str, previous: dict | 
     return {"state": "not_git", "resolved_at": now}
 
 
+def denied(panel, entry: dict) -> str | None:
+    """`no_access` or `protected` when the viewer's session may not look at the entry now, else None (no Git is run).
+
+    The grant and the protected paths are checked on the observed folder and, for a cached project, on its Git and common
+    directories too (one audited discovery scope, two light stages), so a revoked grant or a new rule hides an older answer.
+    """
+    from src.service.files import FileError
+
+    cached = entry.get("git") or {}
+    try:
+        session = panel.backend_session(f"backend:{entry['backend']}")
+        panel._protected(session, entry["folder"])
+        if cached.get("state") == "ok":  # the audited scope of discovery: grant, protected, Git dir and common dir
+            from src.service.git_projects import _scope
+
+            _scope(panel, f"backend:{entry['backend']}", cached["project"])
+    except FileError as exc:
+        code = exc.body.get("code") or exc.body.get("error")
+        if exc.status >= 500 or code == "git_failed":
+            raise
+        return _REFUSALS.get(code, "no_access")
+    return None
+
+
 def resolve_pending(panel, observed: list[dict], now: str, *, refresh: bool = False) -> list[tuple[int, dict]]:
-    """Resolve the entries without a cached answer (all of them with `refresh`); (index, git entry) for each."""
+    """(index, git entry) for what this session sees now: refused entries (never stored), and the ones to resolve.
+
+    An entry the session may not look at is answered `no_access` or `protected` whatever was cached. The others are
+    resolved when they have no usable answer (all of them with `refresh`); a cached `ok` or `not_git` is left as is.
+    A refusal cached by an older version counts as no answer: it was one session's, not the folder's.
+    """
     out = []
     for index, entry in enumerate(observed):
-        if refresh or "git" not in entry:
-            out.append((index, resolve_folder(panel, entry["backend"], entry["folder"], now, entry.get("git"))))
+        refusal = denied(panel, entry)
+        if refusal:
+            out.append((index, {"state": refusal, "resolved_at": now}))
+        elif refresh or (entry.get("git") or {}).get("state") not in STORED:
+            previous = entry.get("git")
+            out.append((index, resolve_folder(panel, entry["backend"], entry["folder"], now, previous)))
     return out
 
 
 def view(observed: list[dict]) -> dict | None:
-    """The `git` field of a task view, from cached answers only (never runs discovery); None when nothing was observed.
+    """The `git` field of an ordinary task view (list, detail, stream): a hint only, no Git and no metadata.
+
+    It says that folders were observed and not how many names, where or on which backend; the Git route gives the rest.
+    """
+    if not observed:
+        return None
+    return {"state": "pending", "origin": "observed", "extra_folders": [], "pending": True, "folders": len(observed)}
+
+
+def resolved_view(observed: list[dict]) -> dict | None:
+    """The `git` field of the explicit Git route, from the answers this session got; None when nothing was observed.
 
     `pending` is true while any observed folder has no answer yet (a new folder after others were resolved included),
     `folders` counts the observed folders: the card reads the pair to know when to ask again. Refused and unresolved
