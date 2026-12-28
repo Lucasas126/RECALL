@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import threading
 from pathlib import Path
@@ -216,8 +217,9 @@ class _McpCatalog:
                     self._settings = _mcp_settings(self._raw, self._file)
                 except (OSError, ValueError, yaml.YAMLError) as exc:  # pydantic's ValidationError is a ValueError
                     from src.utils.logger import get_logger
+                    from src.utils.logjson import log_event
 
-                    get_logger("config").error("%s is invalid, keeping the previous MCP catalog: %s", self._file, exc)
+                    log_event(get_logger("config"), logging.ERROR, "config.mcp_catalog.invalid", error_type=type(exc).__name__)
             return self._settings
 
 

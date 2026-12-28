@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 from pathlib import Path
 from typing import Sequence
 
@@ -14,6 +16,7 @@ from src.core.sources.mind_palace import MindPalaceSource
 from src.core.sources.recall_docs import RECALL_DOCS, RecallDocsSource
 from src.core.sources.uploads import UPLOADS, UploadsSource
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 from src.utils.uploads import UPLOADS_DIR
 
 logger = get_logger("sources")
@@ -58,22 +61,17 @@ class SourceRegistry:
             if not Path(folder.path).expanduser().is_dir():
                 # an unmounted drive or a moved vault must not stop the agent: skip the folder for now
                 # (saving the agent still rejects a missing path); its indexed chunks are kept
-                logger.warning(
-                    "folder %r of %s/%s not found at %s; skipped until it is available",
-                    folder.name, user_id, agent_id, folder.path,
-                )
+                log_event(logger, logging.WARNING, "sources.folder.missing")
                 unavailable.add(folder.name)
                 continue
             if problem := folder_path_problem(folder.path):
-                logger.warning(
-                    "folder %r of %s/%s at %s skipped: %s", folder.name, user_id, agent_id, folder.path, problem,
-                )
+                log_event(logger, logging.WARNING, "sources.folder.skipped")
                 continue
             sources[folder.name] = FolderSource(
                 folder.name, Path(folder.path), readable=folders_readable or folders_writable,
                 writable=folders_writable and not folder.read_only, indexed=folder.indexed,
             )
-        logger.debug("registry for %s/%s -> %s", user_id, agent_id, list(sources))
+        log_event(logger, logging.DEBUG, "sources.registry.built", count=len(sources))
         return cls(sources, unavailable_folders=frozenset(unavailable))
 
     # ------------------------------------------------------------------ access

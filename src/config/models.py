@@ -10,6 +10,7 @@ from src.agent.tool_groups import validate_tool_groups
 from src.observability.writer import MAX_CAPACITY as OBSERVABILITY_MAX_CAPACITY
 from src.config.levels import LevelField
 from src.utils.cron import normalize_cron
+from src.utils.logjson import log_event
 from src.terminal.rules import ApprovalRuleList
 from src.config.model_refs import (
     CAPABILITIES, MAIN_PROVIDERS, OPENROUTER, SUBSCRIPTION_PROVIDERS, prefix_of, validate_reference,
@@ -702,7 +703,7 @@ class SubagentSettings(BaseModel):
     @classmethod
     def _drop_removed_wake_cap(cls, data: object) -> object:
         if isinstance(data, dict) and "max_auto_wakes" in data:
-            logging.getLogger(__name__).warning("subagents.max_auto_wakes was removed (every task result always wakes its parent); the key is ignored, delete it")
+            log_event(logging.getLogger(__name__), logging.WARNING, "config.key.removed_ignored")
             data = {k: v for k, v in data.items() if k != "max_auto_wakes"}
         return data
 
