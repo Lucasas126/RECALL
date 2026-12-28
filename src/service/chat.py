@@ -30,8 +30,9 @@ from src.agent.dream import DEFAULT_DREAM_PROMPT
 from src.agent.default_soul import default_soul
 from src.observability.dashboard import build_section
 from src.observability.model_calls import bind, calls_as, observed
-from src.observability.records import CallFunction
+from src.observability.records import CallFunction, TurnChannel, TurnOutcome
 from src.observability.source import MetricsFilter, MetricsSource, NullSource
+from src.observability.turns import record_turn, turns_enabled
 from src.config.agents import AgentConfigError, AgentStore
 from src.config.levels_help import levels_catalog
 from src.config.errors import describe_config_error
@@ -71,7 +72,8 @@ from src.providers.decisions import DecisionError, decide_choice
 from src.core.sources.agent_files import AgentFilesSource, MemoryTarget
 from src.core.sources.conversations import (
     error_cards,
-    AUTOMATION_ORIGIN, DEFAULT_DISPOSABLE_RETENTION_DAYS, ChatModel, ConversationsSource, _strip_title_label,
+    AUTOMATION_ORIGIN, DEFAULT_DISPOSABLE_RETENTION_DAYS, ChatMetadataError, ChatModel, ConversationsSource,
+    _strip_title_label,
 )
 from src.core.sources.registry import SourceRegistry
 from src.providers.cancellation import CancellationToken, GenerationCancelled
@@ -4821,7 +4823,7 @@ class ChatService:
                     text = self._manual_compaction(user_id, agent_id, slot, run)
                     run.events.put(ChatEvent("text", text=text, generation_id=run.generation_id))
                 else:
-                    self._work_reply(user_id, agent_id, slot, run)
+                    self._timed_reply(user_id, agent_id, slot, run)
             except Exception as exc:  # failures are delivered to any followers of the run
                 log_event(logger, logging.ERROR, "service.reply.failed", user_id=user_id, exc_info=True)
                 self._store_reply_error(user_id, agent_id, run, exc)
@@ -4852,6 +4854,36 @@ class ChatService:
                 return deliverable()
 
         return pending
+
+    def _timed_reply(self, user_id: str, agent_id: str, slot: _AgentSlot, run: _MessageRun) -> None:
+        """Run one reply and record it as a turn: the single place every channel's turn passes through."""
+        if not turns_enabled():
+            self._work_reply(user_id, agent_id, slot, run)
+            return
+        started = monotonic()
+        outcome = TurnOutcome.OK
+        try:
+            self._work_reply(user_id, agent_id, slot, run)
+        except BaseException:
+            outcome = TurnOutcome.ERROR
+            raise
+        finally:
+            if not (run.queue_ids and run.keep_queue):  # a batch left in the queue ran no turn
+                if outcome is TurnOutcome.OK and run.cancellation.is_cancelled():
+                    outcome = TurnOutcome.CANCELLED if run.cancellation.reason == "stopped" else TurnOutcome.INTERRUPTED
+                record_turn(user_id, self._turn_channel(user_id, agent_id, run), outcome, (monotonic() - started) * 1000)
+
+    def _turn_channel(self, user_id: str, agent_id: str, run: _MessageRun) -> TurnChannel:
+        """The closed channel label of a turn: the person's channel, else the task, automation or system source."""
+        if run.channel in ("web", "telegram"):
+            return TurnChannel(run.channel)
+        try:
+            mark = self._conversations(user_id, agent_id).task_mark(run.chat_id)
+        except (ChatMetadataError, ValueError, OSError):
+            mark = None
+        if mark is not None:
+            return TurnChannel.AUTOMATION if mark.automation else TurnChannel.TASK
+        return TurnChannel.TASK if run.source == "task" else TurnChannel.OTHER
 
     def _work_reply(self, user_id: str, agent_id: str, slot: _AgentSlot, run: _MessageRun) -> None:
         chat_id = run.chat_id

@@ -15,6 +15,8 @@ from typing import Final
 from src.observability.model_calls import CallRecorder, install_recorder, uninstall_recorder
 from src.observability.process_sampler import DEFAULT_INTERVAL_S, ProcessSampler
 from src.observability.records import HttpMeasurement
+from src.observability.replies import ReplyWindows
+from src.observability.turns import TurnRecorder, install_turn_recorder, uninstall_turn_recorder
 from src.observability.steps import StepRecorder, install_step_recorder, uninstall_step_recorder
 from src.observability.store import ObservabilityStore, RunIdentity, StoreError
 from src.observability.writer import MetricsWriter, WriterHealth
@@ -47,7 +49,7 @@ class RetentionHealth:
 
 
 class SampleRetention:
-    """Deletes HTTP samples, model call records, agent steps and process samples older than `detail_days` in small batches; runs are never touched."""
+    """Deletes HTTP samples, model calls, agent steps, process samples, turns and replies older than `detail_days` in small batches; runs are never touched."""
 
     def __init__(
         self, store: ObservabilityStore, detail_days: int, *, clock: Callable[[], float] = time.time,
@@ -78,6 +80,7 @@ class SampleRetention:
             for delete in (
                 self._store.delete_http_samples_before, self._store.delete_model_calls_before,
                 self._store.delete_agent_steps_before, self._store.delete_process_samples_before,
+                self._store.delete_turns_before, self._store.delete_replies_before,
             ):
                 for _ in range(self._max_batches):
                     removed = delete(cutoff, self._batch)
@@ -128,6 +131,8 @@ class ObservabilityRuntime:
         self.retention = retention
         self.calls = CallRecorder(identity.run_id, writer.record)  # records every provider call made while active
         self.steps = StepRecorder(identity.run_id, writer.record)  # records agent steps while active
+        self.replies = ReplyWindows(identity.run_id, writer.record)  # reads after a web reply, expired lazily
+        self.turns = TurnRecorder(identity.run_id, writer.record)  # records finished turns while active
         self.process_sample_s = process_sample_s
         self.process = ProcessSampler(identity.run_id, writer.record, interval_s=process_sample_s)
         self._lock = threading.Lock()
@@ -157,6 +162,7 @@ class ObservabilityRuntime:
             self.process.start()
             install_recorder(self.calls)
             install_step_recorder(self.steps)
+            install_turn_recorder(self.turns)
             self._active = True
             return True
 
@@ -175,6 +181,8 @@ class ObservabilityRuntime:
             return
         uninstall_recorder(self.calls)
         uninstall_step_recorder(self.steps)
+        uninstall_turn_recorder(self.turns)
+        self.replies.stop()  # flushes open reply windows (incomplete ones as they stand) before the writer stops
         self.retention.stop()
         self.process.stop()  # its last sample goes through the writer, so it stops before the writer
         self.writer.stop()

@@ -18,6 +18,7 @@ from src.observability.charts import empty_chart, make_chart
 from src.observability.kpis import FEW_SAMPLES, kpi as _kpi, percentile_kpi as _percentile_kpi, percentile_of as _p
 from src.observability.source import NO_DATA, MetricsFilter
 from src.observability.step_charts import step_sections
+from src.observability.turn_charts import turn_section
 
 MAX_TABLE_ROWS: Final = 50
 PROVIDER_LABELS: Final = {
@@ -344,12 +345,15 @@ class CallsSections:
             resp = win.percentiles(_CHAT_OK, "m.duration_ms")
             all_resp = win.percentiles(_CHAT_OK, "m.duration_ms", by_point=False).get(())
             t, by_type = win.total, self._error_series(win)
+            turn_kpis, turn_charts = turn_section(win)
             return {"kpis": [
                 _kpi("tokens", "Tokens", t.tokens, "tokens", t.known, "no call reported token usage"),
                 _kpi("errors", "Errors", t.error, "count", t.n),
                 _kpi("calls", "Model calls", t.n, "count", t.n),
                 _percentile_kpi("latency", "Median reply time", all_resp, 50, "finished chat reply"),
+                *turn_kpis,
             ], "tables": [], "charts": [
+                *turn_charts,
                 self._tokens_by_function(win, "tokens_by_function"),
                 make_chart("errors_by_type", "Errors by type", win.stacked, "time", "count", by_type, stack="absolute",
                            empty_reason=None if by_type else "no errors in this window", **win.common),

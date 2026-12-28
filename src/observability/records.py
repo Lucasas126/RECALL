@@ -424,3 +424,67 @@ class StepRecord:
                 raise ValueError("an error outcome needs a short error_type token (class name)")
         elif self.error_type is not None:
             raise ValueError("error_type is only for the error outcome")
+
+
+class TurnChannel(str, Enum):
+    """Where a finished turn came from. Closed set; `other` covers system turns with no better label."""
+
+    WEB = "web"
+    TELEGRAM = "telegram"
+    TASK = "task"
+    AUTOMATION = "automation"
+    DREAM = "dream"
+    OTHER = "other"
+
+
+class TurnOutcome(str, Enum):
+    OK = "ok"
+    ERROR = "error"
+    CANCELLED = "cancelled"  # the person pressed stop
+    INTERRUPTED = "interrupted"  # replaced by a newer message, timed out or otherwise cut short
+
+
+@dataclass(frozen=True, slots=True)
+class TurnRecord:
+    """One finished user or agent turn: who (internal user id), which channel, how it ended and how long it took."""
+
+    run_id: str
+    at: float
+    user_id: str
+    channel: TurnChannel
+    outcome: TurnOutcome
+    duration_ms: int
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.run_id, str) or not _RUN_ID_RE.fullmatch(self.run_id):
+            raise ValueError("run_id must be a 32-character lowercase hex run id")
+        if isinstance(self.at, bool) or not isinstance(self.at, (int, float)) or not math.isfinite(self.at) or self.at < 0:
+            raise ValueError("at must be a finite UTC epoch >= 0")
+        if not isinstance(self.user_id, str) or not _USER_ID_RE.fullmatch(self.user_id):
+            raise ValueError("user_id must be an opaque id of letters, digits, '_' or '-' (1-64)")
+        if not isinstance(self.channel, TurnChannel) or not isinstance(self.outcome, TurnOutcome):
+            raise ValueError("channel must be a TurnChannel and outcome a TurnOutcome")
+        if self.duration_ms is None:
+            raise ValueError("duration_ms is required")
+        _check_count("duration_ms", self.duration_ms)
+
+
+@dataclass(frozen=True, slots=True)
+class ReplyRecord:
+    """Reads after one web reply: GETs of chat read routes by the same session within `window_s` after the send stream ended."""
+
+    run_id: str
+    at: float
+    reads_after: int
+    window_s: int
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.run_id, str) or not _RUN_ID_RE.fullmatch(self.run_id):
+            raise ValueError("run_id must be a 32-character lowercase hex run id")
+        if isinstance(self.at, bool) or not isinstance(self.at, (int, float)) or not math.isfinite(self.at) or self.at < 0:
+            raise ValueError("at must be a finite UTC epoch >= 0")
+        _check_count("reads_after", self.reads_after)
+        _check_count("window_s", self.window_s)
+        if self.reads_after is None or not self.window_s:
+            raise ValueError("reads_after and a positive window_s are required")
+

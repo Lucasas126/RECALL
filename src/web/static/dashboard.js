@@ -13,8 +13,13 @@
     ["requests_per_min", "Requests per minute", "count", null],
     ["http_p95_ms", "HTTP latency p95", "ms", true],
     ["error_rate", "Server errors (5xx)", "percent", true],
+    ["encoded_ratio", "Sent per byte before encoding", "ratio", true],
+    ["bytes_per_web_turn", "Response bytes per web turn (aggregate)", "bytes", null],
+    ["web_turns", "Web turns", "count", null],
+    ["reads_p50", "Reads after a reply p50 (approximate)", "count", null],
+    ["reads_p95", "Reads after a reply p95 (approximate)", "count", null],
   ];
-  const NET_CHARTS = ["net_bytes_request", "net_requests", "net_latency", "net_rss", "net_cpu"];
+  const NET_CHARTS = ["net_bytes_request", "net_requests", "net_latency", "net_encoding", "net_bytes_turn", "net_reads", "net_rss", "net_cpu"];
   // window choices: "<kind>:<days>"; kinds last (ends now) and prev (the same length just before)
   const NET_WINDOWS = [["last:7", "Last 7 days"], ["prev:7", "Previous 7 days"], ["last:1", "Last 24 hours"], ["prev:1", "Previous 24 hours"], ["last:30", "Last 30 days"], ["prev:30", "Previous 30 days"]];
   const RANGES = [["7d", "7 days"], ["30d", "30 days"], ["90d", "90 days"], ["1y", "1 year"]];
@@ -67,6 +72,7 @@
       for (const [limit, suffix] of [[2 ** 30, "GB"], [2 ** 20, "MB"], [2 ** 10, "KB"]]) if (Math.abs(value) >= limit) return `${(value / limit).toFixed(1)} ${suffix}`;
       return `${value.toFixed(0)} B`;
     }
+    if (unit === "ratio") return value.toFixed(2);
     if (unit === "ms") return Math.abs(value) >= 1000 ? `${(value / 1000).toFixed(1)} s` : `${value.toFixed(0)} ms`;
     if (Math.abs(value) >= 1000) return `${(value / 1000).toFixed(1).replace(/\.0$/, "")}k`;
     return Number.isInteger(value) ? String(value) : value.toFixed(1);
@@ -90,7 +96,8 @@
     const percentText = pct === null ? "" : `${pct === "0.0" ? "" : sign(percent)}${pct}%`;
     // a change that rounds to zero is neutral: no sign and no better or worse colour
     const verdict = lowerIsBetter === null || flat ? "" : (delta < 0) === lowerIsBetter ? "better" : "worse";
-    return { available: true, from: formatValue(a, unit), to: formatValue(b, unit), deltaText, percentText, verdict };
+    const samples = (row.a?.samples ?? null) === null ? "" : `${row.a.samples.toLocaleString("en")} / ${(row.b?.samples ?? 0).toLocaleString("en")}`;
+    return { available: true, from: formatValue(a, unit), to: formatValue(b, unit), deltaText, percentText, verdict, samples };
   }
 
   // GET with If-None-Match: a 304 returns the JSON kept for that URL. `conditional(url, etag)` resolves
@@ -127,6 +134,27 @@
   }
 
   const api = { kpiDisplay, SECTIONS, KIND_WORDS, markerRows, RANGES, NET_WINDOWS, NET_KPIS, NET_CHARTS, dashboardUrl, formatCell, resolveWindow, compareUrl, spanOf, formatValue, kpiView, cachedJson };
+
+  // Subtitle clauses that carry a number: the pattern reads the server's English text, the template is the translated sentence.
+  api.SUBTITLE_CLAUSES = [
+    [/^(\d+) calls without usage not counted$/, "{count} calls without usage not counted"],
+    [/^showing the latest (\d+) points$/, "showing the latest {count} points"],
+  ];
+
+  // A drawn text is translated whole; a subtitle is clauses joined by "; ", some with a number: each clause is translated alone,
+  // the number passed as a value. A clause without translation throws, like tr().
+  api.translateText = function translateText(text, tr) {
+    try { return tr(text); } catch (error) {
+      if (!text.includes("; ") && !api.SUBTITLE_CLAUSES.some(([pattern]) => pattern.test(text))) throw error;
+    }
+    return text.split("; ").map((clause) => {
+      for (const [pattern, template] of api.SUBTITLE_CLAUSES) {
+        const match = pattern.exec(clause);
+        if (match) return tr(template, { count: match[1] });
+      }
+      return tr(clause);
+    }).join("; ");
+  };
 
   // The reason of an empty chart as at most `maxLines` lines of `width` characters; the last is cut with an ellipsis, never clipped by the box.
   api.wrapReason = function wrapReason(text, width = 56, maxLines = 2) {
@@ -191,7 +219,7 @@
     function kpiCard(kpi) {
       const card = el("div", "dash-kpi");
       const shown = kpiDisplay(kpi);
-      card.append(el("span", "dash-kpi-label", tr(kpi.label)));
+      card.append(el("span", "dash-kpi-label", reasonText(kpi.label)));   // a label without a translation shows in English, never a blank page
       if (shown.available) {
         card.append(el("strong", "dash-kpi-value", shown.text));
         return card;
@@ -225,7 +253,7 @@
       const body = el("tbody");
       for (const row of rows) {
         const line = el("tr");
-        row.forEach((cell, index) => line.append(el(index === 0 ? "th" : "td", "", index === 0 && typeof cell === "string" ? reasonText(cell) : formatCell(cell))));
+        row.forEach((cell, index) => line.append(el(index === 0 ? "th" : "td", "", index === 0 && typeof cell === "string" ? labelText(cell) : formatCell(cell))));
         body.append(line);
       }
       table.append(body);
@@ -307,6 +335,34 @@
       }));
     }
 
+    // Titles, axis titles, legends and subtitles are drawn by the server in English: each text that has a translation is replaced
+    // (a wrapped subtitle is joined, translated and wrapped again); anything else, numbers and data names included, stays as drawn.
+    function localizeLabels(image) {
+      for (const text of image.querySelectorAll("text")) {
+        const spans = [...text.querySelectorAll("tspan")];
+        const whole = (spans.length ? spans.map((span) => span.textContent).join(" ") : text.textContent).trim();
+        if (!whole) continue;
+        let shown;
+        try { shown = api.translateText(whole, tr); } catch { continue; }
+        if (shown === whole) continue;
+        if (!spans.length) { text.textContent = shown; continue; }
+        const x = spans[0].getAttribute("x") || "0", dy = spans[1]?.getAttribute("dy") || "15";
+        text.replaceChildren(...api.wrapReason(shown).map((line, i) => {
+          const row = document.createElementNS("http://www.w3.org/2000/svg", "tspan");
+          row.setAttribute("x", x);
+          if (i) row.setAttribute("dy", dy);
+          row.textContent = line;
+          return row;
+        }));
+      }
+    }
+
+    // "(no route template: chats)" is built from a fixed word and a route group: the sentence is translated, the group is kept
+    function labelText(text) {
+      const match = /^\(no route template: (\w+)\)$/.exec(text);
+      return match ? tr("(no route template: {route})", { route: match[1] }) : reasonText(text);
+    }
+
     function chartCard({ spec, svg }) {
       const card = el("section", "dash-card");
       card.setAttribute("aria-label", spec.title);
@@ -315,6 +371,7 @@
       const image = figure.querySelector("svg");
       if (image) { image.setAttribute("role", "img"); image.setAttribute("aria-label", spec.title); }
       if (image && !spec.series.length && spec.empty_reason) localizeEmpty(image, spec);
+      else if (image) localizeLabels(image);
       markerTips(figure, spec.markers);
       card.append(figure);
       return card;
@@ -369,6 +426,7 @@
       values.append(view.from, svgIcon("M5 12h14M13 6l6 6-6 6"), view.to);
       const delta = el("span", `dash-delta ${view.verdict}`.trim(), [view.deltaText, view.percentText && `(${view.percentText})`].filter(Boolean).join(" "));
       card.append(values, delta);
+      if (view.samples) card.append(el("small", "dash-kpi-samples", tr("samples A / B: {samples}", { samples: view.samples })));
       return card;
     }
 
@@ -413,6 +471,12 @@
       const drawn = (wanted.length ? wanted : data.charts).map(netChartCard);
       grid.append(...drawn);
       body.append(grid);
+      for (const table of data.tables || []) {
+        const card = el("section", "dash-card");
+        const title = table.window ? `${reasonText(table.title)} (${tr("Window")} ${table.window})` : reasonText(table.title);
+        card.append(el("h3", "dash-card-title", title), dataTable(table.columns, table.rows));
+        body.append(card);
+      }
       const foot = el("p", "dash-net-foot");
       foot.append(coverageText(tr("Window A"), compare.windows.a), el("br"), coverageText(tr("Window B"), compare.windows.b), el("br"),
         tr("HTTP bodies after compression, headers and TLS excluded"));

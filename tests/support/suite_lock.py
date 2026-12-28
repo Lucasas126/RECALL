@@ -11,6 +11,7 @@ Small runs (one module, one folder) never wait. Set `RECALL_TESTS_NO_LOCK=1` to 
 
 from __future__ import annotations
 
+import atexit
 import os
 import sys
 import time
@@ -23,7 +24,7 @@ except ImportError:  # Windows: no file lock, runs are not serialised
 
 HELD_ENV = "RECALL_TESTS_LOCK_HELD"  # inherited by xdist workers so they do not wait for their own parent
 TESTS_DIR = Path(__file__).resolve().parent.parent
-_held = None  # the open lock file; keeping it referenced keeps the lock until the process ends
+_held = None  # the open lock file; it keeps the lock until `release()` closes it when the process exits
 
 
 def lock_path() -> Path:
@@ -73,27 +74,40 @@ def acquire(wait_notice_seconds: float = 20.0) -> None:
     except OSError:
         pass
     started, noticed, next_notice = time.monotonic(), False, 0.0
-    while True:
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            break
-        except BlockingIOError:
-            elapsed = time.monotonic() - started
-            if elapsed >= next_notice:  # once at the start, then every `wait_notice_seconds`
-                holder = _read_holder(path)
-                print(f"[tests] another full test run is in progress{holder}; waiting for it to finish "
-                      f"(RECALL_TESTS_NO_LOCK=1 skips the queue)", file=sys.stderr, flush=True)
-                noticed, next_notice = True, elapsed + wait_notice_seconds
-            time.sleep(1.0)
-    handle.seek(0)
-    handle.truncate()
-    handle.write(f"{os.getpid()} {' '.join(sys.argv[:6])}\n")
-    handle.flush()
+    try:
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                elapsed = time.monotonic() - started
+                if elapsed >= next_notice:  # once at the start, then every `wait_notice_seconds`
+                    holder = _read_holder(path)
+                    print(f"[tests] another full test run is in progress{holder}; waiting for it to finish "
+                          f"(RECALL_TESTS_NO_LOCK=1 skips the queue)", file=sys.stderr, flush=True)
+                    noticed, next_notice = True, elapsed + wait_notice_seconds
+                time.sleep(1.0)
+        handle.seek(0)
+        handle.truncate()
+        handle.write(f"{os.getpid()} {' '.join(sys.argv[:6])}\n")
+        handle.flush()
+    except BaseException:  # interrupted while queued: never leave the handle open
+        handle.close()
+        raise
     _held = handle
+    atexit.register(release)
     os.environ[HELD_ENV] = str(os.getpid())  # child processes of this run (xdist workers) skip the queue
     waited = time.monotonic() - started
     if noticed:
         print(f"[tests] waited {waited:.0f} s; running now", file=sys.stderr, flush=True)
+
+
+def release() -> None:
+    """Close the lock file, which releases the lock. Runs at exit; the lock is held for the whole run until then."""
+    global _held
+    handle, _held = _held, None
+    if handle is not None:
+        handle.close()
 
 
 def _read_holder(path: Path) -> str:

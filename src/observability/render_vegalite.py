@@ -22,7 +22,7 @@ TITLE_SIZE = 15
 CACHE_SIZE = 64
 FONT = "Inter"  # the app UI font, bundled as TTF in utils/chart_fonts (vl-convert cannot read WOFF2)
 _MARK = {"line": "line", "stacked_area": "area", "stacked_bar": "bar", "bar": "bar"}
-_AXIS_FORMAT = {"percent": ".0f", "tokens": "~s", "bytes": "~s", "count": "~s", "ms": "~s", "rate": ",.2~f"}
+_AXIS_FORMAT = {"percent": ".0f", "tokens": "~s", "bytes": "~s", "count": "~s", "ms": "~s", "rate": ",.2~f", "ratio": ",.2~f"}
 MARKER_COLOR = "#E76F51"
 SUBTITLE_CHARS = 56  # characters of subtitle that fit the chart width at LABEL_SIZE
 SUBTITLE_LINES = 2
@@ -69,7 +69,11 @@ def _y_axis(spec: dict) -> dict:
     if name:
         return {"title": name, "format": ",.2~f"}
     axis = {"title": title, "format": _AXIS_FORMAT[unit]}
-    if axis["format"] == "~s":
+    if unit == "count":
+        # counts are whole numbers: no tick between two integers (SI would draw "500m"); thousands and up keep the SI suffix
+        axis["tickMinStep"] = 1
+        axis["labelExpr"] = "abs(datum.value) < 1000 ? format(datum.value, ',d') : format(datum.value, '~s')"
+    elif axis["format"] == "~s":
         axis["labelExpr"] = "datum.value == 0 ? '0' : format(datum.value, '~s')"  # SI format would draw "0k" at zero
     return axis
 

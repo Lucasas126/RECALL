@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 from typing import Callable, Protocol
 
+from src.observability.replies import ReplyWindows
 from src.observability.records import (
     ContentEncoding, HttpMeasurement, HttpMethod, MAX_TEMPLATE_LENGTH, RouteGroup, TrafficKind,
 )
@@ -119,8 +120,10 @@ class HttpCounterMiddleware:
         *,
         monotonic: Callable[[], float] = time.monotonic,
         wall: Callable[[], float] = time.time,
+        replies: ReplyWindows | None = None,
     ) -> None:
         self.app = app
+        self.replies = replies  # reads after a web reply; None = not tracked
         self.recorder = recorder
         self.run_id = run_id
         self._monotonic = monotonic
@@ -133,6 +136,7 @@ class HttpCounterMiddleware:
             await self.app(scope, receive, send)
             return
         started = self._monotonic()
+        started_wall, key = self._track_start(scope)
         headers = scope.get("headers") or ()
         declared = any(
             (k == b"content-length" and v.strip() not in (b"0", b"")) or k == b"transfer-encoding" for k, v in headers
@@ -183,6 +187,29 @@ class HttpCounterMiddleware:
             raise
         finally:
             self._finish(scope, st, declared, failed, started)
+            self._track(scope, st, key, started_wall)
+
+    def _track_start(self, scope) -> tuple[float, bytes | None]:
+        """The wall start and in-memory cookie key of one request; (0.0, None) when untracked or on any failure."""
+        if self.replies is None:
+            return 0.0, None
+        try:
+            return self.replies.now(), self.replies.session_key(scope.get("headers"))
+        except Exception:
+            self.record_errors += 1
+            return 0.0, None
+
+    def _track(self, scope, st, key, started_wall: float) -> None:
+        """Reply-window accounting for one finished exchange; never raises."""
+        if self.replies is None:
+            return
+        try:
+            self.replies.request_finished(
+                key, dashboard=route_group(scope) is RouteGroup.DASHBOARD, template=route_template(scope),
+                method=scope.get("method", ""), status=st["status"], started=started_wall,
+            )
+        except Exception:
+            self.record_errors += 1
 
     def _finish(self, scope, st, declared: bool, failed: bool, started: float) -> None:
         try:
