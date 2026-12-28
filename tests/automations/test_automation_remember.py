@@ -25,6 +25,7 @@ class RememberFixture(AgentTargetFixture):
             report_title="x - 2026-12-16 08:00", **kwargs,
         )
         record = self.finish(live)
+        self.addCleanup(self.wait_report, record["id"])  # the report thread must end before the patches and the folder go (cleanups run last-in first-out)
         return record, record["child"]["chat_id"]
 
     def wait_report(self, task_id: str) -> dict:
