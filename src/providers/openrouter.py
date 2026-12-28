@@ -1,5 +1,7 @@
+import logging
 import os
 import re
+import time
 import requests
 import json
 from contextlib import closing
@@ -10,7 +12,7 @@ import httpx
 from src.config.models import PromptCacheConfig
 from src.config.settings import PROMPT_CACHE
 from src.providers.cancellation import CancellationToken, GenerationCancelled
-from src.providers.provider import LLMProvider, format_completion
+from src.providers.provider import LLMProvider, elapsed_ms, log_llm
 from src.providers.catalog import list_openrouter_models
 from src.providers.catalog import list_openrouter_transcription_models
 from src.providers.transport import post_chat, post_json, stream_chat
@@ -192,6 +194,12 @@ def _parse_deepseek_tool_calls(text: str):
     return clean.rstrip(), (calls or None)
 
 
+def _log_failure(model: str, error: Exception, started: float, event: str = "llm request failed", level: int = logging.ERROR) -> None:
+    status = error.response.status_code if isinstance(error, httpx.HTTPStatusError) else None
+    log_llm(logger, level, event, "openrouter", model,
+            error_type=type(error).__name__, status_code=status, duration_ms=elapsed_ms(started))
+
+
 class OpenRouterProvider(LLMProvider):
 
     name: ClassVar[str] = "openrouter"
@@ -258,7 +266,7 @@ class OpenRouterProvider(LLMProvider):
         response = send()
         if not response.ok and "keyterms" in payload and _rejects_keyterms(response.status_code, response.text):
             _STT_KEYTERMS_REJECTED.add(model)
-            logger.info("model %s does not accept keyterms; retrying without them", model)
+            log_llm(logger, logging.INFO, "llm retry without keyterms", "openrouter", model)
             del payload["keyterms"]
             response = send()
         if not response.ok:
@@ -275,7 +283,7 @@ class OpenRouterProvider(LLMProvider):
         If stream is False, returns a dict directly.
         """
         model = self.own_model(model)
-        logger.debug("request model=%s stream=%s reasoning=%s msgs=%d", model, stream, reasoning, len(messages))
+        log_llm(logger, logging.DEBUG, "llm request", "openrouter", model, count=len(messages))
         if stream:
             return self.invoke_stream(messages, model, self.api_key, reasoning=reasoning, reasoning_tokens=reasoning_tokens, reasoning_effort=reasoning_effort, tools=tools, cancellation=cancellation, zdr=zdr)
         return self.invoke_sync(messages, model, self.api_key, reasoning=reasoning, reasoning_tokens=reasoning_tokens, reasoning_effort=reasoning_effort, tools=tools, cancellation=cancellation, zdr=zdr)
@@ -300,7 +308,7 @@ class OpenRouterProvider(LLMProvider):
         }
         if routing:
             payload["provider"] = routing
-        logger.debug("openrouter streaming request; payload=%s", payload)
+        started = time.monotonic()
         if reasoning:
             payload["reasoning"] = _reasoning_payload(reasoning_effort, reasoning_tokens)
         if tools:
@@ -368,7 +376,7 @@ class OpenRouterProvider(LLMProvider):
             clean_text, ds_tool_calls = _parse_deepseek_tool_calls(response_text)
             tool_calls = [tc for tc in tool_calls_acc.values() if tc["name"]] or ds_tool_calls or None
             final_response = clean_text if ds_tool_calls else response_text
-            logger.debug(format_completion("streaming", reasoning_text, final_response, usage_info, model))
+            log_llm(logger, logging.DEBUG, "llm response", "openrouter", model, duration_ms=elapsed_ms(started))
             yield {"reasoning": reasoning_text, "response": final_response, "usage": usage_info, "model": model, "tool_calls": tool_calls}
 
         except httpx.HTTPStatusError as e:
@@ -377,9 +385,9 @@ class OpenRouterProvider(LLMProvider):
             if cancellation is not None:
                 cancellation.raise_if_cancelled()
             if response_text or reasoning_text or tool_calls_acc:
-                logger.error("OpenRouter stream failed after partial output: %s", e)
+                _log_failure(model, e, started, "llm stream failed after partial output")
                 raise
-            logger.warning(f"Error during streaming from OpenRouter API: {e}, retrying without streaming")
+            _log_failure(model, e, started, "llm stream failed, retrying without streaming", logging.WARNING)
             try:
                 response_data = post_chat(url, {**payload, "stream": False}, headers=headers, cancellation=cancellation)
                 msg = response_data["choices"][0]["message"]
@@ -397,12 +405,12 @@ class OpenRouterProvider(LLMProvider):
             except GenerationCancelled:
                 raise
             except Exception as retry_error:
-                logger.error(f"Fallback to non-streaming also failed: {retry_error}")
+                _log_failure(model, retry_error, started, "llm fallback request failed")
                 raise
         except GenerationCancelled:
             raise
         except Exception as e:
-            logger.error(f"Unexpected error during streaming: {e}")
+            _log_failure(model, e, started)
             raise
 
     def invoke_sync(self, messages: list[dict], model: str, api_key: str, reasoning=False, reasoning_tokens=None, reasoning_effort=None, tools=None, cancellation: CancellationToken | None = None, *, zdr: bool = False, tool_choice=None) -> dict:
@@ -417,7 +425,7 @@ class OpenRouterProvider(LLMProvider):
         payload = {"model": model, "messages": messages, "stream": False}
         if routing:
             payload["provider"] = routing
-        logger.debug("openrouter non-streaming request; payload=%s", payload)
+        started = time.monotonic()
         if reasoning:
             payload["reasoning"] = _reasoning_payload(reasoning_effort, reasoning_tokens)
         if tools:
@@ -427,7 +435,7 @@ class OpenRouterProvider(LLMProvider):
         try:
             response_data = post_chat(url, payload, headers=headers, cancellation=cancellation)
             msg = response_data["choices"][0]["message"]
-            logger.debug(format_completion("non-streaming", msg.get("reasoning", ""), msg.get("content", ""), response_data.get("usage"), model))
+            log_llm(logger, logging.DEBUG, "llm response", "openrouter", model, duration_ms=elapsed_ms(started))
             return {
                 "reasoning": msg.get("reasoning", ""),
                 "response": msg.get("content", ""),
@@ -438,15 +446,15 @@ class OpenRouterProvider(LLMProvider):
         except httpx.HTTPStatusError as e:
             _raise_openrouter_error(e.response.status_code, e.response.text)
         except httpx.RequestError as e:
-            logger.error(f"Error invoking OpenRouter API (non-streaming): {e}")
+            _log_failure(model, e, started)
             raise
         except (KeyError, IndexError) as e:
-            logger.error(f"Unexpected response format from OpenRouter API: {e}")
+            _log_failure(model, e, started, "llm response format unexpected")
             raise
         except GenerationCancelled:
             raise
         except Exception as e:
-            logger.error(f"Unexpected error: {e}")
+            _log_failure(model, e, started)
             raise
 
     def invoke_embeddings(self, input: list[str], model: str, cancellation: CancellationToken | None = None) -> list[list[float]]:
@@ -456,7 +464,6 @@ class OpenRouterProvider(LLMProvider):
             "Content-Type": "application/json",
         }
         payload = {"model": model, "input": list(input)}
-        logger.debug("openrouter embeddings request; payload=%s", payload)
         if cancellation is not None:  # the in-flight request is aborted when the token is cancelled
             data = post_chat(
                 "https://openrouter.ai/api/v1/embeddings", payload, headers=headers, cancellation=cancellation, timeout=60,
@@ -469,7 +476,7 @@ class OpenRouterProvider(LLMProvider):
             headers=headers,
             timeout=60,
         )
-        logger.debug("openrouter embeddings response; status_code=%s response_text=%s", response.status_code, response.text)
+        log_llm(logger, logging.DEBUG, "llm embeddings response", "openrouter", model, status_code=response.status_code)
         response.raise_for_status()
         data = response.json()["data"]
         # data is a list of {"index": int, "embedding": list[float]}
@@ -493,7 +500,7 @@ class OpenRouterProvider(LLMProvider):
                         _MODEL_CONTEXT[m["id"]] = m["context_length"]
                 _MODEL_CONTEXT_LOADED = True
             except Exception as e:
-                logger.warning("could not fetch model contexts: %s", e)
+                log_llm(logger, logging.WARNING, "llm context lookup failed", "openrouter", model, error_type=type(e).__name__)
                 return None
         return _MODEL_CONTEXT.get(model)
 
@@ -511,5 +518,5 @@ class OpenRouterProvider(LLMProvider):
                 if m.get("id") == model:
                     return m.get("reasoning")
         except Exception as e:
-            logger.warning("could not fetch reasoning options: %s", e)
+            log_llm(logger, logging.WARNING, "llm reasoning options lookup failed", "openrouter", model, error_type=type(e).__name__)
         return None
