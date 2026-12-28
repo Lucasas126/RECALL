@@ -163,3 +163,24 @@ test("network KPI values wrap between the two values instead of clipping", () =>
   assert.doesNotMatch(rule, /nowrap/);
   assert.match(css, /\.dash-kpis:has\(\.dash-net-kpi\) \{ grid-template-columns: repeat\(auto-fit, minmax\(210px/);
 });
+
+test("a subtitle with a number is translated clause by clause with the number as a value", () => {
+  const es = {
+    "Input plus output": "Entrada mas salida",
+    "{count} calls without usage not counted": "{count} llamadas sin uso, no contadas",
+    "showing the latest {count} points": "mostrando los ultimos {count} puntos",
+  };
+  const tr = (template, values = {}) => {
+    if (typeof es[template] !== "string") throw new Error(`Missing translation: ${template}`);
+    return es[template].replace(/\{(\w+)\}/g, (m, key) => (Object.hasOwn(values, key) ? values[key] : m));
+  };
+  for (const n of [1, 7, 1162]) {
+    assert.equal(D.translateText(`Input plus output; ${n} calls without usage not counted`, tr),
+      `Entrada mas salida; ${n} llamadas sin uso, no contadas`);
+  }
+  assert.equal(D.translateText("Input plus output; 3 calls without usage not counted; showing the latest 500 points", tr),
+    "Entrada mas salida; 3 llamadas sin uso, no contadas; mostrando los ultimos 500 puntos");
+  assert.equal(D.translateText("Input plus output", tr), "Entrada mas salida");
+  assert.throws(() => D.translateText("Unknown words; 2 calls without usage not counted", tr), /Missing translation/);
+  assert.throws(() => D.translateText("Plain unknown", tr), /Missing translation/);
+});

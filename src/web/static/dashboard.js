@@ -135,6 +135,27 @@
 
   const api = { kpiDisplay, SECTIONS, KIND_WORDS, markerRows, RANGES, NET_WINDOWS, NET_KPIS, NET_CHARTS, dashboardUrl, formatCell, resolveWindow, compareUrl, spanOf, formatValue, kpiView, cachedJson };
 
+  // Subtitle clauses that carry a number: the pattern reads the server's English text, the template is the translated sentence.
+  api.SUBTITLE_CLAUSES = [
+    [/^(\d+) calls without usage not counted$/, "{count} calls without usage not counted"],
+    [/^showing the latest (\d+) points$/, "showing the latest {count} points"],
+  ];
+
+  // A drawn text is translated whole; a subtitle is clauses joined by "; ", some with a number: each clause is translated alone,
+  // the number passed as a value. A clause without translation throws, like tr().
+  api.translateText = function translateText(text, tr) {
+    try { return tr(text); } catch (error) {
+      if (!text.includes("; ") && !api.SUBTITLE_CLAUSES.some(([pattern]) => pattern.test(text))) throw error;
+    }
+    return text.split("; ").map((clause) => {
+      for (const [pattern, template] of api.SUBTITLE_CLAUSES) {
+        const match = pattern.exec(clause);
+        if (match) return tr(template, { count: match[1] });
+      }
+      return tr(clause);
+    }).join("; ");
+  };
+
   // The reason of an empty chart as at most `maxLines` lines of `width` characters; the last is cut with an ellipsis, never clipped by the box.
   api.wrapReason = function wrapReason(text, width = 56, maxLines = 2) {
     const lines = [];
@@ -322,7 +343,7 @@
         const whole = (spans.length ? spans.map((span) => span.textContent).join(" ") : text.textContent).trim();
         if (!whole) continue;
         let shown;
-        try { shown = tr(whole); } catch { continue; }
+        try { shown = api.translateText(whole, tr); } catch { continue; }
         if (shown === whole) continue;
         if (!spans.length) { text.textContent = shown; continue; }
         const x = spans[0].getAttribute("x") || "0", dy = spans[1]?.getAttribute("dy") || "15";

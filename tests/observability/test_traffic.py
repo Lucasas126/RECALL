@@ -262,3 +262,9 @@ class SpanishLabelTests(TrafficFixture):
             self.assertIn(kind, es)
         self.assertIn("(no route template: {route})", es)
         self.assertEqual(es["(no route template: {route})"].count("{route}"), 1)
+
+    def test_subtitle_clauses_with_a_count_are_parameterized_in_spanish(self):
+        es = messages("es")
+        for clause in ("{count} calls without usage not counted", "showing the latest {count} points"):
+            self.assertEqual(es[clause].count("{count}"), 1, clause)
+        self.assertIn("Input plus output", es)

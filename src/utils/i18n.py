@@ -817,6 +817,8 @@ _SPANISH = {
     "Samples per bucket": "Muestras por intervalo",
     "Chat replies that finished": "Respuestas de chat terminadas",
     "Input plus output": "Entrada más salida",
+    "{count} calls without usage not counted": "{count} llamadas sin uso, no contadas",
+    "showing the latest {count} points": "mostrando los últimos {count} puntos",
     "bytes": "bytes",
     "Process memory (RSS)": "Memoria del proceso (RSS)",
     "Not available": "No disponible",
