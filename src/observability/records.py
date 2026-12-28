@@ -424,3 +424,106 @@ class StepRecord:
                 raise ValueError("an error outcome needs a short error_type token (class name)")
         elif self.error_type is not None:
             raise ValueError("error_type is only for the error outcome")
+
+
+class TurnChannel(str, Enum):
+    """Where a finished turn came from. Closed set; `other` covers system turns with no better label."""
+
+    WEB = "web"
+    TELEGRAM = "telegram"
+    TASK = "task"
+    AUTOMATION = "automation"
+    DREAM = "dream"
+    OTHER = "other"
+
+
+class TurnOutcome(str, Enum):
+    OK = "ok"
+    ERROR = "error"
+    CANCELLED = "cancelled"  # the person pressed stop
+    INTERRUPTED = "interrupted"  # replaced by a newer message, timed out or otherwise cut short
+
+
+@dataclass(frozen=True, slots=True)
+class TurnRecord:
+    """One finished user or agent turn: who (internal user id), which channel, how it ended and how long it took."""
+
+    run_id: str
+    at: float
+    user_id: str
+    channel: TurnChannel
+    outcome: TurnOutcome
+    duration_ms: int
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.run_id, str) or not _RUN_ID_RE.fullmatch(self.run_id):
+            raise ValueError("run_id must be a 32-character lowercase hex run id")
+        if isinstance(self.at, bool) or not isinstance(self.at, (int, float)) or not math.isfinite(self.at) or self.at < 0:
+            raise ValueError("at must be a finite UTC epoch >= 0")
+        if not isinstance(self.user_id, str) or not _USER_ID_RE.fullmatch(self.user_id):
+            raise ValueError("user_id must be an opaque id of letters, digits, '_' or '-' (1-64)")
+        if not isinstance(self.channel, TurnChannel) or not isinstance(self.outcome, TurnOutcome):
+            raise ValueError("channel must be a TurnChannel and outcome a TurnOutcome")
+        if self.duration_ms is None:
+            raise ValueError("duration_ms is required")
+        _check_count("duration_ms", self.duration_ms)
+
+
+@dataclass(frozen=True, slots=True)
+class ReplyRecord:
+    """Reads after one web reply: GETs of chat read routes by the same session within `window_s` after the send stream ended."""
+
+    run_id: str
+    at: float
+    reads_after: int
+    window_s: int
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.run_id, str) or not _RUN_ID_RE.fullmatch(self.run_id):
+            raise ValueError("run_id must be a 32-character lowercase hex run id")
+        if isinstance(self.at, bool) or not isinstance(self.at, (int, float)) or not math.isfinite(self.at) or self.at < 0:
+            raise ValueError("at must be a finite UTC epoch >= 0")
+        _check_count("reads_after", self.reads_after)
+        _check_count("window_s", self.window_s)
+        if self.reads_after is None or not self.window_s:
+            raise ValueError("reads_after and a positive window_s are required")
+
+
+@dataclass(frozen=True, slots=True)
+class SessionHourRecord:
+    """One UTC hour of web traffic split by session activity, never per session.
+
+    A session is active when it sent a message during the hour and idle when it was only connected (any request, or an
+    SSE stream open). Dashboard requests are not counted. Requests without a session cookie are `anonymous_*`;
+    traffic of sessions beyond the per-hour cap is `overflow_*`. `partial` marks an hour the process did not see whole.
+    """
+
+    run_id: str
+    hour_start: int
+    sessions_active: int
+    sessions_idle: int
+    requests_active: int
+    requests_idle: int
+    bytes_active: int
+    bytes_idle: int
+    anonymous_requests: int = 0
+    anonymous_bytes: int = 0
+    overflow_requests: int = 0
+    overflow_bytes: int = 0
+    partial: bool = False
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.run_id, str) or not _RUN_ID_RE.fullmatch(self.run_id):
+            raise ValueError("run_id must be a 32-character lowercase hex run id")
+        _check_count("hour_start", self.hour_start)
+        if self.hour_start is None or self.hour_start % 3600:
+            raise ValueError("hour_start must be a UTC epoch at the start of an hour")
+        for name in (
+            "sessions_active", "sessions_idle", "requests_active", "requests_idle", "bytes_active", "bytes_idle",
+            "anonymous_requests", "anonymous_bytes", "overflow_requests", "overflow_bytes",
+        ):
+            _check_count(name, getattr(self, name))
+            if getattr(self, name) is None:
+                raise ValueError(f"{name} is required")
+        if not isinstance(self.partial, bool):
+            raise ValueError("partial must be a boolean")

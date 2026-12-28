@@ -11,9 +11,13 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Final, Protocol
 
-from src.observability.records import HttpMeasurement, ModelCallRecord, ProcessSample, StepRecord
+from src.observability.records import (
+    HttpMeasurement, ModelCallRecord, ProcessSample, ReplyRecord, SessionHourRecord, StepRecord, TurnRecord,
+)
 
-Sample = HttpMeasurement | ModelCallRecord | ProcessSample | StepRecord
+Sample = (
+    HttpMeasurement | ModelCallRecord | ProcessSample | StepRecord | TurnRecord | ReplyRecord | SessionHourRecord
+)
 
 # Each sample type and the sink method that stores a batch of it; the batches of one type share a transaction.
 _KINDS: Final = (
@@ -21,6 +25,9 @@ _KINDS: Final = (
     (ModelCallRecord, "insert_model_calls"),
     (ProcessSample, "insert_process_samples"),
     (StepRecord, "insert_agent_steps"),
+    (TurnRecord, "insert_turns"),
+    (ReplyRecord, "insert_replies"),
+    (SessionHourRecord, "insert_session_hours"),
 )
 
 DEFAULT_CAPACITY: Final = 2048
@@ -47,6 +54,18 @@ class SampleSink(Protocol):
 
     def insert_agent_steps(self, steps: Sequence[StepRecord]) -> int:
         """Needed only when agent step records are queued; a sink without it makes `record` refuse them."""
+        ...
+
+    def insert_turns(self, turns: Sequence[TurnRecord]) -> int:
+        """Needed only when turn records are queued."""
+        ...
+
+    def insert_replies(self, replies: Sequence[ReplyRecord]) -> int:
+        """Needed only when reply records are queued."""
+        ...
+
+    def insert_session_hours(self, hours: Sequence[SessionHourRecord]) -> int:
+        """Needed only when session-hour records are queued."""
         ...
 
 
@@ -127,7 +146,7 @@ class MetricsWriter:
         """
         method = next((name for kind, name in _KINDS if isinstance(sample, kind)), None)
         if method is None:
-            raise TypeError("sample must be an HttpMeasurement, a ModelCallRecord, a ProcessSample or a StepRecord")
+            raise TypeError("sample must be one of the observability record types")
         if not hasattr(self._sink, method):
             raise TypeError(f"this sink cannot store {type(sample).__name__} records ({method} is missing)")
         with self._cond:

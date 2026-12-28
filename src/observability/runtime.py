@@ -47,7 +47,7 @@ class RetentionHealth:
 
 
 class SampleRetention:
-    """Deletes HTTP samples, model call records, agent steps and process samples older than `detail_days` in small batches; runs are never touched."""
+    """Deletes HTTP samples, model calls, agent steps, process samples, turns, replies and session hours older than `detail_days` in small batches; runs are never touched."""
 
     def __init__(
         self, store: ObservabilityStore, detail_days: int, *, clock: Callable[[], float] = time.time,
@@ -78,6 +78,7 @@ class SampleRetention:
             for delete in (
                 self._store.delete_http_samples_before, self._store.delete_model_calls_before,
                 self._store.delete_agent_steps_before, self._store.delete_process_samples_before,
+                self._store.delete_turns_before, self._store.delete_replies_before, self._store.delete_session_hours_before,
             ):
                 for _ in range(self._max_batches):
                     removed = delete(cutoff, self._batch)
