@@ -264,6 +264,19 @@ data: ""
 
 Pending approvals are visible both ways: replayed as `approval` events and listed by `GET .../approvals`.
 
+## Event stream and chat subscriptions
+
+`GET /api/events` is the person's one change stream (session required, async, no thread held while idle). `event: change` carries `{"kinds": [...]}` (`chats`, `agents`, `invitations`, `preferences`, `tasks`, `processes`), coalesced, and a `: keepalive` comment every 20 s. It never carries titles, text or ids.
+
+`GET /api/events?chats=1` additionally lets the page follow up to 4 chats (one per visible pane) on the same connection, so a split view needs one stream per tab instead of one per pane:
+
+1. The stream starts with `event: ready`, data `{"handle": "<opaque>"}`. The handle belongs to this connection, to this person only, and dies with it. Keep it out of URLs and logs.
+2. `POST /api/events/chats` with `{"handle", "generation", "slots": [{"slot": 0-3, "agent_id", "chat_id"}]}` replaces the whole set (an empty list stops watching). `204` on success. `generation` is an integer the page increases with every request (start at 1); a request not newer than the current one is refused, so a late answer cannot undo a newer choice. Any chat the person cannot reach (not their agent, not a member of the space, unknown chat) refuses the whole request with `404` and changes nothing; an unknown, closed or foreign handle or an old generation is `409` (`stale_watch`); more than 4 slots, a slot outside 0-3 or a bad body is `422`, a repeated slot `400`. Two slots may point at the same chat.
+3. Each change arrives as `event: chat`, data `{"notices": [{"slot", "generation", "kinds": [...]}]}` with kinds among `renamed`, `deleted`, `queue`, `turn`, `reply_started`, `reply_done` (the same kinds as `GET .../chats/<chat_id>/events`). Kinds that happen close together coalesce per slot, but `queue` always stays a separate kind from `turn`, so a page can tell a queue edit from a stored turn. A notice names the slot, never the chat; ignore notices whose generation is older than the last one you posted. Pending notices of a slot are dropped when its chat is replaced, so nothing of the old chat arrives under the new one.
+4. If the person loses access (leaves the space, the agent is unshared) the next change on that chat sends `{"slot", "generation", "gone": true}` once and the slot is released.
+
+Reply and token streams (`/messages`, `/stream`) stay separate connections. `GET .../chats/<chat_id>/events` keeps working unchanged. A person may hold 16 streams; opening more closes the oldest.
+
 ## Terminal approvals
 
 Agents with the [terminal tool group](../user-guide/terminal.md) pause a reply while an action waits for the user. Two extra

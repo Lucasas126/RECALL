@@ -22,7 +22,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.agent import compaction
-from src.service.live import ChatChanges, UserChanges
+from src.service.live import ChatChanges, ChatKey, UserChanges
 from src.agent.agent import Agent, embeddings_provider, main_provider, model_provider
 from src.agent.tools import chat_folder_options
 from src.agent.dream import DEFAULT_DREAM_PROMPT
@@ -352,6 +352,11 @@ class UnknownChat(ServiceError):
     code = "unknown_chat"
 
 
+class StaleWatch(ServiceError):
+    """The event stream a chat subscription targets is gone or already moved on."""
+    code = "stale_watch"
+
+
 _QUEUE_HOLD_SECONDS = 90.0
 
 
@@ -669,7 +674,7 @@ class ChatService:
         # (user, origin agent, origin chat) -> (mentioned agent, its chat) while a mention reply runs or is being copied
         self._mention_runs: dict[tuple[str, str, str], tuple[str, str]] = {}
         self.user_changes = UserChanges()  # who watches their own lists: see `src/service/live.py`
-        self.changes = ChatChanges(lambda owner, agent_id, chat_id, kind: self.notify_owner(owner, "chats"))
+        self.changes = ChatChanges(self._chat_changed)
         self._favorites = ModelFavorites(CONFIG_DIR)
         self.git_pins = GitProjectPins(CONFIG_DIR)  # saved Git project shortcuts, read by the file panel routes
         self._model_profiles = ModelProfilesStore(CONFIG_DIR)
@@ -831,6 +836,30 @@ class ChatService:
         else:
             people = list(user.members) if user.kind == "space" else [owner]
         self.user_changes.publish(people, *kinds)
+
+    def _chat_changed(self, owner: str, agent_id: str, chat_id: str, kind: str) -> None:
+        """A chat changed: tell the lists of everyone who reaches it, and the event streams watching that chat."""
+        self.notify_owner(owner, "chats")
+        self.user_changes.publish_chat(
+            (owner, agent_id, chat_id), kind, lambda person: self.agent_owner(person, agent_id) == owner,
+        )
+
+    def watch_chats(self, person: str, handle: str, generation: int, slots: dict[int, tuple[str, str]]) -> None:
+        """Point the person's open event stream `handle` at up to `MAX_CHAT_SLOTS` chats (slot -> agent, chat).
+
+        Every chat must be reachable by the person now; the whole request is refused otherwise. Raises `StaleWatch`
+        for an unknown handle (never another person's) or an older generation than the stream already holds.
+        """
+        stream = self.user_changes.find(person, handle)
+        if stream is None:
+            raise StaleWatch("unknown or closed event stream")
+        keys: dict[int, ChatKey] = {}
+        for slot, (agent_id, chat_id) in slots.items():
+            owner = self.agent_owner(person, agent_id)
+            self._require_chat(self._conversations(owner, agent_id), chat_id)
+            keys[slot] = (owner, agent_id, chat_id)
+        if not self.user_changes.set_watch(stream, generation, keys):
+            raise StaleWatch("a newer chat subscription is already in place")
 
     def _notify_task_event(self, event: dict) -> None:
         self.notify_owner(event["user_id"], "tasks")

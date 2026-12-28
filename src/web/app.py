@@ -38,6 +38,7 @@ from src.service.chat import (
     ServiceError,
     UnknownAgent,
     UnknownInvitation,
+    StaleWatch,
     UnknownChat,
     UnknownQueueItem,
     UnknownTask,
@@ -60,6 +61,7 @@ from src.utils.version import app_build, app_version, version_info
 from src.web.assets import static_stamp, version_css, version_html
 from src.config.settings import WEB_SESSION_SECRET_ENV
 from src.service.files import FileGrants
+from src.service.live import MAX_CHAT_SLOTS
 from src.web.files_api import SID_KEY as FILES_SID_KEY, build_router as build_files_router
 
 logger = get_logger("web")
@@ -223,6 +225,19 @@ class ApprovalIn(BaseModel):
     scope: Literal["once", "session", "agent"] = "once"  # what an approval is remembered for; ignored for a deny
 
 
+class ChatWatchSlotIn(BaseModel):
+    slot: int = Field(ge=0, lt=MAX_CHAT_SLOTS)
+    agent_id: str = Field(min_length=1, max_length=64)
+    chat_id: str = Field(min_length=1, max_length=64)
+
+
+class ChatWatchIn(BaseModel):
+    """Which chats an open `/api/events?chats=1` stream follows; replaces the previous set (a higher generation wins)."""
+    handle: str = Field(min_length=1, max_length=64)
+    generation: int = Field(ge=1)
+    slots: list[ChatWatchSlotIn] = Field(max_length=MAX_CHAT_SLOTS)
+
+
 class MaxLevelIn(BaseModel):
     max_level: LevelField
 
@@ -317,19 +332,28 @@ def _changes_stream(queue, unsubscribe, heartbeat: float = CHANGES_HEARTBEAT_SEC
 
 
 async def _user_events_stream(stream, unsubscribe, request: Request, heartbeat: float = CHANGES_HEARTBEAT_SECONDS):
-    """A person's change notices as SSE (`event: change`, data `{kinds}`) with keepalives; no thread is held while idle."""
+    """A person's change notices as SSE with keepalives; no thread is held while idle.
+
+    `event: change` carries `{kinds}` (lists, preferences...). A stream opened to watch chats first says `event: ready`
+    with its opaque `{handle}`, then sends `event: chat` with `{notices}` (slot, generation, kinds or gone), never ids."""
     try:
         yield ": open\n\n"
+        if stream.handle:
+            yield _sse("ready", {"handle": stream.handle})
         while True:
             kinds, closed = await stream.next(heartbeat)
             if closed:
                 return
+            notices = stream.drain_chats()
             if kinds:
                 yield _sse("change", {"kinds": kinds})
-            elif await request.is_disconnected():
+            if notices:
+                yield _sse("chat", {"notices": notices})
+            if kinds or notices:
+                continue
+            if await request.is_disconnected():
                 return
-            else:
-                yield ": keepalive\n\n"
+            yield ": keepalive\n\n"
     finally:
         unsubscribe()
 
@@ -494,6 +518,10 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
     @app.exception_handler(NoAvatar)
     def _not_found(request: Request, exc: ServiceError):
         return localized_error(request, 404, exc)
+
+    @app.exception_handler(StaleWatch)
+    def _stale_watch(request: Request, exc: StaleWatch):
+        return localized_error(request, 409, exc)
 
     @app.exception_handler(ApprovalForbidden)
     @app.exception_handler(NotAdministrator)
@@ -1194,12 +1222,20 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
         )
 
     @app.get("/api/events")
-    async def user_events(request: Request, user_id: str = Depends(current_user)):
-        stream = service.user_changes.subscribe(user_id)
+    async def user_events(request: Request, chats: bool = False, user_id: str = Depends(current_user)):
+        stream = service.user_changes.subscribe(user_id, watch_chats=chats)
         return StreamingResponse(
             _user_events_stream(stream, lambda: service.user_changes.unsubscribe(user_id, stream), request),
             media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
+
+    @app.post("/api/events/chats", status_code=204)
+    def watch_chats(body: ChatWatchIn, user_id: str = Depends(current_user)):
+        slots = {item.slot: (item.agent_id, item.chat_id) for item in body.slots}
+        if len(slots) != len(body.slots):
+            raise ValueError("duplicate chat slot")
+        service.watch_chats(user_id, body.handle, body.generation, slots)
+        return Response(status_code=204)
 
     @app.get("/api/agents/{agent_id}/chats/{chat_id}/processes")
     def list_processes(agent_id: str, chat_id: str, owner: str = Depends(agent_owner)):
