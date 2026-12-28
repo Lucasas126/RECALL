@@ -724,7 +724,7 @@ _SPANISH = {
     "After {label}": "Después de {label}",
     "Comparable activity, dashboard excluded": "Actividad comparable, panel excluido",
     "Download per request": "Descarga por petición",
-    "server error rate (5xx)": "tasa de errores del servidor (5xx)",
+    "Server errors (5xx)": "Errores del servidor (5xx)",
     "Requests per minute": "Peticiones por minuto",
     "HTTP latency p95": "Latencia HTTP p95",
     "HTTP latency (streams excluded)": "Latencia HTTP (sin flujos)",

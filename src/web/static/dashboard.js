@@ -403,13 +403,15 @@
       body.append(bar);
       const rows = new Map(compare.metrics.map((row) => [row.id, row]));
       const kpis = el("div", "dash-kpis");
-      kpis.append(...NET_KPIS.filter(([id]) => rows.has(id)).map((kpi) => netKpiCard(kpi, rows)));
+      const cards = NET_KPIS.filter(([id]) => rows.has(id)).map((kpi) => netKpiCard(kpi, rows));
+      kpis.append(...cards);
       body.append(kpis);
       const grid = el("div", "dash-grid dash-net-grid");
       const byId = new Map(data.charts.map((chart) => [chart.spec.id, chart]));
       // only what the server returned: the chosen charts, or its own empty chart when the windows hold no samples
       const wanted = NET_CHARTS.map((id) => byId.get(id)).filter(Boolean);
-      grid.append(...(wanted.length ? wanted : data.charts).map(netChartCard));
+      const drawn = (wanted.length ? wanted : data.charts).map(netChartCard);
+      grid.append(...drawn);
       body.append(grid);
       const foot = el("p", "dash-net-foot");
       foot.append(coverageText(tr("Window A"), compare.windows.a), el("br"), coverageText(tr("Window B"), compare.windows.b), el("br"),
