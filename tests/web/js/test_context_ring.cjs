@@ -70,9 +70,11 @@ function outsidePressHarness() {
   const fake = {
     document: { activeElement: null, addEventListener: (type, fn, capture) => { listeners.document[type] = { fn, capture }; } },
     window: { addEventListener: (type, fn) => { listeners.window[type] = fn; } },
+    setTimeout: (fn) => fn(),
   };
+  fake.window.parent = fake.window;
   const sandbox = vm.createContext(fake);
-  vm.runInContext(`${grab("closeOnOutsidePress")}\nthis.closeOnOutsidePress = closeOnOutsidePress;`, sandbox);
+  vm.runInContext(`${grab("onFocusLeavesDocument")}\n${grab("closeOnOutsidePress")}\nthis.closeOnOutsidePress = closeOnOutsidePress;`, sandbox);
   const box = { contains: (node) => node === inner };
   const inner = { name: "inner" };
   const outer = { name: "outer" };
@@ -127,9 +129,11 @@ test("focus moving into an iframe closes the popover, other focus does not", () 
 });
 
 test("the three floating panels use the shared outside-press helper", () => {
-  for (const id of ["dream-running", "claude-usage", "context-usage"]) {
+  for (const id of ["dream-running", "claude-usage", "context-usage", "approval-mode"]) {
     assert.match(source, new RegExp(`closeOnOutsidePress\\(\\$\\("${id}"\\)`));
   }
+  assert.match(source, /closeOnOutsidePress\(box, isOpen, \(\) => setOpen\(false, false\)\)/);
+  assert.match(source, /closeOnOutsidePress\(\{ contains: \(node\) => \$\("notify-menu"\)/);
 });
 
 test("the compaction switch and its row keep their size and layout against the global button rules", () => {
