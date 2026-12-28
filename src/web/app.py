@@ -316,6 +316,24 @@ def _changes_stream(queue, unsubscribe, heartbeat: float = CHANGES_HEARTBEAT_SEC
         unsubscribe()
 
 
+async def _user_events_stream(stream, unsubscribe, request: Request, heartbeat: float = CHANGES_HEARTBEAT_SECONDS):
+    """A person's change notices as SSE (`event: change`, data `{kinds}`) with keepalives; no thread is held while idle."""
+    try:
+        yield ": open\n\n"
+        while True:
+            kinds, closed = await stream.next(heartbeat)
+            if closed:
+                return
+            if kinds:
+                yield _sse("change", {"kinds": kinds})
+            elif await request.is_disconnected():
+                return
+            else:
+                yield ": keepalive\n\n"
+    finally:
+        unsubscribe()
+
+
 def _compaction_stream(events, language: str) -> Iterator[str]:
     """`/compact` as SSE: a `working` event now, then the outcome as text; the answer is not stored in the chat."""
     generation_id = uuid4().hex
@@ -1173,6 +1191,14 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
         return StreamingResponse(
             _changes_stream(queue, unsubscribe), media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @app.get("/api/events")
+    async def user_events(request: Request, user_id: str = Depends(current_user)):
+        stream = service.user_changes.subscribe(user_id)
+        return StreamingResponse(
+            _user_events_stream(stream, lambda: service.user_changes.unsubscribe(user_id, stream), request),
+            media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
     @app.get("/api/agents/{agent_id}/chats/{chat_id}/processes")

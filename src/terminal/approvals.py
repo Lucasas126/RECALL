@@ -93,8 +93,12 @@ class _Pending:
 
 
 class ApprovalBroker:
-    def __init__(self, timeout_seconds: float = 300.0, user_timeout: Callable[[str], float | None] | None = None):
+    def __init__(
+        self, timeout_seconds: float = 300.0, user_timeout: Callable[[str], float | None] | None = None,
+        on_change: Callable[[str, str, str], None] | None = None,
+    ):
         self.timeout_seconds = timeout_seconds
+        self.on_change = on_change  # (user, agent, chat) when a card opens or closes: the chat lists' pending counts
         # the user's own card timeout in seconds (0 = never expires), or None to use `timeout_seconds`
         self.user_timeout = user_timeout
         self._lock = threading.Lock()
@@ -147,6 +151,8 @@ class ApprovalBroker:
             if self._shutdown:
                 return Outcome(False, "service shutdown")
             self._pending[approval_id] = item
+        if self.on_change is not None:
+            self._notify(user_id, agent_id, chat_id)
         waiting = getattr(run, "approval_wait", None)
         if waiting is not None:
             _safe(waiting, True)
@@ -171,6 +177,12 @@ class ApprovalBroker:
         if not outcome.explanation:
             outcome.explanation = str(item.payload.get("explanation") or "")
         return outcome
+
+    def _notify(self, user_id: str, agent_id: str, chat_id: str) -> None:
+        try:
+            self.on_change(user_id, agent_id, chat_id)
+        except Exception:
+            logger.exception("approval change callback failed")
 
     def _timeout_for(self, user_id: str) -> float:
         """The card timeout for this user in seconds: their own choice (0 = never expires) or the installation default."""
@@ -317,6 +329,8 @@ class ApprovalBroker:
         except Exception:
             logger.exception("could not deliver the resolution of approval %s", item.id)
         item.event.set()
+        if self.on_change is not None:
+            self._notify(item.user_id, item.agent_id, item.chat_id)
         return True
 
     # ---------------------------------------------------------------- inspection

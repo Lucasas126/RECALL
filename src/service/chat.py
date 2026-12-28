@@ -22,7 +22,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.agent import compaction
-from src.service.live import ChatChanges
+from src.service.live import ChatChanges, UserChanges
 from src.agent.agent import Agent, embeddings_provider, main_provider, model_provider
 from src.agent.tools import chat_folder_options
 from src.agent.dream import DEFAULT_DREAM_PROMPT
@@ -668,7 +668,8 @@ class ChatService:
         self._slots_guard = threading.Lock()
         # (user, origin agent, origin chat) -> (mentioned agent, its chat) while a mention reply runs or is being copied
         self._mention_runs: dict[tuple[str, str, str], tuple[str, str]] = {}
-        self.changes = ChatChanges()  # who watches which chat: see `src/service/live.py`
+        self.user_changes = UserChanges()  # who watches their own lists: see `src/service/live.py`
+        self.changes = ChatChanges(lambda owner, agent_id, chat_id, kind: self.notify_owner(owner, "chats"))
         self._favorites = ModelFavorites(CONFIG_DIR)
         self.git_pins = GitProjectPins(CONFIG_DIR)  # saved Git project shortcuts, read by the file panel routes
         self._model_profiles = ModelProfilesStore(CONFIG_DIR)
@@ -696,7 +697,10 @@ class ChatService:
         self._mcp_refresh_thread: threading.Thread | None = None
         self._mcp_refresh_stop = threading.Event()
         self._last_cleanup = 0.0
-        self._approvals = ApprovalBroker(TERMINAL.approval_timeout_seconds, self._approval_timeout_seconds)
+        self._approvals = ApprovalBroker(
+            TERMINAL.approval_timeout_seconds, self._approval_timeout_seconds,
+            on_change=lambda owner, agent_id, chat_id: self.notify_owner(owner, "chats"),
+        )
         # speech-to-text of queued recordings started early, so sending the queue does not wait for it (see `_pre_transcribe`)
         self._early_transcripts = _EarlyTranscripts()
         # web recordings transcribed as soon as they stop, before the message is sent (see `voice_transcription_start`)
@@ -811,6 +815,16 @@ class ChatService:
         if not verify_password(password, user.password_hash):
             raise UnknownUser("Invalid user ID or password")
         return self.login(user_id)
+
+    def notify_owner(self, owner: str, *kinds: str) -> None:
+        """Tell every person who reaches `owner`'s agents (the owner, or the members of a space) that `kinds` changed."""
+        try:
+            user = self._user(owner)
+        except (UnknownUser, SpaceError):
+            people = [owner]
+        else:
+            people = list(user.members) if user.kind == "space" else [owner]
+        self.user_changes.publish(people, *kinds)
 
     def agent_owner(self, person_id: str, agent_id: str) -> str:
         """The owner holding `agent_id` for a logged-in person: themself, or a space they belong to.
@@ -1383,7 +1397,9 @@ class ChatService:
             if slot.active or slot.pending:
                 raise AgentBusy("wait for this agent's active and queued replies before sharing it")
             with slot.lock:
-                return self._agent_mover().share_agent(person, agent_id, members)
+                space_id = self._agent_mover().share_agent(person, agent_id, members)
+        self.user_changes.publish([person, *members], "agents", "chats")
+        return space_id
 
     def unshare_agent(self, person: str, space_id: str, agent_id: str) -> dict[str, str]:
         """Give a shared agent back to its members (moved when alone, else copied); `person` must be a member."""
@@ -1395,7 +1411,10 @@ class ChatService:
             if slot.active or slot.pending:
                 raise AgentBusy("wait for this agent's active and queued replies before unsharing it")
             with slot.lock:
-                return self._agent_mover().unshare_agent(space_id, agent_id, person)
+                result = self._agent_mover().unshare_agent(space_id, agent_id, person)
+        self.notify_owner(space_id, "agents", "chats")
+        self.user_changes.publish([person], "agents", "chats")
+        return result
 
     # ------------------------------------------------------------------ invitations to share an agent
 
@@ -1441,6 +1460,9 @@ class ChatService:
             )
         self._audit_invitation([owner, person, invitee_id], "invite_to_agent", agent=agent_id, actor=person,
                                invitee=invitee_id, invitation=record["id"])
+        self.user_changes.publish([invitee_id], "invitations")
+        self.notify_owner(owner, "invitations")
+        self.user_changes.publish([person], "invitations")
         return record
 
     def _invitation(self, invitation_id: str, *, pending: bool = True) -> dict:
@@ -1504,6 +1526,8 @@ class ChatService:
             store.save(record)
         self._audit_invitation([space_id, record["inviter"], person], "accept_invitation", agent=agent_id,
                                actor=person, invitation=invitation_id, space=space_id)
+        self.user_changes.publish([person, record["inviter"]], "invitations")
+        self.notify_owner(space_id, "invitations", "agents", "chats")
         return {"id": invitation_id, "agent_id": agent_id, "space_id": space_id}
 
     def _regroup(self, person: str, space_id: str, agent_id: str, members: list[str]) -> str:
@@ -1523,6 +1547,7 @@ class ChatService:
             store.save({**record, "status": DECLINED})
         self._audit_invitation([record["inviter"], person], "decline_invitation", agent=record["agent_id"],
                                actor=person, invitation=invitation_id)
+        self.user_changes.publish([person, record["inviter"]], "invitations")
 
     def revoke(self, person: str, invitation_id: str) -> None:
         """The inviter, or any member of the agent's space, withdraws a pending invitation."""
@@ -1534,6 +1559,8 @@ class ChatService:
             store.save({**record, "status": REVOKED})
         self._audit_invitation([record["inviter"], person, record["invitee"]], "revoke_invitation",
                                agent=record["agent_id"], actor=person, invitation=invitation_id)
+        self.user_changes.publish([person, record["inviter"], record["invitee"]], "invitations")
+        self.notify_owner(resolve_owner(record["inviter"], record["agent_id"], CONFIG_DIR) or record["inviter"], "invitations")
 
     def leave_shared(self, person: str, agent_id: str) -> str:
         """A member leaves a shared agent: it moves to the space of the remaining members; returns that space id."""
@@ -1546,6 +1573,8 @@ class ChatService:
             raise InvitationError("You are the only member of this shared agent. Use Unshare to make it private again.")
         target = self._regroup(person, owner, agent_id, remaining)
         self._replace_preferred_agent(person, agent_id, None)  # the agent is out of their reach now
+        self.user_changes.publish([person], "agents", "chats")
+        self.notify_owner(target, "agents", "chats")
         self._audit_invitation([target, person], "leave_shared_agent", agent=agent_id, actor=person, space=target)
         return target
 
@@ -1748,6 +1777,7 @@ class ChatService:
         saved = self._preferences.update(
             user_id, changes, validate=lambda preferences: self._resolve_preferences(user, preferences),
         )
+        self.user_changes.publish([user_id], "preferences")
         return self._preferences_body(user, self._resolve_preferences(user, saved))
 
     def _resolve_preferences(self, user: UserConfig, saved: UserPreferences) -> UserPreferences:
@@ -2275,6 +2305,7 @@ class ChatService:
             conversations.set_hidden(chat_id, hidden)
         except FileNotFoundError as exc:
             raise UnknownChat("unknown chat: {chat_id}", chat_id=chat_id) from exc
+        self.notify_owner(user_id, "chats")
         return self.chat_summary(user_id, agent_id, chat_id)
 
     def discard_chat(self, user_id: str, agent_id: str, chat_id: str, *, wait: float = 5.0) -> None:
@@ -2462,6 +2493,7 @@ class ChatService:
         conversations = self._conversations(user_id, agent_id)
         conversations.prune_empty(self._kept_chats(slot), grace=_EMPTY_CHAT_GRACE_SECONDS)
         chat_id = conversations.create(disposable=disposable, origin=origin)
+        self.notify_owner(user_id, "chats")
         # The page that asked for it has not named it in a list yet (its first request is the model pick or the send), and
         # a list already on its way, or another tab's, would delete it as empty: hold it as "just created". One holder
         # per agent, so the next new chat replaces it and empty chats still do not pile up.
@@ -4835,6 +4867,7 @@ class ChatService:
             if conversations.is_hidden(chat_id):
                 return
             conversations.set_unread(chat_id, True)
+            self.notify_owner(user_id, "chats")
         except Exception:  # a failed mark must never break the reply
             logger.warning("could not mark chat %s/%s/%s unread", user_id, agent_id, chat_id, exc_info=True)
 
@@ -4844,6 +4877,7 @@ class ChatService:
         conversations = self._conversations(user_id, agent_id)
         self._require_chat(conversations, chat_id)
         conversations.set_unread(chat_id, False)
+        self.notify_owner(user_id, "chats")
         return {"unread": False}
 
     @staticmethod
