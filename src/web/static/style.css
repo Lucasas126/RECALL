@@ -2278,6 +2278,6 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
   .dash-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dash-kpi { padding: 10px 12px; }
   .dash-kpi-value { font-size: var(--s1); }
-  .dash-net-kpi .dash-kpi-value { font-size: var(--s0); gap: 4px; }   /* "381.7 KB -> 361.2 KB" stays on one line in a half-width card */
+  .dash-net-kpi .dash-kpi-value { font-size: .92rem; gap: 3px; }   /* "381.7 KB -> 361.2 KB" stays on one line in a half-width card */
   .dash-net-kpi .icon { width: 12px; height: 12px; flex: none; }
 }

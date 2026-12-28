@@ -182,6 +182,12 @@ class TokenSubtitleTests(CallsFixture):
         subtitle = self.chart(self.section("tokens"), "tokens_area")["subtitle"]
         self.assertNotIn("without usage", subtitle)
 
+    def test_unknown_count_is_a_whole_number_in_the_subtitle(self):
+        self.insert(call(self.run_for(), T0, tin=None, tout=None), call(self.run_for(), T0 + 1, tin=None, tout=None))
+        subtitle = self.chart(self.section("tokens"), "tokens_area")["subtitle"]
+        self.assertIn("2 calls without usage", subtitle)
+        self.assertNotIn("2.0", subtitle)
+
 
 class PerformanceTests(CallsFixture):
     def test_nearest_rank_percentiles(self):

@@ -83,7 +83,8 @@ class _Acc:
 
     def add(self, row: dict) -> None:
         for f in self.FIELDS:
-            setattr(self, f, getattr(self, f) + row[f])
+            value = row[f]
+            setattr(self, f, getattr(self, f) + (value if f.endswith("_sum") else int(value)))  # counts stay whole numbers
         self.first_at = min(self.first_at, row["first_at"])
 
     @property
@@ -217,7 +218,7 @@ class CallsSections:
     @staticmethod
     def _token_subtitle(win: _Window) -> str:
         """The usage caveat (with the count when some calls reported none) and, when cut, the truncation note."""
-        unknown = win.total.unknown
+        unknown = int(win.total.unknown)
         text = (f"Input plus output; {unknown} calls without usage not counted" if unknown
                 else "Input plus output")
         return f"{text}; {win.note}" if win.note else text
