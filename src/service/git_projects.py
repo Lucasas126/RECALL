@@ -11,6 +11,8 @@ Nothing is written; user and system Git configuration, hooks, pager, prompts and
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import posixpath
 import re
 
@@ -23,7 +25,7 @@ from src.service.git_history import (GitHistoryError, HistoryRequestError, Histo
 from src.service.git_diff import MAX_PATCH_BYTES
 from src.service.git_file_diff import FileDiffTooLarge, GitFileDiffError, decode_file_diff, decode_staged_compare
 from src.service.git_project_scripts import (BRANCH_FILE_DIFF, COMMIT_DIFF, COMMIT_FILE_DIFF, COMMON, COMPARE_DIFF, HISTORY, NET_FILE_DIFF,
-                                             READ, ROOT, STAGED_COMPARE, STAGED_FILE_DIFF, STATUS, UNSTAGED_FILE_DIFF, VERIFY, assign)
+                                             READ, ROOT, STAGED_COMPARE, STAGED_FILE_DIFF, STATUS, STATUS_FILE, UNSTAGED_FILE_DIFF, VERIFY, assign)
 from src.service.git_status import GitStatusError, StatusTooLarge, decode_envelope, parse_status
 
 STATUS_MAX_ENTRIES = 5000  # records of one status answer
@@ -268,38 +270,121 @@ def _hider(session, project: str, base: str):
     return hide
 
 
-def status(panel, root: str, path: str) -> dict:
-    """Working tree status of the project folder `path`: the same validated scope as `discover`, one fixed bounded Git run.
+FILE_STATE_KINDS = ("staged", "unstaged", "net")
+FILE_STATE_VERSION = "fs1"
+_FILE_STATE_LINE = re.compile(r"@FILESTATE 1 ([0-9a-f]{64})\n")
 
-    Protected paths (either side of a rename) are left out and `partial` says so; submodules are never traversed and are
-    declared in `exclusions`. There is no "clean" answer: an empty `entries` with `partial` false and the declared
-    exclusions is all the caller may conclude.
-    """
-    path, session, base, project, _, common, _, scope = _scope(panel, root, path)
-    result = panel._run(session, "file_panel_git_status", "git project status",
-                        scope + assign(common=common, limit=STATUS_RAW_LIMIT) + STATUS)
+
+def file_state_request(file: str, kind: str) -> tuple[str, str] | None:
+    """(file, kind) of an active-file check, or None when neither is given; both are validated before any backend is contacted."""
+    if not file and not kind:
+        return None
+    if not file or kind not in FILE_STATE_KINDS:
+        raise _invalid_diff()
+    return file_diff_path(file), kind
+
+
+def _file_state(digest: str, file: str, kind: str) -> str:
+    """The opaque validator of one active file: the script's digest bound to the file and the mode, nothing readable from it."""
+    material = f"{FILE_STATE_VERSION}\0{kind}\0{file}\0{digest}".encode()
+    return f"{FILE_STATE_VERSION}-{hashlib.sha256(material).hexdigest()[:32]}"
+
+
+def _split_file_state(stdout: str, file: str, kind: str) -> tuple[str, str]:
+    """(validator, the rest of the output) of a script answer that starts with the file state line."""
+    match = _FILE_STATE_LINE.match(stdout or "")
+    if match is None:
+        raise FileError(502, "cannot read the status", code="status_unreadable")
+    return _file_state(match.group(1), file, kind), stdout[match.end():]
+
+
+def _checked(result) -> None:
     if result.exit_code != 0:
+        if result.exit_code == 22:
+            raise _invalid_diff("invalid_path", "invalid path")
         status_code, message, code = _STATUS_ERRORS.get(result.exit_code) or _ERRORS.get(
             result.exit_code, (400, "cannot read the project", "git_failed"))
         raise FileError(status_code, message, code=code)
     if getattr(result, "truncated", False):
         raise _unsupported()
+
+
+def status(panel, root: str, path: str, file: str = "", kind: str = "") -> tuple[dict, str | None]:
+    """(answer, file state) of the working tree status of the project folder `path`; the state only when `file` and `kind` ask.
+
+    The same validated scope as `discover`, one fixed bounded Git run. Protected paths (either side of a rename) are left out and
+    `partial` says so; submodules are never traversed and are declared in `exclusions`. There is no "clean" answer: an empty
+    `entries` with `partial` false and the declared exclusions is all the caller may conclude. With a `file` and a `kind`
+    (`staged`, `unstaged` or `net`) the same run also returns the active file state (see `_FILE_STATE`): a metadata digest, never the
+    diff, and a protected file is refused.
+    """
+    asked = file_state_request(file, kind)
+    path, session, base, project, _, common, _, scope = _scope(panel, root, path)
+    values = dict(common=common, limit=STATUS_RAW_LIMIT)
+    script = STATUS
+    if asked:
+        if _hider(session, project, base)(asked[0]):
+            raise FileError(403, "protected path", code="protected_path")
+        values.update(path=asked[0], statekind=asked[1])
+        script = STATUS_FILE
+    result = panel._run(session, "file_panel_git_status", "git project status", scope + assign(**values) + script)
+    _checked(result)
+    state = None
+    out = result.stdout
+    if asked:
+        state, out = _split_file_state(out, *asked)
     hide = _hider(session, project, base)
 
     try:
-        parsed = parse_status(decode_envelope(result.stdout, STATUS_RAW_LIMIT), hide, STATUS_MAX_ENTRIES)
+        parsed = parse_status(decode_envelope(out, STATUS_RAW_LIMIT), hide, STATUS_MAX_ENTRIES)
     except StatusTooLarge:
         raise FileError(*_STATUS_ERRORS[12][:2], code=_STATUS_ERRORS[12][2]) from None
     except GitStatusError:
         raise FileError(502, "cannot read the status", code="status_unreadable") from None
-    state = "detached" if parsed.detached else ("unborn" if parsed.unborn else "branch")
+    head_state = "detached" if parsed.detached else ("unborn" if parsed.unborn else "branch")
     return {
-        "root": root, "path": path, "head": {"state": state, "branch": parsed.head, "commit": parsed.oid},
+        "root": root, "path": path, "head": {"state": head_state, "branch": parsed.head, "commit": parsed.oid},
         "upstream": parsed.upstream, "ahead": parsed.ahead, "behind": parsed.behind,
         "entries": [{"path": e.path, "kind": e.kind, "staged": e.staged, "unstaged": e.unstaged, "orig_path": e.orig_path,
                      "is_dir": e.is_dir, "conflict": e.conflict} for e in parsed.entries],
         "partial": parsed.partial, "exclusions": ["submodules"],
-    }
+    }, state
+
+
+STATUS_VALIDATOR_VERSION = "gs1"
+
+
+def status_validator(answer: dict) -> str:
+    """Opaque validator of one status answer: a digest of its canonical public form, so it changes exactly when the answer does.
+
+    Only the filtered answer is hashed (never raw Git output or anything protected). It says nothing about file contents: the
+    same entries can hide new edits.
+    """
+    return _validator(STATUS_VALIDATOR_VERSION, answer)
+
+
+def _validator(version: str, answer: dict) -> str:
+    canonical = json.dumps(answer, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return f"{version}-{hashlib.sha256(canonical.encode('ascii')).hexdigest()[:32]}"
+
+
+COMMIT_VALIDATOR_VERSION = "gc1"
+
+
+COMMIT_DIFF_VALIDATOR_VERSION = "gd1"
+
+
+def commit_diff_validator(answer: dict) -> str:
+    """Opaque validator of one commit file diff answer: a digest of the whole filtered public answer (file, commit, parent, base,
+    the HEAD it was read at, the modes and ids, the hunks), never of the commit id alone; the shared digest of `_validator`."""
+    return _validator(COMMIT_DIFF_VALIDATOR_VERSION, answer)
+
+
+def commit_validator(answer: dict) -> str:
+    """Opaque validator of one commit detail answer: a digest of the whole filtered public answer (the HEAD it was read at, the
+    parent chosen, the files left after protected paths were dropped, the totals), never of the commit id alone. It changes
+    exactly when the answer does; the same route runs the full authorized pipeline before it is compared."""
+    return _validator(COMMIT_VALIDATOR_VERSION, answer)
 
 
 COMPARE_DEFAULT_REF = "main"
@@ -634,7 +719,8 @@ def _unsupported_diff() -> FileError:
     return FileError(400, "this file cannot be shown as a diff", code="file_diff_unsupported")
 
 
-def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", commit: str = "", parent: str = "") -> dict:
+def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", commit: str = "", parent: str = "",
+              baseline: bool = False) -> dict | tuple[dict, str | None]:
     """The diff of ONE regular tracked file of the project folder `path`, of one `kind` (behind `GET /api/files/git/diff`).
 
     `staged` (HEAD to index), `unstaged` (index to working tree), `net` (HEAD to working tree), `branch` (unique merge base with
@@ -649,6 +735,10 @@ def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", 
     script is run again on the same pinned ids (for `staged` also the index fingerprint), never on a classification from the
     caller. For `unstaged` a deletion in the working tree (tracked regular file, path genuinely absent, no symlink or type change) is shown by the script itself against the index; a file new in the index (staged addition) is classified by the staged comparison and shown against the index, and `net` shows a deletion the same way (against HEAD, whatever the index holds); one staged away is classified by the staged comparison and run on its pins. All ids come from the repository. Every frame names the HEAD id
     the script pinned and rechecked (`head`).
+
+    With `baseline` (only `staged`, `unstaged` and `net` have one) the answer is `(diff, file state)`: the diff script itself takes the
+    file state (see `_FILE_STATE`) after every guard and before it reads the diff, in the SAME backend run, so a local diff costs no
+    extra run. An edit after that point shows as a change at the next poll, never as a miss; a refused request has no state.
     """
     file, kind, ref, commit, index = file_diff_request(file, kind, ref, commit, parent)
     path, session, base, project, _, common, _, scope = _scope(panel, root, path)
@@ -659,6 +749,9 @@ def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", 
         values["ref"] = ref
     if kind == "commit":
         values.update(commit=commit, parent="" if index is None else index)
+    base_kind = kind if baseline and kind in FILE_STATE_KINDS else None
+    if base_kind:
+        values["statekind"] = base_kind
     result = panel._run(session, "file_panel_git_file_diff", "git file diff", scope + assign(**values) + FILE_DIFF_KINDS[kind])
     change = None
     pins: dict = {}
@@ -703,15 +796,19 @@ def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", 
         raise FileError(status_code, message, code=code)
     if getattr(result, "truncated", False):
         raise _unsupported()
+    state = None
+    stdout = result.stdout
+    if base_kind:
+        state, stdout = _split_file_state(stdout, file, base_kind)
     try:
-        got = decode_file_diff(result.stdout, kind, ref=ref or None, commit=commit or None, parent=index, max_bytes=FILE_DIFF_RAW_LIMIT,
+        got = decode_file_diff(stdout, kind, ref=ref or None, commit=commit or None, parent=index, max_bytes=FILE_DIFF_RAW_LIMIT,
                                head_oid=pins.get("xhead"), change=change,
                                old_path=pins.get("oldpath"), path=file if change == "R" else None)
     except FileDiffTooLarge:
         raise FileError(*_FILE_DIFF_ERRORS[12][:2], code=_FILE_DIFF_ERRORS[12][2]) from None
     except GitFileDiffError:
         raise FileError(502, "cannot read the file diff", code="file_diff_unreadable") from None
-    return {
+    answer = {
         "root": root, "path": path, "file": file, "kind": kind, "changed": got.changed, "diff": _diff_dto(got.diff),
         "old_mode": got.old_mode, "new_mode": got.new_mode, "old_oid": got.old_oid, "new_oid": got.new_oid,
         "head": got.head_oid, "reference": {"name": got.ref, "commit": got.ref_oid} if kind == "branch" else None,
@@ -719,3 +816,4 @@ def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", 
         "parent": got.parent, "base": got.base_oid if kind == "commit" else None, "change": got.change,
         "old_path": got.old_path,
     }
+    return (answer, state) if baseline else answer

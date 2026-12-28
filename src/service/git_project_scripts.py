@@ -213,7 +213,7 @@ printf '%s' "$enc" | base64 -d | cmp -s - "$tmp/out" || exit 11
 #   @STATUS 1 / @BYTES <n raw bytes> / @DATA / <one base64 line, no wrapping, empty when n is 0> / @END
 # Failure prints nothing on stdout: 9 unsafe config or layout, 10 no git, 11 git failed, 12 output over `limit`,
 # 13 partial clone (Git could fetch lazily).
-STATUS = _HELPERS + r"""
+_STATUS_TEMPLATE = _HELPERS + r"""
 case "$limit" in ''|*[!0-9]*) exit 9;; esac
 ( """ + STATUS_PREFLIGHT_BODY + r""" )
 [ "$?" = 0 ] || exit 9
@@ -222,7 +222,7 @@ cd -P -- "$root" 2>/dev/null || exit 9
 """ + _NO_PARTIAL + r"""
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/recall-status.XXXXXX") || exit 11
 trap 'rm -rf "$tmp"' EXIT
-{
+@FILESTATE@{
   git -c status.renames=true -c status.showUntrackedFiles=normal -c status.submoduleSummary=false \
     -c diff.ignoreSubmodules=all -c core.quotePath=false status --porcelain=v2 -z --branch --untracked-files=normal \
     --ignore-submodules=all 2>/dev/null
@@ -448,6 +448,96 @@ unset GIT_DIFF_OPTS GIT_ICASE_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS
 export GIT_LITERAL_PATHSPECS=1
 """
 
+
+# The state of the active file of a `staged`, `unstaged` or `net` diff: a digest of the cheap metadata that diff depends on, never of
+# its content or of any other file. needs: root (the current folder), tmp, limit (digits), path (one literal relative file) and
+# statekind. Inputs: staged = the HEAD id, the HEAD entry and the index entry of the path; unstaged = the index entry and the
+# identity of the working tree path; net = all three. The working tree identity is one `stat` of the path (type, device, inode, size,
+# mtime and ctime with sub-second digits, mode) when no component is a symlink, `link` when one is, `nonfile` when a component is
+# missing; no file is opened or read. Exit 22 invalid path or kind, 11 anything inconsistent. Prints one line:
+#   @FILESTATE 1 <64 hex>
+_FILE_STATE_BODY = r"""
+case "$statekind" in staged|unstaged|net) ;; *) exit 22;; esac
+fsheadoid=$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) || fsheadoid=-
+command -v sha256sum >/dev/null 2>&1 || exit 11
+# Only the entry of exactly `path` counts. A literal pathspec naming a directory lists every descendant (`ls-files`) or the
+# subtree id (`ls-tree`), and `stat` of a directory moves with its children: any of those would leak the state of files this
+# grant never named. So the NUL-terminated listing is read into a file cut at a fixed size (the producer's own exit code is kept
+# in a file, never a pipe status) and used only when it is complete, has at most 3 records (the stages of one conflicted file),
+# has no LF at all (a legal descendant name may hold LF or TAB, and a record holding LF is never `<fields><TAB>path`) and EVERY
+# record is `<fields><TAB>` followed by exactly `path` after the FIRST tab (a descendant like `path/x<TAB>path` never matches).
+# Anything else (a directory, a cut or partly parsed listing) contributes the stable marker `nonfile`; nothing partial is ever
+# hashed. No entry, a directory and a missing path are all `nonfile`, so the first or last child of a directory never moves its token. The HEAD commit id is never hashed (a commit moves with any file), only the entry of `path` in it. HEAD blobs must be mode 100644 or 100755. A non-file in the working tree is `nonfile` too. A path is never a TAB.
+fstab=$(printf '\t')
+fsexact() {
+  fsway=$1
+  shift
+  { git "$@" 2>/dev/null; echo $? > "$tmp/fs.cut"; } | head -c 65537 > "$tmp/fs.l"
+  fssz=$(wc -c < "$tmp/fs.l" | tr -d ' ')
+  if [ "$fssz" -gt 65536 ]; then printf 'nonfile\n'; return 0; fi
+  [ "$(cat "$tmp/fs.cut" 2>/dev/null)" = 0 ] || return 1
+  fsk=$(tr -cd '\000' < "$tmp/fs.l" | wc -c | tr -d ' ')
+  if [ "$fsk" = 0 ]; then printf 'nonfile\n'; return 0; fi
+  if [ "$fsk" -gt 3 ] || [ "$(tr -cd '\n' < "$tmp/fs.l" | wc -c | tr -d ' ')" != 0 ] \
+     || [ "$(tail -c 1 "$tmp/fs.l" | od -An -tx1 | tr -d ' ')" != 00 ]; then printf 'nonfile\n'; return 0; fi
+  tr '\000' '\n' < "$tmp/fs.l" > "$tmp/fs.r"
+  : > "$tmp/fs.o"
+  while IFS= read -r fsl; do
+    case "$fsl" in *"$fstab"*) ;; *) printf 'nonfile\n'; return 0;; esac
+    [ "${fsl#*"$fstab"}" = "$path" ] || { printf 'nonfile\n'; return 0; }
+    if [ "$fsway" = tree ]; then
+      case "${fsl%%"$fstab"*}" in "100644 blob "*|"100755 blob "*) ;; *) printf 'nonfile\n'; return 0;; esac
+    fi
+    printf '%s\n' "$fsl" >> "$tmp/fs.o"
+  done < "$tmp/fs.r"
+  cat "$tmp/fs.o"
+}
+fswt() {
+  rest=$path
+  cur=.
+  while [ -n "$rest" ]; do
+    part=${rest%%/*}
+    if [ "$part" = "$rest" ]; then rest=; else rest=${rest#*/}; fi
+    cur=$cur/$part
+    if [ -L "$cur" ]; then printf 'link\n'; return 0; fi
+    if [ ! -e "$cur" ]; then printf 'nonfile\n'; return 0; fi
+  done
+  if [ ! -f "$cur" ]; then printf 'nonfile\n'; return 0; fi
+  stat -c '%F:%d:%i:%s:%Y.%y:%Z.%z:%f' -- "$cur" 2>/dev/null
+}
+fsmaterial() {
+  if [ "$statekind" != unstaged ]; then
+    printf 'head %s\n' "$([ "$fsheadoid" = - ] && echo none || echo commit)"
+    if [ "$fsheadoid" != - ]; then fsexact tree ls-tree -z "$fsheadoid" -- "$path" || return 1; fi
+  fi
+  printf '\nindex\n'
+  fsexact index ls-files -s -z -- "$path" || return 1
+  if [ "$statekind" != staged ]; then printf '\nworktree\n'; fswt || return 1; fi
+}
+{ fsmaterial; echo $? > "$tmp/fs.rc"; } | sha256sum > "$tmp/fs.out" 2>/dev/null
+[ "$(cat "$tmp/fs.rc" 2>/dev/null)" = 0 ] || exit 11
+read -r fsdigest fsrest < "$tmp/fs.out" || exit 11
+[ "${#fsdigest}" = 64 ] && [ "$fsrest" = "-" ] || exit 11
+fsline=$(printf '@FILESTATE 1 %s\n' "$fsdigest"; printf x); fsline=${fsline%x}
+"""
+# the conditional status poll prints the line itself, first
+_FILE_STATE = _FILE_DIFF_PATH + _FILE_STATE_BODY + r"""
+printf '%s' "$fsline"
+"""
+# the local diff scripts: only when the caller asks (`statekind` assigned), after every guard and before the diff is read; the
+# line is printed first on success, never on a failure
+_FOLD = r"""
+if [ -n "${statekind:-}" ]; then
+""" + _FILE_STATE_BODY + r"""
+fi
+"""
+_FOLD_PRINT = r"""[ -z "${fsline:-}" ] || printf '%s' "$fsline"
+"""
+
+STATUS = _STATUS_TEMPLATE.replace("@FILESTATE@", "")
+# `STATUS` plus the file state of `path` and `statekind`, printed first: the single run of a conditional status poll.
+STATUS_FILE = _STATUS_TEMPLATE.replace("@FILESTATE@", _FILE_STATE)
+
 # Shared start of the worktree and index diff scripts: the path rules, then pins HEAD (`headoid`) and refuses shallow.
 _FILE_DIFF_START = _FILE_DIFF_PATH + r"""
 headoid=$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)
@@ -550,6 +640,7 @@ if [ "$hc" = 1 ] || [ "$rn" = 1 ]; then
   case "$oldmode" in 100644|100755) ;; *) exit 23;; esac
   oid "$oldoid" || exit 11
 fi
+""" + _FOLD + r"""
 if [ "$rn" = 0 ] && [ "$ic" = 1 ] && [ "$hc" = 1 ] && [ "$newmode" = "$oldmode" ] && [ "$newoid" = "$oldoid" ]; then
   size=0
   enc=
@@ -591,7 +682,7 @@ cmp -s "$tmp/idx" "$tmp/idx0" && cmp -s "$tmp/head" "$tmp/head0" || exit 11
 if [ "$rn" = 1 ]; then cmp -s "$tmp/oidx" "$tmp/oidx0" && cmp -s "$tmp/ohead" "$tmp/ohead0" || exit 11; fi
 [ "$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" = "$headoid" ] || exit 11
 if [ -n "${want:-}" ]; then indexfp; [ "$fp" = "$xindex" ] || exit 25; fi
-printf '@STAGEDDIFF 1\n@HEADOID %s\n@OLDMODE %s\n@NEWMODE %s\n@OLDOID %s\n@NEWOID %s\n@OLDPATH %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
+""" + _FOLD_PRINT + r"""printf '@STAGEDDIFF 1\n@HEADOID %s\n@OLDMODE %s\n@NEWMODE %s\n@OLDOID %s\n@NEWOID %s\n@OLDPATH %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
   "$headoid" "$oldmode" "$newmode" "$oldoid" "$newoid" "$([ "$rn" = 1 ] && printf '%s' "$oldpath")" "$changed" "$size" "$enc"
 """
 
@@ -756,6 +847,7 @@ fi
 if [ "${want:-}" = D ]; then absent || exit 23
 elif [ "$fresh" = 1 ] && { [ "$rn" = 0 ] || [ "@NET@" = 0 ]; }; then worktree || absent || exit 23
 else worktree || exit 23; fi
+""" + _FOLD + r"""
 @NETPAIR@
 {
   @PATCH@
@@ -774,7 +866,7 @@ cmp -s "$tmp/idx" "$tmp/idx0" && cmp -s "$tmp/head" "$tmp/head0" && cmp -s "$tmp
 if [ "$rn" = 1 ]; then cmp -s "$tmp/oidx" "$tmp/oidx0" && cmp -s "$tmp/ohead" "$tmp/ohead0" || exit 11; fi
 if [ "$gone" = 1 ] || [ "$fresh" = 1 ]; then indexfp; [ "$fp" = "$xindex" ] || exit 25; fi
 [ "$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" = "$headoid" ] || exit 11
-if [ "@NET@" = 1 ]; then
+""" + _FOLD_PRINT + r"""if [ "@NET@" = 1 ]; then
   printf '@@@TAG@@ 1\n@HEADOID %s\n@OLDMODE %s\n@OLDOID %s\n@INDEXMODE %s\n@INDEXOID %s\n@OLDPATH %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
     "$headoid" "$headmode" "$headblob" "$indexmode" "$indexoid" "$([ "$rn" = 1 ] && printf '%s' "$oldpath")" "$changed" "$size" "$enc"
 else

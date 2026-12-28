@@ -458,17 +458,32 @@ function tabDropIndex(centers, x) {
       return asking.get(backend);
     }
     // Returns the Response of a successful request.
-    async function request(endpoint, params, init = {}) {
+    // `notModified`: a 304 is returned as it is (never read as JSON). `ask: false`: a missing approval is an error, no dialog
+    // (a background read must not open one).
+    async function request(endpoint, params, { notModified = false, ask = true, ...init } = {}) {
       for (let attempt = 0; ; attempt++) {
         const response = await fetchFn(url(endpoint, params), { credentials: "same-origin", ...init });
-        if (response.ok) return response;
+        if (response.ok || (notModified && response.status === 304)) return response;
         const error = await failure(response);
-        if (error.status === 403 && error.code === "approval_required" && error.backend && attempt < 1) {
+        if (ask && error.status === 403 && error.code === "approval_required" && error.backend && attempt < 1) {
           await grant(error.backend, params && params.agent);
           continue;
         }
         throw error;
       }
+    }
+    async function conditional(endpoint, params, { validator, signal, ask = true } = {}) {
+      const send = (tag) => request(endpoint, params, { signal, notModified: true, ask: false, ...(tag ? { headers: { "If-None-Match": tag } } : {}) });
+      let response;
+      try {
+        response = await send(validator);
+      } catch (error) {
+        if (!(ask && error.status === 403 && error.code === "approval_required" && error.backend)) throw error;
+        await grant(error.backend, params && params.agent);
+        response = await send(null);
+      }
+      const notModified = response.status === 304;
+      return { notModified, data: notModified ? null : await response.json(), validator: response.headers.get("ETag") || null };
     }
     return {
       url,
@@ -489,10 +504,31 @@ function tabDropIndex(centers, x) {
       }).then((r) => r.json()),
       gitHistory: (agent, rootId, path, { skip, tip } = {}) => request("git/history", { agent, root: rootId, path, skip, tip }).then((r) => r.json()),
       gitCommit: (agent, rootId, path, commit, parent) => request("git/commit", { agent, root: rootId, path, commit, parent }).then((r) => r.json()),
+      // The conditional reads of immutable-looking answers (commit detail, commit file diff): `validator` (the ETag of an earlier
+      // answer of the same request) makes an unchanged answer a 304 without a body. An explicit read (the default) asks for the
+      // approval like any other and retries once WITHOUT the old validator (the grant changed, so nothing kept is vouched for);
+      // `ask: false` never opens the dialog. Resolves {notModified, data, validator}.
+      gitCommitConditional: (agent, rootId, path, commit, parent, opts = {}) => conditional("git/commit", { agent, root: rootId, path, commit, parent }, opts),
+      gitDiffConditional: (agent, rootId, path, { file, kind, ref, commit, parent }, opts = {}) =>
+        conditional("git/diff", { agent, root: rootId, path, file, kind, ...(kind === "branch" ? { ref } : {}), ...(kind === "commit" ? { commit, ...(parent == null ? {} : { parent }) } : {}) }, opts),
       gitCompare: (agent, rootId, path, ref) => request("git/compare", { agent, root: rootId, path, ref }).then((r) => r.json()),
       // the diff of ONE tracked file (GET only); `signal` aborts it
-      gitDiff: (agent, rootId, path, { file, kind, ref, commit, parent }, { signal } = {}) => request("git/diff", { agent, root: rootId, path, file, kind, ...(kind === "branch" ? { ref } : {}), ...(kind === "commit" ? { commit, ...(parent == null ? {} : { parent }) } : {}) }, { signal }).then((r) => r.json()),
+      // `onFileState(value)` is called with the X-Git-File-State header of a local kind's answer (the baseline of the background check)
+      gitDiff: (agent, rootId, path, { file, kind, ref, commit, parent }, { signal, onFileState } = {}) => request("git/diff", { agent, root: rootId, path, file, kind, ...(kind === "branch" ? { ref } : {}), ...(kind === "commit" ? { commit, ...(parent == null ? {} : { parent }) } : {}) }, { signal }).then((r) => { const state = r.headers?.get?.("X-Git-File-State"); if (state && onFileState) onFileState(state); return r.json(); }),
       gitStatus: (agent, rootId, path) => request("git/status", { agent, root: rootId, path }).then((r) => r.json()),
+      // The conditional status read of the background refresh: `validator` (the ETag of an earlier answer) makes an unchanged status
+      // a 304 without a body; `file` and `kind` ask for the state of one file's diff inputs, sent on a 200 and on a 304. Never asks for
+      // the approval. Resolves {notModified, data, validator, fileState}.
+      async gitStatusConditional(agent, rootId, path, { validator, file, kind, signal } = {}) {
+        const response = await request("git/status", { agent, root: rootId, path, file, kind }, {
+          signal, notModified: true, ask: false, ...(validator ? { headers: { "If-None-Match": validator } } : {}),
+        });
+        const notModified = response.status === 304;
+        return {
+          notModified, data: notModified ? null : await response.json(),
+          validator: response.headers.get("ETag") || (notModified ? validator || null : null), fileState: response.headers.get("X-Git-File-State"),
+        };
+      },
       removeGitPin: (agent, rootId, path) => request("git/pins", { agent, root: rootId, path }, { method: "DELETE" }).then((r) => r.json()),
     };
   }
@@ -689,7 +725,17 @@ function tabDropIndex(centers, x) {
       const explorer = { agent: null, roots: [], root: null, path: "", entries: [], truncated: false, state: "idle", error: "", token: 0, sortBy: "name", desc: false, hist: historyNew() };
       let navButtons = null;
       const gitProjects = root.GitProjects ? root.GitProjects.createGitProjects({ client, t, onChange: () => renderExplorer() }) : null;
-      const gitChanges = root.GitChanges ? root.GitChanges.createGitChanges({ client, t, onChange: () => renderExplorer() }) : null;
+      let statusRefresh = null;
+      const gitChanges = root.GitChanges ? root.GitChanges.createGitChanges({ client, t, onChange: (_state, info) => { renderExplorer({ background: Boolean(info?.background) }); syncRefresh(); statusRefresh?.notify(); } }) : null;
+      statusRefresh = gitChanges && root.GitStatusRefresh ? root.GitStatusRefresh.createStatusRefresh({ client, changes: gitChanges }) : null;
+      // The background refresh of the local status runs only while this explorer's Changes section (local mode, an opened project) is on
+      // screen: the page visible, the panel open on its Files tab, and this explorer the one shown. Called after every redraw and when
+      // the panel, the tab, the agent or the page visibility changes.
+      function syncRefresh() {
+        if (!statusRefresh) return;
+        const open = gitView === "changes" && gitChanges.state.mode === "work" && Boolean(gitProjects?.state.active);
+        statusRefresh.setView({ visible: Boolean(opts.shown?.()) && document.visibilityState !== "hidden", open });
+      }
       const gitHistory = root.GitHistory ? root.GitHistory.createGitHistory({ client, t, onChange: () => renderExplorer() }) : null;
       const gitCommit = root.GitCommit ? root.GitCommit.createGitCommit({ client, t, onChange: () => renderExplorer() }) : null;
       let gitView = "files";   // "files" | "changes" | "history": what an explicitly opened Git project shows under its header
@@ -772,9 +818,13 @@ function tabDropIndex(centers, x) {
       }
       const ROOT_ICONS = { mind_palace: "palace", conversations: "chat", agent: "robot", uploads: "upload", recall_docs: "book" };
       const rootIcon = (r) => (isLocked(r) ? "lock" : (r.kind === "source" && ROOT_ICONS[r.id]) || "server");
-      function renderExplorer() {
+      // `background`: the data was refreshed in place. The scrolled box keeps its position (the browser clamps it when the list got
+      // shorter) and the focus stays only where it already was: nothing is focused or scrolled into view for the person.
+      function renderExplorer({ background = false } = {}) {
         const filesBody = opts.mount();
         if (!filesBody) return;
+        const box = background ? scroller(filesBody) : null;
+        const kept = box ? box.scrollTop : 0;
         // a redraw replaces every control: keep the focus on the Git control that had it (data-gp), also across the redraws of a slow read
         const held = document.activeElement;
         if (!focusKey && held && filesBody.contains?.(held) && held.dataset?.gp) focusKey = held.dataset.gp;
@@ -908,7 +958,8 @@ function tabDropIndex(centers, x) {
         filesBody.replaceChildren(...nodes);
         if (keepScroll !== null) { scroller(filesBody).scrollTop = keepScroll; keepScroll = null; }
         markSelected();
-        if (gitProjects) restoreGitFocus(filesBody);
+        if (gitProjects) restoreGitFocus(filesBody, background);
+        if (box) box.scrollTop = kept;
         if (!filesBody.dataset.openRowKeys) { filesBody.dataset.openRowKeys = "1"; filesBody.addEventListener("keydown", openRowKeys); }
         if (gitCommit && !filesBody.dataset.commitKeys) { filesBody.dataset.commitKeys = "1"; filesBody.addEventListener("keydown", commitKeys); }
       }
@@ -1129,11 +1180,11 @@ function tabDropIndex(centers, x) {
         }
         return section;
       }
-      function restoreGitFocus(filesBody) {
+      function restoreGitFocus(filesBody, quiet = false) {
         if (!focusKey) return;
         const key = focusKey;
         focusKey = "";
-        for (const node of filesBody.querySelectorAll?.("[data-gp]") || []) if (node.dataset.gp === key) { node.focus?.(); return; }
+        for (const node of filesBody.querySelectorAll?.("[data-gp]") || []) if (node.dataset.gp === key) { node.focus?.(quiet ? { preventScroll: true } : undefined); return; }
       }
       function setSort(by, desc) {
         explorer.sortBy = by;
@@ -1228,7 +1279,7 @@ function tabDropIndex(centers, x) {
       // a step of the history: back to a folder (no new stop is recorded) or to a tab
       const go = (stop) => loadList(stop.root, stop.path, { remember: false });
       return {
-        state: explorer, ensure, render: renderExplorer, record, here, syncNav, go, validStop, restoreOrigin, originHolds,
+        state: explorer, ensure, render: renderExplorer, syncRefresh, dispose: () => { statusRefresh?.dispose(); gitCommit?.dispose(); }, record, here, syncNav, go, validStop, restoreOrigin, originHolds,
         history: () => explorer.hist, setHistory: (h) => { explorer.hist = h; syncNav(); },
       };
     }
@@ -1257,6 +1308,7 @@ function tabDropIndex(centers, x) {
       }
       if (remember) { try { storageLocal?.setItem(shared.on ? SHARED_OPEN_KEY : OPEN_KEY, open ? "1" : "0"); } catch { /* ignore */ } }
       if (open) { ensureExplorer(); renderTabs(); }
+      syncRefreshes();
       splitApi()?.pushLayout?.();   // the files button of the rightmost pane shows whether the panel is open
     }
 
@@ -1399,6 +1451,7 @@ function tabDropIndex(centers, x) {
       const entry = panels.get(store.active);
       if (entry) { entry.panel.hidden = false; entry.setActive?.(true); }
       if (entry && !entry.loaded) { entry.loaded = true; entry.render(); }
+      syncRefreshes();
     }
     function activate(id, { focusTab = false, remember = true } = {}) {
       if (!store.focus(id)) return;
@@ -1511,7 +1564,9 @@ function tabDropIndex(centers, x) {
     }
 
     // ---- explorer of the chat on screen
-    const main = createExplorer({ agent: currentAgent, mount: () => (shared.on ? null : filesBody) });
+    const filesShown = () => isOpen() && store.active === "files";
+    const main = createExplorer({ agent: currentAgent, mount: () => (shared.on ? null : filesBody), shown: () => !shared.on && filesShown() });
+    const syncRefreshes = () => { main.syncRefresh(); for (const entry of shared.sections.values()) entry.explorer.syncRefresh(); for (const entry of panels.values()) entry.syncWatch?.(); };
     function ensureExplorer() {
       if (shared.on) { shared.sections.get(shared.sel.selected)?.explorer.ensure(); return; }
       main.ensure();
@@ -1522,7 +1577,7 @@ function tabDropIndex(centers, x) {
     function buildSection(agent) {
       const mount = el("div", "fp-agentbody");
       const entry = { mount, explorer: null };
-      entry.explorer = createExplorer({ agent: () => agent, mount: () => mount });
+      entry.explorer = createExplorer({ agent: () => agent, mount: () => mount, shown: () => shared.on && shared.sel.selected === agent && filesShown() });
       return entry;
     }
     function paintSwitcher() {
@@ -1557,6 +1612,7 @@ function tabDropIndex(centers, x) {
       paintSwitcher();
       for (const [agent, entry] of shared.sections) entry.mount.hidden = agent !== shared.sel.selected;
       renderTabs();
+      syncRefreshes();
     }
     // Switching between one chat and the split view keeps the panel as the user sees it. The two stored choices only
     // decide the state at page load, so both get the visible state here and a reload after the switch agrees with it.
@@ -1576,6 +1632,7 @@ function tabDropIndex(centers, x) {
       if (!list.length) {
         shared.on = false;
         shared.agents = [];
+        for (const entry of shared.sections.values()) entry.explorer.dispose();
         shared.sections.clear();
         shared.sel = { selected: "", manual: false, focus: "" };
         switcher.hidden = true;
@@ -1589,7 +1646,7 @@ function tabDropIndex(centers, x) {
       shared.on = true;
       shared.panes = panes;
       document.documentElement.style.setProperty("--chat-min", `${PANE_MIN_PX * Math.max(1, panes)}px`);
-      for (const id of [...shared.sections.keys()]) if (!list.includes(id)) shared.sections.delete(id);
+      for (const id of [...shared.sections.keys()]) if (!list.includes(id)) { shared.sections.get(id).explorer.dispose(); shared.sections.delete(id); }
       for (const id of list) if (!shared.sections.has(id)) shared.sections.set(id, buildSection(id));
       shared.agents = list;
       shared.sel = pickAgent(shared.sel, list, focusAgent);
@@ -1630,6 +1687,19 @@ function tabDropIndex(centers, x) {
       const dl = tab.diff ? null : iconButton("download", t("Download"), () => download(tab.root, tab.path, tab.agent));
       const refresh = iconButton("refresh", t("Refresh"), () => entry.render());
       entry.actions = actions;
+      // A diff tab whose file changed after it was drawn: the same Refresh button turns accent-coloured and says "Reload" (a status
+      // line announces it); it is never reloaded by itself.
+      const stale = el("span", "fp-sronly");
+      stale.setAttribute("role", "status");
+      const staleWord = el("span", "fp-reloadword", t("Reload"));
+      entry.setStale = (on) => {
+        refresh.classList.toggle("fp-stale", on);
+        if (on) { refresh.append(staleWord); } else staleWord.remove();
+        refresh.title = on ? t("The file changed. Reload to see the new diff.") : t("Refresh");
+        refresh.setAttribute("aria-label", on ? t("The file changed. Reload to see the new diff.") : t("Refresh"));
+        stale.textContent = on ? t("The file changed. Reload to see the new diff.") : "";
+      };
+      if (tab.diff) actions.append(stale);
       const keep = iconButton("check", t("Keep tab"), () => keepTab(tab.id));
       entry.syncKeep = () => { keep.hidden = !tab.preview; panel.classList.toggle("fp-doc-preview", Boolean(tab.preview)); };
       entry.syncKeep();
@@ -1649,6 +1719,8 @@ function tabDropIndex(centers, x) {
           hooks: {
             show: (id) => activate(id), close: (id) => closeTab(id), tabsChanged: () => renderTabs(),
             retitle: (changed) => { docName.textContent = changed.name; },
+            stale: (on) => entry.setStale(on),
+            shown: () => isOpen() && store.active === tab.id && document.visibilityState !== "hidden",
           },
         });
       }
@@ -1984,6 +2056,7 @@ function tabDropIndex(centers, x) {
       setOpen(open && !isNarrow(), { remember: false });
       renderTabs();
       window.addEventListener("resize", () => { if (isOpen()) applyWidth(currentWidth()); });
+      document.addEventListener("visibilitychange", syncRefreshes);
     }
 
     api.openCard = openCard;

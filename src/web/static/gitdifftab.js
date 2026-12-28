@@ -7,6 +7,10 @@
   const defaultT = (text, values) => String(text).replace(/\{(\w+)\}/g, (_, key) => values?.[key] ?? "");
   const KINDS = ["staged", "unstaged", "net"];
   const BRANCH = "branch", COMMIT = "commit";
+  const KEEP_MAX = 4, KEEP_BYTES = 1024 * 1024;   // per tab; the budget is serialized UTF-8 bytes, not heap
+  const encoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
+  // UTF-8 length of a string: `.length` counts UTF-16 code units, which undercounts every non-ASCII character
+  const utf8Bytes = (text) => (encoder ? encoder.encode(text).length : unescape(encodeURIComponent(text)).length);
   const FULL_OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
   const MAX_PARENT = 999;
   const validCommit = (commit) => typeof commit === "string" && FULL_OID.test(commit);
@@ -109,13 +113,41 @@
   // One descendant: a DOM selector in the browser, a predicate on the tiny fake DOM of the tests.
   const pick = (node, test, selector) => (typeof node.querySelector === "function" ? node.querySelector(selector) : node.all(test)[0]);
 
-  function createDiffTab({ client, t = defaultT, el, icon = null, tab, createViewer, onSelect = () => {} }) {
+  function createDiffTab({ client, t = defaultT, el, icon = null, tab, createViewer, onSelect = () => {}, onStale = () => {}, onLife = () => {} }) {
     const element = el("div", "fp-diff");
     element.setAttribute("tabindex", "-1");   // a stable place for the focus while the diff is read or when it fails (no tab stop)
-    const state = { status: "idle", error: null };
+    // `baseline`: the X-Git-File-State of the answer on screen ({ file, kind, value }), only for a local kind; `stale`: the file
+    // changed after it was drawn. The person decides when to reload: nothing replaces the diff by itself.
+    const state = { status: "idle", error: null, baseline: null, stale: false };
     const viewer = createViewer({ onChange: () => syncToolbar() });
     viewer.element.hidden = true;
-    let token = 0, abort = null, focusKind = null, wantViewer = false;
+    // Commit diffs kept only to be revalidated (never shown before the server confirms them with a 304): in memory for this tab, at
+    // most KEEP_MAX answers and KEEP_BYTES of text, keyed by agent, root, project, commit, parent and file; dropped on any error and
+    // when the tab is disposed.
+    const kept = new Map();
+    let keptBytes = 0;
+    const keptKey = (r) => JSON.stringify([tab.agent, tab.root, tab.path, r.commit, r.parent ?? null, r.file]);
+    const keptClear = () => { kept.clear(); keptBytes = 0; };
+    function keptPut(key, answer, validator) {
+      const old = kept.get(key);
+      if (old) { keptBytes -= old.size; kept.delete(key); }
+      if (!validator) return;
+      const size = utf8Bytes(JSON.stringify(answer));
+      if (size > KEEP_BYTES) return;
+      kept.set(key, { answer, validator, size });
+      keptBytes += size;
+      while (kept.size > KEEP_MAX || keptBytes > KEEP_BYTES) { const first = kept.keys().next().value; keptBytes -= kept.get(first).size; kept.delete(first); }
+    }
+    let token = 0, abort = null, focusKind = null, wantViewer = false, shown = null, pendingKeep = null, wasStale = false;
+    const LOCAL = (kind) => KINDS.includes(kind);
+    function setStale(on) { if (state.stale === on) return; state.stale = on; onStale(on); onLife(); }
+    // The file changed since the drawn answer was read (only against the baseline it was asked for).
+    function markStale(from) {
+      if (state.status !== "ready" || !state.baseline || !from || from.file !== state.baseline.file || from.kind !== state.baseline.kind) return false;
+      if (from.file !== tab.diff.file || from.kind !== kindNow()) return false;
+      setStale(true);
+      return true;
+    }
     // Is the focus inside this tab (its own node, the viewer, a button)?
     const holdsFocus = () => Boolean(element.focused || viewer.element.focused || (typeof document !== "undefined" && document.activeElement && typeof element.contains === "function" && element.contains(document.activeElement)));
     // After a Git list opened this tab: the viewer when it is drawn, otherwise the tab itself, and the viewer when the answer
@@ -240,6 +272,13 @@
       const want = kindNow();
       const ctl = new AbortController();
       abort = ctl;
+      // a reload of the diff on screen keeps the reader's place; another file or kind starts at the top
+      if (state.status === "ready") pendingKeep = shown && shown.file === tab.diff.file && shown.kind === want ? { block: viewer.state.block, top: viewer.element.scrollTop || 0, left: viewer.element.scrollLeft || 0 } : null;
+      else if (!(shown && shown.file === tab.diff.file && shown.kind === want)) pendingKeep = null;
+      wasStale = wasStale || state.stale;
+      state.baseline = null;
+      setStale(false);
+      onLife();
       state.status = "loading";
       state.error = null;
       if (!wantViewer && holdsFocus()) wantViewer = true;   // a refresh: the viewer is hidden while reading, so keep the focus in the tab
@@ -250,11 +289,30 @@
       let request;
       try { request = requestOf({ file: tab.diff.file, kind: want, ref: tab.diff.ref, commit: tab.diff.commit, parent: tab.diff.parent }); } catch (error) { fail(Object.assign(error, invalidReason(want)), mine); return; }
       let pending;
-      try { pending = Promise.resolve(client.gitDiff(tab.agent, tab.root, tab.path, request, { signal: ctl.signal })); } catch (error) { fail(error, mine); return; }
+      const onFileState = LOCAL(want) ? (value) => { if (value && token === mine) state.baseline = { file: request.file, kind: want, value }; } : undefined;
+      const key = want === COMMIT && typeof client.gitDiffConditional === "function" ? keptKey(request) : null;
+      const before = key ? kept.get(key) : null;
+      try {
+        pending = key
+          ? Promise.resolve(client.gitDiffConditional(tab.agent, tab.root, tab.path, request, { signal: ctl.signal, ...(before ? { validator: before.validator } : {}) })).then((reply) => {
+            if (token !== mine) return null;
+            if (reply.notModified) {
+              if (!before) throw Object.assign(new Error("unexpected answer"), { reason: "unexpected_answer" });   // a 304 nobody asked for
+              keptPut(key, before.answer, reply.validator || before.validator);
+              return before.answer;
+            }
+            keptPut(key, reply.data, reply.validator);
+            return reply.data;
+          })
+          : Promise.resolve(client.gitDiff(tab.agent, tab.root, tab.path, request, { signal: ctl.signal, onFileState }));
+      } catch (error) { if (key) keptClear(); fail(error, mine); return; }
       pending.then((answer) => {
         if (token !== mine) return;
         if (!answer || answer.kind !== want || answer.file !== tab.diff.file || (want === BRANCH && !answeredRef(answer, request.ref)) || (want === COMMIT && !answeredCommit(answer, request))) throw Object.assign(new Error("unexpected answer"), { reason: "unexpected_answer" });
-        viewer.show(answer);
+        viewer.show(answer, pendingKeep);
+        pendingKeep = null;
+        wasStale = false;
+        shown = { file: tab.diff.file, kind: want };
         state.status = "ready";
         element.removeAttribute("aria-busy");
         let extra = null;
@@ -266,13 +324,19 @@
         viewer.element.hidden = false;
         if (wantViewer && holdsFocus()) viewer.element.focus?.();
         wantViewer = false;
+        onLife();
       }).catch((error) => fail(error, mine));
     }
     function fail(error, mine) {
       if (token !== mine || state.status === "disposed") return;
       if (error?.name === "AbortError") return;
+      keptClear();
       state.status = "error";
       state.error = error;
+      state.baseline = null;
+      pendingKeep = null;
+      shown = null;
+      onLife();
       element.removeAttribute("aria-busy");
       viewer.element.hidden = true;
       wantViewer = false;
@@ -292,20 +356,55 @@
     function dispose() {
       if (state.status === "disposed") return;
       stop();
+      keptClear();
       state.status = "disposed";
+      onLife();
       viewer.destroy();
       element.replaceChildren();
       element.removeAttribute("aria-busy");
     }
-    return { element, state, load, select, focusSelector, focusContent, setActive, dispose };
+    return { element, state, load, markStale, select, focusSelector, focusContent, setActive, dispose };
+  }
+
+  // The background check of one open local diff (staged, unstaged or net): while the tab is shown (`shown()`), it reads the status
+  // with the file and kind of the diff on screen (the status refresh of gitstatusrefresh.js, one read at a time, 3 s apart, no
+  // approval dialog) and compares the X-Git-File-State with the baseline of the drawn answer. A difference only marks the tab
+  // stale; it never reloads. Call `sync()` whenever the controller, the tab or its visibility changed. A baseline-less, failed,
+  // loading, stale or non-local diff has no check; a new baseline starts a new one (an old read can not decide for it).
+  function createStaleWatch({ client, ctl, tab, shown, Refresh, timers }) {
+    let cur = null;
+    function drop() { if (cur) { cur.refresh.dispose(); cur = null; } }
+    function start(base, key) {
+      const place = { root: tab.root, path: tab.path };
+      const changes = { state: { agent: tab.agent, key: "diff", status: "ready", data: {}, place }, applyRefresh(data) { changes.state.data = data; return true; } };
+      const refresh = Refresh.createStatusRefresh({ client, changes, timers, onFileState: (value, target) => {
+        if (target && target.file === base.file && target.kind === base.kind && value !== base.value) { drop(); ctl.markStale({ file: base.file, kind: base.kind }); }
+      } });
+      refresh.setTarget({ file: base.file, kind: base.kind });
+      cur = { key, refresh };
+    }
+    function sync() {
+      const base = ctl.state.baseline;
+      const want = ctl.state.status === "ready" && !ctl.state.stale && base && KINDS.includes(tab.diff.kind) && base.kind === tab.diff.kind && base.file === tab.diff.file;
+      if (!want) { drop(); return; }
+      const key = `${base.file}|${base.kind}|${base.value}`;
+      if (cur && cur.key !== key) drop();
+      if (!cur) start(base, key);
+      cur.refresh.setView({ visible: Boolean(shown()), open: true });
+    }
+    return { sync, dispose: drop, running: () => Boolean(cur) };
   }
 
   // The panel of a diff tab: a controller mounted in the document body of `entry`. The selector retargets the tab in the store;
   // `hooks` are what only the panel can do: show(id), close(id), tabsChanged(), retitle(tab). Null for a tab without a diff.
   function mountPanel({ store, tab, entry, client, t = defaultT, el, icon = null, createViewer, hooks }) {
     if (!tab?.diff) return null;
+    const Refresh = root.GitStatusRefresh;
+    const watch = Refresh && hooks.shown ? createStaleWatch({ client, tab, shown: hooks.shown, Refresh, timers: hooks.timers, ctl: { get state() { return ctl.state; }, markStale: (from) => ctl.markStale(from) } }) : null;
     const ctl = createDiffTab({
       client, t, el, icon, tab, createViewer,
+      onStale: (on) => hooks.stale?.(on),
+      onLife: () => watch?.sync(),
       onSelect(kind) {
         const result = store.retarget(tab.id, { kind }, tabName(tab.diff.file, kind, t, nameExtra(tab.diff)));
         if (!result) return;
@@ -319,11 +418,12 @@
     entry.render = () => ctl.load();
     entry.focusContent = () => ctl.focusContent();
     entry.setActive = (on) => ctl.setActive(on);
-    entry.dispose = () => ctl.dispose();
+    entry.dispose = () => { watch?.dispose(); ctl.dispose(); };
+    entry.syncWatch = () => watch?.sync();
     return ctl;
   }
 
-  const api = { mountPanel, plan, branchPlan, commitPlan, nameExtra, validRef, requestOf, card, tabName, title, createDiffTab, KINDS };
+  const api = { createStaleWatch, mountPanel, plan, branchPlan, commitPlan, nameExtra, validRef, requestOf, card, tabName, title, createDiffTab, KINDS };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.GitDiffTab = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

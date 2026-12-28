@@ -1133,3 +1133,327 @@ test("focus: only a real click on a tab button moves focus into its diff content
   assert.doesNotMatch(src.match(/function activate\([\s\S]*?\n    \}\n/)[0], /focusContent/);   // activate itself (restore, history, keys) never takes focus
   assert.doesNotMatch(src.match(/function closeTab\([\s\S]*?\n    \}\n/)[0], /focusContent/);
 });
+
+// ---- G05.3: the baseline of the answer on screen, the stale state and the explicit reload
+function staleRig(kind = "unstaged") {
+  const tab = { agent: "example_agent", root: "backend:orion", path: "app", diff: { file: "src/a.py", kind, mixed: false } };
+  const requests = [], flags = [];
+  const client = { gitDiff(agent, root, repo, request, init) { const d = deferred(); const rec = { request, init, d }; requests.push(rec); init.signal.addEventListener?.("abort", () => d.reject(Object.assign(new Error("aborted"), { name: "AbortError" }))); return d.promise; } };
+  const viewer = fakeViewer();
+  const shownWith = [];
+  viewer.show = (a, again) => { shownWith.push(again); viewer.shown.push(a); };
+  const ctl = gd.createDiffTab({ client, t, el, tab, createViewer: () => viewer, onStale: (on) => flags.push(on) });
+  return { tab, requests, viewer, ctl, flags, shownWith };
+}
+const readWith = async (r, i, value, kind = "unstaged") => { r.requests[i].init.onFileState?.(value); r.requests[i].d.resolve(answer("src/a.py", kind)); await settle(); };
+
+test("client gitDiff reports the file state header of the answer and ignores a missing one", async () => {
+  const seen = [];
+  const reply = (h) => ({ ok: true, status: 200, headers: { get: (k) => h[k] ?? null }, json: async () => ({ ok: 1 }) });
+  const replies = [reply({ "X-Git-File-State": "fs1-abc" }), reply({})];
+  const client = fp.createFilesClient({ fetchFn: async () => replies.shift(), confirm: async () => true });
+  await client.gitDiff("example_agent", "backend:orion", "app", { file: "a.py", kind: "net" }, { onFileState: (v) => seen.push(v) });
+  await client.gitDiff("example_agent", "backend:orion", "app", { file: "a.py", kind: "net" }, { onFileState: (v) => seen.push(v) });
+  assert.deepEqual(seen, ["fs1-abc"]);
+});
+
+test("stale: the baseline comes from the answer on screen; a local kind asks for it, a branch or commit never does", async () => {
+  const r = staleRig();
+  r.ctl.load();
+  assert.equal(typeof r.requests[0].init.onFileState, "function");
+  await readWith(r, 0, "fs1-one");
+  assert.deepEqual(r.ctl.state.baseline, { file: "src/a.py", kind: "unstaged", value: "fs1-one" });
+  const b = staleRig("branch");
+  b.tab.diff.ref = "main";
+  b.ctl.load();
+  assert.equal(b.requests[0].init.onFileState, undefined);
+});
+
+test("stale: markStale only for the file and kind on screen; the diff itself is never replaced", async () => {
+  const r = staleRig();
+  r.ctl.load();
+  await readWith(r, 0, "fs1-one");
+  assert.equal(r.ctl.markStale({ file: "src/other.py", kind: "unstaged" }), false);
+  assert.equal(r.ctl.markStale({ file: "src/a.py", kind: "net" }), false);
+  assert.equal(r.ctl.state.stale, false);
+  assert.equal(r.ctl.markStale({ file: "src/a.py", kind: "unstaged" }), true);
+  assert.deepEqual(r.flags, [true]);
+  assert.equal(r.requests.length, 1, "no request");
+  assert.equal(r.viewer.shown.length, 1, "no redraw");
+  assert.equal(r.viewer.element.hidden, false);
+});
+
+test("stale: no baseline (loading, error, or no header) cannot become stale", async () => {
+  const r = staleRig();
+  r.ctl.load();
+  assert.equal(r.ctl.markStale({ file: "src/a.py", kind: "unstaged" }), false);
+  await readWith(r, 0, undefined);
+  assert.equal(r.ctl.state.baseline, null);
+  assert.equal(r.ctl.markStale({ file: "src/a.py", kind: "unstaged" }), false);
+});
+
+test("reload: clears stale at once, keeps the reading position, takes a new baseline; a failure keeps nothing stale", async () => {
+  const r = staleRig();
+  r.ctl.load();
+  await readWith(r, 0, "fs1-one");
+  r.viewer.element.scrollTop = 420; r.viewer.state.block = 2;
+  r.ctl.markStale({ file: "src/a.py", kind: "unstaged" });
+  r.ctl.load();
+  assert.equal(r.ctl.state.stale, false);
+  assert.deepEqual(r.flags, [true, false]);
+  await readWith(r, 1, "fs1-two");
+  assert.deepEqual(r.shownWith[1], { block: 2, top: 420, left: 0 }, "the viewer is asked to keep the place");
+  assert.equal(r.ctl.state.baseline.value, "fs1-two");
+  assert.equal(r.shownWith[0], null, "the first read starts at the top");
+  r.ctl.load();
+  r.requests[2].d.reject(Object.assign(new Error("x"), { reason: "file_diff_not_found" }));
+  await settle();
+  assert.equal(r.ctl.state.status, "error");
+  assert.equal(r.ctl.state.baseline, null);
+  assert.equal(r.ctl.state.stale, false);
+});
+
+test("reload: a late answer of an older read never sets the baseline or the position", async () => {
+  const r = staleRig();
+  r.ctl.load();
+  await readWith(r, 0, "fs1-one");
+  r.ctl.load();
+  r.ctl.load();
+  r.requests[1].init.onFileState?.("fs1-old");
+  r.requests[1].d.resolve(answer("src/a.py", "unstaged"));
+  await settle();
+  assert.equal(r.ctl.state.status, "loading");
+  assert.equal(r.ctl.state.baseline, null);
+  await readWith(r, 2, "fs1-new");
+  assert.equal(r.ctl.state.baseline.value, "fs1-new");
+});
+
+test("reload: another kind of the same file starts at the top", async () => {
+  const r = staleRig("net");
+  r.tab.diff.mixed = true;
+  r.ctl.load();
+  await readWith(r, 0, "fs1-net", "net");
+  r.viewer.element.scrollTop = 300;
+  r.tab.diff.kind = "staged";
+  r.ctl.load();
+  await readWith(r, 1, "fs1-staged", "staged");
+  assert.equal(r.shownWith[1], null);
+});
+
+// ---- G05.3: the background check of the open local diff
+const { createStatusRefresh } = require(path.join(STATIC, "gitstatusrefresh.js"));
+function watchRig({ shownNow = true, kind = "unstaged" } = {}) {
+  const r = staleRig(kind);
+  const polls = [];
+  const client = { gitStatusConditional: (agent, root, repo, opts) => { const d = deferred(); polls.push({ agent, root, repo, opts, d }); opts.signal?.addEventListener?.("abort", () => d.reject(Object.assign(new Error("aborted"), { name: "AbortError" }))); return d.promise; } };
+  const timers = { list: [], set(fn) { const x = { fn, live: true }; this.list.push(x); return x; }, clear(x) { x.live = false; } };
+  const flags = { shown: shownNow };
+  const watch = gd.createStaleWatch({ client, tab: r.tab, shown: () => flags.shown, Refresh: { createStatusRefresh }, timers, ctl: { get state() { return r.ctl.state; }, markStale: (f) => r.ctl.markStale(f) } });
+  return { ...r, polls, timers, flags, watch, fire: () => timers.list.filter((x) => x.live).pop().fn() };
+}
+const flushP = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+
+test("watch: starts only with a baseline of the drawn local diff, polls with its file and kind, and a changed state marks it stale once", async () => {
+  const w = watchRig();
+  w.ctl.load();
+  w.watch.sync();
+  assert.equal(w.watch.running(), false, "nothing drawn yet");
+  await readWith(w, 0, "fs1-one");
+  w.watch.sync();
+  assert.equal(w.watch.running(), true);
+  assert.equal(w.polls.length, 1, "immediate read");
+  assert.deepEqual([w.polls[0].opts.file, w.polls[0].opts.kind], ["src/a.py", "unstaged"]);
+  w.polls[0].d.resolve({ notModified: false, data: {}, validator: 'W/"x"', fileState: "fs1-one" });
+  await flushP();
+  assert.equal(w.ctl.state.stale, false, "same state: nothing");
+  w.fire();
+  w.polls[1].d.resolve({ notModified: true, data: null, validator: 'W/"x"', fileState: "fs1-two" });
+  await flushP();
+  assert.equal(w.ctl.state.stale, true);
+  assert.equal(w.watch.running(), false, "the watch stops: the person reloads");
+  assert.equal(w.requests.length, 1, "the diff itself was not read again");
+  assert.equal(w.viewer.shown.length, 1);
+});
+
+test("watch: hidden tab polls nothing and cancels the read; showing it again resumes at once", async () => {
+  const w = watchRig();
+  w.ctl.load();
+  await readWith(w, 0, "fs1-one");
+  w.watch.sync();
+  assert.equal(w.polls.length, 1);
+  w.flags.shown = false;
+  w.watch.sync();
+  assert.equal(w.polls[0].opts.signal.aborted, true);
+  w.flags.shown = true;
+  w.watch.sync();
+  assert.equal(w.polls.length, 2);
+  w.watch.sync();
+  assert.equal(w.polls.length, 2, "the same view again does not read twice");
+});
+
+test("watch: a new baseline (reload) restarts it; an answer asked against the old one cannot mark the new diff", async () => {
+  const w = watchRig();
+  w.ctl.load();
+  await readWith(w, 0, "fs1-one");
+  w.watch.sync();
+  const old = w.polls[0];
+  w.ctl.load();
+  w.watch.sync();
+  assert.equal(w.watch.running(), false, "loading: no check");
+  assert.equal(old.opts.signal.aborted, true);
+  old.d.resolve({ notModified: false, data: {}, validator: null, fileState: "fs1-zzz" });
+  await readWith(w, 1, "fs1-two");
+  w.watch.sync();
+  assert.equal(w.ctl.state.stale, false);
+  assert.equal(w.polls.length, 2);
+  assert.equal(w.watch.running(), true);
+});
+
+test("watch: branch, commit, error and no-header diffs never start a check; dispose stops it", async () => {
+  const b = watchRig({ kind: "branch" });
+  b.tab.diff.ref = "main";
+  b.ctl.load();
+  b.requests[0].d.resolve(answer("src/a.py", "branch", { reference: { name: "main", commit: "a".repeat(40) }, merge_base: "b".repeat(40) }));
+  await settle();
+  b.watch.sync();
+  assert.equal(b.watch.running(), false);
+  const n = watchRig();
+  n.ctl.load();
+  await readWith(n, 0, undefined);
+  n.watch.sync();
+  assert.equal(n.watch.running(), false);
+  const w = watchRig();
+  w.ctl.load();
+  await readWith(w, 0, "fs1-one");
+  w.watch.sync();
+  w.watch.dispose();
+  assert.equal(w.polls[0].opts.signal.aborted, true);
+  assert.equal(w.watch.running(), false);
+});
+
+test("watch: a revoked access (4xx) stops quietly: no dialog, the diff stays and is not marked", async () => {
+  const w = watchRig();
+  w.ctl.load();
+  await readWith(w, 0, "fs1-one");
+  w.watch.sync();
+  w.polls[0].d.reject(Object.assign(new Error("approval_required"), { status: 403 }));
+  await flushP();
+  assert.equal(w.ctl.state.stale, false);
+  assert.equal(w.ctl.state.status, "ready");
+});
+
+test("the panel wires the check through hooks.shown (panel open, this tab active, page visible) and disposes it", () => {
+  const src = fs.readFileSync(path.join(STATIC, "filepanel.js"), "utf8");
+  assert.match(src, /shown: \(\) => isOpen\(\) && store\.active === tab\.id && document\.visibilityState !== "hidden"/);
+  assert.match(src, /for \(const entry of panels\.values\(\)\) entry\.syncWatch\?\.\(\)/);
+});
+
+// ---- revalidation of a commit file diff: a kept answer is shown only after the server said 304 to its validator
+function commitRig(script, { parent = 1 } = {}) {
+  const tab = { agent: "example_agent", root: "backend:orion", path: "app", diff: { file: "src/a.py", kind: "commit", mixed: false, commit: "a".repeat(40), parent } };
+  const calls = [];
+  const client = { gitDiffConditional: (agent, root, repo, request, opts = {}) => { calls.push({ request, validator: opts.validator || null, signal: opts.signal }); return script(calls.length, request); } };
+  const viewer = fakeViewer();
+  const ctl = gd.createDiffTab({ client, t, el, tab, createViewer: () => viewer });
+  return { tab, calls, viewer, ctl };
+}
+const commitAnswer = (extra = {}) => answer("src/a.py", "commit", { commit: "a".repeat(40), parent: 1, base: "b".repeat(40), ...extra });
+const okReply = (data, validator) => ({ notModified: false, data, validator });
+const sameReply = (validator) => ({ notModified: true, data: null, validator });
+
+test("commit diff: a reload sends the validator and draws the kept answer only after a 304", async () => {
+  const d = deferred();
+  const { calls, viewer, ctl } = commitRig((n) => (n === 1 ? okReply(commitAnswer(), 'W/"gd1-a"') : d.promise));
+  ctl.load(); await settle();
+  assert.equal(ctl.state.status, "ready");
+  const shownBefore = viewer.shown.length;
+  ctl.load(); await settle();
+  assert.equal(ctl.state.status, "loading");
+  assert.equal(viewer.shown.length, shownBefore, "nothing is drawn while the revalidation runs");
+  d.resolve(sameReply('W/"gd1-a"')); await settle();
+  assert.equal(ctl.state.status, "ready");
+  assert.equal(viewer.shown.length, shownBefore + 1);
+  assert.deepEqual(calls.map((c) => c.validator), [null, 'W/"gd1-a"']);
+});
+
+test("commit diff: a changed answer replaces the kept one; a 200 without a tag keeps nothing", async () => {
+  const { calls, ctl } = commitRig((n) => (n === 1 ? okReply(commitAnswer(), 'W/"gd1-a"') : n === 2 ? okReply(commitAnswer({ changed: false }), null) : okReply(commitAnswer(), 'W/"gd1-c"')));
+  for (let i = 0; i < 3; i++) { ctl.load(); await settle(); }
+  assert.deepEqual(calls.map((c) => c.validator), [null, 'W/"gd1-a"', null]);
+});
+
+test("commit diff: an error or a 304 nobody asked for drops everything kept", async () => {
+  const { calls, ctl } = commitRig((n) => (n === 1 ? okReply(commitAnswer(), 'W/"gd1-a"') : n === 2 ? Promise.reject(Object.assign(new Error("x"), { status: 403, code: "approval_required" })) : n === 3 ? sameReply("x") : okReply(commitAnswer(), 'W/"gd1-z"')));
+  ctl.load(); await settle();
+  ctl.load(); await settle();
+  assert.equal(ctl.state.status, "error");
+  ctl.load(); await settle();
+  assert.equal(calls[2].validator, null);
+  assert.equal(ctl.state.status, "error", "the unrequested 304 is refused");
+});
+
+test("commit diff: the kept answers are bounded in count and bytes and dropped on dispose", async () => {
+  const { tab, calls, ctl } = commitRig((n) => okReply(commitAnswer({ pad: "x".repeat(n === 5 ? 2 * 1024 * 1024 : 10) }), `W/"gd1-${n}"`));
+  ctl.load(); await settle();
+  for (let i = 0; i < 6; i++) { tab.diff.file = `src/f${i}.py`; ctl.load(); await settle(); }
+  const last = calls.length;
+  tab.diff.file = "src/a.py"; ctl.load(); await settle();
+  assert.equal(calls[last].validator, null, "the oldest of more than four was dropped");
+  ctl.dispose();
+  tab.diff.file = "src/a.py"; ctl.load(); await settle();
+  assert.equal(calls.length, last + 1, "a disposed controller reads nothing");
+});
+
+test("commit diff: parent and file scope the validator; other kinds never use the conditional call", async () => {
+  const { tab, calls, ctl } = commitRig((n) => okReply(commitAnswer({ parent: tab2.diff.parent, file: tab2.diff.file }), `W/"gd1-${n}"`));
+  var tab2 = tab;
+  ctl.load(); await settle();
+  tab.diff.parent = 2; ctl.load(); await settle();
+  assert.equal(calls[1].validator, null);
+  const plain = rig({ kind: "unstaged", mixed: false });
+  plain.ctl.load();
+  assert.equal(plain.requests.length, 1, "a local kind still reads with gitDiff");
+});
+
+test("commit diff: a late 304 of a cancelled read is dropped", async () => {
+  const d = deferred();
+  const { viewer, ctl } = commitRig((n) => (n === 1 ? okReply(commitAnswer(), 'W/"gd1-a"') : d.promise));
+  ctl.load(); await settle();
+  const shown = viewer.shown.length;
+  ctl.load(); ctl.dispose();
+  d.resolve(sameReply('W/"gd1-a"')); await settle();
+  assert.equal(viewer.shown.length, shown);
+});
+
+test("the files client: conditional diff sends If-None-Match, reads a 304, retries a grant without the validator, never asks in the background", async () => {
+  const seen = []; let granted = false, prompts = 0;
+  const hdr = (h) => ({ get: (k) => h[k] ?? null });
+  const mk = (rules) => fp.createFilesClient({ fetchFn: async (url, init = {}) => { seen.push({ url, inm: init.headers?.["If-None-Match"] || null }); return rules(url, init); }, confirm: async () => { prompts++; return true; } });
+  const c1 = mk((url, init) => (init.headers?.["If-None-Match"] ? { ok: false, status: 304, headers: hdr({ ETag: 'W/"gd1-a"' }), json: async () => { throw new Error("no body"); } } : { ok: true, status: 200, headers: hdr({ ETag: 'W/"gd1-a"' }), json: async () => ({ ok: 1 }) }));
+  const req = { file: "a.py", kind: "commit", commit: "a".repeat(40), parent: 1 };
+  assert.deepEqual((({ notModified, validator, data }) => [notModified, validator, data])(await c1.gitDiffConditional("example_agent", "backend:orion", "app", req)), [false, 'W/"gd1-a"', { ok: 1 }]);
+  assert.equal((await c1.gitDiffConditional("example_agent", "backend:orion", "app", req, { validator: 'W/"gd1-a"' })).notModified, true);
+  assert.ok(seen[0].url.includes("kind=commit") && seen[0].url.includes("parent=1"));
+  seen.length = 0;
+  const c2 = mk((url) => (url.includes("/grant") ? (granted = true, { ok: true, status: 200, headers: hdr({}), json: async () => ({}) }) : granted ? { ok: true, status: 200, headers: hdr({ ETag: 'W/"gd1-b"' }), json: async () => ({ ok: 2 }) } : { ok: false, status: 403, headers: hdr({}), json: async () => ({ error: "approval_required", backend: "orion" }) }));
+  const got = await c2.gitDiffConditional("example_agent", "backend:orion", "app", req, { validator: 'W/"gd1-old"' });
+  assert.equal(prompts, 1);
+  assert.deepEqual(seen.filter((s) => s.url.includes("git/diff")).map((s) => s.inm), ['W/"gd1-old"', null]);
+  assert.equal(got.data.ok, 2);
+  granted = false; prompts = 0;
+  await assert.rejects(c2.gitDiffConditional("example_agent", "backend:orion", "app", req, { ask: false }), (e) => e.status === 403);
+  assert.equal(prompts, 0);
+});
+
+test("commit diff: the byte budget counts UTF-8 bytes, not UTF-16 code units", async () => {
+  // 400k CJK characters: 400k code units (under the 1 MiB cap) but 1.2 MB in UTF-8 (over it): never kept
+  const wide = commitRig((n) => okReply(commitAnswer({ pad: "\u6f22".repeat(400000) }), `W/"gd1-${n}"`));
+  wide.ctl.load(); await settle();
+  wide.ctl.load(); await settle();
+  assert.deepEqual(wide.calls.map((c) => c.validator), [null, null], "an answer over the byte cap is not kept");
+  // the same count of ASCII characters is 400 KB: kept
+  const narrow = commitRig((n) => okReply(commitAnswer({ pad: "a".repeat(400000) }), `W/"gd1-${n}"`));
+  narrow.ctl.load(); await settle();
+  narrow.ctl.load(); await settle();
+  assert.equal(narrow.calls[1].validator, 'W/"gd1-1"');
+});

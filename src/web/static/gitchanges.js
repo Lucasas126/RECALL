@@ -2,8 +2,8 @@
 // model) of what it draws, as a grouped list or as a tree of the changed paths only. No DOM here: filepanel.js draws it.
 // The controller takes the files client as an argument, so the Node tests run it with a fake one.
 //
-// Rules it keeps: the status is read only on an explicit action (open the section, refresh), never on a timer and never
-// while browsing; an answer that arrives after the person moved on, switched agent or project is dropped; every number shown
+// Rules it keeps: the status is read on an explicit action (open the section, refresh); the only timer is the local-mode
+// background refresh of gitstatusrefresh.js, which hands a changed answer to applyRefresh; never while browsing; an answer that arrives after the person moved on, switched agent or project is dropped; every number shown
 // is counted from the entries received, none is invented; a partial answer is never presented as a complete one.
 "use strict";
 
@@ -87,7 +87,7 @@
     const token = { load: 0, cmp: 0 };
     const fresh = () => ({ mode: "work", ref: DEFAULT_REF, compare: { status: "idle", data: null, error: null }, foldedCompare: new Set(), foldedGroups: new Set(), place: null });
     const state = { agent: "", key: "", status: "idle", data: null, error: null, view: "list", folded: new Set(), ...fresh() };
-    const emit = () => onChange(state);
+    const emit = (info) => onChange(state, info);   // `info.background`: a refresh of the data in place, nothing the person did
     const keyOf = (rootId, path) => `${rootId}|${GitProjects.cleanPath(path)}`;
 
     // Forget everything (another agent or project): a late answer of the old one is dropped.
@@ -117,6 +117,16 @@
         emit();
         return null;
       }
+    }
+    // A background refresh answered with a changed status: it replaces the data of the snapshot it was asked against, only while
+    // that snapshot is still the one shown (same agent, project and data, no explicit read running). Folds and groups are kept.
+    // Returns whether the screen changed; an identical answer changes nothing and draws nothing.
+    function applyRefresh(data, from) {
+      if (state.agent !== from.agent || state.key !== from.key || state.data !== from.data || state.status !== "ready") return false;
+      if (JSON.stringify(state.data) === JSON.stringify(data)) return false;
+      state.data = data;
+      emit({ background: true });
+      return true;
     }
     // The person left the project: an unfinished read is dropped.
     function forget() { token.load++; token.cmp++; Object.assign(state, { key: "", status: "idle", data: null, error: null, folded: new Set(), ...fresh() }); emit(); }
@@ -169,7 +179,7 @@
     // A group of the grouped list (staged, not staged...): open until the person folds it. Kept in memory with the project, never stored.
     function toggleGroup(id) { if (state.foldedGroups.has(id)) state.foldedGroups.delete(id); else state.foldedGroups.add(id); emit(); }
     function setAllFolders(paths, folded) { state[foldKey()] = folded ? new Set(paths) : new Set(); emit(); }
-    return { state, reset, load, loadCompare, forget, setMode, setRef, refresh, setView, toggleFolder, toggleGroup, setAllFolders };
+    return { state, reset, load, applyRefresh, loadCompare, forget, setMode, setRef, refresh, setView, toggleFolder, toggleGroup, setAllFolders };
   }
 
   // One file of a comparison: the status mark (centred, never staged-styled), the + and − texts from the answer, a word in place of

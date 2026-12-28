@@ -18,6 +18,7 @@
   const pad = (n) => String(n).padStart(2, "0");
   const shortSha = (sha) => String(sha || "").slice(0, SHORT_SHA);
   const byName = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  const CACHE_MAX = 8;
   const isFullOid = (value) => typeof value === "string" && FULL_OID.test(value);
 
   // "2026-12-25 11:00 UTC": the same everywhere. A missing time says nothing.
@@ -33,9 +34,22 @@
     const state = { agent: "", ...blank() };
     const emit = () => onChange(state);
     const wipe = () => { token.load++; Object.assign(state, blank()); };
+    // Answers kept only to be revalidated: an entry is shown only after the server said 304 to its validator. In memory, per
+    // explorer, scoped to agent, root, project, commit and parent; at most CACHE_MAX (the oldest goes), dropped on any error,
+    // on another agent or project and when disposed.
+    const cache = new Map();
+    let scope = "";   // root|project of the kept answers, tracked apart from `state.place` (close() wipes that one)
+    const cacheKey = (agent, place, commit, parent) => JSON.stringify([agent, place.root, place.path, commit, parent ?? null]);
+    const remember = (key, data, validator) => {
+      cache.delete(key);
+      if (!validator) return;
+      cache.set(key, { data, validator });
+      while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
+    };
 
     // Forget everything (another agent): a late answer of the old state is dropped.
-    function reset(agent) { wipe(); state.agent = agent || ""; emit(); }
+    function reset(agent) { wipe(); cache.clear(); scope = ""; state.agent = agent || ""; emit(); }
+    function dispose() { wipe(); cache.clear(); scope = ""; emit(); }
     // The person went back or left the section or project: an unfinished read is dropped.
     function close() { wipe(); emit(); }
 
@@ -46,16 +60,26 @@
       Object.assign(state, { status: "loading", data: null, error: null, parent });
       emit();
       const live = () => token.load === mine && state.agent === agent && state.key === key && state.parent === parent;
+      const ckey = cacheKey(agent, place, commit, parent);
       try {
-        const data = await client.gitCommit(agent, place.root, place.path, commit, parent ?? undefined);
+        const kept = cache.get(ckey);
+        const reply = await client.gitCommitConditional(agent, place.root, place.path, commit, parent ?? undefined, kept ? { validator: kept.validator } : {});
         if (!live()) return null;
+        let data;
+        if (reply.notModified) {
+          // a 304 is only meaningful for a validator this controller sent
+          if (!kept) throw Object.assign(new Error("answer"), { reason: "commit_unreadable", status: 502 });
+          data = kept.data;
+        } else data = reply.data;
         const got = data?.commit;
         const echoed = got && got.commit === commit && (data.parent ?? null) === (parent ?? null) && Array.isArray(got.parents) && got.parents.length === state.parents.length;
-        if (!echoed) throw Object.assign(new Error("answer"), { reason: "commit_unreadable", status: 502 });
+        if (!echoed) { cache.delete(ckey); throw Object.assign(new Error("answer"), { reason: "commit_unreadable", status: 502 }); }
+        remember(ckey, data, reply.notModified ? reply.validator || kept.validator : reply.validator);
         Object.assign(state, { status: "ready", data, parents: got.parents });
         emit();
         return data;
       } catch (error) {
+        cache.clear();   // any failure (revoked access included) forgets every kept answer, whichever read it was
         if (!live()) return null;
         Object.assign(state, { status: "error", data: null, error: GitProjects.describeError(error, t) });
         emit();
@@ -68,6 +92,9 @@
       const commit = info?.commit;
       const parents = Array.isArray(info?.parents) ? info.parents : [];
       const place = { root: rootId, path: GitProjects.cleanPath(path) };
+      const now = `${place.root}|${place.path}`;
+      if (scope !== now) cache.clear();
+      scope = now;
       wipe();
       Object.assign(state, { key: `${rootId}|${place.path}|${commit}`, place, commit: String(commit || ""), parents });
       if (!isFullOid(commit) || !parents.every(isFullOid)) {
@@ -88,7 +115,7 @@
     function toggleFolder(path) { const set = foldSet(); if (set.has(path)) set.delete(path); else set.add(path); emit(); }
     function setAllFolders(paths, folded) { state.folded.set(String(state.parent ?? 0), folded ? new Set(paths) : new Set()); emit(); }
     function setCopy(value) { state.copy = value === "done" || value === "failed" ? value : ""; emit(); }
-    return { state, reset, close, open, setParent, retry, setView, toggleFolder, setAllFolders, setCopy };
+    return { state, reset, close, dispose, open, setParent, retry, setView, toggleFolder, setAllFolders, setCopy };
   }
 
   // What the commit detail draws. `opts.copy` overrides the copy note (tests).

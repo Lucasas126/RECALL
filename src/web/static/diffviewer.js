@@ -296,10 +296,11 @@
       nocontent: () => t("No content changes"),
     })[m.state]();
 
-    function show(answer) {
+    // `again` ({ block, top, left }): a reload of the same diff keeps the reader's position as the content is drawn again.
+    function show(answer, again = null) {
       if (state.status === "destroyed") throw new Error("the diff viewer is destroyed");
       const m = prepare(answer);   // before stopping: an invalid answer must not interrupt the render in progress
-      return start(m);
+      return start(m, again ? { block: again.block ?? -1, top: again.top || 0, left: again.left || 0, set: null } : null);
     }
 
     function start(m, again = null) {

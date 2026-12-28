@@ -13,9 +13,11 @@ from pydantic import BaseModel, ConfigDict
 
 from src.config.git_pins import GitPinsFull, validate_pin
 from src.service.files import BACKEND_PREFIX, FileError, FileGrants, FilePanel
+from src.service.git_projects import FILE_STATE_KINDS, commit_diff_validator, commit_validator, file_diff_request, status_validator
 from src.utils.file_kinds import file_kind
 
 SID_KEY = "files_sid"
+FILE_STATE_HEADER = "X-Git-File-State"
 
 
 class GrantIn(BaseModel):
@@ -34,6 +36,18 @@ def session_id(request: Request) -> str:
     if not sid:
         sid = request.session[SID_KEY] = uuid.uuid4().hex
     return sid
+
+
+def matches_validator(header: str | None, tag: str) -> bool:
+    """Weak comparison of an `If-None-Match` value (a list of entity tags or `*`) with `tag`; malformed items never match."""
+    if not header:
+        return False
+    opaque = tag.removeprefix("W/")
+    for item in header.split(","):
+        item = item.strip()
+        if item == "*" or item.removeprefix("W/") == opaque:
+            return True
+    return False
 
 
 def load_panel(service, agent: str, owner: str, grants: FileGrants, sid: str) -> FilePanel:
@@ -106,9 +120,27 @@ def build_router(service, current_user: Callable, grants: FileGrants) -> APIRout
         return await run_in_threadpool(lambda: respond(lambda: panel(request, agent, owner).git_project(root, path)))
 
     @router.get("/api/files/git/status")
-    async def git_status(request: Request, root: str = "", path: str = "", agent: str = Depends(agent_param),
-                         owner: str = Depends(owner_of)):
-        return await run_in_threadpool(lambda: respond(lambda: panel(request, agent, owner).git_status(root, path)))
+    async def git_status(request: Request, root: str = "", path: str = "", file: str = "", kind: str = "",
+                         agent: str = Depends(agent_param), owner: str = Depends(owner_of)):
+        """The status; with `If-None-Match` of a validator from an earlier answer, 304 when the answer is unchanged.
+
+        With `file` and `kind` (`staged`, `unstaged`, `net`) the same run also returns `X-Git-File-State`, the opaque state of
+        that file's diff inputs, on a 200 and on a 304. The whole request runs first (grant, scope, protected paths, audit,
+        bounded read), so an error is never a 304.
+        """
+        def run():
+            try:
+                answer, state = panel(request, agent, owner).git_status(root, path, file, kind)
+            except FileError as exc:
+                return JSONResponse(exc.body, status_code=exc.status)
+            tag = f'W/"{status_validator(answer)}"'
+            headers = {"ETag": tag, "Cache-Control": "private, no-store"}
+            if state is not None:
+                headers[FILE_STATE_HEADER] = state
+            if matches_validator(request.headers.get("if-none-match"), tag):
+                return Response(status_code=304, headers=headers)
+            return JSONResponse(answer, headers=headers)
+        return await run_in_threadpool(run)
 
     @router.get("/api/files/git/compare")
     async def git_compare(request: Request, root: str = "", path: str = "", ref: str = "", agent: str = Depends(agent_param),
@@ -123,15 +155,56 @@ def build_router(service, current_user: Callable, grants: FileGrants) -> APIRout
     @router.get("/api/files/git/commit")
     async def git_commit(request: Request, root: str = "", path: str = "", commit: str = "", parent: str = "",
                          agent: str = Depends(agent_param), owner: str = Depends(owner_of)):
-        return await run_in_threadpool(lambda: respond(lambda: panel(request, agent, owner).git_commit(root, path, commit, parent)))
+        """One commit's changed files; with `If-None-Match` of an earlier answer, 304 when the answer is unchanged.
+
+        The whole request runs first (grant, scope, protected paths, audit, bounded read), so an error is never a 304, and the
+        validator covers the full filtered answer, which includes the HEAD it was read at.
+        """
+        def run():
+            try:
+                answer = panel(request, agent, owner).git_commit(root, path, commit, parent)
+            except FileError as exc:
+                return JSONResponse(exc.body, status_code=exc.status)
+            tag = f'W/"{commit_validator(answer)}"'
+            headers = {"ETag": tag, "Cache-Control": "private, no-store"}
+            if matches_validator(request.headers.get("if-none-match"), tag):
+                return Response(status_code=304, headers=headers)
+            return JSONResponse(answer, headers=headers)
+        return await run_in_threadpool(run)
 
     @router.get("/api/files/git/diff")
     async def git_diff(request: Request, root: str = "", path: str = "", file: str = "", kind: str = "", ref: str = "",
                        commit: str = "", parent: str = "", agent: str = Depends(agent_param), owner: str = Depends(owner_of)):
-        """The diff of one tracked file; private content, so no response (error included) may be cached."""
+        """The diff of one tracked file; private content, so no response (error included) may be cached.
+
+        A `commit` diff also carries a weak `ETag` over the whole filtered answer and answers a matching `If-None-Match` with 304 after
+        the full request ran; every kind sends no-store.
+        """
         def run():
-            answer = respond(lambda: panel(request, agent, owner).git_file_diff(root, path, file, kind, ref, commit, parent))
-            response = answer if isinstance(answer, Response) else JSONResponse(answer)
+            def read():
+                file_diff_request(file, kind, ref, commit, parent)  # invalid requests are refused before any backend is contacted
+                active = panel(request, agent, owner)
+                # the baseline comes from the diff script itself, taken before it reads the diff: an edit in between shows as a
+                # change at the next poll, never as a miss
+                if kind in FILE_STATE_KINDS:
+                    return active.git_file_diff(root, path, file, kind, ref, commit, parent, baseline=True)
+                return active.git_file_diff(root, path, file, kind, ref, commit, parent), None
+            answer = respond(read)
+            if isinstance(answer, tuple):
+                answer, state = answer
+                if kind == "commit" and state is None:
+                    # a commit file diff is revalidated like the commit detail: the full authorized request ran, the tag covers the
+                    # whole filtered answer (HEAD included); an error never reaches this branch
+                    tag = f'W/"{commit_diff_validator(answer)}"'
+                    headers = {"ETag": tag, "Cache-Control": "private, no-store"}
+                    if matches_validator(request.headers.get("if-none-match"), tag):
+                        return Response(status_code=304, headers=headers)
+                    return JSONResponse(answer, headers=headers)
+                response = JSONResponse(answer)
+                if state is not None:
+                    response.headers[FILE_STATE_HEADER] = state
+            else:
+                response = answer
             response.headers["Cache-Control"] = "no-store"
             return response
         return await run_in_threadpool(run)
