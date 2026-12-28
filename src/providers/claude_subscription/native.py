@@ -16,6 +16,7 @@ from pathlib import Path
 
 from src.providers.claude_subscription.catalog import lookup, thinking_is_mandatory
 from src.providers.provider import ProviderUnavailable
+from src.utils.i18n import CodedError
 
 INSTALL_HINT = (
     "Claude Code is not installed (no `claude` on PATH or in the usual install folders). "
@@ -55,17 +56,36 @@ _COMBINATORS = ("oneOf", "allOf", "anyOf")
 class ClaudeCodeMissing(ProviderUnavailable):
     """The Claude Code CLI is not installed or not found."""
 
+    code = "claude_not_installed"
+    user_template = "Claude Code is not installed on the computer running RECALL."
+
 
 class ClaudeCodeLoggedOut(ProviderUnavailable):
     """Claude Code refused before any upstream request because it has no usable login."""
 
+    code = "claude_not_logged_in"
+    user_template = "Your Claude login is missing or has expired. Sign in again in Settings > Providers."
 
-class ClaudeCodeTooOld(RuntimeError):
+
+class ClaudeCodeTooOld(CodedError, RuntimeError):
     """The installed Claude Code does not support the requested model."""
 
+    code = "claude_too_old"
+    user_template = "The installed Claude Code is too old for this model. Update it on the computer running RECALL, or choose another model."
 
-class ClaudeSubscriptionError(RuntimeError):
-    """A failed Claude Code run or upstream answer."""
+
+class ClaudeSubscriptionError(CodedError, RuntimeError):
+    """A failed Claude Code run or upstream answer; only some failures (a plan limit) carry a code."""
+
+    def __init__(self, message: str, *, code: str | None = None, user_template: str | None = None) -> None:
+        super().__init__(message)
+        if code is not None:
+            self.code = code
+        if user_template is not None:
+            self.user_template = user_template
+
+
+PLAN_LIMIT = {"code": "rate_limited", "user_template": "The plan or rate limit of the provider was reached. Wait a moment and try again, or choose another model."}
 
 
 def resolve_command(command: list[str] | None, env: dict[str, str]) -> list[str] | None:

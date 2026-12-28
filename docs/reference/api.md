@@ -58,6 +58,9 @@ message. Errors render as a dismissable card (`role="alert"`) in the transcript,
 | `claude_not_installed` | Claude Code is not installed | Choose another model |
 | `claude_no_own_login` | the user has no `claude_config_dir` and is not listed in `default_login_users` (checked in the picker and before every Claude request) | hint to ask the administrator + Choose another model (no button sets it up) |
 | `claude_not_logged_in` | Claude Code is not logged in | hint to sign in again in Settings, Providers + Open Settings (opens that tab) |
+| `claude_too_old` | the installed Claude Code does not support the model | Choose another model |
+| `chatgpt_not_signed_in`, `chatgpt_access_denied` | ChatGPT has no usable sign-in, or refused the account or model | hint to sign in again + Open Settings (providers) |
+| `chatgpt_quota`, `chatgpt_unreachable` | the ChatGPT plan limit is reached, or ChatGPT could not be reached | Choose another model |
 | `provider_unavailable` | Claude Code did not report its login state | Choose another model |
 | `model_unavailable` | the model is not in the provider's catalog/installed | Choose another model |
 | `rate_limited` | the upstream provider answered 429 | Choose another model |
@@ -71,7 +74,7 @@ message. Errors render as a dismissable card (`role="alert"`) in the transcript,
 | `max_level_self_change` | an administrator tried to change their own `max_level` (HTTP 400) | none (ask another administrator) |
 | `max_level_below_agents` | the new `max_level` is below the level of some of the user's agents (HTTP 409; the body also has `agents`: `[{"id", "name", "level", "declared"}]`) | the Users section lists them |
 
-New codes are set with `UserMessageError(..., code="...")` or a class-level `code`.
+New codes are set with `UserMessageError(..., code="...")` or a class-level `code`. Provider failures that happen while a reply runs (Claude Code, ChatGPT, Ollama, a missing key) carry a `code` and a short translated `user_template` (`CodedError` in `src/utils/i18n.py`): the SSE `error` event, REST errors and Telegram show that text, never the raw upstream text, which goes to the server log only.
 
 ## agent routes
 
@@ -354,6 +357,7 @@ Tasks launched by the `delegate` tools (see [delegating tasks](../user-guide/del
 | --- | --- |
 | `GET /api/tasks?agent=<agent_id>&chat=<chat_id>&status=<running\|finished>&limit=<n>` | the user's tasks, oldest first; with `agent` and `chat`, only those launched from that parent chat; `status` keeps the running or the finished ones, `limit` (0-500) the newest N. Without both `agent` and `chat` (the task panel's cross-chat list) each task's `parent` also has `agent_name` and `title` (the parent chat's title; empty for an unattended task without a parent chat). Tasks also carry `unattended`, `trigger` and `created_at`, and `activity` (what a running task's worker is doing now, `{kind: "reasoning" \| "text" \| "tool", tool, detail}` with `detail` the first line of the tool's main argument, at most 80 characters; `null` when not running in this process or nothing happened yet). Each task: `id`, `title`, `goal` (first 300 characters), `target` (`{kind: "ephemeral" \| "agent", agent_id}`), `status` (`running`, `done`, `failed`, `cancelled`, `timed_out`), `reason`, `started_at`, `ended_at`, `elapsed_s` (active time: seconds awaiting approvals are excluded, at most twice the task's limit), `paused_s` (finished waits), `waiting_since` (start of the wait in progress, or `null`), `pause_cap_s`, `usage` (`{in, out}`), `parent` (`{agent_id, chat_id}`), `child` (`{agent_id, chat_id}` of the hidden worker chat), `result_preview` (300 characters), `result_truncated`, `error`. With both filters the response also has `active` (the parent chat has a reply running or queued) and `pending_wake` (a finished task's result is still on its way to the parent): the web UI polls every ~3 s while a task runs or `pending_wake` is true, and attaches to the wake reply through `GET .../stream` when `active` turns true. |
 | `GET /api/tasks/<task_id>` | the same record with the full `goal` and the capped `result` (50,000 characters) |
+| `POST /api/agents/<agent>/chats/<chat>/errors/dismiss` | body `{"ids": [error_id, ...]}`: hide those stored reply errors (they stay in the chat). Returns `{dismissed}` |
 | `POST /api/tasks/<task_id>/steer` | body `{"text": "..."}`: the user's correction goes into the running task, like the `task_steer` tool (the worker's reply is interrupted and kept, the correction appended). Returns `{id, status}` |
 | `POST /api/tasks/<task_id>/stop` | stops a running task (its partial result is kept) and returns `{id, status}`; on a task that already ended it returns its status unchanged |
 | `GET /api/tasks/<task_id>/stream` | read-only live view of a running task's worker reply: the same SSE frames as `GET .../chats/<chat_id>/stream` (replay of what was produced so far, then live `reasoning`, `tool_start`, `tool`, `text`), ended by `done` when the reply ends. Nothing running: only `done`. A task executed by the other process (Telegram or web): one `unavailable` frame, then `done` (no cross-process streaming; the UI falls back to polling the saved chat). Another user's task: 404 |

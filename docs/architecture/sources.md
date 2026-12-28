@@ -136,3 +136,6 @@ What it does not do: merge. Two chats that each want to rewrite the same note ge
 one reads the new version and redoes its change. Two tasks may still create two notes on the same topic (not corruption,
 a duplicate): agents search before writing, and dreams consolidate.
 
+
+
+A failed reply is stored as a turn with role `error` (`error: {code, message}`, `error_id`, `background` for runs nobody watched). Dismissal is append-only: a turn with role `error_dismiss` lists the `error_id`s it hides, and `get_chat` returns `dismissed` per error turn. Error turns are never part of the model context, compaction, titles, indexing or `read_chat`.

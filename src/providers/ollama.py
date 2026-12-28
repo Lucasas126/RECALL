@@ -8,6 +8,7 @@ import httpx
 from src.providers.provider import LLMProvider, format_completion
 from src.providers.cancellation import CancellationToken
 from src.providers.transport import post_chat, stream_chat
+from src.utils.i18n import CodedError
 from src.utils.logger import get_logger
 
 from typing import ClassVar
@@ -17,8 +18,11 @@ logger = get_logger("provider-ollama")
 DEFAULT_HOST = "http://localhost:11434"
 
 
-class OllamaUnavailable(RuntimeError):
+class OllamaUnavailable(CodedError, RuntimeError):
     """The Ollama server did not answer or answered with an unexpected shape."""
+
+    code = "provider_unreachable"
+    user_template = "The model's server did not answer. Check that it is running, or choose another model."
 
 
 def ollama_host(host: str | None = None) -> str:
@@ -172,6 +176,9 @@ class OllamaProvider(LLMProvider):
             logger.debug(format_completion("streaming", reasoning_text, response_text, usage_info, model))
             yield {"reasoning": reasoning_text, "response": response_text, "usage": usage_info, "model": model, "tool_calls": tool_calls or None}
 
+        except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+            logger.error(f"Ollama API not reachable (streaming): {e}")
+            raise OllamaUnavailable(f"Ollama at {self.base_url} did not answer: {type(e).__name__}") from e
         except httpx.HTTPError as e:
             logger.error(f"Error during streaming from Ollama API: {e}")
             raise
@@ -205,6 +212,9 @@ class OllamaProvider(LLMProvider):
                 "model": model,
                 "tool_calls": tool_calls,
             }
+        except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+            logger.error(f"Ollama API not reachable (non-streaming): {e}")
+            raise OllamaUnavailable(f"Ollama at {self.base_url} did not answer: {type(e).__name__}") from e
         except httpx.HTTPError as e:
             logger.error(f"Error invoking Ollama API (non-streaming): {e}")
             raise

@@ -1458,6 +1458,20 @@ function errorInfo(code) {
       return { title: tr("Claude Code is not logged in"),
         hint: tr("Sign in again in Settings, Providers, then send your message again."),
         action: "open-providers", label: tr("Open Settings") };
+    case "claude_too_old":
+      return { title: tr("Claude Code is too old for this model"),
+        hint: tr("Update Claude Code on the computer running RECALL, or use another model."), ...chooseModel };
+    case "chatgpt_not_signed_in":
+      return { title: tr("ChatGPT is not signed in"), hint: tr("Sign in again in Settings, Providers, then send your message again."),
+        action: "open-providers", label: tr("Open Settings") };
+    case "chatgpt_access_denied":
+      return { title: tr("ChatGPT refused this account"),
+        hint: tr("Check that your plan includes this model, or sign in again in Settings, Providers."),
+        action: "open-providers", label: tr("Open Settings") };
+    case "chatgpt_quota":
+      return { title: tr("The ChatGPT usage limit is reached"), hint: tr("Wait for the limit to reset, or choose another model."), ...chooseModel };
+    case "chatgpt_unreachable":
+      return { title: tr("ChatGPT is not reachable"), hint: tr("Wait a moment and try again, or choose another model."), ...chooseModel };
     case "provider_unavailable":
       return { title: tr("The model's provider is not available"),
         hint: tr("Check the provider's status in the model picker, or use another model."), ...chooseModel };
@@ -7760,8 +7774,41 @@ function emptyChatHero() {
 
 // Draws stored messages into `parent`. `usage: false` (older messages loaded later) leaves the usage readout alone: it
 // belongs to the latest reply.
+// Stored error turns (a failed reply) still visible, one entry per distinct code (or message) with a count and the ids.
+function groupErrorTurns(turns) {
+  const groups = new Map();
+  for (const turn of turns) {
+    if (turn.role !== "error" || turn.dismissed || !turn.error) continue;
+    const key = turn.error.code ? `code:${turn.error.code}` : `text:${turn.error.message ?? ""}`;
+    const group = groups.get(key) ?? { error: turn.error, count: 0, ids: [] };
+    group.count += 1;
+    if (turn.error_id) group.ids.push(turn.error_id);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
+function drawStoredErrors(container, turns) {
+  for (const group of groupErrorTurns(turns)) {
+    const card = errorCard(group.error, () => {
+      card.remove();
+      if (state.agentId && state.chatId && group.ids.length) {
+        api(chatsUrl(`/${encodeURIComponent(state.chatId)}/errors/dismiss`), { method: "POST", body: JSON.stringify({ ids: group.ids }) }).catch(() => {});
+      }
+    }, group.count);
+    const holder = document.createElement("div");
+    holder.className = "msg assistant error-only stored-error";
+    holder.append(card);
+    container.append(holder);
+  }
+}
+
 function drawMessages(container, messages, { usage }) {
+  let errors = [];
+  const flushErrors = () => { if (errors.length) drawStoredErrors(container, errors); errors = []; };
   for (const m of messages) {
+    if (m.role === "error") { errors.push(m); continue; }
+    flushErrors();
     if (isWakeMessage(m)) {  // a subagent result, not something the user wrote
       container.append(m.source === "automation" ? automationRunBubble(m) : wakeBubble(m));
       continue;
@@ -7817,6 +7864,7 @@ function drawMessages(container, messages, { usage }) {
       );
     }
   }
+  flushErrors();
 }
 
 // ------------------------------------------------------------------ editing earlier messages
@@ -10568,13 +10616,29 @@ async function runErrorAction(action) {
   } else if (action === "open-settings") {
     $("settings-open").click();
   } else if (action === "open-providers") {
-    $("settings-open").click();
-    showSettingsSection("providers");
+    openProvidersSection();
   }
 }
 
 // A styled, dismissable error block; `onDismiss` removes it (and any wrapper that is left empty).
-function errorCard(source, onDismiss) {
+// The message line under a card's title: hidden when the code has its own hint (it says the same), else the message.
+function errorCardDetail(info, message) {
+  if (!message || message === info?.title || info?.hint) return "";
+  return message;
+}
+
+// Open Settings on Providers and briefly highlight the section (from an error card or a split pane).
+function openProvidersSection() {
+  $("settings-open").click();
+  showSettingsSection("providers");
+  const section = $("providers-section");
+  section.classList.remove("section-flash");
+  void section.offsetWidth;  // restart the animation when it is already running
+  section.classList.add("section-flash");
+  section.addEventListener("animationend", () => section.classList.remove("section-flash"), { once: true });
+}
+
+function errorCard(source, onDismiss, count = 1) {
   const { message, code } = normalizeError(source);
   const info = errorInfo(code);
   const card = document.createElement("div");
@@ -10586,13 +10650,14 @@ function errorCard(source, onDismiss) {
   const main = document.createElement("div");
   main.className = "error-card-main";
   main.append(Object.assign(document.createElement("strong"), {
-    className: "error-card-title", textContent: info?.title ?? tr("Something went wrong"),
+    className: "error-card-title", textContent: (info?.title ?? tr("Something went wrong")) + (count > 1 ? ` x${count}` : ""),
   }));
   if (info?.hint) main.append(Object.assign(document.createElement("p"), { className: "error-card-hint", textContent: info.hint }));
   if (info?.command) main.append(Object.assign(document.createElement("code"), { className: "error-card-command", textContent: info.command }));
-  if (message && message !== info?.title) {
+  const detail = errorCardDetail(info, message);
+  if (detail) {
     main.append(Object.assign(document.createElement("p"), {
-      className: info ? "error-card-detail" : "error-card-text", textContent: message,
+      className: info ? "error-card-detail" : "error-card-text", textContent: detail,
     }));
   }
   const actions = document.createElement("div");

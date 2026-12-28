@@ -25,15 +25,20 @@ FILE = "credentials.json"
 LOCK_FILE = "credentials.lock"
 
 
+_USER_TEMPLATES = {
+    "chatgpt_not_signed_in": "Your ChatGPT sign-in is missing or has expired. Sign in again in Settings > Providers.",
+    "chatgpt_quota": "The ChatGPT plan's usage limit is reached. Wait for it to reset, or choose another model.",
+    "chatgpt_unreachable": "ChatGPT could not be reached. Try again in a moment.",
+}
+
+
 class ChatGPTUnavailable(ProviderUnavailable):
     """The ChatGPT subscription cannot be used: not signed in, expired, or not allowed. `code` is stable."""
 
     code = "chatgpt_unavailable"
 
     def __init__(self, message: str, *, code: str | None = None) -> None:
-        super().__init__(message)
-        if code:
-            self.code = code
+        super().__init__(message, code=code or None, user_template=_USER_TEMPLATES.get(code or self.code))
 
 
 @dataclass(frozen=True)

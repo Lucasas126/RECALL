@@ -24,6 +24,8 @@ from src.utils.files import atomic_write_text, exclusive_file_lock
 from src.utils.chat_media import BACKUP_SUFFIX, MEDIA_DIR, ChatMediaStore
 from src.utils.i18n import InputError, UserMessageError
 
+ERROR_ROLE = "error"  # a failed reply: shown to the person, never sent to the model, compacted, titled, indexed or copied
+ERROR_DISMISS_ROLE = "error_dismiss"  # append-only marker: the errors (by id) the person no longer needs to see
 _CHAT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _TITLE_CHARS = 60
 DEFAULT_DISPOSABLE_RETENTION_DAYS = 30
@@ -119,8 +121,8 @@ _FACTS_MAX = 2000
 _INDEXES: dict[str, "_TranscriptIndex"] = {}
 _INDEXES_MAX = 400
 _INDEX_LOCK = threading.Lock()
-_ROLE_PREFIXES = tuple((f'{{"role": "{role}"'.encode(), role) for role in ("user", "assistant", "tool", "system", "compaction"))
-_SHOWN_ROLES = frozenset(("user", "assistant", "compaction"))
+_ROLE_PREFIXES = tuple((f'{{"role": "{role}"'.encode(), role) for role in ("user", "assistant", "tool", "system", "compaction", ERROR_ROLE, ERROR_DISMISS_ROLE))
+_SHOWN_ROLES = frozenset(("user", "assistant", "compaction", ERROR_ROLE))
 
 
 class _TranscriptIndex:
@@ -134,6 +136,26 @@ class _TranscriptIndex:
         self.ends: list[int] = []
         self.roles: list[str | None] = []
         self.first_user: str | list | None = None  # the first user turn's content, read once
+
+
+def error_cards(turns: list[dict]) -> list[dict]:
+    """The stored error turns with `dismissed` computed from the markers; repeats of one code are NOT merged here."""
+    hidden = {i for t in turns if t.get("role") == ERROR_DISMISS_ROLE for i in t.get("dismisses") or []}
+    return [{**t, "dismissed": t.get("error_id") in hidden} for t in turns if t.get("role") == ERROR_ROLE]
+
+
+def group_errors(cards: list[dict]) -> list[dict]:
+    """One card per distinct code among `cards` (the visible errors since the last message), with a `count`."""
+    groups: dict[object, dict] = {}
+    for card in cards:
+        error = card.get("error") or {}
+        key = error.get("code") or ("message", error.get("message"))
+        if key in groups:
+            groups[key]["count"] += 1
+        else:
+            groups[key] = {"error": error, "ts": card.get("ts"), "count": 1, "ids": []}
+        groups[key]["ids"].append(card.get("error_id"))
+    return list(groups.values())
 
 
 def _line_role(line: bytes) -> str | None:
@@ -916,6 +938,25 @@ class ConversationsSource(Source):
                     fh.write(json.dumps(turn, ensure_ascii=False) + "\n")
         return turn
 
+    def append_error(self, chat_id: str, code: str | None, message: str, *, background: bool = False) -> dict:
+        """Store a failed reply: `error: {code, message}` (short and localized, never a payload or a traceback).
+
+        `background` marks a run nobody was watching (queue, mention, automation, task, wake): its card stays until the
+        chat has been viewed (see `dismiss_errors`)."""
+        extra = {"error": {"code": code, "message": message}, "error_id": secrets.token_hex(8)}
+        if background:
+            extra["background"] = True
+        return self.append(chat_id, ERROR_ROLE, "", **extra)
+
+    def dismiss_errors(self, chat_id: str, ids: list[str]) -> None:
+        """Hide errors by id, by appending a marker; the error lines themselves stay for diagnosis."""
+        if ids:
+            self.append(chat_id, ERROR_DISMISS_ROLE, "", dismisses=list(ids))
+
+    def undismissed_errors(self, chat_id: str) -> list[dict]:
+        """The error turns of the chat not hidden yet."""
+        return [t for t in error_cards(self.load(chat_id, light=True)) if not t["dismissed"]]
+
     def checkpoint(self, chat_id: str, content: str, *, replace: bool, **extra) -> dict:
         """Save the assistant turn still being written, so a restart in the middle does not lose what was done.
 
@@ -1142,7 +1183,7 @@ class ConversationsSource(Source):
         everything = [p for p, role in enumerate(roles) if role in _SHOWN_ROLES]
         shown = everything if before is None else [p for p in everything if p < before]
         chosen = shown if limit is None else shown[max(0, len(shown) - limit):]
-        spoken = lambda positions: sum(1 for p in positions if roles[p] != "compaction")
+        spoken = lambda positions: sum(1 for p in positions if roles[p] not in ("compaction", ERROR_ROLE))
         window = {
             "total": spoken(everything), "hidden": spoken(shown[: len(shown) - len(chosen)]),
             "first_index": chosen[0] if chosen else None,

@@ -864,7 +864,7 @@
           syncFiles();
         } else if (action === "owner") {
           if (event.data.name === "open-settings") $("settings-open").click();
-          else if (event.data.name === "open-providers") { $("settings-open").click(); showSettingsSection("providers"); }
+          else if (event.data.name === "open-providers") openProvidersSection();
           else if (event.data.name === "create-agent") { await showTab("agents"); openNewAgent(); }
         }
       });

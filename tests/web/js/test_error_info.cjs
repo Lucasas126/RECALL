@@ -13,9 +13,10 @@ function helpers() {
     pick(/function normalizeError\([\s\S]*?\r?\n\}\r?\n/),
     pick(/function httpError\([\s\S]*?\r?\n\}\r?\n/),
     pick(/function errorInfo\([\s\S]*?\r?\n\}\r?\n/),
+    pick(/function errorCardDetail\([\s\S]*?\r?\n\}\r?\n/),
   ].join("\n");
   const context = vm.createContext({ tr: (text, values = {}) => text.replace(/\{(\w+)\}/g, (_, key) => values[key]) });
-  vm.runInContext(`${code}\nthis.normalizeError = normalizeError; this.httpError = httpError; this.errorInfo = errorInfo;`, context);
+  vm.runInContext(`${code}\nthis.normalizeError = normalizeError; this.httpError = httpError; this.errorInfo = errorInfo; this.errorCardDetail = errorCardDetail;`, context);
   return context;
 }
 
@@ -42,7 +43,7 @@ test("errorInfo maps codes to actions and never invents one for unknown codes", 
   const { errorInfo } = helpers();
   assert.equal(errorInfo("no_agents").action, "create-agent");
   assert.equal(errorInfo("no_agents").label, "Create an agent");
-  for (const code of ["missing_api_key", "provider_unreachable", "claude_not_installed", "claude_no_own_login", "provider_unavailable", "model_unavailable", "rate_limited"]) {
+  for (const code of ["missing_api_key", "provider_unreachable", "claude_not_installed", "claude_no_own_login", "provider_unavailable", "model_unavailable", "rate_limited", "claude_too_old", "chatgpt_quota", "chatgpt_unreachable"]) {
     assert.equal(errorInfo(code).action, "choose-model", code);
   }
   const loggedOut = errorInfo("claude_not_logged_in");
@@ -50,9 +51,21 @@ test("errorInfo maps codes to actions and never invents one for unknown codes", 
   assert.equal(loggedOut.action, "open-providers");
   assert.equal(errorInfo("claude_no_own_login").command, undefined);  // nothing the user can run: the administrator sets it up
   assert.match(errorInfo("claude_no_own_login").hint, /administrator/);
+  for (const code of ["chatgpt_not_signed_in", "chatgpt_access_denied"]) {
+    assert.equal(errorInfo(code).action, "open-providers", code);
+  }
   assert.equal(errorInfo("agent_busy").action, undefined);
   assert.equal(errorInfo("unknown_chat").action, "new-chat");
   assert.equal(errorInfo("mcp_not_connected").action, "open-settings");
   assert.equal(errorInfo("something_new"), null);
   assert.equal(errorInfo(null), null);
+});
+
+test("errorCardDetail hides the message when the code has its own hint", () => {
+  const { errorInfo, errorCardDetail } = helpers();
+  assert.equal(errorCardDetail(errorInfo("claude_not_logged_in"), "Your Claude login expired."), "");
+  assert.equal(errorCardDetail(null, "boom"), "boom");
+  assert.equal(errorCardDetail({ title: "T" }, "T"), "");
+  assert.equal(errorCardDetail({ title: "T" }, "other"), "other");
+  assert.equal(errorCardDetail(null, ""), "");
 });
