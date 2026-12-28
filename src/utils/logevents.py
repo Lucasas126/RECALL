@@ -55,6 +55,7 @@ AGENT_EVENTS = (
     "agent.steer.failed",
     "agent.tool.completed",
     "agent.tool.failed",
+    "agent.tool.step_failed",
     "agent.turn.started",
     "agent.usage.approximated",
     "agent.usage.recorded",
