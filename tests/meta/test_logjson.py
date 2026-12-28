@@ -387,17 +387,10 @@ class HandleErrorTest(unittest.TestCase):
         from contextlib import redirect_stderr
         from src.utils import logger as app_logger
 
-        class Boom(app_logger._RunFileHandler):
-            def emit(self, record):
-                try:
-                    raise OSError(f"disk {SECRET}")
-                except OSError:
-                    self.handleError(record)
-
         import tempfile
         from pathlib import Path as P
         with tempfile.TemporaryDirectory() as tmp:
-            handler = Boom(P(tmp), "test", 1000, 1, 1000)
+            handler = app_logger._RunFileHandler(P(tmp), "test", 1000, 1, 1000)
             err = io.StringIO()
             with redirect_stderr(err):
                 handler.handleError(_record(f"msg {SECRET}", (USER_TEXT,)))

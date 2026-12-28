@@ -13,6 +13,7 @@ from src.providers.chatgpt_subscription import ChatGPTSubscriptionProvider
 from src.providers.ollama import OllamaProvider
 from src.providers.openrouter import OpenRouterProvider
 from src.providers.provider import safe_model
+from src.utils.logevents import PROVIDER_EVENTS
 from src.utils.logjson import JsonFormatter
 
 CANARIES = ("CANARY-RESPONSE", "CANARY-REASONING", "CANARY-PROMPT", "CANARY-BODY", "canary.example.invalid", "CANARY-SECRET")
@@ -56,6 +57,7 @@ class LogEventTests(unittest.TestCase):
         for record in records:
             self.assertNotIn("args", record)
             self.assertNotIn("dropped_fields", record)
+            self.assertIn(record["event"], PROVIDER_EVENTS)
             self.assertNotIn("\n", record["event"])
             self.assertEqual(record["event"], record["event"].strip())
         return records
@@ -67,6 +69,19 @@ class LogEventTests(unittest.TestCase):
             provider_logger.info("llm response")
         self.assertIn("args", cap.records()[0])
         self.assertEqual([r["event"] for r in self.assertSafe(cap)], ["llm response"])
+
+    def test_malformed_free_text_gets_generic_fallback_without_leak(self):
+        provider_logger = logging.getLogger("recall.provider-openrouter")
+        with _Capture() as cap:
+            provider_logger.info("llm response CANARY-RESPONSE %s", "CANARY-BODY")
+            provider_logger.warning("request to https://canary.example.invalid failed: CANARY-SECRET")
+        for canary in CANARIES:
+            self.assertNotIn(canary, cap.text)
+        records = cap.records()
+        self.assertEqual([r["event"] for r in records], ["log.info", "log.warning"])
+        self.assertEqual({r["component"] for r in records}, {"provider-openrouter"})
+        with self.assertRaises(AssertionError):
+            self.assertSafe(cap)
 
     def test_malformed_provider_record_fails(self):
         provider_logger = logging.getLogger("recall.provider-openrouter")
