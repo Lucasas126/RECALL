@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import base64
 import binascii
 import json
@@ -12,7 +13,7 @@ from collections.abc import Collection
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FutureTimeout
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from queue import SimpleQueue
 from time import monotonic, sleep
@@ -27,6 +28,10 @@ from src.agent.agent import Agent, embeddings_provider, main_provider, model_pro
 from src.agent.tools import chat_folder_options
 from src.agent.dream import DEFAULT_DREAM_PROMPT
 from src.agent.default_soul import default_soul
+from src.observability.dashboard import build_section
+from src.observability.model_calls import bind, calls_as, observed
+from src.observability.records import CallFunction
+from src.observability.source import MetricsFilter, MetricsSource, NullSource
 from src.config.agents import AgentConfigError, AgentStore
 from src.config.levels_help import levels_catalog
 from src.config.errors import describe_config_error
@@ -113,6 +118,7 @@ from src.terminal.audit import audit_path, audit_writable, write_audit, write_ru
 from src.terminal.rules import LEARNED_REASON, ApprovalRule
 from src.terminal.context import RunContext, run_context
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 from src.utils.media import VideoDecomposition, decompose_video
 from src.utils.pdf import extract_pdf_text, run_tesseract
 from src.utils.avatars import USER_KEY, Avatar, AvatarStore, normalise_avatar
@@ -196,6 +202,10 @@ _AGENT_SWEEP_SECONDS = 60  # how often the cache of chat agents is swept
 _CLEANUP_INTERVAL_SECONDS = 3600  # how often the scheduler removes expired disposable chats
 _NAMING_IDLE_SECONDS = 3600  # a chat with no title is named by the idle sweep once its last message is this old
 _NAMING_SWEEP_SECONDS = 15 * 60  # how often the scheduler looks for such chats
+
+_AUX_FUNCTIONS = {
+    "title": CallFunction.TITLE, "approval_explain": CallFunction.EXPLAIN, "approval_review": CallFunction.REVIEWER,
+}  # the other profile roles (the Telegram router) are recorded as "other"
 
 AgentFactory = Callable[[str, str, Optional[str]], Agent]
 IndexFactory = Callable[[ResolvedAgent, SourceRegistry], VectorIndex]
@@ -646,6 +656,12 @@ class _AgentSlot:
         return next(iter(self.workers.values()), None)
 
 
+def _utc_instant(text: str) -> datetime:
+    """An ISO datetime read as UTC when it carries no offset."""
+    value = datetime.fromisoformat(text)
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
 class ChatService:
     """Channel-agnostic chat operations for a user: agents, chats and sending messages.
 
@@ -656,7 +672,7 @@ class ChatService:
     def __init__(
         self, agent_factory: AgentFactory | None = None, mcp: McpManager | None = None,
         dream: DreamManager | None = None, index_factory: IndexFactory | None = None,
-        origins: Iterable[str] = (),
+        origins: Iterable[str] = (), metrics_source: MetricsSource | None = None,
     ):
         """`origins`: the chat origins this process drives (`web`, `telegram`); it delivers the wake of a subagent task
         for chats of those origins, whichever process ran the task. Empty (tests, CLI) = no cross-process role."""
@@ -665,6 +681,7 @@ class ChatService:
         self._agent_factory = agent_factory or (
             lambda user_id, agent_id, chat_id: Agent.from_config(user_id, agent_id, chat_id, self._mcp)
         )
+        self.metrics_source: MetricsSource = metrics_source or NullSource()  # what the admin dashboard shows
         self._slots: dict[tuple[str, str], _AgentSlot] = {}
         self._slots_guard = threading.Lock()
         # (user, origin agent, origin chat) -> (mentioned agent, its chat) while a mention reply runs or is being copied
@@ -767,11 +784,11 @@ class ChatService:
                 keys = {user.provider.api_key, (user.embeddings_provider or user.provider).api_key}
                 missing = sorted(var for var in keys if var and not get_secret(var))
                 if require_keys and missing:  # such a user cannot run a session (e.g. the repo's example user): skip it quietly
-                    logger.debug("dream scheduler skips %s: env var %s is not set", user_dir.name, ", ".join(missing))
+                    log_event(logger, logging.DEBUG, "service.dream.scheduler_key_missing")
                     continue
                 pairs.extend((user_dir.name, agent_id) for agent_id in user.agents)
             except Exception:  # one broken user file must not stop the others' schedules
-                logger.exception("dream scheduler could not read user %s", user_dir.name)
+                log_event(logger, logging.ERROR, "service.dream.scheduler_user_failed", exc_info=True)
         return pairs
 
     # ------------------------------------------------------------------ users & agents
@@ -838,7 +855,7 @@ class ChatService:
             try:
                 self._user(space_id)
             except (SpaceError, UnknownUser, ValueError) as exc:
-                logger.error("space %s is unusable: %s", space_id, describe_config_error(exc))
+                log_event(logger, logging.ERROR, "service.space.unusable")
                 continue
             usable.append(space_id)
         return usable
@@ -863,7 +880,7 @@ class ChatService:
             try:
                 cfg = self._agent_config(owner, agent_id)
             except Exception as exc:  # one unreadable agent file must not hide the list
-                logger.error("agent list: %s/%s: %s", owner, agent_id, describe_config_error(exc))
+                log_event(logger, logging.ERROR, "service.agents.list_config_error")
                 agents.append({"id": agent_id, "name": agent_id, "avatar": None, "hidden": False})
             else:
                 agents.append({"id": cfg.id, "name": cfg.name, "avatar": self._agent_avatar_view(owner, cfg), "hidden": cfg.hidden})
@@ -885,7 +902,7 @@ class ChatService:
                     view = self._agent_view(owner, self._agent_config(owner, agent_id))
                 except Exception as exc:  # one invalid agent file must not hide the others
                     reason = describe_config_error(exc)
-                    logger.error("agent list: %s/%s: %s", owner, agent_id, reason)
+                    log_event(logger, logging.ERROR, "service.agents.list_config_error")
                     view = {"id": agent_id, "name": agent_id, "broken": True, "error": reason}
                 if space_id is not None:
                     space = self._user(owner)
@@ -985,7 +1002,7 @@ class ChatService:
         try:
             self._automations.process_ended(record["user"], record["id"])
         except Exception:
-            logger.exception("process automations failed")
+            log_event(logger, logging.ERROR, "service.automations.process_failed", exc_info=True)
 
     def list_automations(self, user_id: str) -> dict:
         """The person's automations and those of their spaces' agents, with the agent's name, newest first, for the web tab."""
@@ -1082,7 +1099,7 @@ class ChatService:
         except (UnknownChat, ProcessError, ValueError):
             pass  # the chat or the record is gone: nobody to tell
         except Exception:
-            logger.exception("process wake failed")
+            log_event(logger, logging.ERROR, "service.wake.process_failed", exc_info=True)
 
     def _drop_seen_process_wake(self, record: dict) -> None:
         """The agent read the final state of a process whose wake is still queued: take that block out of the wake.
@@ -1140,9 +1157,9 @@ class ChatService:
 
                 totals = migrate_data_dir(DATA_DIR, skip=busy, stop=self._cleanup_stop)
                 if totals["bytes"] or totals["skipped"]:
-                    logger.info(summary(totals))
+                    log_event(logger, logging.INFO, "service.media.migrated", size_bytes=totals["bytes"], count=totals["skipped"])
             except Exception:
-                logger.warning("chat media migration failed", exc_info=True)
+                log_event(logger, logging.WARNING, "service.media.migration_failed", exc_info=True)
 
         self._media_thread = threading.Thread(target=work, daemon=True, name="chat-media-migration")
         self._media_thread.start()
@@ -1171,12 +1188,12 @@ class ChatService:
                         try:
                             self.name_stale_chats()
                         except Exception:
-                            logger.exception("naming idle chats failed")
+                            log_event(logger, logging.ERROR, "service.naming.idle_sweep_failed", exc_info=True)
                         next_naming = monotonic() + _NAMING_SWEEP_SECONDS
                     try:
                         self.sweep_agents()
                     except Exception:
-                        logger.exception("sweeping cached chat agents failed")
+                        log_event(logger, logging.ERROR, "service.agents.sweep_failed", exc_info=True)
                     if self._cleanup_stop.wait(min(_AGENT_SWEEP_SECONDS, _CLEANUP_INTERVAL_SECONDS)):
                         return
 
@@ -1196,7 +1213,7 @@ class ChatService:
             try:
                 self._mcp.refresh_idle()
             except Exception:
-                logger.warning("MCP tool refresh failed", exc_info=True)
+                log_event(logger, logging.WARNING, "service.mcp.refresh_failed", exc_info=True)
 
     def _check_mcp(self, config: AgentConfig) -> None:
         for server_id in config.chat_config.mcp:
@@ -1406,7 +1423,7 @@ class ChatService:
     def _audit_invitation(self, owner_ids: list[str], action: str, **fields) -> None:
         for owner in dict.fromkeys(owner_ids):
             if not write_audit(Path(DATA_DIR) / owner / ADMIN_AUDIT_FILE, event="admin_action", action=action, **fields):
-                logger.error("the audit file for %s could not be written", owner)
+                log_event(logger, logging.ERROR, "service.audit.write_failed")
 
     def _held_owner(self, person: str, agent_id: str) -> str:
         """The owner (the person or one of their spaces) that really holds the agent; UnknownAgent otherwise."""
@@ -1555,7 +1572,7 @@ class ChatService:
         try:
             self._agent_index(user_id, agent_id).reconcile(folders=False)
         except Exception as exc:  # the next chat start reconciles anyway; saving the agent must not fail
-            logger.warning("could not queue the index cleanup of %s/%s: %s", user_id, agent_id, exc)
+            log_event(logger, logging.WARNING, "service.index.cleanup_queue_failed", user_id=user_id, error_type=type(exc).__name__)
 
     def delete_agent(self, user_id: str, agent_id: str) -> None:
         """Remove an idle agent's configuration; its data folder is kept on disk."""
@@ -1609,7 +1626,7 @@ class ChatService:
         details = describe_config_error(exc)
         if self._config_problems.get(key) != details:
             self._config_problems[key] = details
-            logger.error("invalid configuration %s on disk; keeping the previous good one: %s", name, details)
+            log_event(logger, logging.ERROR, "service.config.invalid_on_disk")
         return details
 
     def _check_delegation_targets(self, user: UserConfig, config: AgentConfig) -> None:
@@ -1628,7 +1645,7 @@ class ChatService:
         try:
             configs = self._agents.list_agents(user_id)
         except Exception:
-            logger.warning("could not update delegation targets of %s after '%s' changed", user_id, old_id, exc_info=True)
+            log_event(logger, logging.WARNING, "service.delegation.update_failed", user_id=user_id, exc_info=True)
             return
         for config in configs:
             delegation = config.delegation
@@ -1643,7 +1660,7 @@ class ChatService:
                     "delegation": delegation.model_copy(update={"targets": targets}),
                 }))
             except Exception:
-                logger.warning("could not update delegation targets of %s/%s", user_id, config.id, exc_info=True)
+                log_event(logger, logging.WARNING, "service.delegation.update_failed", exc_info=True)
 
     def _replace_preferred_agent(self, user_id: str, old_id: str, new_id: str | None) -> None:
         preferences = self._preferences.get(user_id)
@@ -1673,7 +1690,7 @@ class ChatService:
         try:
             return self._agent_config(user_id, agent_id).name
         except Exception as exc:
-            logger.error("agent list: %s/%s: %s", user_id, agent_id, describe_config_error(exc))
+            log_event(logger, logging.ERROR, "service.agents.list_config_error", user_id=user_id)
             return agent_id
 
     def _preferences_body(self, user: UserConfig, preferences: UserPreferences) -> dict:
@@ -1960,12 +1977,13 @@ class ChatService:
         zdr: bool | None, tools: list[dict] | None = None, tool_choice: dict | None = None,
     ) -> dict:
         provider = self._profile_provider(user, model, role)
-        if provider_of(model, user.provider.name) == OPENROUTER:
-            return provider.invoke_sync(
-                messages, model=model, api_key=provider.api_key, zdr=zdr_required(user.require_zdr, zdr),
-                tools=tools, tool_choice=tool_choice,
-            )
-        return provider.invoke(messages, model, stream=False, tools=tools)
+        with calls_as(user.id, _AUX_FUNCTIONS.get(role, CallFunction.OTHER)):
+            if provider_of(model, user.provider.name) == OPENROUTER:
+                return provider.invoke_sync(
+                    messages, model=model, api_key=provider.api_key, zdr=zdr_required(user.require_zdr, zdr),
+                    tools=tools, tool_choice=tool_choice,
+                )
+            return provider.invoke(messages, model, stream=False, tools=tools)
 
     def list_favorite_models(self, user_id: str) -> list[str]:
         """Return saved OpenRouter IDs, including favorites no longer in the catalog."""
@@ -2153,7 +2171,7 @@ class ChatService:
                 return self._route_with_profile(user, model, text, criteria, names)
             api_key = get_secret(ORCHESTRATOR.api_key).strip()
             if not api_key:
-                logger.warning("orchestrator skipped: env var %s is not set", ORCHESTRATOR.api_key)
+                log_event(logger, logging.WARNING, "service.orchestrator.key_missing")
                 return None
             decision = decide_choice(
                 api_key=api_key, model=platform_overrides.effective_model("orchestrator", ORCHESTRATOR.model), state=text, criteria=criteria,
@@ -2170,9 +2188,9 @@ class ChatService:
                 agent_names=names, latency_ms=decision.latency_ms, cost=decision.cost,
             )
         except DecisionError as exc:
-            logger.warning("orchestrator: %s; using the default agent", exc)
+            log_event(logger, logging.WARNING, "service.orchestrator.decision_failed", error_type=type(exc).__name__)
         except Exception as exc:  # the router must never break a message
-            logger.warning("orchestrator failed (%s); using the default agent", type(exc).__name__)
+            log_event(logger, logging.WARNING, "service.orchestrator.failed", error_type=type(exc).__name__)
         return None
 
     def _route_with_decision_model(
@@ -2209,18 +2227,18 @@ class ChatService:
         pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="telegram-router")
         try:
             reply = pool.submit(
-                self._invoke_profile_aux, user, "telegram_router", model, messages, zdr=ORCHESTRATOR.zdr,
+                bind(self._invoke_profile_aux), user, "telegram_router", model, messages, zdr=ORCHESTRATOR.zdr,
                 tools=[_router_tool(list(criteria))],
                 tool_choice={"type": "function", "function": {"name": _ROUTER_TOOL_NAME}},
             ).result(timeout=ORCHESTRATOR.timeout_seconds)
         except FutureTimeout:
-            logger.warning("orchestrator profile router timed out; using the default agent")
+            log_event(logger, logging.WARNING, "service.orchestrator.timed_out")
             return None
         finally:
             pool.shutdown(wait=False)
         choice = _router_choice(reply, criteria)
         if choice is None:
-            logger.warning("orchestrator profile router gave no valid agent; using the default agent")
+            log_event(logger, logging.WARNING, "service.orchestrator.no_valid_agent")
             return None
         agent_id, confidence = choice
         confidence = 0.0 if confidence is None else confidence  # no confidence given: treated as uncertain
@@ -2445,7 +2463,7 @@ class ChatService:
             with self._slot(user_id, agent_id).lock:
                 self._conversations(user_id, agent_id).delete_chat(chat_id)
         except Exception:
-            logger.warning("could not remove task chat %s/%s/%s", user_id, agent_id, chat_id, exc_info=True)
+            log_event(logger, logging.WARNING, "service.tasks.chat_remove_failed", user_id=user_id, exc_info=True)
 
     def create_chat(self, user_id: str, agent_id: str, *, disposable: bool = False, origin: str = "web") -> dict:
         """Create a chat, discarding any other unused empty ones so they never pile up.
@@ -2492,7 +2510,7 @@ class ChatService:
         try:
             self._dream.note_activity(user_id, agent_id, chat_id)
         except Exception:  # the report is written; a counter that cannot be updated must not fail the run
-            logger.exception("dream activity not counted for %s/%s", user_id, agent_id)
+            log_event(logger, logging.ERROR, "service.dream.activity_count_failed", user_id=user_id, exc_info=True)
         return chat_id
 
     def adopt_automation_chat(
@@ -2536,7 +2554,7 @@ class ChatService:
         try:
             self._agent_index(user_id, agent_id).reconcile()  # the chat is an ordinary one from now on
         except Exception:  # the next reconcile applies it anyway
-            logger.warning("could not update the index after adopting chat %s/%s/%s", user_id, agent_id, chat_id, exc_info=True)
+            log_event(logger, logging.WARNING, "service.index.adopt_update_failed", user_id=user_id, exc_info=True)
 
     @staticmethod
     @contextmanager
@@ -2575,7 +2593,7 @@ class ChatService:
                 except UnknownChat:
                     if attempt == _NEW_CHAT_ATTEMPTS - 1:
                         raise
-                    logger.warning("new chat %s/%s/%s was lost before its message was queued; trying again", user_id, agent_id, chat["id"])
+                    log_event(logger, logging.WARNING, "service.chat.lost_before_queue", user_id=user_id)
         raise AssertionError("unreachable")
 
     @contextmanager
@@ -2614,7 +2632,7 @@ class ChatService:
             else:
                 index.reconcile()
         except Exception:  # the next reconcile applies the change anyway
-            logger.warning("could not update the index after changing chat %s/%s/%s", user_id, agent_id, chat_id, exc_info=True)
+            log_event(logger, logging.WARNING, "service.index.change_update_failed", user_id=user_id, exc_info=True)
         return conversations.summary(chat_id, self._retention_days(user_id))
 
     def _retention_days(self, user_id: str) -> int:
@@ -2637,11 +2655,11 @@ class ChatService:
             except UnknownChat:
                 continue
             except Exception:
-                logger.warning("could not remove expired disposable chat %s/%s/%s", user_id, agent_id, chat_id, exc_info=True)
+                log_event(logger, logging.WARNING, "service.disposable.remove_failed", user_id=user_id, exc_info=True)
                 continue
             removed.append(chat_id)
         if removed:
-            logger.info("removed %d expired disposable chat(s) of %s/%s", len(removed), user_id, agent_id)
+            log_event(logger, logging.INFO, "service.disposable.removed_expired", user_id=user_id, count=len(removed))
         return removed
 
     def cleanup_uploads(self) -> int:
@@ -2653,10 +2671,10 @@ class ChatService:
         try:
             removed = self._uploads.expire(UPLOADS.retention_days)
         except Exception:
-            logger.warning("uploaded files cleanup failed", exc_info=True)
+            log_event(logger, logging.WARNING, "service.uploads.cleanup_failed", exc_info=True)
             return 0
         if removed:
-            logger.info("removed %d saved attachment(s) past %d days", removed, UPLOADS.retention_days)
+            log_event(logger, logging.INFO, "service.uploads.removed_expired", count=removed)
         return removed
 
     def cleanup_disposable_chats(self) -> int:
@@ -2665,13 +2683,13 @@ class ChatService:
         try:
             pairs = self._all_agents()
         except Exception:
-            logger.warning("could not list agents for disposable chat cleanup", exc_info=True)
+            log_event(logger, logging.WARNING, "service.disposable.list_failed", exc_info=True)
             return 0
         for user_id, agent_id in pairs:
             try:
                 removed += len(self._remove_expired(user_id, agent_id))
             except Exception:
-                logger.warning("disposable chat cleanup failed for %s/%s", user_id, agent_id, exc_info=True)
+                log_event(logger, logging.WARNING, "service.disposable.cleanup_failed", user_id=user_id, exc_info=True)
         return removed
 
     def stale_unnamed_chats(self, user_id: str, agent_id: str, *, now: datetime | None = None) -> list[str]:
@@ -2696,7 +2714,7 @@ class ChatService:
                 if {"user", "assistant"} <= roles:
                     found.append(chat_id)
             except Exception:
-                logger.warning("could not check chat %s/%s/%s for idle naming", user_id, agent_id, chat_id, exc_info=True)
+                log_event(logger, logging.WARNING, "service.naming.check_failed", user_id=user_id, exc_info=True)
         return found
 
     def name_stale_chats(
@@ -2712,7 +2730,7 @@ class ChatService:
         try:
             pairs = self._all_agents()
         except Exception:
-            logger.warning("could not list agents for idle chat naming", exc_info=True)
+            log_event(logger, logging.WARNING, "service.naming.list_failed", exc_info=True)
             return totals
         for owner, agent in pairs:
             if (user_id and owner != user_id) or (agent_id and agent != agent_id):
@@ -2720,7 +2738,7 @@ class ChatService:
             try:
                 chats = self.stale_unnamed_chats(owner, agent)
             except Exception:
-                logger.warning("idle chat naming failed for %s/%s", owner, agent, exc_info=True)
+                log_event(logger, logging.WARNING, "service.naming.idle_failed", exc_info=True)
                 continue
             totals["eligible"] += len(chats)
             if dry_run:
@@ -2730,7 +2748,7 @@ class ChatService:
                     self._name_chat(owner, agent, chat_id, force=True)
                     named = self._conversations(owner, agent).generated_title(chat_id) is not None
                 except Exception:
-                    logger.warning("idle naming failed for %s/%s/%s", owner, agent, chat_id, exc_info=True)
+                    log_event(logger, logging.WARNING, "service.naming.idle_item_failed", user_id=user_id, exc_info=True)
                     named = False
                 totals["named" if named else "failed"] += 1
         return totals
@@ -3055,7 +3073,7 @@ class ChatService:
         try:
             self._agent_index(user_id, agent_id).forget_chat(chat_id)
         except Exception:  # the chat is gone; a stale index entry is dropped by the next reconcile anyway
-            logger.warning("could not drop the index chunks of deleted chat %s/%s/%s", user_id, agent_id, chat_id, exc_info=True)
+            log_event(logger, logging.WARNING, "service.index.chat_drop_failed", user_id=user_id, exc_info=True)
 
     # ------------------------------------------------------------------ messaging
 
@@ -3137,10 +3155,10 @@ class ChatService:
         encoded = base64.b64encode(data).decode("ascii")
 
         def work() -> str:
-            heard = OpenRouterProvider(api_key=api_key).transcribe(
-                encoded, audio_format, model=model, language=language, prompt=prompt, zdr=zdr)
-            logger.info("early transcription of a %d-byte %s recording with %s: %d characters",
-                        len(data), audio_format, model, len(heard or ""))
+            with calls_as(owner, CallFunction.TRANSCRIPTION):
+                heard = observed(OpenRouterProvider(api_key=api_key)).transcribe(
+                    encoded, audio_format, model=model, language=language, prompt=prompt, zdr=zdr)
+            log_event(logger, logging.INFO, "service.transcription.early_done", size_bytes=len(data), count=len(heard or ""))
             return heard
 
         try:
@@ -3329,7 +3347,7 @@ class ChatService:
         try:
             self._drain_queue(user_id, agent_id, slot, chat_id)
         except Exception:  # a failed dispatch must not kill the chat worker; the sidecar remains on disk
-            logger.exception("could not drain the queue of chat %s/%s/%s", user_id, agent_id, chat_id)
+            log_event(logger, logging.ERROR, "service.queue.drain_failed", user_id=user_id, exc_info=True)
 
     def recover_message_queues(self) -> None:
         """Resume persisted web queues at startup; never interrupt an in-process reply."""
@@ -3343,7 +3361,7 @@ class ChatService:
                     with slot.state:
                         self._try_drain_queue(user_id, agent_id, slot, chat_id)
             except Exception:
-                logger.exception("could not recover message queues for %s/%s", user_id, agent_id)
+                log_event(logger, logging.ERROR, "service.queue.recover_failed", user_id=user_id, exc_info=True)
 
     def send(
         self, user_id: str, agent_id: str, chat_id: str, text: str,
@@ -3670,7 +3688,7 @@ class ChatService:
                 for event in follower:
                     stopped |= event.kind == "interrupted" and (event.data or {}).get("reason") == "stopped"
         except Exception as exc:  # the reply failed: nothing to copy but the failure
-            logger.warning("mention reply %s/%s/%s failed: %s", user_id, target_id, target_chat, exc)
+            log_event(logger, logging.WARNING, "service.mention.reply_failed", user_id=user_id, error_type=type(exc).__name__)
         try:
             turns = self._conversations(user_id, target_id).load(target_chat, light=True)
             reply = next((t for t in reversed(turns) if t.get("role") == "assistant"), None)
@@ -3685,7 +3703,7 @@ class ChatService:
             )
             self._forget_cached_agent(user_id, origin_id, origin_chat)
         except Exception:
-            logger.exception("could not copy the mention reply of %s into %s/%s", target_id, origin_id, origin_chat)
+            log_event(logger, logging.ERROR, "service.mention.copy_failed", exc_info=True)
         finally:
             slot = self._slot(user_id, origin_id)
             with slot.state:
@@ -3982,6 +4000,50 @@ class ChatService:
             })
         return rows
 
+    def admin_dashboard(
+        self, admin_id: str, section: str, *, user: str | None = None, range_key: str = "30d", theme: str = "",
+        start: str = "", end: str = "", a_start: str = "", a_end: str = "", b_start: str = "", b_end: str = "", overlay: bool = False,
+    ) -> dict:
+        """One section of the admin dashboard (data and drawn charts); administrators only.
+
+        `start` and `end` (ISO, UTC when no offset) replace the named range: both or none.
+        """
+        self._require_administrator(admin_id)
+        try:
+            if bool(start) != bool(end):
+                raise ValueError("start and end go together")
+            if start:
+                lo, hi = _utc_instant(start), _utc_instant(end)
+                if hi <= lo or hi - lo > timedelta(days=366):
+                    raise ValueError("the window must be between a moment and 366 days")
+                windows = None
+                given = [a_start, a_end, b_start, b_end]
+                if any(given):
+                    if not all(given):
+                        raise ValueError("the four window bounds go together")
+                    windows = tuple((_utc_instant(x), _utc_instant(y)) for x, y in ((a_start, a_end), (b_start, b_end)))
+                    if any(y <= x for x, y in windows):
+                        raise ValueError("the window must end after it starts")
+                filters = MetricsFilter(user=user or None, start=lo, end=hi, bucket="day", windows=windows, overlay=overlay)
+            else:
+                filters = MetricsFilter.for_range(range_key, user)
+            return build_section(self.metrics_source, section, filters, theme)
+        except ValueError as exc:
+            raise InputError("Invalid dashboard request: {detail}", detail=str(exc)) from exc
+
+    def admin_network_compare(self, admin_id: str, a_start: str, a_end: str, b_start: str, b_end: str) -> dict:
+        """Two UTC windows of the network section side by side; administrators only."""
+        self._require_administrator(admin_id)
+        compare = getattr(self.metrics_source, "network_compare", None)
+        if compare is None:
+            raise InputError("Invalid dashboard request: {detail}", detail="no network metrics are recorded")
+        try:
+            return compare(*(
+                (_utc_instant(lo), _utc_instant(hi)) for lo, hi in ((a_start, a_end), (b_start, b_end))
+            ))
+        except ValueError as exc:
+            raise InputError("Invalid dashboard request: {detail}", detail=str(exc)) from exc
+
     def platform_models(self, admin_id: str) -> dict:
         """The inventory of platform-level model settings (variable names only); administrators only."""
         self._require_administrator(admin_id)
@@ -4012,7 +4074,7 @@ class ChatService:
             old = self._agents.set_max_level(user_id, level)
         except FileNotFoundError as exc:
             raise UnknownManagedUser("unknown user: {user_id}", user_id=user_id) from exc
-        logger.info("administrator %s changed the max_level of user %s: %s -> %s", admin_id, user_id, old.label, level.label)
+        log_event(logger, logging.INFO, "service.admin.max_level_changed", user_id=user_id)
         return next(row for row in self.list_users(admin_id) if row["id"] == user_id)
 
     def create_user(
@@ -4030,7 +4092,7 @@ class ChatService:
             )
         except admin_users.AdminError as exc:
             raise InputError(str(exc), code="user_create_failed") from exc
-        logger.info("administrator %s created user %s (max_level %s)", admin_id, user_id, result["max_level"])
+        log_event(logger, logging.INFO, "service.admin.user_created", user_id=user_id)
         self._admin_audit(admin_id, user_id, "create_user", max_level=result["max_level"])
         row = next(row for row in self.user_overview() if row["id"] == user_id)
         return {**row, "self": False, "generated_password": result["generated"]}
@@ -4064,7 +4126,7 @@ class ChatService:
             for key in [k for k in self._slots if k[0] == user_id]:
                 self._slots.pop(key, None)
         self._availability.forget()
-        logger.info("administrator %s deleted user %s", admin_id or "cli", user_id)
+        log_event(logger, logging.INFO, "service.admin.user_deleted", user_id=user_id)
         if admin_id is not None:
             self._admin_audit(admin_id, admin_id, "delete_user", deleted=user_id, agents=result["agents"],
                               leftover_secrets=result["leftovers"]["secrets"])
@@ -4074,7 +4136,7 @@ class ChatService:
         """One line per administrator action on a user, in that user's data folder; never a secret value."""
         path = Path(DATA_DIR) / user_id / ADMIN_AUDIT_FILE
         if not write_audit(path, event="admin_action", action=action, actor=admin_id, user=user_id, **fields):
-            logger.error("the administrator audit file for user %s could not be written", user_id)
+            log_event(logger, logging.ERROR, "service.admin.audit_write_failed", user_id=user_id)
 
     def _managed_user(self, admin_id: str, user_id: str) -> UserConfig:
         self._require_administrator(admin_id)
@@ -4089,7 +4151,7 @@ class ChatService:
         self._managed_user(admin_id, user_id)
         user_keys.save_user_key(user_id, key, verify=False)
         self._availability.forget()
-        logger.info("administrator %s set the provider key of user %s", admin_id, user_id)
+        log_event(logger, logging.INFO, "service.admin.provider_key_set", user_id=user_id)
         self._admin_audit(admin_id, user_id, "set_provider_key", variable=user_keys.variable_for(user_id))
         return user_keys.key_state(user_id, user_keys.variable_for(user_id))
 
@@ -4129,7 +4191,7 @@ class ChatService:
         if soul != agent_templates.templates()["default"].soul:
             self.update_soul(user_id, agent_id, soul)
         self._admin_audit(admin_id, user_id, "create_agent", agent=agent_id, template=template)
-        logger.info("administrator %s created agent %s for user %s", admin_id, agent_id, user_id)
+        log_event(logger, logging.INFO, "service.admin.agent_created", user_id=user_id)
         return created
 
     def _admin_login_user(self, admin_id: str, user_id: str) -> UserConfig:
@@ -4567,7 +4629,7 @@ class ChatService:
             return text, attachments
         self._require_chat(self._conversations(user_id, agent_id), chat_id)
         transcription_model, language, zdr, api_key, prompt = self._speech_settings(user_id, agent_id)
-        transcriber = OpenRouterProvider(api_key=api_key)
+        transcriber = observed(OpenRouterProvider(api_key=api_key))
         voice_scope = (user_id, author or user_id, agent_id)
         transcripts = []
         remaining = []
@@ -4586,24 +4648,18 @@ class ChatService:
                 early_key = _EarlyTranscripts.key(user_id, encoded, transcription_model, language, zdr, prompt)
                 transcript = self._early_transcripts.take(early_key)  # heard while the message waited in the queue
             if transcript is None:
-                transcript = transcriber.transcribe(
-                    encoded,
-                    attachment["format"],
-                    model=transcription_model,
-                    language=language,
-                    prompt=prompt,
-                    zdr=zdr,
-                )
-            logger.info(
-                "transcribed audio '%s' (format=%s, mime=%s, %d bytes) with %s, language=%s: %d characters",
-                attachment["name"], attachment["format"], attachment.get("mime_type"),
-                len(encoded) * 3 // 4, transcription_model, language or "auto", len(transcript),
-            )
+                with calls_as(user_id, CallFunction.TRANSCRIPTION):
+                    transcript = transcriber.transcribe(
+                        encoded,
+                        attachment["format"],
+                        model=transcription_model,
+                        language=language,
+                        prompt=prompt,
+                        zdr=zdr,
+                    )
+            log_event(logger, logging.INFO, "service.transcription.done", size_bytes=len(encoded) * 3 // 4, count=len(transcript))
             if not transcript:
-                logger.warning(
-                    "speech-to-text returned no text for audio '%s' (format=%s, %d bytes, model %s)",
-                    attachment["name"], attachment["format"], len(encoded) * 3 // 4, transcription_model,
-                )
+                log_event(logger, logging.WARNING, "service.transcription.no_text", size_bytes=len(encoded) * 3 // 4)
                 raise InputError("no speech was detected in '{name}'", name=attachment["name"])
             transcripts.append(transcript)
         if transcripts_out is not None:
@@ -4634,7 +4690,7 @@ class ChatService:
             digest = ""
         heard = self._voice_transcripts.take(scope, transcript_id, digest, settings)
         if heard is None:
-            logger.info("early transcription %s not usable for '%s': transcribing it now", transcript_id, attachment["name"])
+            log_event(logger, logging.INFO, "service.transcription.early_unusable")
         return heard
 
     def _pre_transcribe(self, user_id: str, agent_id: str, chat_id: str, attachments: list[dict]) -> None:
@@ -4660,15 +4716,16 @@ class ChatService:
                 return
             zdr = zdr_required(resolved.require_zdr, SPEECH_TO_TEXT.zdr)
         except Exception:
-            logger.debug("no early transcription for chat %s/%s/%s", user_id, agent_id, chat_id, exc_info=True)
+            log_event(logger, logging.DEBUG, "service.transcription.early_missing", exc_info=True)
             return
         for attachment in audio:
             encoded = attachment["data_url"].partition(",")[2]
             if not encoded:
                 continue
             def work(attachment=attachment, encoded=encoded) -> str:
-                heard = OpenRouterProvider(api_key=api_key).transcribe(
-                    encoded, attachment["format"], model=model, language=language, prompt=prompt, zdr=zdr)
+                with calls_as(user_id, CallFunction.TRANSCRIPTION):
+                    heard = observed(OpenRouterProvider(api_key=api_key)).transcribe(
+                        encoded, attachment["format"], model=model, language=language, prompt=prompt, zdr=zdr)
                 self._show_queued_transcript(user_id, agent_id, chat_id, attachment["data_url"], heard)
                 return heard
 
@@ -4684,7 +4741,7 @@ class ChatService:
                 if self._conversations(user_id, agent_id).queue_note_transcript(chat_id, data_url, heard.strip()):
                     self.changes.publish(user_id, agent_id, chat_id, "queue")
         except Exception:
-            logger.debug("could not show the transcript of a queued recording in %s/%s/%s", user_id, agent_id, chat_id, exc_info=True)
+            log_event(logger, logging.DEBUG, "service.transcription.preview_failed", exc_info=True)
 
     @staticmethod
     def _extract_documents(text: str, attachments: list[dict]) -> tuple[str, list[dict]]:
@@ -4766,7 +4823,7 @@ class ChatService:
                 else:
                     self._work_reply(user_id, agent_id, slot, run)
             except Exception as exc:  # failures are delivered to any followers of the run
-                logger.exception("reply failed for %s/%s/%s", user_id, agent_id, chat_id)
+                log_event(logger, logging.ERROR, "service.reply.failed", user_id=user_id, exc_info=True)
                 self._store_reply_error(user_id, agent_id, run, exc)
                 run.events.put(exc)
             finally:
@@ -4881,7 +4938,7 @@ class ChatService:
                 return
             conversations.set_unread(chat_id, True)
         except Exception:  # a failed mark must never break the reply
-            logger.warning("could not mark chat %s/%s/%s unread", user_id, agent_id, chat_id, exc_info=True)
+            log_event(logger, logging.WARNING, "service.chat.unread_mark_failed", user_id=user_id, exc_info=True)
 
     def mark_chat_read(self, user_id: str, agent_id: str, chat_id: str) -> dict:
         """The person opened the chat: clear its unread mark."""
@@ -4901,7 +4958,7 @@ class ChatService:
             if agent.compaction_due() is True:
                 agent.compact()
         except Exception:  # the next turn retries, and cuts the oldest messages if the context nears the window
-            logger.exception("compaction after the reply failed for chat %s", chat_id)
+            log_event(logger, logging.ERROR, "service.compaction.after_reply_failed", exc_info=True)
 
     def _refresh_runtime_models(
         self, user_id: str, agent_id: str, agent: Agent, *, profiles: ModelProfiles | None = None,
@@ -4929,8 +4986,7 @@ class ChatService:
                 # another process (admin CLI, hand edit) changed the yaml or the secrets: rebuild between replies
                 stale = self._config_error_on_disk(user_id, agent_id)
                 if stale is None:
-                    logger.info("config of %s/%s changed on disk; rebuilding the agent for chat %s",
-                                user_id, agent_id, run.chat_id)
+                    log_event(logger, logging.INFO, "service.agent.rebuilt_on_config_change", user_id=user_id)
                     slot.agents.pop(run.chat_id, None)
                     agent = None
             if agent is None:
@@ -5036,23 +5092,25 @@ class ChatService:
                     )
             elif is_claude_subscription(naming_model := platform_overrides.effective_model("chat_naming", CHAT_NAMING.model)):  # ZDR is an OpenRouter filter; it never applies here
                 # runs with the requesting user's own Claude login, never another user's
-                provider = claude_subscription_provider(user.claude_subscription, user_id=user.claude_owner, purpose="chat_naming.model")
+                provider = observed(claude_subscription_provider(user.claude_subscription, user_id=user.claude_owner, purpose="chat_naming.model"))
 
                 def ask(history: list[dict]) -> dict:
-                    return provider.invoke(history, naming_model, stream=False, tools=[_NAMING_TOOL])
+                    with calls_as(user.id, CallFunction.TITLE):
+                        return provider.invoke(history, naming_model, stream=False, tools=[_NAMING_TOOL])
             else:
                 zdr = zdr_required(user.require_zdr, CHAT_NAMING.zdr)
                 api_key = get_secret(CHAT_NAMING.api_key).strip()
                 if not api_key:
-                    logger.warning("chat naming skipped: env var %s is not set", CHAT_NAMING.api_key)
+                    log_event(logger, logging.WARNING, "service.naming.key_missing")
                     return
-                openrouter = OpenRouterProvider(api_key=api_key)
+                openrouter = observed(OpenRouterProvider(api_key=api_key))
 
                 def ask(history: list[dict]) -> dict:
-                    return openrouter.invoke_sync(
-                        history, model=naming_model, api_key=api_key, zdr=zdr, tools=[_NAMING_TOOL],
-                        tool_choice={"type": "function", "function": {"name": _NAMING_TOOL_NAME}},
-                    )
+                    with calls_as(user.id, CallFunction.TITLE):
+                        return openrouter.invoke_sync(
+                            history, model=naming_model, api_key=api_key, zdr=zdr, tools=[_NAMING_TOOL],
+                            tool_choice={"type": "function", "function": {"name": _NAMING_TOOL_NAME}},
+                        )
 
             reply = ask(messages)
             title = _naming_title(reply)
@@ -5060,19 +5118,16 @@ class ChatService:
                 reply = ask(messages + [{"role": "user", "content": _NAMING_RETRY}])
                 title = _naming_title(reply)
             if title is None:
-                logger.warning(
-                    "chat naming for %s/%s/%s: the model did not call %s with a valid title; keeping the first-message title",
-                    user_id, agent_id, chat_id, _NAMING_TOOL_NAME,
-                )
+                log_event(logger, logging.WARNING, "service.naming.no_valid_title", user_id=user_id)
                 return
             title = conversations.set_generated_title(chat_id, title)
         except InputError as e:  # e.g. no Claude login of this user's own: an expected setup gap, not a crash
-            logger.warning("chat naming skipped for %s/%s/%s: %s", user_id, agent_id, chat_id, e)
+            log_event(logger, logging.WARNING, "service.naming.skipped", user_id=user_id, error_type=type(e).__name__)
             return
         except Exception:
-            logger.exception("chat naming failed for %s/%s/%s; keeping the first-message title", user_id, agent_id, chat_id)
+            log_event(logger, logging.ERROR, "service.naming.failed", user_id=user_id, exc_info=True)
             return
-        logger.info("named chat %s/%s/%s: %s", user_id, agent_id, chat_id, title)
+        log_event(logger, logging.INFO, "service.chat.named", user_id=user_id)
 
     # ------------------------------------------------------------------ approval explanations
 
@@ -5106,16 +5161,18 @@ class ChatService:
         if model := (profiles if profiles is not None else self._profiles_for(user)).model_for("approval_explain"):
             reply = self._invoke_profile_aux(user, "approval_explain", model, messages, zdr=config.zdr)
         elif is_claude_subscription(model := platform_overrides.effective_model("approval_explain", config.model)):
-            provider = claude_subscription_provider(user.claude_subscription, user_id=user.claude_owner, purpose="approval_explain.model")
-            reply = provider.invoke(messages, model, stream=False)
+            provider = observed(claude_subscription_provider(user.claude_subscription, user_id=user.claude_owner, purpose="approval_explain.model"))
+            with calls_as(user.id, CallFunction.EXPLAIN):
+                reply = provider.invoke(messages, model, stream=False)
         else:
             api_key = get_secret(config.api_key).strip()
             if not api_key:
-                logger.warning("approval explanation skipped: env var %s is not set", config.api_key)
+                log_event(logger, logging.WARNING, "service.approvals.explain_key_missing")
                 return None
-            reply = OpenRouterProvider(api_key=api_key).invoke_sync(
-                messages, model=model, api_key=api_key, zdr=zdr_required(user.require_zdr, config.zdr),
-            )
+            with calls_as(user.id, CallFunction.EXPLAIN):
+                reply = observed(OpenRouterProvider(api_key=api_key)).invoke_sync(
+                    messages, model=model, api_key=api_key, zdr=zdr_required(user.require_zdr, config.zdr),
+                )
         return " ".join((reply.get("response") or "").split())[:400] or None
 
     def reviewer_guidance(self, user_id: str) -> str:
@@ -5155,27 +5212,29 @@ class ChatService:
                         tools=[reviewer.TOOL], tool_choice=reviewer.TOOL_CHOICE,
                     )
             elif is_claude_subscription(review_model := platform_overrides.effective_model("approval_review", config.model)):
-                provider = claude_subscription_provider(user.claude_subscription, user_id=user.claude_owner, purpose="approval_review.model")
+                provider = observed(claude_subscription_provider(user.claude_subscription, user_id=user.claude_owner, purpose="approval_review.model"))
 
                 def ask(messages: list[dict]) -> dict:
-                    return provider.invoke(messages, review_model, stream=False, tools=[reviewer.TOOL])
+                    with calls_as(user.id, CallFunction.REVIEWER):
+                        return provider.invoke(messages, review_model, stream=False, tools=[reviewer.TOOL])
             else:
                 api_key = get_secret(config.api_key).strip()
                 if not api_key:
                     return reviewer.ReviewResult("escalate", "", False, 0, f"env var {config.api_key} is not set")
-                openrouter = OpenRouterProvider(api_key=api_key)
+                openrouter = observed(OpenRouterProvider(api_key=api_key))
                 zdr = zdr_required(user.require_zdr, config.zdr)
 
                 def ask(messages: list[dict]) -> dict:
-                    return openrouter.invoke_sync(
-                        messages, model=review_model, api_key=api_key, zdr=zdr, tools=[reviewer.TOOL], tool_choice=reviewer.TOOL_CHOICE,
-                    )
+                    with calls_as(user.id, CallFunction.REVIEWER):
+                        return openrouter.invoke_sync(
+                            messages, model=review_model, api_key=api_key, zdr=zdr, tools=[reviewer.TOOL], tool_choice=reviewer.TOOL_CHOICE,
+                        )
             return reviewer.review(
                 payload, turns, ask, language=_LANGUAGE_NAMES.get(self.language(user_id), "English"),
                 guidance=self.reviewer_guidance(user_id), timeout_seconds=config.timeout_seconds, max_attempts=config.max_attempts, max_input_chars=config.max_input_chars,
             )
         except Exception as e:  # setup gaps (no own Claude login, unknown agent): the user is asked as usual
-            logger.warning("approval review unavailable for %s: %s", user_id, e)
+            log_event(logger, logging.WARNING, "service.approvals.review_unavailable", user_id=user_id, error_type=type(e).__name__)
             return reviewer.ReviewResult("escalate", "", False, 0, f"review unavailable: {type(e).__name__}: {e}"[:300])
 
     # ------------------------------------------------------------------ manual compaction
@@ -5267,7 +5326,7 @@ class ChatService:
                 self._refresh_runtime_models(user_id, agent_id, agent, profiles=profiles)
             result = agent.compact(manual=True, instructions=run.compact or "", keep_percent=run.compact_percent)
         except Exception as exc:
-            logger.exception("manual compaction failed for %s/%s/%s", user_id, agent_id, run.chat_id)
+            log_event(logger, logging.ERROR, "service.compaction.manual_failed", user_id=user_id, exc_info=True)
             return message(language, "Compaction failed: {error}", error=str(exc)[:300])
         if result is None:
             return message(language, "Nothing to compact yet: the chat is still short.")
@@ -5460,7 +5519,7 @@ class ChatService:
                         "avatar": self._agent_avatar_view(owner, cfg), **found,
                     })
                 except Exception:  # one unreadable agent must not hide the others
-                    logger.exception("dream overview failed for %s/%s", owner, agent_id)
+                    log_event(logger, logging.ERROR, "service.dream.overview_failed", exc_info=True)
         return items
 
     def dream_status(self, user_id: str, agent_id: str) -> dict:
@@ -5672,7 +5731,7 @@ class ChatService:
                     self._drop_agent(slot, chat_id)
                     dropped += 1
         if dropped:
-            logger.debug("dropped %d idle cached chat agent(s)", dropped)
+            log_event(logger, logging.DEBUG, "service.agents.idle_dropped", count=dropped)
         return dropped
 
     @staticmethod

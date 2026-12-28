@@ -1105,6 +1105,7 @@ function translateAppearance() {
 }
 
 function translateInterface() {
+  dashboardInstance?.relabel();
   renderVersion();
   translateAppearance();
   renderMessageQueue();
@@ -1195,7 +1196,8 @@ function translateInterface() {
     ["agent-label", "Agent"], ["chat-model-label", "Chat model"], ["chat-effort-text", "Reasoning effort"],
     
     ["model-zdr-warning", "ZDR is not required for your next selection. Providers may retain your prompts and replies. Your OpenRouter account may still enforce ZDR."],
-    ["tab-chats", "Chats"], ["tab-agents", "Agents"],
+    ["tab-chats", "Chats"], ["tab-agents", "Agents"], ["tab-dashboard", "Dashboard"],
+    ["dashboard-title", "Dashboard"], ["dashboard-user-label", "User"], ["dashboard-range-label", "Period"],
     ["agent-hidden-label", "Hidden"],
     ["agent-share-legend", "Share"], ["agent-share-invite", "Invite"], ["agent-leave", "Leave"], ["agent-unshare", "Unshare"],
     ["agent-share-hint", "Invite another user by their user id. They get access to this agent and all its chats."],
@@ -1354,7 +1356,7 @@ function translateInterface() {
   for (const name of [...AGENT_PANELS, ...DREAM_PANELS]) $(`agent-tab-${name}`).title = $(`agent-tab-${name}-text`).textContent;
   for (const [id, text] of [
     ["settings-open", "Settings"], ["pane-close", "Return to side list"], ["settings-close", "Close"], ["tasks-open", "Automations"], ["tasks-close", "Close"], ["assoc-close", "Close"],
-    ["notify-menu", "Notifications"], ["logout", "Log out"], ["jump-latest", "Jump to latest"], ["composer-options", "Chat options"], ["claude-usage-toggle", "Subscription usage"], ["approval-mode-menu", "Approval mode"], ["claude-usage-body", "Subscription usage"], ["theme-toggle", "Switch theme"], ["header-resizer", "Resize the header"],
+    ["notify-menu", "Notifications"], ["dashboard-refresh", "Refresh"], ["dashboard-nav", "Dashboard sections"], ["logout", "Log out"], ["jump-latest", "Jump to latest"], ["composer-options", "Chat options"], ["claude-usage-toggle", "Subscription usage"], ["approval-mode-menu", "Approval mode"], ["claude-usage-body", "Subscription usage"], ["theme-toggle", "Switch theme"], ["header-resizer", "Resize the header"],
   ]) {
     $(id).title = tr(text);
     $(id).setAttribute("aria-label", tr(text));
@@ -2283,23 +2285,49 @@ function rememberChat(agentId, chatId, hasTurns) {
 // ------------------------------------------------------------------ agents tab
 
 function showTab(tab) {
+  if (tab === "dashboard" && !isAdministrator(state.user)) tab = "chats";
   const agents = tab === "agents";
+  const dashboard = tab === "dashboard";
   state.tab = tab;
   paintNavAttention();
   renderShowHiddenButton();
-  $("tab-chats").setAttribute("aria-pressed", String(!agents));
+  $("tab-dashboard").hidden = !isAdministrator(state.user);
+  $("tab-chats").setAttribute("aria-pressed", String(!agents && !dashboard));
   $("tab-agents").setAttribute("aria-pressed", String(agents));
-  $("chat-view").hidden = agents;
+  $("tab-dashboard").setAttribute("aria-pressed", String(dashboard));
+  $("chat-view").hidden = agents || dashboard;
   $("agents-view").hidden = !agents;
-  $("chat-list").hidden = agents;
-  $("new-chat-row").hidden = agents;
+  $("chat-list").hidden = agents || dashboard;
+  $("new-chat-row").hidden = agents || dashboard;
   $("agent-list").hidden = !agents;
   $("agent-new").hidden = !agents;
+  $("show-hidden").hidden = dashboard;
   globalThis.SplitView?.sync?.();
+  if (dashboard) { stopDreamPoll(); dashboardView().show(); return Promise.resolve(); }
+  dashboardView().hide();
   if (agents) { refreshInvitations(); return loadAgentConfigs(); }
   stopDreamPoll();
   setDreamHash(state.agentId && state.chatId ? chatHash(state.agentId, state.chatId) : null);
   return Promise.resolve();
+}
+
+let dashboardInstance = null;
+function dashboardView() {
+  dashboardInstance ??= globalThis.Dashboard.mount({
+    $, tr, api,
+    sanitizeSvg: (svg) => DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: true } }),
+    // conditional GET for the network section: a 304 means the copy kept by dashboard.js is current
+    conditional: async (url, etag) => {
+      const res = await fetch(url, { headers: { "Accept-Language": state.preferences?.language ?? "en", ...(etag ? { "If-None-Match": etag } : {}) } });
+      if (res.status === 304) return { status: 304, etag };
+      if (res.status === 401) { showLogin(); throw new Error(tr("not logged in")); }
+      if (!res.ok) throw httpError(await res.json().catch(() => ({})), res.status);
+      return { status: res.status, etag: res.headers.get("ETag"), body: await res.json() };
+    },
+    theme: effectiveTheme,
+    users: () => api("/api/admin/users"),
+  });
+  return dashboardInstance;
 }
 
 async function loadAgentConfigs() {
@@ -3522,6 +3550,7 @@ $("tab-chats").addEventListener("click", async () => {
   if (state.user && state.agentId && !state.chatId) await newChat();
 });
 $("tab-agents").addEventListener("click", () => showTab("agents"));
+$("tab-dashboard").addEventListener("click", () => { showTab("dashboard"); setNav(false); });  // the drawer has nothing more to offer here: show the charts
 $("agent-new").addEventListener("click", openNewAgent);
 for (const name of [...AGENT_PANELS, ...DREAM_PANELS]) $(`agent-tab-${name}`).addEventListener("click", async () => {
   // the Soul and Dream edits stay in their fields while moving between those two tabs; leaving them asks first

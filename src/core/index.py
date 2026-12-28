@@ -14,6 +14,7 @@ processes never embed the same change twice and searches only wait for the brief
 """
 from __future__ import annotations
 
+import logging
 import hashlib
 import json
 import math
@@ -23,7 +24,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -38,10 +39,13 @@ from src.core.chunking import CHUNKING_VERSION, Chunk, ChunkSizes, chunk_exchang
 from src.core.sources.base import Source, scan_files
 from src.core.sources.folders import FolderSource
 from src.core.sources.registry import SourceRegistry
+from src.observability.model_calls import calls_as
+from src.observability.records import CallFunction
 from src.providers.cancellation import CancellationToken
 from src.providers.provider import LLMProvider
 from src.utils.files import NonBlockingFileLock, exclusive_file_lock
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 
 logger = get_logger("vector-index")
 
@@ -114,7 +118,7 @@ def _drop_chroma_system(identifier: str) -> None:
         try:
             system.stop()
         except Exception:  # stopping is best effort; the cache entry is gone either way
-            logger.debug("could not stop the chroma system for %s", identifier, exc_info=True)
+            log_event(logger, logging.DEBUG, "index.chroma.stop_failed", exc_info=True)
 
 
 class _Store:
@@ -188,7 +192,7 @@ class _Store:
             waited = False
             while not lock.acquire():
                 if not waited:
-                    logger.debug("waiting for another process to finish writing %s", self.path)
+                    log_event(logger, logging.DEBUG, "index.write.waiting")
                     waited = True
                 time.sleep(0.2)
             try:
@@ -218,7 +222,7 @@ class _Store:
         try:
             self._collection = self._client.get_collection(self.collection_name)
         except Exception as exc:  # e.g. an old collection that Chroma cannot open without its embedding function
-            logger.warning("could not open the index collection in %s (%s); it will be rebuilt", self.path, exc)
+            log_event(logger, logging.WARNING, "index.collection.open_failed", error_type=type(exc).__name__)
             return
         metadata = self._collection.metadata or {}
         if metadata.get("index_id") and metadata.get("index_id") == self.meta("index_id"):
@@ -322,7 +326,7 @@ class _Store:
         try:
             return [row[0] for row in self._db.execute(sql, params)]
         except sqlite3.OperationalError as exc:  # a query FTS cannot parse: the dense ranking still answers
-            logger.debug("keyword search failed for %r: %s", match, exc)
+            log_event(logger, logging.DEBUG, "index.keyword.search_failed", error_type=type(exc).__name__)
             return []
 
     # ------------------------------------------------------------------ manifest
@@ -429,7 +433,7 @@ class _Store:
                     self.last_index.reconcile_folders_if_due()
             except Exception as exc:  # a failed job is logged and retried by a later reconcile
                 self.last_error = f"{type(exc).__name__}: {exc}"
-                logger.exception("index job %s failed in %s", key, self.path)
+                log_event(logger, logging.ERROR, "index.job.failed", exc_info=True)
             finally:
                 with self.jobs_changed:
                     self.running = None
@@ -485,16 +489,18 @@ def close_index(path: Path) -> None:
 
 
 class _Embedder:
-    def __init__(self, provider: LLMProvider, model: str, batch: int):
+    def __init__(self, provider: LLMProvider, model: str, batch: int, owner: str | None = None):
         self._provider = provider
         self._model = model
         self._batch = batch
+        self._owner = owner  # the user the calls are recorded for; None records nothing
 
     def __call__(self, texts: list[str], cancellation: CancellationToken | None = None) -> list[list[float]]:
         vectors: list[list[float]] = []
         extra = {} if cancellation is None else {"cancellation": cancellation}
-        for start in range(0, len(texts), self._batch):
-            vectors.extend(self._provider.invoke_embeddings(texts[start:start + self._batch], self._model, **extra))
+        with calls_as(self._owner, CallFunction.EMBEDDINGS) if self._owner else nullcontext():
+            for start in range(0, len(texts), self._batch):
+                vectors.extend(self._provider.invoke_embeddings(texts[start:start + self._batch], self._model, **extra))
         if len(vectors) != len(texts):
             raise RuntimeError(f"the embeddings provider returned {len(vectors)} vectors for {len(texts)} texts")
         return vectors
@@ -525,11 +531,11 @@ class VectorIndex:
 
     def __init__(
         self, path: Path, registry: SourceRegistry, provider: LLMProvider, model: str,
-        settings: IndexConfig = INDEX,
+        settings: IndexConfig = INDEX, owner: str | None = None,
     ):
         self._registry = registry
         self._settings = settings
-        self._embed = _Embedder(provider, model, settings.embed_batch)
+        self._embed = _Embedder(provider, model, settings.embed_batch, owner)
         self.identity = IndexIdentity(
             model_name(model), chunking_signature(settings), getattr(provider, "name", "") or "",
         )
@@ -545,7 +551,7 @@ class VectorIndex:
     ) -> "VectorIndex":
         root = (data_dir or DATA_DIR) / user_id / agent_id / INDEX.dir_name
         identity = IndexIdentity(model_name(model), chunking_signature(INDEX), getattr(provider, "name", "") or "")
-        return cls(root / identity.key, registry, provider, model)
+        return cls(root / identity.key, registry, provider, model, owner=user_id)
 
     # ------------------------------------------------------------------ scheduling
 
@@ -582,7 +588,7 @@ class VectorIndex:
                 _forget_chat_in(_store_for(path, self._settings.collection), chat_id)
             except Exception:  # keep cleaning the others; the failure is reported below
                 failed += 1
-                logger.exception("could not drop chat %s from the index in %s", chat_id, path)
+                log_event(logger, logging.ERROR, "index.chat.drop_failed", exc_info=True)
         if failed:
             raise RuntimeError(f"chat {chat_id} is still present in {failed} other embeddings index(es); see the log")
 
@@ -742,17 +748,14 @@ class VectorIndex:
                 return
             added = store.rebuild_keywords()
             store.bump()
-        logger.info("built the keyword index of %s from %d stored chunk(s)", self.path, added)
+        log_event(logger, logging.INFO, "index.keyword.built", count=added)
 
     def _rebuild(self, *, force: bool) -> None:
         """Start an empty collection for this identity; the reconciles that follow fill it again."""
         with self._store.writing(), self._store.session() as store:
             if not force and store.identity == self.identity:
                 return
-            logger.info(
-                "rebuilding the index in %s for %s:%s (chunking %s)",
-                store.path, self.identity.provider, self.identity.model, self.identity.chunking,
-            )
+            log_event(logger, logging.INFO, "index.rebuild.started")
             store.recreate(self.identity)
             store.set_meta("rebuild_own", "1")
             store.set_meta("rebuild_folders", "1" if self._indexed_folders() else None)
@@ -771,7 +774,7 @@ class VectorIndex:
             if not stale or store.identity != self.identity:
                 return
             for name in stale:
-                logger.info("dropping the indexed chunks of source %r: it is no longer an indexed source", name)
+                log_event(logger, logging.INFO, "index.source.chunks_dropped")
                 store.delete_chunks(source=name)
                 store.forget_source(name)
             store.bump()
@@ -808,7 +811,7 @@ class VectorIndex:
 
     def _reconcile_files(self, source: Source) -> None:
         if not source.root.is_dir():  # e.g. an unmounted drive: keep its chunks rather than dropping them
-            logger.warning("skipping index reconcile of %s: folder not found: %s", source.name, source.root)
+            log_event(logger, logging.WARNING, "index.reconcile.folder_missing")
             return
         scanned = source.index_scan(_TEXT_EXTS)
         with self._store.session() as store:
@@ -880,7 +883,7 @@ class VectorIndex:
                     )
                 store.save_file(address, source.name, *stat, md5, len(chunks))
                 store.bump()
-        logger.debug("indexed %s (%d chunks)", address, len(chunks))
+        log_event(logger, logging.DEBUG, "index.document.indexed", count=len(chunks))
 
     def _file_chunks(self, source: Source, rel: str, address: str, text: str) -> list[Chunk]:
         if not text.strip():
@@ -986,7 +989,7 @@ class VectorIndex:
                 )
                 store.bump()
         if documents:
-            logger.debug("indexed %d new chunk(s) of chat %s", len(documents), chat_id)
+            log_event(logger, logging.DEBUG, "index.chat.indexed", count=len(documents))
 
 
 def _disposable_chats(source: Source) -> set[str]:

@@ -22,6 +22,8 @@ from typing import Callable
 
 from src.utils.files import atomic_replace_bytes, atomic_write_text
 
+from src.utils.logjson import log_event
+
 logger = logging.getLogger(__name__)
 
 MEDIA_DIR = ".chat_media"
@@ -241,7 +243,7 @@ def migrate_data_dir(
                     before = len(list((agent_dir / MEDIA_DIR / chat_id).glob("*"))) if (agent_dir / MEDIA_DIR / chat_id).is_dir() else 0
                     moved = migrate_chat(conversations, chat_id)
                 except Exception:
-                    logger.warning("chat media migration failed for %s/%s/%s", user_dir.name, agent_dir.name, chat_id, exc_info=True)
+                    log_event(logger, logging.WARNING, "media.chat_migration_failed", exc_info=True)
                     complete = False
                     continue
                 totals["chats"] += 1

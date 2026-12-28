@@ -148,7 +148,7 @@ class DreamTimeLimitTests(DreamFixture):
         self.addCleanup(provider.release.set)
         with self.assertLogs("recall", level="WARNING") as logs:
             summary = self.runner(provider, clock, max_minutes=5).run()
-        self.assertIn("still running", "\n".join(logs.output))
+        self.assertIn("dream.session.aborted_call_running", "\n".join(logs.output))
         self.assertEqual(summary["status"], "timed_out")
         self.assertEqual(len(provider.calls), 1)
         self.assertTrue(provider.calls[0]["cancellation"]._cancelled)  # the HTTP request is told to stop

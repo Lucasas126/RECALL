@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 from typing import Optional
@@ -17,6 +18,7 @@ from src.agent.tool_groups import DEFAULT_TOOL_GROUPS
 from src.terminal.resolve import resolve_backends
 from src.utils.i18n import InputError
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 
 logger = get_logger("config")
 
@@ -98,7 +100,7 @@ def load_agent(user_id: str, agent_id: Optional[str] = None) -> ResolvedAgent:
         selected_tool_groups = list(DEFAULT_TOOL_GROUPS)
     unknown_mcp = sorted(set(agent.chat_config.mcp) - set(current_mcp_settings().servers))
     if unknown_mcp:  # a missing server must not take the whole agent down: it is skipped, the file is left alone
-        logger.warning("agent %s/%s: ignoring unknown MCP servers: %s", user.id, agent.id, ", ".join(unknown_mcp))
+        log_event(logger, logging.WARNING, "config.agent.unknown_mcp_servers", user_id=user.id, count=len(unknown_mcp))
         known = {key: value for key, value in agent.chat_config.mcp.items() if key not in unknown_mcp}
         agent = agent.model_copy(update={"chat_config": agent.chat_config.model_copy(update={"mcp": known})})
     terminal_backends = {}
@@ -106,7 +108,7 @@ def load_agent(user_id: str, agent_id: Optional[str] = None) -> ResolvedAgent:
         try:  # an unusable terminal block never breaks the agent: its tools are simply not built
             terminal_backends = resolve_backends(user, agent.terminal, agent_id=agent.id, allow_local=TERMINAL.allow_local)
         except InputError as exc:
-            logger.warning("agent %s/%s: terminal tools disabled: %s", user.id, agent.id, exc)
+            log_event(logger, logging.WARNING, "config.agent.terminal_disabled", user_id=user.id, error_type=type(exc).__name__)
     return ResolvedAgent(
         user_id=user.id,
         claude_user_id=user.claude_owner,

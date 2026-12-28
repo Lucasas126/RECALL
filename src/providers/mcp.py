@@ -3,10 +3,12 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import json
+import logging
 import os
 import re
 import shutil
 import subprocess
+import time
 import sys
 import threading
 from dataclasses import dataclass, field
@@ -32,9 +34,16 @@ from src.config.models import (
 )
 from src.config.secrets import get_secret
 from src.utils.i18n import UserMessageError
-from src.utils.logger import get_logger, run_log_dir
+from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 
 logger = get_logger("mcp")
+
+
+def _root_error(error: BaseException) -> BaseException:
+    while isinstance(error, BaseExceptionGroup) and error.exceptions:
+        error = error.exceptions[0]
+    return error
 
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _AUTH_URL_WAIT_SECONDS = 120
@@ -74,9 +83,12 @@ class McpTool:
 
 def _error_text(error: BaseException) -> str:
     """Describe an error, unwrapping the task-group exception groups raised by the SDK."""
-    while isinstance(error, BaseExceptionGroup) and error.exceptions:
-        error = error.exceptions[0]
+    error = _root_error(error)
     return str(error) or type(error).__name__
+
+
+def _elapsed_ms(started: float) -> int:
+    return int((time.monotonic() - started) * 1000)
 
 
 class _EventLoop:
@@ -105,12 +117,10 @@ class _EventLoop:
 class _Connection:
     """One client session (a server process for stdio, an HTTP endpoint for http), owned by the loop."""
 
-    def __init__(self, transport: Callable[..., Any], label: str, log_path: Path | None,
-                 call_timeout: float) -> None:
+    def __init__(self, transport: Callable[..., Any], user_id: str, call_timeout: float) -> None:
         # `transport(errlog, connection)` is an async context manager yielding (read, write, ...).
         self._transport = transport
-        self._label = label
-        self._log_path = log_path
+        self._user_id = user_id
         self._call_timeout = call_timeout
         self._session: ClientSession | None = None
         self.rejected = False  # set by an http transport that saw 401/403
@@ -161,17 +171,17 @@ class _Connection:
             if not ready.done():
                 ready.set_exception(exc if isinstance(exc, Exception) else RuntimeError(_error_text(exc)))
             elif not isinstance(exc, asyncio.CancelledError):
-                logger.warning("MCP server %s stopped: %s", self._label, _error_text(exc))
+                log_event(logger, logging.WARNING, "mcp.server.stopped",
+                          user_id=self._user_id, error_type=type(_root_error(exc)).__name__)
             if isinstance(exc, asyncio.CancelledError):
                 raise
         finally:
             self._session = None
 
-    def _open_log(self) -> IO[str]:
-        if self._log_path is None:
-            return open(os.devnull, "w", encoding="utf-8")
-        self._log_path.parent.mkdir(parents=True, exist_ok=True)
-        return open(self._log_path, "a", encoding="utf-8")
+    @staticmethod
+    def _open_log() -> IO[str]:
+        """Server stderr is discarded: it is not persisted anywhere (a real descriptor, for the subprocess)."""
+        return open(os.devnull, "w", encoding="utf-8")
 
     async def call(self, name: str, arguments: dict) -> CallToolResult:
         if self._session is None:
@@ -346,7 +356,8 @@ class McpManager:
                 self._refresh(key)
                 refreshed += 1
             except McpError as exc:
-                logger.info("MCP server %s for user %s was not refreshed: %s", key[1], key[0], exc)
+                log_event(logger, logging.INFO, "mcp.server.refresh_skipped",
+                          user_id=key[0], error_type=type(exc).__name__)
         return refreshed
 
     def _refresh(self, key: tuple[str, str]) -> None:
@@ -362,11 +373,7 @@ class McpManager:
                 )
             self._close_connection(key)
         connection = self._connection(user_id, server_id)
-        before = len(old.tools) if old is not None else None
-        logger.info(
-            "refreshed MCP server %s for user %s (%d tools%s)", server_id, user_id, len(connection.tools),
-            "" if before is None else f", was {before}",
-        )
+        log_event(logger, logging.INFO, "mcp.server.refreshed", user_id=user_id, count=len(connection.tools))
 
     def _connection(self, user_id: str, server_id: str, claim: bool = False) -> _Connection:
         server = self.server(server_id)
@@ -379,19 +386,21 @@ class McpManager:
                 if claim:
                     connection.claim()
                 return connection
-            connection = _Connection(
-                self._transport(user_id, server_id), server_id,
-                self._log_path(user_id, server_id), self._settings.call_timeout_seconds,
-            )
+            connection = _Connection(self._transport(user_id, server_id), user_id, self._settings.call_timeout_seconds)
             timeout = self._settings.connect_timeout_seconds
+            started = time.monotonic()
             try:
                 self._loop.run(connection.open(timeout), timeout + _CLOSE_WAIT_SECONDS)
             except (TimeoutError, concurrent.futures.TimeoutError):
+                log_event(logger, logging.WARNING, "mcp.server.start_failed", user_id=user_id,
+                          error_type="TimeoutError", duration_ms=_elapsed_ms(started))
                 raise McpError(
                     "The MCP server '{server}' did not respond within {seconds} seconds.",
                     server=server.name, seconds=int(timeout),
                 ) from None
             except Exception as exc:
+                log_event(logger, logging.WARNING, "mcp.server.start_failed", user_id=user_id,
+                          error_type=type(_root_error(exc)).__name__, duration_ms=_elapsed_ms(started))
                 if _is_unauthorized(exc):
                     raise McpNotConnected(
                         "{server} rejected the access token; connect it again in Settings.", server=server.name,
@@ -402,7 +411,8 @@ class McpManager:
             self._connections[key] = connection
             if claim:
                 connection.claim()
-            logger.info("started MCP server %s for user %s (%d tools)", server_id, user_id, len(connection.tools))
+            log_event(logger, logging.INFO, "mcp.server.started", user_id=user_id,
+                      count=len(connection.tools), duration_ms=_elapsed_ms(started))
             return connection
 
     # ------------------------------------------------------------------ sign-in
@@ -473,14 +483,13 @@ class McpManager:
     def _spawn_auth(self, user_id: str, server_id: str) -> _AuthFlow:
         auth = self.server(server_id).auth
         assert isinstance(auth, McpAuthConfig)
-        log_path = self._log_path(user_id, server_id)
         process = subprocess.Popen(
             [self._command(server_id), *auth.args],
             env=get_default_environment() | self._environment(user_id, server_id),
             cwd=self._prepared_state_dir(user_id, server_id),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
+            stderr=subprocess.STDOUT,  # the sign-in URL may come on either stream; read in memory only
             text=True,
             encoding="utf-8",
             errors="replace",
@@ -491,13 +500,12 @@ class McpManager:
         credential = self.state_dir(user_id, server_id) / auth.credential_file
         timer = threading.Timer(auth.timeout_seconds, process.kill)
         timer.daemon = True
+        started = time.monotonic()
 
         def follow() -> None:
             assert process.stdout is not None
-            with process.stdout, (open(log_path, "a", encoding="utf-8") if log_path else open(os.devnull, "w")) as log:
+            with process.stdout:
                 for line in process.stdout:
-                    log.write(line)
-                    log.flush()
                     match = pattern.search(line)
                     if match and flow.url is None:
                         flow.url = match.group(1)
@@ -506,9 +514,11 @@ class McpManager:
             timer.cancel()
             if code != 0 or not credential.is_file():
                 flow.error = f"sign-in ended without credentials (exit code {code})"
-                logger.warning("MCP sign-in for %s/%s failed with exit code %s", user_id, server_id, code)
+                log_event(logger, logging.WARNING, "mcp.auth.failed", user_id=user_id,
+                          error_code=code, duration_ms=_elapsed_ms(started))
             else:
-                logger.info("MCP sign-in for %s/%s completed", user_id, server_id)
+                log_event(logger, logging.INFO, "mcp.auth.completed", user_id=user_id,
+                          duration_ms=_elapsed_ms(started))
             flow.finished.set()
             flow.url_ready.set()
 
@@ -574,7 +584,7 @@ class McpManager:
             try:
                 self._loop.run(connection.close(), _CLOSE_WAIT_SECONDS + 5)
             except concurrent.futures.TimeoutError:
-                logger.warning("MCP server %s for user %s did not stop in time", key[1], key[0])
+                log_event(logger, logging.WARNING, "mcp.server.stop_timeout", user_id=key[0])
 
     def _key_lock(self, key: tuple[str, str]) -> threading.Lock:
         with self._guard:
@@ -612,11 +622,6 @@ class McpManager:
         path = self.state_dir(user_id, server_id)
         path.mkdir(parents=True, exist_ok=True)
         return path.resolve()
-
-    @staticmethod
-    def _log_path(user_id: str, server_id: str) -> Path | None:
-        run_dir = run_log_dir()
-        return run_dir / f"mcp_{server_id}_{user_id}.log" if run_dir is not None else None
 
 
 class _Unauthorized(Exception):

@@ -7,8 +7,10 @@ from typing import Annotated, Any, Literal, Optional, Union
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from src.agent.tool_groups import validate_tool_groups
+from src.observability.writer import MAX_CAPACITY as OBSERVABILITY_MAX_CAPACITY
 from src.config.levels import LevelField
 from src.utils.cron import normalize_cron
+from src.utils.logjson import log_event
 from src.terminal.rules import ApprovalRuleList
 from src.config.model_refs import (
     CAPABILITIES, MAIN_PROVIDERS, OPENROUTER, SUBSCRIPTION_PROVIDERS, prefix_of, validate_reference,
@@ -192,6 +194,38 @@ class ChatNamingConfig(BaseModel):
     def _valid_model(cls, value: str) -> str:
         validate_reference(value)
         return value
+
+
+class LoggingConfig(BaseModel):
+    """Framework-wide log settings; the RECALL_LOG_LEVEL environment variable overrides `level`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+    retention_days: int = Field(default=14, ge=1, strict=True)   # rotated files older than this are deleted
+    max_total_mb: int = Field(default=500, ge=1, strict=True)    # oldest rotated files go first above this total
+    max_file_mb: int = Field(default=50, ge=1, strict=True)      # a file rotates early above this size
+
+
+class ObservabilityConfig(BaseModel):
+    """Framework-wide local metrics store; the RECALL_OBSERVABILITY environment variable overrides `enabled`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = Field(default=True, strict=True)
+    db_path: Optional[str] = Field(default=None, strict=True, min_length=1)  # None: <data_dir>/.observability/obs.sqlite3
+    detail_days: int = Field(default=90, ge=1, strict=True)                  # HTTP samples older than this are deleted
+    writer_capacity: int = Field(default=2048, ge=1, strict=True)            # samples queued before new ones are dropped
+    writer_batch_size: int = Field(default=100, ge=1, strict=True)           # samples stored per transaction
+    process_sample_s: int = Field(default=60, ge=10, strict=True)            # seconds between process memory and CPU samples
+
+    @model_validator(mode="after")
+    def _batch_fits_queue(self) -> "ObservabilityConfig":
+        if self.writer_batch_size > self.writer_capacity:
+            raise ValueError("observability.writer_batch_size must not exceed writer_capacity")
+        if self.writer_capacity > OBSERVABILITY_MAX_CAPACITY:
+            raise ValueError(f"observability.writer_capacity must not exceed {OBSERVABILITY_MAX_CAPACITY}")
+        return self
 
 
 class ApprovalExplainConfig(BaseModel):
@@ -670,7 +704,7 @@ class SubagentSettings(BaseModel):
     @classmethod
     def _drop_removed_wake_cap(cls, data: object) -> object:
         if isinstance(data, dict) and "max_auto_wakes" in data:
-            logging.getLogger(__name__).warning("subagents.max_auto_wakes was removed (every task result always wakes its parent); the key is ignored, delete it")
+            log_event(logging.getLogger(__name__), logging.WARNING, "config.key.removed_ignored")
             data = {k: v for k, v in data.items() if k != "max_auto_wakes"}
         return data
 

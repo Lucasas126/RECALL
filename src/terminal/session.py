@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,12 +16,24 @@ from src.terminal.context import current_run
 from src.terminal import powershell
 from src.terminal.policy import Assessment, assess
 from src.terminal.protected import ProtectedPaths, build_protected
-from src.terminal.approvals import Learn
+from src.terminal.approvals import Learn, add_approval_wait
 from src.terminal.rules import Action, ApprovalRule, Decision, RuleSet, action_signature, evaluate, offered_scopes, rule_key, rules_for_action
+from src.observability.records import ApprovalKind, StepKind, StepOutcome
+from src.observability.steps import record_step
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 
 logger = get_logger("terminal")
 MAX_COMMAND_CHARS = 20_000
+
+
+def _finished_event(result: Result) -> str:
+    """The fixed log event for a command that ran: only how it ended, never what it printed."""
+    if result.cancelled:
+        return "terminal.command.cancelled"
+    if result.timed_out:
+        return "terminal.command.timed_out"
+    return "terminal.command.succeeded" if result.exit_code == 0 else "terminal.command.failed"
 
 # file tools that change files (kind `file_write`); `off` never lets them run unattended
 WRITE_TOOLS = frozenset({"sandbox_write", "sandbox_patch"})
@@ -39,6 +52,10 @@ PROTECTED_NOTICE = (
 def tool_kind(tool: str) -> str:
     """The rule kind of a terminal tool: `terminal`, `file_read` (sandbox_read/search) or `file_write` (write/patch)."""
     return "file_write" if tool in WRITE_TOOLS else "file_read" if tool in READ_TOOLS else "terminal"
+
+
+class ReviewFailed(Exception):
+    """Stands for a reviewer that gave no decision, so its step has an error type to record (never any text)."""
 
 
 @dataclass(frozen=True)
@@ -214,7 +231,7 @@ class TerminalSession:
         explanation = ""
         review_reason = ""
         if review:
-            result = self._review(run, {
+            result = self._timed_review(run, {
                 "tool": tool, "command": shown, "cwd": cwd, "reason": reason, "risk": risk, "backend": self.name,
                 "agent_id": target_agent, "chat_id": target_chat, **({"task": dict(run.task)} if run.task else {}),
                 "round_steps": run.round_steps.snapshot(),
@@ -233,7 +250,7 @@ class TerminalSession:
             options, learn = ("once",), None
         outcome = run.broker.request(
             self.user_id, target_agent, target_chat, run, tool, shown, cwd, reason, risk, backend=self.name, task=run.task,
-            **({"options": options, "learn": learn} if learn else {}),
+            backend_kind=self.kind, **({"options": options, "learn": learn} if learn else {}),
             **({"explanation": explanation} if explanation else {}), **({"review_reason": review_reason} if review_reason else {}),
             **({"denied_by_rule": True} if denied_by_rule else {}),
         )
@@ -249,6 +266,26 @@ class TerminalSession:
             f"denied:{outcome.reason}", decision, decision.layer, decision.rule, approval_id, "deny", explanation, review_reason,
         )
 
+    def _timed_review(self, run, payload: dict):
+        """`_review`, recorded as an approval step of kind `reviewer` (approved, escalated or error); the model call counts
+        as approval wait, not as the tool's own time. Nothing is recorded where the run has no reviewer."""
+        if run.review is None:
+            return None
+        started = time.monotonic()
+        outcome = StepOutcome.CANCELLED
+        try:
+            result = self._review(run, payload)
+            if result is None or getattr(result, "reason", ""):  # broke its contract, or escalated without a decision
+                outcome = StepOutcome.ERROR
+            else:
+                outcome = StepOutcome.APPROVED if getattr(result, "approved", False) else StepOutcome.ESCALATED
+            return result
+        finally:
+            waited = time.monotonic() - started
+            add_approval_wait(run, waited)
+            record_step(self.user_id, StepKind.APPROVAL, ApprovalKind.REVIEWER.value, outcome, waited * 1000,
+                        error=ReviewFailed() if outcome is StepOutcome.ERROR else None)
+
     @staticmethod
     def _review(run, payload: dict):
         """The smart-mode reviewer's verdict on an action that would need a card; None when the run has no reviewer.
@@ -262,11 +299,13 @@ class TerminalSession:
         except GenerationCancelled:
             raise
         except Exception:
-            logger.exception("approval reviewer failed; escalating")
+            logger.error("terminal.review.broken", exc_info=True)
             return None
         if run.cancellation is not None:
             run.cancellation.raise_if_cancelled()
-        logger.info("approval review: %s (%s)", getattr(result, "verdict", "?"), getattr(result, "reason", "") or getattr(result, "explanation", ""))
+        verdict = getattr(result, "verdict", None)
+        event = {"approve": "terminal.review.approve", "escalate": "terminal.review.escalate"}.get(verdict, "terminal.review.unknown")
+        log_event(logger, logging.INFO, event, attempt=getattr(result, "attempts", None))
         return result
 
     def _offer(self, run, action: Action, decision: Decision, signature: str, mode: str = "normal") -> tuple[tuple[str, ...], Learn | None]:
@@ -374,10 +413,10 @@ class TerminalSession:
         decision = ruling.label
         if not ruling.allowed:
             self._audit(tool, display, cwd, decision, None, 0.0, verdict=verdict.level, ruling=ruling, shell=shell)
-            logger.info("terminal %s/%s not run (%s): %s", self.agent_id, self.name, decision, display[:200])
+            log_event(logger, logging.INFO, "terminal.command.not_run", user_id=self.user_id)
             return None, ruling.text
         if not audit_writable(self.audit_file):  # fail closed: nothing runs that cannot be recorded
-            logger.error("terminal %s/%s not run: the audit file is not writable", self.agent_id, self.name)
+            log_event(logger, logging.ERROR, "terminal.audit.refused_run", user_id=self.user_id)
             return None, AUDIT_FAILED
         info = self.approval_info(decision, ruling)
         if info is not None and (run := current_run()) is not None and run.auto_approval is None:
@@ -414,10 +453,7 @@ class TerminalSession:
         result.approval = self.approval_note(decision, ruling)
         self._audit(tool, display, cwd, decision, result.exit_code, elapsed, timed_out=result.timed_out, verdict=verdict.level,
                     ruling=ruling, cancelled=result.cancelled, shell=shell)
-        logger.info(
-            "terminal %s/%s [%s] %s exit=%s decision=%s %.1fs: %s",
-            self.user_id, self.agent_id, self.name, tool, result.exit_code, decision, elapsed, display[:200],
-        )
+        log_event(logger, logging.INFO, _finished_event(result), user_id=self.user_id, duration_ms=int(elapsed * 1000))
         if result.cancelled:  # the user pressed Stop: the command was killed; end the turn, not just this tool
             current = current_run()
             token = current.cancellation if current is not None else None
@@ -460,4 +496,4 @@ class TerminalSession:
     def audit_refusal(self, tool: str, display: str, reason: str) -> None:
         """Record an action refused before it reached `run` (an invalid path, for instance)."""
         self._audit(tool, display, self.workdir, "denied:invalid", None, 0.0)
-        logger.info("terminal %s/%s refused (%s): %s", self.agent_id, self.name, reason, display[:200])
+        log_event(logger, logging.INFO, "terminal.command.refused", user_id=self.user_id)

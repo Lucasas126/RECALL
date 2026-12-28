@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import queue
 import subprocess
@@ -25,7 +26,7 @@ from src.providers.claude_subscription.catalog import context_window, lookup, na
 from src.providers.claude_subscription.native import (
     ClaudeCodeLoggedOut, ClaudeCodeMissing, ClaudeCodeTooOld, ClaudeSubscriptionError,
 )
-from src.providers.provider import LLMProvider, format_completion
+from src.providers.provider import LLMProvider, elapsed_ms, log_llm
 from src.utils.logger import get_logger
 
 logger = get_logger("provider-claude-subscription")
@@ -124,7 +125,7 @@ class ClaudeSubscriptionProvider(LLMProvider):
         model_name = claude_model(model)
         if not model_name:
             raise ValueError("a Claude subscription model name is required")
-        logger.debug("request model=%s reasoning=%s msgs=%d tools=%d", model_name, reasoning, len(messages), len(tools or []))
+        log_llm(logger, logging.DEBUG, "llm request", "claude_subscription", model_name, count=len(messages))
         body, manifest, names = native.request_body(model_name, reasoning=reasoning, reasoning_effort=reasoning_effort, tools=tools)
         recall_names = {claude: recall for recall, claude in names.items()}
         with self._state_lock:
@@ -195,6 +196,7 @@ class ClaudeSubscriptionProvider(LLMProvider):
         stderr: deque, model: str, recall_names: dict[str, str], cancellation: CancellationToken | None,
     ) -> Iterator[tuple[str, str] | dict]:
         timeout = self.timeout_seconds
+        started = time.monotonic()
 
         def receive() -> dict | None:
             deadline = time.monotonic() + timeout
@@ -289,8 +291,8 @@ class ClaudeSubscriptionProvider(LLMProvider):
             replay.setdefault("role", "assistant")
             self._remember_native(tuple(call["id"] for call in calls), replay)
         usage = _usage(message.get("usage") or (result or {}).get("usage"), result, admission)
-        logger.info("upstream usage: message=%s result=%s", message.get("usage"), (result or {}).get("usage"))
-        logger.debug(format_completion("claude-subscription", thinking or reasoned, text, usage, model))
+        log_llm(logger, logging.INFO, "llm usage received", "claude_subscription", model)
+        log_llm(logger, logging.DEBUG, "llm response", "claude_subscription", model, duration_ms=elapsed_ms(started))
         yield {"reasoning": thinking or reasoned, "response": text, "usage": usage, "model": model, "tool_calls": calls or None}
 
     @staticmethod
@@ -391,4 +393,4 @@ def _finish(process: subprocess.Popen) -> None:
         try:
             process.wait(timeout=5)
         except subprocess.TimeoutExpired:
-            logger.warning("Claude Code process %s did not exit after kill", process.pid)
+            log_llm(logger, logging.WARNING, "claude process survived kill", "claude_subscription", None)

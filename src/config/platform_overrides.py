@@ -7,6 +7,7 @@ web and Telegram processes both see a change at their next call without a restar
 
 from __future__ import annotations
 
+import logging
 import json
 import threading
 from pathlib import Path
@@ -16,6 +17,7 @@ from src.config.model_refs import model_name, prefix_of
 from src.utils.files import atomic_write_text, exclusive_file_lock
 from src.utils.i18n import InputError, UserMessageError
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 
 logger = get_logger("config")
 
@@ -116,5 +118,5 @@ def update(changes: dict[str, str | None], *, actor: str) -> dict[str, str]:
         raise PlatformOverridesError("Could not save the platform models; check configuration directory permissions.") from exc
     for key, value in checked.items():
         if current.get(key) != value:
-            logger.info("platform model %s changed by %s: %s -> %s", EDITABLE[key], actor, current.get(key), value)
+            log_event(logger, logging.INFO, "config.platform_model.changed")
     return updated

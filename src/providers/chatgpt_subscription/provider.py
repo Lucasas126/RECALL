@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import time
 from contextlib import closing
 from typing import Any, ClassVar, Iterator
 
@@ -18,7 +20,7 @@ from src.providers.chatgpt_subscription.errors import (
     UsageLimitReached,
 )
 from src.providers.chatgpt_subscription.headers import BASE_URL, request_headers
-from src.providers.provider import LLMProvider, format_completion
+from src.providers.provider import LLMProvider, elapsed_ms, log_llm
 from src.providers.transport import stream_chat
 from src.utils.logger import get_logger
 
@@ -181,7 +183,8 @@ class ChatGPTSubscriptionProvider(LLMProvider):
             # the backend derives its cache affinity from this header (the Codex CLI sends the same id as the key)
             headers["session-id"] = payload["prompt_cache_key"]
             headers["x-client-request-id"] = payload["prompt_cache_key"]
-        logger.debug("request model=%s reasoning=%s msgs=%d tools=%d", model, reasoning, len(messages), len(tools or []))
+        log_llm(logger, logging.DEBUG, "llm request", "chatgpt_subscription", model, count=len(messages))
+        started = time.monotonic()
         text, thinking = "", ""
         calls: list[dict] = []
         reasoning_items: list[dict] = []
@@ -259,7 +262,7 @@ class ChatGPTSubscriptionProvider(LLMProvider):
             if thinking:
                 yield ("reasoning", thinking)
         usage = _usage(completed, model)
-        logger.debug(format_completion("streaming", thinking, text, usage, model))
+        log_llm(logger, logging.DEBUG, "llm response", "chatgpt_subscription", model, duration_ms=elapsed_ms(started))
         final = {
             "reasoning": thinking, "response": text, "usage": usage, "model": model,
             "tool_calls": [call for call in calls if call["name"]] or None,

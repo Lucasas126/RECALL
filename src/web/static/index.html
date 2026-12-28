@@ -50,6 +50,7 @@
       <nav class="tabs" aria-label="Sections">
         <button id="tab-chats" type="button" aria-pressed="true">Chats</button>
         <button id="tab-agents" type="button" aria-pressed="false">Agents</button>
+        <button id="tab-dashboard" type="button" aria-pressed="false" hidden>Dashboard</button>
         <button id="show-hidden" type="button" title="Show hidden chats" aria-label="Show hidden chats" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><path d="M1 1l22 22"/></svg></button>
       </nav>
       <div id="new-chat-row">
@@ -192,6 +193,21 @@
         </div>
       </div>
       </div>
+      <section id="dashboard-view" hidden>
+        <header class="dash-head">
+          <button class="nav-toggle" type="button" aria-controls="sidebar" aria-expanded="false" title="Menu" aria-label="Menu"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+          <h2 id="dashboard-title">Dashboard</h2>
+          <nav id="dashboard-nav" class="dash-nav" aria-label="Dashboard sections"></nav>
+          <div class="dash-filters">
+            <label><span id="dashboard-user-label">User</span><select id="dashboard-user"></select></label>
+            <label><span id="dashboard-range-label">Period</span><select id="dashboard-range"></select></label>
+            <button id="dashboard-refresh" type="button" class="icon-btn" title="Refresh" aria-label="Refresh"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></svg></button>
+          </div>
+        </header>
+        <p id="dashboard-error" class="error" role="alert"></p>
+        <p id="dashboard-status" class="model-note" role="status"></p>
+        <div id="dashboard-body"></div>
+      </section>
       <section id="agents-view" hidden>
         <button class="nav-toggle" type="button" aria-controls="sidebar" aria-expanded="false" title="Menu" aria-label="Menu"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
         <div id="invitations-block" class="invitations" hidden></div>
@@ -1725,6 +1741,7 @@
   <script src="/static/filepanel.js"></script>
   <script src="/static/attachments.js"></script>
   <script src="/static/settings-search.js"></script>
+  <script src="/static/dashboard.js"></script>
   <script src="/static/splitview.js"></script>
   <script src="/static/turnrail.js"></script>
   <script src="/static/app.js"></script>

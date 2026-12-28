@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import asyncio
 import base64
 import json
@@ -46,6 +47,7 @@ from src.providers.telegram_notify import parse_allowed_users
 from src.service.chat import ChatEvent, ChatService, RouteDecision, ServiceError, UnknownChat
 from src.service.tasks import active_seconds_of
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 from src.terminal.approvals import ApprovalForbidden
 from src.utils.i18n import InputError, UserMessageError, error_message, message
 from src.utils.version import version_label
@@ -155,7 +157,7 @@ def load_allowed_users() -> dict[int, str]:
     """Load Telegram IDs mapped to existing RECALL user IDs from the environment."""
     allowed, invalid = parse_allowed_users(get_secret(TELEGRAM_ALLOWED_USERS_ENV))
     for entry in invalid:
-        logger.warning("Ignoring invalid Telegram user mapping: %r", entry)
+        log_event(logger, logging.WARNING, "telegram.mapping.invalid")
     return allowed
 
 
@@ -176,7 +178,7 @@ async def refresh_language(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     try:
         session.language = state.service.language(session.user_id)
     except (PreferencesError, ServiceError, ValueError, OSError) as exc:
-        logger.warning("Could not load Telegram notification language: %s", exc)
+        log_event(logger, logging.WARNING, "telegram.language.load_failed", error_type=type(exc).__name__)
         await update.effective_message.reply_text(
             _msg(session, "Could not load settings. Try /settings again."),
         )
@@ -186,7 +188,7 @@ async def refresh_language(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 async def _unauthorized(update: Update) -> None:
     user = update.effective_user
     if user:
-        logger.info("Ignoring unauthorized Telegram user_id=%s", user.id)
+        log_event(logger, logging.INFO, "telegram.user.unauthorized")
 
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -587,7 +589,7 @@ async def settings_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     try:
         text, markup = _panel_view(state.service, session, panel)
     except (PreferencesError, ServiceError, ValueError, OSError) as exc:
-        logger.warning("Could not load Telegram settings: %s", exc)
+        log_event(logger, logging.WARNING, "telegram.settings.load_failed", error_type=type(exc).__name__)
         await update.effective_message.reply_text(_msg(session, "Could not load settings. Try /settings again."))
         return
     await _open_panel(update, context, text, markup, panel)
@@ -636,7 +638,7 @@ async def panel_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             final = _apply_panel_action(state.service, session, panel, action)
         view = None if final is not None else _panel_view(state.service, session, panel)
     except (CatalogUnavailable, FavoritesError, PreferencesError, ServiceError, ValueError, OSError) as exc:
-        logger.warning("Telegram menu action %r failed: %s", action, exc)
+        log_event(logger, logging.WARNING, "telegram.menu.action_failed", error_type=type(exc).__name__)
         await query.answer(error_message(session.language, exc)[:200], show_alert=True)
         return
     await query.answer()
@@ -664,13 +666,13 @@ async def select_model(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             return
         text, markup = _panel_view(state.service, session, panel)
     except FavoritesError as exc:
-        logger.warning("Could not load Telegram model favorites: %s", exc)
+        log_event(logger, logging.WARNING, "telegram.models.favorites_failed", error_type=type(exc).__name__)
         await update.effective_message.reply_text(
             _msg(session, "Could not load model favorites: {error}", error=error_message(session.language, exc)),
         )
         return
     except (CatalogUnavailable, ServiceError, ValueError) as exc:
-        logger.warning("Could not load Telegram model options: %s", exc)
+        log_event(logger, logging.WARNING, "telegram.models.options_failed", error_type=type(exc).__name__)
         await update.effective_message.reply_text(
             _msg(session, "I cannot load the models right now. Please try again in a few seconds.")
         )
@@ -727,7 +729,7 @@ def _new_chat_text(
             session, "Model: _{model_id}_", model_id=_md_escape(_with_provider(model.get("provider"), model["id"])),
         ) + f" ({_msg(session, _SOURCE_LABELS[_model_source(chat)])})"
     except (ServiceError, ValueError, KeyError, OSError) as exc:
-        logger.warning("Could not read the new chat's model: %s", exc)
+        log_event(logger, logging.WARNING, "telegram.chat.model_read_failed", error_type=type(exc).__name__)
     return text
 
 
@@ -736,7 +738,7 @@ async def _create_chat_now(update: Update, state: TelegramBotState, session: Tel
     try:
         chat = _create_session_chat(session, state.service)
     except (PreferencesError, ServiceError, ValueError, OSError) as exc:
-        logger.warning("Could not create Telegram chat: %s", exc)
+        log_event(logger, logging.WARNING, "telegram.chat.create_failed", error_type=type(exc).__name__)
         await update.effective_message.reply_text(
             _msg(session, "Could not create a chat: {error}", error=error_message(session.language, exc)),
         )
@@ -761,7 +763,7 @@ async def new_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     try:
         agents = state.service.list_agents(session.user_id)
     except (ServiceError, OSError) as exc:
-        logger.warning("Could not load Telegram agents: %s", exc)
+        log_event(logger, logging.WARNING, "telegram.agents.load_failed", error_type=type(exc).__name__)
         await update.effective_message.reply_text(_msg(session, "I could not load your agents right now."))
         return
     if len(agents) <= 1:
@@ -849,7 +851,7 @@ def _last_chat(session: TelegramSession, service: ChatService) -> tuple[dict, st
             chat = service.latest_chat(session.user_id, origin="telegram")
             agent_id = chat.get("agent_id") if isinstance(chat, dict) else None
     except (ServiceError, OSError, ValueError) as exc:
-        logger.warning("Could not look up the last Telegram chat: %s", exc)
+        log_event(logger, logging.WARNING, "telegram.chat.last_lookup_failed", error_type=type(exc).__name__)
         return None
     if not isinstance(chat, dict) or not agent_id or not chat.get("id"):
         return None
@@ -864,7 +866,7 @@ def _last_activity(session: TelegramSession, service: ChatService, chat: dict | 
             if service.chat_active(_owner(service, session, agent_id), agent_id, chat["id"]) is True:
                 return datetime.now(timezone.utc)
         except (ServiceError, OSError, ValueError, TypeError) as exc:
-            logger.warning("Could not check whether the Telegram chat is replying: %s", exc)
+            log_event(logger, logging.WARNING, "telegram.chat.replying_check_failed", error_type=type(exc).__name__)
         try:
             stamp = datetime.fromisoformat(str(chat.get("updated")))
             moments.append(stamp if stamp.tzinfo else stamp.astimezone())
@@ -932,7 +934,7 @@ async def _switch_auto_chat(session: TelegramSession, service: ChatService, reco
     try:
         created = await asyncio.to_thread(service.create_chat, _owner(service, session, agent_id), agent_id, origin="telegram")
     except (ServiceError, OSError, ValueError) as exc:
-        logger.warning("Could not create the orchestrator's chat: %s", exc)
+        log_event(logger, logging.WARNING, "telegram.orchestrator.chat_create_failed", error_type=type(exc).__name__)
         return False
     old_agent, old_chat = record.auto_agent_id, record.auto_chat_id
     session.agent_id, session.chat_id = agent_id, created["id"]
@@ -940,7 +942,7 @@ async def _switch_auto_chat(session: TelegramSession, service: ChatService, reco
     try:
         await asyncio.to_thread(service.discard_chat, session.user_id, old_agent, old_chat)
     except (ServiceError, OSError, ValueError) as exc:
-        logger.warning("Could not delete the auto-created Telegram chat: %s", exc)
+        log_event(logger, logging.WARNING, "telegram.chat.autocreated_delete_failed", error_type=type(exc).__name__)
     return True
 
 
@@ -969,7 +971,7 @@ async def _orchestrate(
             asyncio.to_thread(service.route_message, session.user_id, text), ORCHESTRATOR.timeout_seconds + 0.5,
         )
     except Exception as exc:  # includes the timeout: the router must never block or break the message
-        logger.warning("Telegram orchestrator unavailable (%s); using the default agent", type(exc).__name__)
+        log_event(logger, logging.WARNING, "telegram.orchestrator.unavailable", error_type=type(exc).__name__)
         return
     if not isinstance(decision, RouteDecision) or session.pending_reroute is not record:
         return
@@ -990,9 +992,7 @@ async def _orchestrate(
         return
     record.routed, record.uncertain, record.candidates, record.grace = True, decision.uncertain, candidates, grace
     record.default_agent_id = target
-    logger.debug(
-        "orchestrator routed to %s (confidence %.2f, uncertain=%s)", target, decision.confidence, decision.uncertain,
-    )
+    log_event(logger, logging.DEBUG, "telegram.orchestrator.routed")
 
 
 async def _reroute_pending(
@@ -1019,7 +1019,7 @@ async def _reroute_pending(
     try:
         await asyncio.to_thread(service.discard_chat, _owner(service, session, record.auto_agent_id), record.auto_agent_id, record.auto_chat_id)
     except (ServiceError, OSError, ValueError) as exc:
-        logger.warning("Could not delete the auto-created Telegram chat: %s", exc)
+        log_event(logger, logging.WARNING, "telegram.chat.autocreated_delete_failed", error_type=type(exc).__name__)
     created = chat_id is None
     try:
         if created:
@@ -1092,7 +1092,7 @@ async def reroute_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         else:
             raise InputError("Unknown menu option. Run the command again.")
     except (CatalogUnavailable, PreferencesError, ServiceError, ValueError, OSError) as exc:
-        logger.warning("Telegram re-route %r failed: %s", action, exc)
+        log_event(logger, logging.WARNING, "telegram.reroute.failed", error_type=type(exc).__name__)
         await query.answer(error_message(session.language, exc)[:200], show_alert=True)
         return
     await query.answer()
@@ -1145,7 +1145,7 @@ def _convert_markdown(text: str) -> tuple[str, list[MessageEntity]]:
         plain, entities = telegramify_markdown.convert(text)
         return plain, [MessageEntity(**entity.to_dict()) for entity in entities]
     except Exception:
-        logger.warning("Could not format Telegram Markdown; sending plain text")
+        log_event(logger, logging.WARNING, "telegram.markdown.format_failed")
         return text, []
 
 
@@ -1210,7 +1210,7 @@ async def show_model(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     try:
         chat = state.service.get_chat(_owner(state.service, session, session.agent_id), session.agent_id, session.chat_id)
     except (ServiceError, ValueError) as exc:
-        logger.warning("Could not read Telegram chat model: %s", exc)
+        log_event(logger, logging.WARNING, "telegram.chat.model_read_failed", error_type=type(exc).__name__)
         await update.effective_message.reply_text(_msg(session, "I could not read the current chat model."))
         return
     model = chat["model"]
@@ -1244,7 +1244,7 @@ async def show_agent(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     try:
         agents = state.service.list_agents(session.user_id)
     except ServiceError as exc:
-        logger.warning("Could not read current Telegram agent: %s", exc)
+        log_event(logger, logging.WARNING, "telegram.agent.read_failed", error_type=type(exc).__name__)
         await update.effective_message.reply_text(_msg(session, "I could not read the current agent."))
         return
     current = next((agent["name"] for agent in agents if agent["id"] == session.agent_id), session.agent_id)
@@ -1264,7 +1264,7 @@ async def _run_dream_command(update: Update, context: ContextTypes.DEFAULT_TYPE,
             state.service.dream_command, _owner(state.service, session, session.agent_id), session.agent_id, text, channel="telegram",
         )
     except (ServiceError, ValueError, OSError, RuntimeError) as exc:
-        logger.warning("Telegram %s failed: %s", text.split()[0], exc)
+        log_event(logger, logging.WARNING, "telegram.command.failed", error_type=type(exc).__name__)
         await update.effective_message.reply_text(
             _msg(session, "Generation failed: {error}", error=error_message(session.language, exc)),
         )
@@ -1296,7 +1296,7 @@ async def compact_command(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 break
         reply = compaction.result()
     except (ServiceError, ValueError, OSError, RuntimeError) as exc:
-        logger.warning("Telegram /compact failed: %s", exc)
+        log_event(logger, logging.WARNING, "telegram.compact.failed", error_type=type(exc).__name__)
         await update.effective_message.reply_text(
             _msg(session, "Generation failed: {error}", error=error_message(session.language, exc)),
         )
@@ -1314,7 +1314,7 @@ async def usage_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     try:
         reply = await asyncio.to_thread(state.service.usage_command, session.user_id, "/usage")
     except (ServiceError, ValueError, OSError, RuntimeError) as exc:
-        logger.warning("Telegram /usage failed: %s", exc)
+        log_event(logger, logging.WARNING, "telegram.usage.failed", error_type=type(exc).__name__)
         await update.effective_message.reply_text(
             _msg(session, "Generation failed: {error}", error=error_message(session.language, exc)),
         )
@@ -1391,7 +1391,7 @@ async def _send_agent_files(bot, telegram_chat_id: int, files: list[dict], langu
             header, _, payload = str(item.get("data_url", "")).partition(",")
             data = base64.b64decode(payload)
         except Exception:
-            logger.warning("send_file: unreadable file data for %s", item.get("name"))
+            log_event(logger, logging.WARNING, "telegram.send_file.unreadable")
             continue
         name = str(item.get("name") or "file")
         caption = str(item.get("caption") or "") or None
@@ -1406,7 +1406,7 @@ async def _send_agent_files(bot, telegram_chat_id: int, files: list[dict], langu
             try:  # a rejected photo/video still goes through as a document
                 await bot.send_document(telegram_chat_id, document=data, filename=name, caption=caption)
             except TelegramError:
-                logger.warning("send_file: Telegram refused %s", name, exc_info=True)
+                log_event(logger, logging.WARNING, "telegram.send_file.refused", exc_info=True)
                 await bot.send_message(telegram_chat_id, message(language, "Could not send the file {name}.", name=name))
 
 
@@ -1593,7 +1593,7 @@ class _ReplyStream:
                 self.paused_until = asyncio.get_running_loop().time() + exc.retry_after
             except BadRequest as exc:
                 if "not modified" not in str(exc).lower():
-                    logger.warning("Telegram [Stop] button edit failed: %s", exc)
+                    log_event(logger, logging.WARNING, "telegram.stop_button.edit_failed", error_type=type(exc).__name__)
 
     async def start(self) -> None:
         if self.use_draft:
@@ -1632,7 +1632,7 @@ class _ReplyStream:
             self.paused_until = loop_time + exc.retry_after
         except BadRequest as exc:
             if "not modified" not in str(exc).lower():
-                logger.warning("Telegram streaming edit failed: %s", exc)
+                log_event(logger, logging.WARNING, "telegram.stream.edit_failed", error_type=type(exc).__name__)
 
     async def finish(self, messages: list[tuple[str, list[MessageEntity]]]) -> None:
         self.ended, self.ended_at = True, time.monotonic()
@@ -1661,7 +1661,7 @@ class _ReplyStream:
             self.paused_until = asyncio.get_running_loop().time() + exc.retry_after
             return True
         except TelegramError as exc:
-            logger.warning("Telegram drafts unavailable, falling back to edits: %s", exc)
+            log_event(logger, logging.WARNING, "telegram.drafts.unavailable", error_type=type(exc).__name__)
             self.use_draft = False
             return False
 
@@ -1735,7 +1735,7 @@ async def _offer_reroute(
             text, reply_markup=InlineKeyboardMarkup(rows),
         )
     except TelegramError as exc:
-        logger.warning("Could not send the re-route buttons: %s", exc)
+        log_event(logger, logging.WARNING, "telegram.reroute.buttons_failed", error_type=type(exc).__name__)
         return
     record.chat_id, record.message_id = update.effective_chat.id, sent.message_id
 
@@ -1991,7 +1991,7 @@ async def _send_generation(
             )
         except UnknownChat:
             # the empty chat was pruned before its first message (e.g. by a chat listing): start a fresh one
-            logger.warning("Telegram chat %s no longer exists; answering in a new chat", chat_id)
+            log_event(logger, logging.WARNING, "telegram.chat.missing_new_chat")
             created = await asyncio.to_thread(state.service.create_chat, user_id, agent_id, origin="telegram")
             session.chat_id = created["id"]  # same agent, the saved preference stays as it is
             state.reply_hosts.pop((chat.id, user_id, agent_id, chat_id), None)
@@ -2057,7 +2057,7 @@ async def _send_generation(
             content.append("text", message(language, "_(The model returned no text.)_"))
         await stream.finish(_final_messages(content.parts, show_thinking=show_thinking, agent_name=agent_name))
     except Exception as exc:
-        logger.exception("Telegram generation failed")
+        log_event(logger, logging.ERROR, "telegram.generation.failed", exc_info=True)
         await stream.finish([(
             message(language, "Generation failed: {error}", error=error_message(language, exc)), [],
         )])
@@ -2231,7 +2231,7 @@ async def _send_wake(bot, state: TelegramBotState, telegram_id: int, session: Te
             content.append("text", message(language, "_(The model returned no text.)_"))
         await stream.finish(_final_messages(content.parts, show_thinking=show_thinking, agent_name=label))
     except Exception as exc:
-        logger.exception("Telegram wake reply failed")
+        log_event(logger, logging.ERROR, "telegram.wake.reply_failed", exc_info=True)
         await stream.finish([(message(language, "Generation failed: {error}", error=error_message(language, exc)), [])])
 
 
@@ -2266,9 +2266,9 @@ async def _handle_task_event(bot, state: TelegramBotState, event: dict) -> None:
                 elif kind == "task_started":
                     await _task_started_button(state, telegram_id, session, event)
             except Exception:
-                logger.exception("Telegram task event %s failed", kind)
+                log_event(logger, logging.ERROR, "telegram.task_event.failed", exc_info=True)
     except Exception:
-        logger.exception("Telegram task event %s failed", kind)
+        log_event(logger, logging.ERROR, "telegram.task_event.failed", exc_info=True)
 
 
 def _on_task_event(bot, state: TelegramBotState, event: dict) -> None:
@@ -2410,7 +2410,7 @@ async def text_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     try:
         _prepare_message_session(session, state.service)
     except (PreferencesError, ServiceError, ValueError, OSError) as exc:
-        logger.warning("Could not prepare Telegram chat: %s", exc)
+        log_event(logger, logging.WARNING, "telegram.chat.prepare_failed", error_type=type(exc).__name__)
         await update.effective_message.reply_text(
             _msg(session, "Could not prepare the chat: {error}", error=error_message(session.language, exc)),
         )
@@ -2437,7 +2437,7 @@ async def media_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
 
 async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
-    logger.error("Telegram handler failed: %s", context.error, exc_info=context.error)
+    log_event(logger, logging.ERROR, "telegram.handler.failed", error_type=type(context.error).__name__, exc_info=context.error)
     if isinstance(update, Update) and update.effective_message is not None:
         state: TelegramBotState = context.application.bot_data["state"]
         session = _session(update, state)
@@ -2468,7 +2468,7 @@ def build_application(
                 user_id, preferences["agent_id"], language=preferences["language"],
             )
         except (OSError, PreferencesError, ServiceError, ValueError) as exc:
-            logger.warning("Ignoring invalid Telegram mapping %s=%s: %s", telegram_id, user_id, exc)
+            log_event(logger, logging.WARNING, "telegram.mapping.invalid", error_type=type(exc).__name__)
 
     application = ApplicationBuilder().token(token).concurrent_updates(True).build()
     application.bot_data["state"] = state
@@ -2527,5 +2527,5 @@ def build_application(
     )
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_message))
     application.add_error_handler(error_handler)
-    logger.info("Telegram bot ready with %d approved users", len(state.sessions))
+    log_event(logger, logging.INFO, "telegram.bot.ready", count=len(state.sessions))
     return application

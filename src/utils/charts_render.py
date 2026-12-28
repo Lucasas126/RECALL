@@ -98,6 +98,11 @@ def _run_worker(request: dict, timeout: int) -> bytes:
     return done.stdout
 
 
+def render_vegalite_svg(spec: dict, timeout: int = RENDER_TIMEOUT) -> str:
+    """The SVG text of an already themed Vega-Lite spec, drawn in the worker process."""
+    return _run_worker({"kind": "vegalite_svg", "spec": spec}, timeout).decode("utf-8")
+
+
 def render_chart_png(spec: Any, theme: str = "", width: int = 0, height: int = 0) -> bytes:
     """A PNG of a Vega-Lite spec in the theme, with the agent's own `config` merged over it."""
     check_chart_spec(spec)
@@ -199,6 +204,9 @@ def _worker_main() -> None:
     register_fonts()
     if request["kind"] == "vegalite":
         data = vl_convert.vegalite_to_png(request["spec"], scale=SCALE, allowed_base_urls=[])
+    elif request["kind"] == "vegalite_svg":
+        sys.stdout.buffer.write(vl_convert.vegalite_to_svg(request["spec"], allowed_base_urls=[]).encode("utf-8"))
+        return
     else:
         data = vl_convert.svg_to_png(request["svg"], scale=SCALE)
     sys.stdout.buffer.write(data)

@@ -371,3 +371,37 @@ required before a title is generated. Behavior:
   or with `PUT /api/agents/<agent_id>/chats/<chat_id>/title` and `{"title": "..."}`. the
   title is trimmed to one line of 1-60 characters (otherwise `400`) and replaces the
   stored one; automatic naming never overwrites an existing title
+
+## observability
+
+```yaml
+observability:
+  enabled: true          # false: nothing is recorded and no file or folder is created
+  db_path: null          # null: <data_dir>/.observability/obs.sqlite3
+  detail_days: 90        # per-request samples older than this are deleted
+  writer_capacity: 2048  # samples queued in memory; further ones are dropped and counted
+  writer_batch_size: 100 # samples stored per transaction (at most writer_capacity)
+  process_sample_s: 60   # seconds between samples of this process (memory, CPU, threads, open files); at least 10
+```
+
+Each web and Telegram process opens a local SQLite store (WAL), records one run (role, version, build), counts HTTP exchanges with a passive ASGI middleware (outermost layer of the web app) and writes them in batches from one background thread. The default folder `.observability` sits directly in the data folder, beside the per-user folders: it is not a valid user or agent id, and uploads cleanup, chat media walks and user folder pickers skip or refuse it. Only counts, byte sizes, a fixed route group, method, status and durations are stored: no URLs, headers, payloads, paths or user ids. The environment variable `RECALL_OBSERVABILITY` (`0` or `1`) overrides `enabled`. If the store cannot be opened or started, one registered log event (`observability.unavailable`) is written and the process continues without metrics. A clean shutdown flushes the writer and records a clean stop; a run without a stop stays open. A retention thread deletes samples older than `detail_days` in batches of 500 with short transactions (first pass a minute after start, then hourly); runs and deployments are kept. Every `process_sample_s` seconds (and once at start and at a clean stop) the process also stores its own resident memory, CPU percent since the previous sample (unknown for the first), thread count and open file descriptors or handles, read with `psutil`; the host, cgroup and container are never read, and a value the platform does not give is stored as unknown, never 0. Process samples are deleted with the same `detail_days` rule. Writer counters (written, dropped, lag) are available in code only; there is no UI or API yet.
+
+## logging
+
+```yaml
+logging:
+  level: INFO           # DEBUG, INFO, WARNING, ERROR or CRITICAL
+  retention_days: 14    # rotated files older than this are deleted
+  max_total_mb: 500     # above this total the oldest rotated files go first
+  max_file_mb: 50       # a file rotates early above this size
+```
+
+Each process writes one JSON-lines file in the logs folder (`web.jsonl`, `telegram.jsonl`, `cli.jsonl`), rolled at local midnight to `<run>.YYYY-MM-DD.jsonl`. The environment variable `RECALL_LOG_LEVEL` overrides `level`. Records contain only technical data. The message is never written: `event` is a fixed name registered in `src/utils/logevents.py` (for example `llm response`, `mcp.server.started`) or a generic `log.<level>`, and `component` is a registered name, `external` (other libraries) or `unknown`. Positional arguments are never written as values: each is reduced to its kind (`<int>`, `<str len=8>`, `<list n=3>`, `<other>`), at most 16 per record, so even numeric ids and booleans do not appear; fields come from an allowlist with strict shapes (`user_id`, `error_code`, `status_code`, `provider`, `model`, `tool`, `duration_ms`, `count`, ...; a value that does not fit is `<redacted>`, NaN and infinity never appear) and, for exceptions, the record has the type and code frames without the message. The only identity in a record is the internal `user_id`. A failed log write prints only the error type on stderr. Cleanup removes only rotated files of this layout; older `<timestamp>_<run>` folders and any other file are never touched. Read the files with `python -m src.utils.logview`.
+
+```
+python -m src.utils.logview [web|telegram|cli] [--level WARNING] [--since 2h] [--user ID] [--follow] [--dir PATH]
+```
+
+prints `time LEVEL component event key=value ...`, oldest first; `--follow` (needs a run) keeps printing new lines of the live file.
+
+The admin dashboard (Dashboard tab, administrators only) reads this store. Overview, Tokens, Performance and Errors come from the model call records: tokens by function and provider (input plus output as reported; cached and reasoning tokens are drawn as separate lines because they are parts of input and output, never added again), response time p50 and p95 per bucket (nearest rank over finished chat replies, p95 empty under 5 samples), time to first token and output tokens per second per provider (streaming calls that know both values), errors by type and by outcome with a grouped table, and cost only when a provider reported one. A call without usage is counted apart, never as 0, and a value that cannot be known shows "Not available" with its reason. Buckets are chosen by the server (at most 500 points) and a deployment change inside a bucket starts a new point. Performance also reads the recorded agent steps: associative lookup latency (whole lookup per mode, plus the index search p95) and outcomes (no lookup needed, query discarded, no matches, found, error, cancelled) with fragments per found lookup, late hits and lookups with matches; tool execution time without the approval wait, with a table by tool kind (every MCP tool is one row); approval wait for the smart reviewer and for cards, with outcomes by kind. The dashboard only shows what is implemented with real data: a metric that is not measured (active chats, bytes per message, open streams) is not in the payload or the interface, and a section without content is not in the navigation. A value that is known to exist but has no data in the window (an empty window, a p95 under 5 samples) stays as an empty state with its reason. Deployments lists the builds seen in the window (version, build, first and last seen, runs per role, unexpected stops) and the runs that started in it.

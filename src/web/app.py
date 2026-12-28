@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import hashlib
 import json
 import re
@@ -52,11 +53,16 @@ from src.utils.avatars import (
 )
 from src.utils.memory import start_reporter as start_memory_reporter
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 from src.terminal.approvals import ApprovalForbidden, ApprovalNotFound
 from src.utils.uploads import UploadTooLarge
 from src.utils.i18n import InputError, error_code, error_message, message, messages
 from src.utils.version import app_build, app_version, version_info
 from src.config.settings import WEB_SESSION_SECRET_ENV
+from src.observability.http_counters import HttpCounterMiddleware
+from src.observability.network import StoreSource
+from src.observability.runtime import ObservabilityRuntime
+from src.observability.source import NullSource
 from src.service.files import FileGrants
 from src.web.files_api import SID_KEY as FILES_SID_KEY, build_router as build_files_router
 
@@ -316,7 +322,7 @@ def _compaction_stream(events, language: str) -> Iterator[str]:
     try:
         yield _sse("text", "".join(event.text or "" for event in events if event.kind == "text"), generation_id)
     except Exception as exc:
-        logger.warning("compaction stream failed: %s", exc)
+        log_event(logger, logging.WARNING, "web.compaction.stream_failed", error_type=type(exc).__name__)
         yield _sse("error", _error_payload(language, exc), generation_id)
     yield _sse("done", "", generation_id)
 
@@ -353,27 +359,37 @@ def _event_stream(events, language: str, user_id: str, agent_id: str, chat_id: s
             if event.kind == "usage" and event.data:  # the numbers of the report, for the context ring
                 yield _sse("usage_data", event.data, generation_id)
     except Exception as e:  # the response has started: report the failure in-band
-        logger.exception("reply failed for %s/%s/%s", user_id, agent_id, chat_id)
+        log_event(logger, logging.ERROR, "web.reply.failed", user_id=user_id, exc_info=True)
         yield _sse("error", _error_payload(language, e), generation_id)
     yield _sse("done", "", generation_id)
 
 
-def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Optional[bool] = None) -> FastAPI:
+def create_app(
+    service: Optional[ChatService] = None, *, dream_scheduler: Optional[bool] = None,
+    observability: Optional[ObservabilityRuntime] = None,
+) -> FastAPI:
     """Web channel: an HTTP/SSE adapter over `ChatService`.
 
     The user comes from a signed session cookie set after password authentication. The dream
     scheduler runs while the app is up; by default only when the app builds its own service.
+    With an `observability` runtime the app records its run and passive HTTP counters; without one it records nothing.
     """
     if dream_scheduler is None:
         dream_scheduler = service is None
     service = service or ChatService(origins={"web"})
+    if observability is not None and type(service.metrics_source) is NullSource:
+        service.metrics_source = StoreSource(observability.store, process_sample_s=observability.process_sample_s)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         if dream_scheduler:
             service.start_dream_scheduler()
         start_memory_reporter()
+        if observability is not None:
+            observability.start()
         yield
+        if observability is not None:
+            observability.stop()
         service.close()
 
     app = FastAPI(title="RECALL", lifespan=lifespan)
@@ -421,7 +437,7 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
             try:
                 return service.language(user_id)
             except (PreferencesError, ServiceError, ValueError, OSError) as exc:
-                logger.warning("Could not resolve notification language: %s", exc)
+                log_event(logger, logging.WARNING, "web.language.resolve_failed", error_type=type(exc).__name__)
         return language
 
     def localized_error(request: Request, status: int, exc: Exception) -> JSONResponse:
@@ -473,7 +489,7 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
 
     @app.exception_handler(AvatarStorageError)
     def _avatar_storage(request: Request, exc: AvatarStorageError):
-        logger.error("profile picture operation failed: %s", exc)
+        log_event(logger, logging.ERROR, "web.profile_picture.failed", error_type=type(exc).__name__)
         return localized_error(request, 500, exc)
 
     @app.exception_handler(ValueError)
@@ -482,7 +498,7 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
 
     @app.exception_handler(CatalogUnavailable)
     def _catalog_unavailable(request: Request, exc: CatalogUnavailable):
-        logger.warning("model catalog unavailable: %s", exc)
+        log_event(logger, logging.WARNING, "web.models.catalog_unavailable", error_type=type(exc).__name__)
         return localized_error(request, 502, exc)
 
     @app.exception_handler(ModelProfilesError)
@@ -493,7 +509,7 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
     def _preferences_error(
         request: Request, exc: FavoritesError | GitPinsError | ModelProfilesError | PreferencesError | ChatMetadataError,
     ):
-        logger.error("preferences operation failed: %s", exc)
+        log_event(logger, logging.ERROR, "web.preferences.failed", error_type=type(exc).__name__)
         return localized_error(request, 500, exc)
 
     @app.exception_handler(AgentBusy)
@@ -516,7 +532,7 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
 
     @app.exception_handler(McpError)
     def _mcp_error(request: Request, exc: McpError):
-        logger.warning("MCP operation failed: %s", exc)
+        log_event(logger, logging.WARNING, "web.mcp.failed", error_type=type(exc).__name__)
         return localized_error(request, 502, exc)
 
     @app.middleware("http")
@@ -953,7 +969,7 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
                 raise  # an edit needs its chat; an id RECALL never generates is a plain 404, not a chat to replace
             # an empty chat can be pruned before its first message (another tab, the phone, a listing):
             # answer in a fresh one and tell the page which chat it is now
-            logger.warning("web chat %s/%s/%s no longer exists; answering in a new chat", owner, agent_id, chat_id)
+            log_event(logger, logging.WARNING, "web.chat.missing_new_chat", user_id=owner)
             replaced, events = service.send_in_new_chat(
                 owner, agent_id, body.content, stream=True, attachments=attachments, channel="web", **author,
             )
@@ -1195,6 +1211,20 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
     def admin_list_users(user_id: str = Depends(current_user)):
         return service.list_users(user_id)
 
+    @app.get("/api/admin/dashboard/network/compare")
+    def admin_network_compare(a_start: str, a_end: str, b_start: str, b_end: str, request: Request, user_id: str = Depends(current_user)):
+        return _etag_response(request, service.admin_network_compare(user_id, a_start, a_end, b_start, b_end))
+
+    @app.get("/api/admin/dashboard/{section}")
+    def admin_dashboard(
+        section: str, request: Request, user: str = "", range: str = "30d", theme: str = "", start: str = "", end: str = "",
+        a_start: str = "", a_end: str = "", b_start: str = "", b_end: str = "", overlay: bool = False, user_id: str = Depends(current_user),
+    ):
+        body = service.admin_dashboard(user_id, section, user=user or None, range_key=range, theme=theme, start=start, end=end,
+                                       a_start=a_start, a_end=a_end, b_start=b_start, b_end=b_end, overlay=overlay)
+        # the filters carry the request instant; the data is cut to the minute, so the tag ignores them
+        return _etag_response(request, body, ignore=("filters",))
+
     @app.get("/api/admin/platform-models")
     def admin_platform_models(user_id: str = Depends(current_user)):
         return service.platform_models(user_id)
@@ -1341,7 +1371,20 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
         return FileResponse(_STATIC / "icons" / "apple-touch-icon-180.png")
 
     app.mount("/static", StaticFiles(directory=_STATIC), name="static")
+    if observability is not None:
+        # added after every other middleware, so it is the outermost layer and sees every exchange
+        app.add_middleware(HttpCounterMiddleware, recorder=observability, run_id=observability.run_id)
     return app
+
+
+def _etag_response(request: Request, body: dict, ignore: tuple[str, ...] = ()) -> Response:
+    """The body as JSON with a content ETag; 304 when the client already holds it."""
+    payload = json.dumps({k: v for k, v in body.items() if k not in ignore}, sort_keys=True, separators=(",", ":")).encode()
+    etag = '"' + hashlib.sha256(payload).hexdigest()[:32] + '"'
+    headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+    if etag in [tag.strip() for tag in request.headers.get("if-none-match", "").split(",")]:
+        return Response(status_code=304, headers=headers)
+    return Response(json.dumps(body, sort_keys=True, separators=(",", ":")).encode(), media_type="application/json", headers=headers)
 
 
 def _error_payload(language: str, exc: Exception):

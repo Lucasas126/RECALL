@@ -100,6 +100,9 @@ class RunContext:
     # how the tool call in progress was approved when it ran without a card (see TerminalSession.note_auto_approval);
     # the agent reads and clears it around each tool call and puts it on the action it emits
     auto_approval: dict | None = None
+    # seconds the tool call in progress has spent waiting for an approval (a card or the smart reviewer); the broker and
+    # the session add to it and the agent resets it before each call, so a tool's time can exclude the wait
+    approval_wait_s: float = 0.0
 
     def mode(self) -> ApprovalMode:
         """The approval mode in force now."""

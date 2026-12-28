@@ -31,6 +31,8 @@ from src.utils.avatars import AvatarStore
 from src.utils.files import atomic_write_text
 from src.utils.i18n import InputError
 
+from src.utils.logjson import log_event
+
 logger = logging.getLogger(__name__)
 AUDIT_FILE = "admin_audit.jsonl"
 _ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -400,7 +402,7 @@ class AgentMover:
         try:
             hook(owner, agent_id)
         except Exception:
-            logger.warning("agent move follow-up failed for %s/%s", owner, agent_id, exc_info=True)
+            log_event(logger, logging.WARNING, "agent_move.followup_failed", exc_info=True)
 
     def _drop_targets(self, owner: str, *, only: str | None = None, drop: str | None = None) -> list[str]:
         """Remove delegation targets that are not agents of `owner` (or are `drop`); returns "<agent>:<target>" per removal.
