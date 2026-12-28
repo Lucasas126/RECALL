@@ -5621,6 +5621,19 @@ async function toggleDreamsHidden() {
 // A floating panel closes on a press outside it (capture phase, so a handler that stops the event or
 // re-renders its target cannot keep it open) and when focus moves into an iframe (split view, PDF preview),
 // whose clicks never reach this document.
+// Calls fn once focus left this document for somewhere else in the app: an iframe inside it (single chat with a
+// PDF preview) or, when this chat is a split-view pane, the owner page or a sibling pane. Switching to another
+// app or tab does not count (nothing in the app has focus then).
+function onFocusLeavesDocument(fn) {
+  window.addEventListener("blur", () => setTimeout(() => {
+    let moved = document.activeElement?.tagName === "IFRAME";
+    if (!moved && window.parent && window.parent !== window) {
+      try { moved = window.parent.document.hasFocus(); } catch { moved = false; }
+    }
+    if (moved) fn();
+  }, 0));
+}
+
 function closeOnOutsidePress(box, isOpen, close) {
   const outside = (event) => {
     if (!isOpen()) return;
@@ -5629,7 +5642,7 @@ function closeOnOutsidePress(box, isOpen, close) {
     close();
   };
   document.addEventListener("pointerdown", outside, true);
-  window.addEventListener("blur", () => { if (isOpen() && document.activeElement?.tagName === "IFRAME") close(); });
+  onFocusLeavesDocument(() => { if (isOpen()) close(); });
 }
 
 $("dream-running-toggle").addEventListener("click", () => {
@@ -6634,9 +6647,7 @@ async function chooseApprovalMode(mode) {
 }
 
 $("approval-mode-toggle").addEventListener("click", () => setApprovalModeOpen($("approval-mode-menu").hidden));
-document.addEventListener("pointerdown", (event) => {
-  if (!$("approval-mode-menu").hidden && !$("approval-mode").contains(event.target)) setApprovalModeOpen(false);
-});
+closeOnOutsidePress($("approval-mode"), () => !$("approval-mode-menu").hidden, () => setApprovalModeOpen(false));
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !$("approval-mode-menu").hidden) { setApprovalModeOpen(false); $("approval-mode-toggle").focus(); }
 });
@@ -14235,9 +14246,8 @@ function writeHeaderHeight(storage, px) {
   };
   const isOpen = () => composer.classList.contains("options-open");
   button.addEventListener("click", () => setOpen(!isOpen(), false));
-  document.addEventListener("pointerdown", (event) => {
-    if (isOpen() && !panel.contains(event.target) && !button.contains(event.target)) setOpen(false, false);
-  });
+  const box = { contains: (node) => panel.contains(node) || button.contains(node) };
+  closeOnOutsidePress(box, isOpen, () => setOpen(false, false));
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && isOpen()) { event.preventDefault(); setOpen(false, true); }
   });
@@ -15535,9 +15545,8 @@ $("notify-sound-test").addEventListener("click", () => {
   notifyAudioUnlock();
   setTimeout(() => { notifySoundPlay("away"); setTimeout(() => notifySoundPlay("here"), 500); }, 0);
 });
-document.addEventListener("pointerdown", (event) => {
-  if (!$("notify-menu").hidden && !$("notify-menu").contains(event.target) && !$("notify-toggle").contains(event.target)) setNotifyMenuOpen(false);
-});
+closeOnOutsidePress({ contains: (node) => $("notify-menu").contains(node) || $("notify-toggle").contains(node) },
+  () => !$("notify-menu").hidden, () => setNotifyMenuOpen(false));
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !$("notify-menu").hidden) { setNotifyMenuOpen(false); $("notify-toggle").focus(); }
 });
