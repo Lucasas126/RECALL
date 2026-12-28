@@ -143,6 +143,8 @@ def format_number(value: float | int | None, unit: str = "count") -> str:
             if abs(value) >= limit:
                 return f"{value / limit:.1f} {suffix}"
         return f"{value:.0f} B"
+    if unit == "usd":
+        return f"${value:.2f}" if abs(value) >= 1 else f"${value:.4f}"
     if unit == "rate":
         return f"{value:.2f}".rstrip("0").rstrip(".") if abs(value) < 100 else f"{value:.0f}"
     if unit == "ms":

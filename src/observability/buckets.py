@@ -68,3 +68,31 @@ def deployment_markers(conn, start: float, end: float) -> list[dict]:
                        "version": version, "build": build,
                        "info": {"run_kind": kind, "version": version, "build": build, "roles": [role]}}
     return list(merged.values())[-_MAX_MARKERS:]
+
+
+class Layout:
+    """x positions of the points of a window: one per (bucket, deployment), in time order.
+
+    A later build inside a bucket gets its own point (at its first sample) so values are never mixed across builds.
+    """
+
+    def __init__(self, firsts: dict[tuple[int, int], float], origin: float, size: int, start: float, end: float) -> None:
+        taken: dict[int, float] = {}
+        self.xs: dict[tuple[int, int], float] = {}
+        for b, dep in sorted(firsts, key=lambda k: (k[0], firsts[k])):
+            at = max(origin + b * size, start) if b not in taken else max(math.floor(firsts[(b, dep)]), taken[b] + 1)
+            self.xs[(b, dep)] = taken[b] = at
+        self.order = sorted(self.xs, key=lambda k: self.xs[k])
+
+    @property
+    def truncated(self) -> bool:
+        return len(self.order) > MAX_POINTS
+
+    def series(self, key: str, label: str, fn, gaps: bool = False) -> dict:
+        """`fn(point key)` is the value (None = unknown). With `gaps`, a build change inside a bucket breaks the line."""
+        points: list[list] = []
+        for i, k in enumerate(self.order):
+            if gaps and i and self.order[i - 1][0] == k[0]:
+                points.append([iso(self.xs[k] - 0.5), None])
+            points.append([iso(self.xs[k]), fn(k)])
+        return {"key": key, "label": label, "points": points[-MAX_POINTS:]}

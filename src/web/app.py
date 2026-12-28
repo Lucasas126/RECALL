@@ -378,7 +378,7 @@ def create_app(
         dream_scheduler = service is None
     service = service or ChatService(origins={"web"})
     if observability is not None and type(service.metrics_source) is NullSource:
-        service.metrics_source = StoreSource(observability.store, process_sample_s=observability.process_sample_s)  # only the network section has recorded data
+        service.metrics_source = StoreSource(observability.store, process_sample_s=observability.process_sample_s)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -1216,7 +1216,7 @@ def create_app(
         body = service.admin_dashboard(user_id, section, user=user or None, range_key=range, theme=theme, start=start, end=end,
                                        a_start=a_start, a_end=a_end, b_start=b_start, b_end=b_end, overlay=overlay)
         # the filters carry the request instant; the data is cut to the minute, so the tag ignores them
-        return _etag_response(request, body, ignore=("filters",)) if section == "network" else body
+        return _etag_response(request, body, ignore=("filters",))
 
     @app.get("/api/admin/platform-models")
     def admin_platform_models(user_id: str = Depends(current_user)):

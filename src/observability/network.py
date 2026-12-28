@@ -11,6 +11,7 @@ from typing import Any, Final
 from src.observability.buckets import (  # noqa: F401  (re-exported for callers and tests)
     MAX_POINTS, MIN_PERCENTILE_SAMPLES, choose_bucket_seconds, deployment_markers, iso as _iso, ratio as _ratio, rank as _rank,
 )
+from src.observability.calls import CallsSections
 from src.observability.charts import empty_chart, make_chart
 from src.observability.process_charts import STOP_COLUMNS, STOP_LABEL, process_charts, unexpected_stops
 from src.observability.process_sampler import DEFAULT_INTERVAL_S
@@ -83,8 +84,8 @@ class _Group:
         self.first_at = min(self.first_at, row["first_at"])
 
 
-class StoreSource(NullSource):
-    """MetricsSource backed by the observability store; only the network section has data, the rest stays empty."""
+class StoreSource(CallsSections, NullSource):
+    """MetricsSource backed by the observability store: network, system and the model call sections have data."""
 
     def __init__(
         self, store: ObservabilityStore, *, include_dashboard: bool = False, process_sample_s: float = DEFAULT_INTERVAL_S,
