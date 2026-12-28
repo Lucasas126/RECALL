@@ -275,7 +275,7 @@ function queueLabel(key) {
 function tr(template, values = {}) {
   const text = state.preferences?.language === "es" ? state.translations[template] : template;
   if (typeof text !== "string") throw new Error(`Missing translation: ${template}`);
-  return text.replace(/\{(\w+)\}/g, (_, key) => values[key]);
+  return text.replace(/\{(\w+)\}/g, (match, key) => (Object.hasOwn(values, key) ? values[key] : match));  // a name without a value stays as written (route templates)
 }
 
 // ---- code blocks (copy button and syntax colours; the helpers take what they touch as arguments so tests run them without a browser)
