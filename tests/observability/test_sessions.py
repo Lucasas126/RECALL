@@ -242,6 +242,22 @@ class MiddlewareTests(unittest.TestCase):
             self.assertNotIn(CANARY, dump)
             self.assertNotIn(CANARY, repr(vars(tracker).keys()) + repr(logs.output))
 
+    def test_injected_tracker_failures_never_break_requests_or_streams(self) -> None:
+        for name in ("now", "session_key", "stream_opened", "stream_closed", "request_finished"):
+            with self.subTest(failing=name):
+                tracker = SessionTracker(RUN, lambda record: True, clock=Clock(HOUR0))
+
+                def boom(*args, **kwargs):
+                    raise RuntimeError("injected")
+
+                setattr(tracker, name, boom)
+                client = self.build(tracker)
+                client.cookies.set("recall_session", CANARY)
+                self.assertEqual(client.get("/api/me").text, "x" * 50)
+                with client.stream("POST", "/api/agents/a1/chats/c1/messages") as response:
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(b"".join(response.iter_bytes()), b"data: hi\n\n")
+
     def test_off_tracker_none_adds_no_work(self) -> None:
         client = self.build(None)
         self.assertEqual(client.get("/api/me").status_code, 200)

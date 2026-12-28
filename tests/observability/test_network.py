@@ -257,12 +257,15 @@ class NetworkApiTests(UiApiFixture):
 
     def test_runtime_wires_the_store_source_for_the_network_section_only(self):
         from src.observability.source import NullSource
+        from src.observability.sessions import SessionTracker
         from src.web.app import create_app
 
         class Runtime:
+            """The contract create_app reads: store, run_id, process_sample_s, sessions, start/stop/record."""
             store = self.store
             run_id = "r"
             process_sample_s = 60
+            sessions = SessionTracker("r", lambda record: True)
 
             def start(self): return False
             def stop(self): pass
@@ -272,6 +275,15 @@ class NetworkApiTests(UiApiFixture):
         create_app(self.service, observability=Runtime())
         self.assertIsInstance(self.service.metrics_source, StoreSource)
         self.assertEqual(self.admin.get("/api/admin/dashboard/tokens?range=7d").json()["charts"][0]["spec"]["empty_reason"], NO_DATA)
+
+    def test_disabled_runtime_wires_nothing(self):
+        from src.observability.source import NullSource
+        from src.web.app import create_app
+
+        self.service.metrics_source = NullSource()
+        app = create_app(self.service, observability=None)
+        self.assertIsInstance(self.service.metrics_source, NullSource)
+        self.assertNotIn("HttpCounterMiddleware", [m.cls.__name__ for m in app.user_middleware])
 
 
 class NetworkChartPolishTests(StoreFixture):

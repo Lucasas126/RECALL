@@ -50,5 +50,17 @@ class PrunedChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.state.busy, {})
 
 
+class TelegramChannelTests(unittest.IsolatedAsyncioTestCase):
+    """The Telegram send path hands the service the telegram channel (the service records the turn: see test_turns)."""
+
+    setUp = PrunedChatTests.setUp
+
+    async def test_a_plain_message_is_sent_once_with_the_telegram_channel(self) -> None:
+        self.service.send.side_effect = [iter([ChatEvent("text", text="hi")])]
+        await _send_generation(self.update, self.context, "hello", [])
+        self.assertEqual(self.service.send.call_args.kwargs["channel"], "telegram")
+        self.assertEqual(self.service.send.call_count, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
