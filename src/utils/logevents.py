@@ -112,6 +112,8 @@ PROVIDER_EXTRA_EVENTS = (
     "provider.chatgpt.catalog_unavailable",
     "provider.claude.proxy_unsupported",
     "provider.decision.made",
+    "provider.ollama.unreachable_non_streaming",
+    "provider.ollama.unreachable_streaming",
     "provider.tavily.key_missing",
 )
 
@@ -176,6 +178,8 @@ SERVICE_EVENTS = (
     "service.orchestrator.timed_out",
     "service.queue.drain_failed",
     "service.queue.recover_failed",
+    "service.chat.error_dismiss_failed",
+    "service.reply.error_store_failed",
     "service.reply.failed",
     "service.space.unusable",
     "service.tasks.chat_remove_failed",
@@ -196,6 +200,7 @@ SERVICE_EVENTS = (
     "tasks.command.apply_failed",
     "tasks.end.record_failed",
     "tasks.listener.failed",
+    "tasks.observed.record_failed",
     "tasks.poller.failed",
     "tasks.prune.failed",
     "tasks.prune.worker_chat_failed",

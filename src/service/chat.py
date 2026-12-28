@@ -4943,7 +4943,7 @@ class ChatService:
             )
             self.changes.publish(user_id, agent_id, run.chat_id, "turn")
         except Exception:  # storing the card must never hide the failure itself
-            logger.warning("could not store the reply error of chat %s", run.chat_id, exc_info=True)
+            log_event(logger, logging.WARNING, "service.reply.error_store_failed", exc_info=True)
 
     def _dismiss_seen_errors(self, conversations: ConversationsSource, chat_id: str) -> None:
         """The person sent a message: hide the error cards of the chat, except a background failure not viewed yet.
@@ -4957,7 +4957,7 @@ class ChatService:
             ids = [t["error_id"] for t in pending if not (t.get("background") and unviewed) and t.get("error_id")]
             conversations.dismiss_errors(chat_id, ids)
         except Exception:
-            logger.warning("could not dismiss the error cards of chat %s", chat_id, exc_info=True)
+            log_event(logger, logging.WARNING, "service.chat.error_dismiss_failed", exc_info=True)
 
     def dismiss_chat_errors(self, user_id: str, agent_id: str, chat_id: str, ids: list[str]) -> dict:
         """The person closed error cards: hide those errors (they stay stored)."""

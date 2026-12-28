@@ -662,7 +662,7 @@ class TaskManager:
         try:
             self.store.update(live.user_id, live.task_id, change, final_ok=True)
         except Exception:
-            logger.warning("could not record the folders of task %s", live.task_id, exc_info=True)
+            log_event(logger, logging.WARNING, "tasks.observed.record_failed", exc_info=True)
 
     def awaiting_approval(self, user_id: str, task_id: str) -> int:
         """Approvals the worker of a task is waiting on right now (0 when none)."""

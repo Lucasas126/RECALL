@@ -7,6 +7,7 @@ from contextlib import closing
 import requests
 import httpx
 
+from src.utils.logjson import log_event
 from src.providers.provider import LLMProvider, elapsed_ms, log_llm
 from src.providers.cancellation import CancellationToken
 from src.providers.transport import post_chat, stream_chat
@@ -185,7 +186,7 @@ class OllamaProvider(LLMProvider):
             yield {"reasoning": reasoning_text, "response": response_text, "usage": usage_info, "model": model, "tool_calls": tool_calls or None}
 
         except (httpx.ConnectError, httpx.ConnectTimeout) as e:
-            logger.error(f"Ollama API not reachable (streaming): {e}")
+            log_event(logger, logging.ERROR, "provider.ollama.unreachable_streaming", exc_info=True)
             raise OllamaUnavailable(f"Ollama at {self.base_url} did not answer: {type(e).__name__}") from e
         except httpx.HTTPError as e:
             _log_failure(model, e, started)
@@ -221,7 +222,7 @@ class OllamaProvider(LLMProvider):
                 "tool_calls": tool_calls,
             }
         except (httpx.ConnectError, httpx.ConnectTimeout) as e:
-            logger.error(f"Ollama API not reachable (non-streaming): {e}")
+            log_event(logger, logging.ERROR, "provider.ollama.unreachable_non_streaming", exc_info=True)
             raise OllamaUnavailable(f"Ollama at {self.base_url} did not answer: {type(e).__name__}") from e
         except httpx.HTTPError as e:
             _log_failure(model, e, started)
