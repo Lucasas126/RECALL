@@ -18,6 +18,7 @@ from typing import Final, Iterator
 
 from src.observability.records import (
     CallFunction, CallOutcome, HttpMeasurement, HttpMethod, ModelCallRecord, ModelProvider, ProcessSample, RouteGroup,
+    StepKind, StepOutcome, StepRecord,
 )
 from src.utils.version import UNKNOWN, version_info
 
@@ -113,6 +114,24 @@ MIGRATIONS: Final[tuple[tuple[str, ...], ...]] = (
         )""",
         "CREATE INDEX process_samples_at ON process_samples (at)",
         "CREATE INDEX process_samples_run_at ON process_samples (run_id, at)",
+    ),
+    (
+        # NULL count and error_type mean not applicable, never zero. Closed vocabularies only, no content.
+        """CREATE TABLE agent_steps (
+            id INTEGER PRIMARY KEY,
+            run_id TEXT NOT NULL,
+            at REAL NOT NULL,
+            user_id TEXT NOT NULL,
+            step TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            outcome TEXT NOT NULL,
+            duration_ms INTEGER NOT NULL,
+            count INTEGER,
+            error_type TEXT
+        )""",
+        "CREATE INDEX agent_steps_at ON agent_steps (at)",
+        "CREATE INDEX agent_steps_user_at ON agent_steps (user_id, at)",
+        "CREATE INDEX agent_steps_run_at ON agent_steps (run_id, at)",
     ),
 )
 SCHEMA_VERSION: Final = len(MIGRATIONS)
@@ -365,6 +384,16 @@ class ObservabilityStore:
                 (float(cutoff), int(limit)),
             ).rowcount
 
+    def delete_agent_steps_before(self, cutoff: float, limit: int) -> int:
+        """Delete at most `limit` agent steps older than `cutoff` (oldest first) in one short transaction."""
+        if limit < 1:
+            raise ValueError("limit must be at least 1")
+        with self._write() as conn:
+            return conn.execute(
+                "DELETE FROM agent_steps WHERE id IN (SELECT id FROM agent_steps WHERE at < ? ORDER BY at, id LIMIT ?)",
+                (float(cutoff), int(limit)),
+            ).rowcount
+
     def delete_process_samples_before(self, cutoff: float, limit: int) -> int:
         """Delete at most `limit` process samples older than `cutoff` (oldest first) in one short transaction."""
         if limit < 1:
@@ -476,6 +505,37 @@ class ObservabilityStore:
         with closing(self._connect()) as conn:
             rows = conn.execute(query + " ORDER BY id", args).fetchall()
         return [ProcessSample(*row) for row in rows]
+
+    # -------------------------------------------------------------- agent steps
+    _STEP_COLUMNS = "run_id, at, user_id, step, kind, outcome, duration_ms, count, error_type"
+
+    def insert_agent_steps(self, steps: Sequence[StepRecord]) -> int:
+        """Insert a batch in one transaction (all or nothing) and return its size."""
+        rows = [
+            (s.run_id, float(s.at), s.user_id, s.step.value, s.kind, s.outcome.value, s.duration_ms, s.count, s.error_type)
+            for s in steps
+        ]
+        if not rows:
+            return 0
+        with self._write() as conn:
+            conn.executemany(f"INSERT INTO agent_steps ({self._STEP_COLUMNS}) VALUES ({', '.join('?' * 9)})", rows)
+        return len(rows)
+
+    def count_agent_steps(self, run_id: str | None = None) -> int:
+        query, args = "SELECT count(*) FROM agent_steps", ()
+        if run_id is not None:
+            query, args = query + " WHERE run_id = ?", (run_id,)
+        with closing(self._connect()) as conn:
+            return conn.execute(query, args).fetchone()[0]
+
+    def list_agent_steps(self, run_id: str | None = None) -> list[StepRecord]:
+        """Stored steps in insertion order (for checks and later readers; no unbounded use in request paths)."""
+        query, args = f"SELECT {self._STEP_COLUMNS} FROM agent_steps", ()
+        if run_id is not None:
+            query, args = query + " WHERE run_id = ?", (run_id,)
+        with closing(self._connect()) as conn:
+            rows = conn.execute(query + " ORDER BY id", args).fetchall()
+        return [StepRecord(r[0], r[1], r[2], StepKind(r[3]), r[4], StepOutcome(r[5]), *r[6:]) for r in rows]
 
     # -------------------------------------------------------------- runs
     def start_run(self, identity: RunIdentity) -> RunRecord:

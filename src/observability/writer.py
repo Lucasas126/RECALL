@@ -11,15 +11,16 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Final, Protocol
 
-from src.observability.records import HttpMeasurement, ModelCallRecord, ProcessSample
+from src.observability.records import HttpMeasurement, ModelCallRecord, ProcessSample, StepRecord
 
-Sample = HttpMeasurement | ModelCallRecord | ProcessSample
+Sample = HttpMeasurement | ModelCallRecord | ProcessSample | StepRecord
 
 # Each sample type and the sink method that stores a batch of it; the batches of one type share a transaction.
 _KINDS: Final = (
     (HttpMeasurement, "insert_http_samples"),
     (ModelCallRecord, "insert_model_calls"),
     (ProcessSample, "insert_process_samples"),
+    (StepRecord, "insert_agent_steps"),
 )
 
 DEFAULT_CAPACITY: Final = 2048
@@ -42,6 +43,10 @@ class SampleSink(Protocol):
 
     def insert_process_samples(self, samples: Sequence[ProcessSample]) -> int:
         """Needed only when process samples are queued; a sink without it makes `record` refuse them."""
+        ...
+
+    def insert_agent_steps(self, steps: Sequence[StepRecord]) -> int:
+        """Needed only when agent step records are queued; a sink without it makes `record` refuse them."""
         ...
 
 
@@ -122,7 +127,7 @@ class MetricsWriter:
         """
         method = next((name for kind, name in _KINDS if isinstance(sample, kind)), None)
         if method is None:
-            raise TypeError("sample must be an HttpMeasurement, a ModelCallRecord or a ProcessSample")
+            raise TypeError("sample must be an HttpMeasurement, a ModelCallRecord, a ProcessSample or a StepRecord")
         if not hasattr(self._sink, method):
             raise TypeError(f"this sink cannot store {type(sample).__name__} records ({method} is missing)")
         with self._cond:

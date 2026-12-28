@@ -237,3 +237,138 @@ class ProcessSample:
             or not math.isfinite(self.cpu_percent) or self.cpu_percent < 0
         ):
             raise ValueError("cpu_percent must be None (unknown) or a finite number >= 0")
+
+
+class StepKind(str, Enum):
+    """Which agent step a record times. Closed set; `associative_use` says whether a found hint reached the turn."""
+
+    ASSOCIATIVE = "associative"  # one whole lookup job: query proposal, search and selection
+    ASSOCIATIVE_SEARCH = "associative_search"  # the index search alone
+    ASSOCIATIVE_USE = "associative_use"  # what became of a found hint: used in the turn, or late
+    TOOL = "tool"
+    APPROVAL = "approval"
+
+
+class StepOutcome(str, Enum):
+    """How a step ended. Which values a step accepts is fixed by `STEP_OUTCOMES`."""
+
+    OK = "ok"
+    ERROR = "error"
+    CANCELLED = "cancelled"
+    # associative
+    DECLINED = "declined"  # the query model answered NONE: no lookup needed
+    DISCARDED = "discarded"  # the query model output was not a usable query
+    NO_MATCH = "no_match"  # a search ran and selected no fragment
+    FOUND = "found"  # a search ran and selected fragments
+    # associative_use
+    USED = "used"
+    LATE = "late"  # the hint was found after the reply no longer accepted it, or the turn ended first
+    # approval
+    USER_APPROVED = "user_approved"
+    DENIED = "denied"
+    TIMED_OUT = "timed_out"
+    SHUTDOWN = "shutdown"
+    APPROVED = "approved"  # the smart reviewer allowed it
+    ESCALATED = "escalated"  # the smart reviewer sent it to the user
+
+
+class AssociativeMode(str, Enum):
+    PARALLEL = "parallel"  # the model starts without waiting for the search
+    SEQUENTIAL = "sequential"  # the model starts once the search has finished
+
+
+class ApprovalKind(str, Enum):
+    """Kind of the approval: the backend kind of a terminal card, `internal` for other cards, `reviewer` for the smart reviewer."""
+
+    LOCAL = "local"
+    SANDBOX = "sandbox"
+    MACHINE = "machine"
+    INTERNAL = "internal"
+    REVIEWER = "reviewer"
+
+
+TOOL_KIND_MCP = "mcp"  # every MCP tool, whatever its server or name
+
+_ASSOCIATIVE_OUTCOMES = frozenset(StepOutcome(v) for v in (
+    "declined", "discarded", "no_match", "found", "error", "cancelled",
+))
+STEP_OUTCOMES: dict[StepKind, frozenset[StepOutcome]] = {
+    StepKind.ASSOCIATIVE: _ASSOCIATIVE_OUTCOMES,
+    StepKind.ASSOCIATIVE_SEARCH: frozenset({StepOutcome.OK, StepOutcome.ERROR, StepOutcome.CANCELLED}),
+    StepKind.ASSOCIATIVE_USE: frozenset({StepOutcome.USED, StepOutcome.LATE}),
+    StepKind.TOOL: frozenset({StepOutcome.OK, StepOutcome.ERROR, StepOutcome.CANCELLED}),
+    StepKind.APPROVAL: frozenset(StepOutcome(v) for v in (
+        "user_approved", "denied", "timed_out", "cancelled", "shutdown", "approved", "escalated", "error",
+    )),
+}
+
+
+def tool_kinds() -> frozenset[str]:
+    """The tool kinds a record may carry: the built-in tool names plus `mcp`. Read lazily (the agent package imports this one)."""
+    from src.agent.tools import TOOL_ORDER
+
+    return frozenset(TOOL_ORDER) | {TOOL_KIND_MCP}
+
+
+def _allowed_kinds(step: StepKind) -> frozenset[str]:
+    if step is StepKind.TOOL:
+        return tool_kinds()
+    if step is StepKind.APPROVAL:
+        return frozenset(k.value for k in ApprovalKind)
+    return frozenset(m.value for m in AssociativeMode)
+
+
+@dataclass(frozen=True, slots=True)
+class StepRecord:
+    """One finished agent step: who (internal user id), which step, a closed kind and outcome, and how long.
+
+    `kind` is `parallel|sequential` for the associative steps, a built-in tool name or `mcp` for a tool, an
+    `ApprovalKind` value for an approval. `count` is only for the associative steps: fragments selected (`found` is at
+    least 1, `no_match` is 0) and, for a search, the raw candidates returned. None is not applicable, never 0.
+    No text, query, fragment, command, path, URL, argument or server/tool name of MCP is ever stored.
+    """
+
+    run_id: str
+    at: float
+    user_id: str
+    step: StepKind
+    kind: str
+    outcome: StepOutcome
+    duration_ms: int
+    count: int | None = None
+    error_type: str | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.run_id, str) or not _RUN_ID_RE.fullmatch(self.run_id):
+            raise ValueError("run_id must be a 32-character lowercase hex run id")
+        if isinstance(self.at, bool) or not isinstance(self.at, (int, float)) or not math.isfinite(self.at) or self.at < 0:
+            raise ValueError("at must be a finite UTC epoch >= 0")
+        if not isinstance(self.user_id, str) or not _USER_ID_RE.fullmatch(self.user_id):
+            raise ValueError("user_id must be an opaque id of letters, digits, '_' or '-' (1-64)")
+        if not isinstance(self.step, StepKind):
+            raise ValueError("step must be a StepKind")
+        if not isinstance(self.outcome, StepOutcome) or self.outcome not in STEP_OUTCOMES[self.step]:
+            raise ValueError(f"outcome is not valid for the {self.step.value} step")
+        if not isinstance(self.kind, str) or self.kind not in _allowed_kinds(self.step):
+            raise ValueError(f"kind is not valid for the {self.step.value} step")
+        if self.duration_ms is None:
+            raise ValueError("duration_ms is required")
+        _check_count("duration_ms", self.duration_ms)
+        _check_count("count", self.count)
+        if self.step is StepKind.ASSOCIATIVE:
+            expected = {StepOutcome.NO_MATCH: 0}.get(self.outcome)
+            if self.outcome is StepOutcome.FOUND:
+                if self.count is None or self.count < 1:
+                    raise ValueError("a found lookup needs a count of at least 1")
+            elif self.count != expected:
+                raise ValueError(f"count is not valid for a {self.outcome.value} lookup")
+        elif self.step is StepKind.ASSOCIATIVE_SEARCH:
+            if (self.count is not None) != (self.outcome is StepOutcome.OK):
+                raise ValueError("only an ok search carries a count")
+        elif self.count is not None:
+            raise ValueError(f"the {self.step.value} step has no count")
+        if self.outcome is StepOutcome.ERROR:
+            if self.error_type is None or not _ERROR_TYPE_RE.fullmatch(self.error_type):
+                raise ValueError("an error outcome needs a short error_type token (class name)")
+        elif self.error_type is not None:
+            raise ValueError("error_type is only for the error outcome")

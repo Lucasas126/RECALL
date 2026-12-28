@@ -15,6 +15,7 @@ from typing import Final
 from src.observability.model_calls import CallRecorder, install_recorder, uninstall_recorder
 from src.observability.process_sampler import DEFAULT_INTERVAL_S, ProcessSampler
 from src.observability.records import HttpMeasurement
+from src.observability.steps import StepRecorder, install_step_recorder, uninstall_step_recorder
 from src.observability.store import ObservabilityStore, RunIdentity, StoreError
 from src.observability.writer import MetricsWriter, WriterHealth
 from src.utils.logger import get_logger
@@ -46,7 +47,7 @@ class RetentionHealth:
 
 
 class SampleRetention:
-    """Deletes HTTP samples, model call records and process samples older than `detail_days` in small batches; runs are never touched."""
+    """Deletes HTTP samples, model call records, agent steps and process samples older than `detail_days` in small batches; runs are never touched."""
 
     def __init__(
         self, store: ObservabilityStore, detail_days: int, *, clock: Callable[[], float] = time.time,
@@ -76,7 +77,7 @@ class SampleRetention:
         try:
             for delete in (
                 self._store.delete_http_samples_before, self._store.delete_model_calls_before,
-                self._store.delete_process_samples_before,
+                self._store.delete_agent_steps_before, self._store.delete_process_samples_before,
             ):
                 for _ in range(self._max_batches):
                     removed = delete(cutoff, self._batch)
@@ -126,6 +127,7 @@ class ObservabilityRuntime:
         self.writer = writer
         self.retention = retention
         self.calls = CallRecorder(identity.run_id, writer.record)  # records every provider call made while active
+        self.steps = StepRecorder(identity.run_id, writer.record)  # records agent steps while active
         self.process_sample_s = process_sample_s
         self.process = ProcessSampler(identity.run_id, writer.record, interval_s=process_sample_s)
         self._lock = threading.Lock()
@@ -154,6 +156,7 @@ class ObservabilityRuntime:
             self.retention.start()
             self.process.start()
             install_recorder(self.calls)
+            install_step_recorder(self.steps)
             self._active = True
             return True
 
@@ -171,6 +174,7 @@ class ObservabilityRuntime:
         if not was_active:
             return
         uninstall_recorder(self.calls)
+        uninstall_step_recorder(self.steps)
         self.retention.stop()
         self.process.stop()  # its last sample goes through the writer, so it stops before the writer
         self.writer.stop()
