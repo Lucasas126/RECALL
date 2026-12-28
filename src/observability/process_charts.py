@@ -9,6 +9,7 @@ from src.observability.charts import empty_chart, make_chart
 MAX_STOP_ROWS: Final = 50
 NO_PROCESS_SAMPLES: Final = "no process samples recorded in this window"
 STOP_LABEL: Final = "unexpected stop"
+OPEN_LABEL: Final = "open (still reporting)"
 
 
 def _iso(ts: float) -> str:
@@ -51,11 +52,12 @@ def process_charts(conn, start: float, end: float, origin: float, size: int, mar
     return out
 
 
-def unexpected_stops(conn, start: float, end: float) -> list[list]:
-    """Runs with no clean end that a newer run of the same role followed; rows newest first.
+def unexpected_stops(conn, start: float, end: float, now: float, sample_s: float) -> list[list]:
+    """Runs with no clean end that a newer run of the same role followed, newest first.
 
-    It cannot tell why the run ended: a crash, a kill, a power loss, or a second process of the same role. The window
-    selects by the start of the newer run.
+    A run is an `unexpected stop` only when its last sign of life (last process sample, else its start) is older than
+    the newer run's start and older than `now - 3 * sample_s`; otherwise it is `open (still reporting)`, an overlap
+    such as a rolling restart. The cause of a stop is not known. The window selects by the newer run's start.
     """
     rows = conn.execute(
         "SELECT r.started_at, r.role, r.version, r.build,"
@@ -64,11 +66,15 @@ def unexpected_stops(conn, start: float, end: float) -> list[list]:
         " FROM runs r WHERE r.ended_at IS NULL AND next_start >= ? AND next_start < ?"
         " ORDER BY next_start DESC LIMIT ?", (start, end, MAX_STOP_ROWS),
     ).fetchall()
-    return [
-        [_iso(started), role, version, None if build is None else str(build)[:7], STOP_LABEL,
-         None if last is None else _iso(last), _iso(nxt)]
-        for started, role, version, build, last, nxt in rows
-    ]
+    out = []
+    for started, role, version, build, last, nxt in rows:
+        alive = max(started, last) if last is not None else started
+        stale = alive < nxt and alive < now - 3 * sample_s
+        out.append([
+            _iso(started), role, version, None if build is None else str(build)[:7], STOP_LABEL if stale else OPEN_LABEL,
+            None if last is None else _iso(last), _iso(nxt),
+        ])
+    return out
 
 
 STOP_COLUMNS: Final = ["Run started", "Role", "Version", "Build", "Event", "Last sample", "Next run started"]

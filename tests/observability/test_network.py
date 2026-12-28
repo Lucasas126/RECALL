@@ -264,6 +264,7 @@ class NetworkApiTests(UiApiFixture):
         class Runtime:
             store = self.store
             run_id = "r"
+            process_sample_s = 60
 
             def start(self): return False
             def stop(self): pass

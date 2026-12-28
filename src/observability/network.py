@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import math
+import time
+from collections.abc import Callable
 from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any, Final
 
 from src.observability.charts import empty_chart, make_chart
-from src.observability.process_charts import STOP_COLUMNS, process_charts, unexpected_stops
+from src.observability.process_charts import STOP_COLUMNS, STOP_LABEL, process_charts, unexpected_stops
+from src.observability.process_sampler import DEFAULT_INTERVAL_S
 from src.observability.source import NO_DATA, MetricsFilter, NullSource
 from src.observability.store import ObservabilityStore
 
@@ -107,8 +110,13 @@ class _Group:
 class StoreSource(NullSource):
     """MetricsSource backed by the observability store; only the network section has data, the rest stays empty."""
 
-    def __init__(self, store: ObservabilityStore, *, include_dashboard: bool = False) -> None:
+    def __init__(
+        self, store: ObservabilityStore, *, include_dashboard: bool = False, process_sample_s: float = DEFAULT_INTERVAL_S,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
         self._store = store
+        self._sample_s = process_sample_s
+        self._clock = clock
         self._all = int(include_dashboard)
 
     # ------------------------------------------------------------------ queries
@@ -219,12 +227,13 @@ class StoreSource(NullSource):
         with self._store.reader() as conn:
             markers = self._markers(conn, start, end)
             charts = process_charts(conn, start, end, origin, size, markers, self._bucket_name(size))
-            stops = unexpected_stops(conn, start, end)
+            rows = unexpected_stops(conn, start, end, self._clock(), self._sample_s)
+        stops = [row for row in rows if row[4] == STOP_LABEL]
         charts = [{**c, "id": c["id"].replace("net_", "system_")} for c in charts]
         kpi = {"id": "unexpected_stops", "label": "unexpected stops", "value": len(stops), "unit": "count", "samples": len(stops)}
         table = {"id": "unexpected_stops", "title": "Runs without a clean end, followed by a newer run (cause unknown)",
-                 "columns": STOP_COLUMNS, "rows": stops}
-        return {"kpis": [kpi], "tables": [table] if stops else [], "charts": charts}
+                 "columns": STOP_COLUMNS, "rows": rows}
+        return {"kpis": [kpi], "tables": [table] if rows else [], "charts": charts}
 
     @staticmethod
     def _with_bands(charts: list[dict], a: tuple[float, float], b: tuple[float, float]) -> list[dict]:

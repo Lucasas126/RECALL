@@ -701,7 +701,6 @@ _SPANISH = {
     "Timeline": "Línea de tiempo",
     "Overlay A and B": "Superponer A y B",
     "Charts": "Gráficas",
-    "Not instrumented yet": "Aún no se mide",
     "not instrumented yet: process memory is not recorded": "aún no se mide: la memoria del proceso no se registra",
     "Window B": "Ventana B",
     "Last 7 days": "Últimos 7 días",

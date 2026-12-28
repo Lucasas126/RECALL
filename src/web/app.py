@@ -378,7 +378,7 @@ def create_app(
         dream_scheduler = service is None
     service = service or ChatService(origins={"web"})
     if observability is not None and type(service.metrics_source) is NullSource:
-        service.metrics_source = StoreSource(observability.store)  # only the network section has recorded data
+        service.metrics_source = StoreSource(observability.store, process_sample_s=observability.process_sample_s)  # only the network section has recorded data
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:

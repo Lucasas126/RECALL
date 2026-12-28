@@ -264,34 +264,72 @@ class SectionTests(StoreCase):
         validate_chart(rss)
         validate_chart(cpu)
 
-    def test_system_section_lists_unexpected_stops_only_when_a_newer_run_follows(self):
-        self.clock[0] = NOW.timestamp() - 86400 * 3
-        lost = self.run_for("web", "1.0.0", "aaaaaaa")             # never ended, then replaced
-        self.store.insert_process_samples([ProcessSample(lost, self.clock[0] + 60, 5)])
+    def source(self):
+        return StoreSource(self.store, process_sample_s=60, clock=lambda: NOW.timestamp())
+
+    def test_stale_run_followed_by_a_newer_one_is_an_unexpected_stop(self):
+        base = NOW.timestamp() - 86400 * 3
+        self.clock[0] = base
+        lost = self.run_for("web", "1.0.0", "aaaaaaa")             # never ended, silent since, then replaced
+        self.store.insert_process_samples([ProcessSample(lost, base + 60, 5)])
         self.clock[0] += 3600
         clean = self.run_for("web", "1.0.1", "bbbbbbb")
         self.store.end_run(clean)
         self.clock[0] += 3600
-        self.run_for("web", "1.0.2", "ccccccc")                    # still open, nothing newer: not a stop
+        self.run_for("web", "1.0.2", "ccccccc")                    # open, nothing newer: not listed
         self.run_for("telegram", "1.0.2", "ccccccc")               # open, no newer telegram run
-        data = build_section(StoreSource(self.store), "system", MetricsFilter.for_range("7d", now=NOW))
-        table = data["tables"][0]
-        self.assertEqual(len(table["rows"]), 1)
-        row = table["rows"][0]
-        self.assertEqual((row[1], row[2], row[3], row[4]), ("web", "1.0.0", "aaaaaaa", "unexpected stop"))
-        self.assertIsNotNone(row[5])
+        data = build_section(self.source(), "system", MetricsFilter.for_range("7d", now=NOW))
+        rows = data["tables"][0]["rows"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0][1], rows[0][2], rows[0][3], rows[0][4]), ("web", "1.0.0", "aaaaaaa", "unexpected stop"))
+        self.assertEqual(rows[0][5], "2026-12-17T12:01:00+00:00")
         self.assertNotIn("oom", str(data).lower())
         self.assertEqual(next(k for k in data["kpis"] if k["id"] == "unexpected_stops")["value"], 1)
 
+    def test_overlapping_run_that_keeps_sampling_is_open_not_a_stop(self):
+        base = NOW.timestamp() - 3600
+        self.clock[0] = base
+        old = self.run_for("web", "1.0.0", "aaaaaaa")
+        self.clock[0] += 600
+        self.run_for("web", "1.0.1", "bbbbbbb")                    # rolling restart: the old process is still alive
+        self.store.insert_process_samples([ProcessSample(old, NOW.timestamp() - 30, 5)])
+        data = build_section(self.source(), "system", MetricsFilter.for_range("7d", now=NOW))
+        rows = data["tables"][0]["rows"]
+        self.assertEqual([r[4] for r in rows], ["open (still reporting)"])
+        self.assertEqual(next(k for k in data["kpis"] if k["id"] == "unexpected_stops")["value"], 0)
+
+    def test_sample_older_than_three_intervals_but_after_newer_start_is_still_open(self):
+        base = NOW.timestamp() - 3600
+        self.clock[0] = base
+        old = self.run_for("web", "1.0.0", "aaaaaaa")
+        self.clock[0] += 600
+        self.run_for("web", "1.0.1", "bbbbbbb")
+        self.store.insert_process_samples([ProcessSample(old, base + 900, 5)])  # after the newer start, now stale
+        rows = build_section(self.source(), "system", MetricsFilter.for_range("7d", now=NOW))["tables"][0]["rows"]
+        self.assertEqual(rows[0][4], "open (still reporting)")  # it reported after the newer run began: overlap, not a stop
+
+    def test_run_without_samples_uses_its_start_time(self):
+        base = NOW.timestamp() - 3600
+        self.clock[0] = base
+        self.run_for("web", "1.0.0", "aaaaaaa")                    # no samples, started long before three intervals
+        self.clock[0] += 600
+        self.run_for("web", "1.0.1", "bbbbbbb")
+        rows = build_section(self.source(), "system", MetricsFilter.for_range("7d", now=NOW))["tables"][0]["rows"]
+        self.assertEqual((rows[0][4], rows[0][5]), ("unexpected stop", None))
+        # a short interval is judged against now: with a long interval the same run is not yet stale
+        slow = StoreSource(self.store, process_sample_s=3600, clock=lambda: NOW.timestamp())
+        rows = build_section(slow, "system", MetricsFilter.for_range("7d", now=NOW))["tables"][0]["rows"]
+        self.assertEqual(rows[0][4], "open (still reporting)")
+
     def test_system_section_without_data_has_cards_and_no_table(self):
-        data = build_section(StoreSource(self.store), "system", MetricsFilter.for_range("7d", now=NOW))
+        data = build_section(self.source(), "system", MetricsFilter.for_range("7d", now=NOW))
         self.assertEqual(data["tables"], [])
         self.assertEqual(data["kpis"][0]["value"], 0)
         self.assertTrue(all(c["spec"]["series"] == [] and c["spec"]["empty_reason"] for c in data["charts"]))
 
     def test_system_charts_per_role(self):
         self.fill()
-        data = build_section(StoreSource(self.store), "system", MetricsFilter.for_range("7d", now=NOW))
+        data = build_section(self.source(), "system", MetricsFilter.for_range("7d", now=NOW))
         ids = [c["spec"]["id"] for c in data["charts"]]
         self.assertEqual(ids, ["system_rss", "system_cpu"])
         self.assertEqual({s["key"] for s in data["charts"][0]["spec"]["series"]}, {"web", "telegram"})

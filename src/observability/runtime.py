@@ -126,6 +126,7 @@ class ObservabilityRuntime:
         self.writer = writer
         self.retention = retention
         self.calls = CallRecorder(identity.run_id, writer.record)  # records every provider call made while active
+        self.process_sample_s = process_sample_s
         self.process = ProcessSampler(identity.run_id, writer.record, interval_s=process_sample_s)
         self._lock = threading.Lock()
         self._active = False
