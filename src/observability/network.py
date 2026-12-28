@@ -8,45 +8,21 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any, Final
 
+from src.observability.buckets import (  # noqa: F401  (re-exported for callers and tests)
+    MAX_POINTS, MIN_PERCENTILE_SAMPLES, choose_bucket_seconds, deployment_markers, iso as _iso, ratio as _ratio, rank as _rank,
+)
 from src.observability.charts import empty_chart, make_chart
 from src.observability.process_charts import STOP_COLUMNS, STOP_LABEL, process_charts, unexpected_stops
 from src.observability.process_sampler import DEFAULT_INTERVAL_S
 from src.observability.source import NO_DATA, MetricsFilter, NullSource
 from src.observability.store import ObservabilityStore
 
-MAX_POINTS: Final = 500
-MIN_PERCENTILE_SAMPLES: Final = 5
-_BUCKET_SIZES: Final = (60, 300, 900, 1800, 3600, 7200, 21600, 43200, 86400, 172800, 604800)
-_TARGET_BUCKETS: Final = 400  # leaves room for the extra points of deployment splits under MAX_POINTS
-_MAX_MARKERS: Final = 100
 NOT_INSTRUMENTED: Final = "denominator not instrumented yet"
 _FEW_SAMPLES: Final = f"fewer than {MIN_PERCENTILE_SAMPLES} samples"
-_MARKER_KINDS: Final = {"first": "release", "deploy": "release", "rollback": "rollback", "restart": "restart"}
-
 _FROM = (
     " FROM http_samples s LEFT JOIN runs r ON r.run_id = s.run_id"
     " WHERE s.at >= :start AND s.at < :end AND (:all = 1 OR s.route != 'dashboard')"
 )
-
-
-def choose_bucket_seconds(span_s: float) -> int:
-    """The smallest bucket size that keeps a window within the point budget (the largest size when none does)."""
-    for size in _BUCKET_SIZES:
-        if span_s / size <= _TARGET_BUCKETS:
-            return size
-    return _BUCKET_SIZES[-1]
-
-
-def _iso(ts: float) -> str:
-    return datetime.fromtimestamp(ts, timezone.utc).isoformat()
-
-
-def _rank(count: int, pct: int) -> int:
-    return (count * pct + 99) // 100
-
-
-def _ratio(num: float, den: float, scale: float = 1.0) -> float | None:
-    return None if not den else num * scale / den
 
 
 def _aggregate(conn, params: dict) -> list[dict]:
@@ -156,25 +132,7 @@ class StoreSource(NullSource):
         }
 
     def _markers(self, conn, start: float, end: float) -> list[dict]:
-        """One marker per deployment event (the roles that start together are merged and listed in `info.roles`)."""
-        rows = conn.execute(
-            "SELECT r.started_at, r.kind, d.version, d.build, r.role FROM runs r JOIN deployments d ON d.id = r.deployment_id"
-            " WHERE r.started_at >= ? AND r.started_at < ? ORDER BY r.started_at", (start, end),
-        ).fetchall()
-        merged: dict[tuple, dict] = {}
-        for at, kind, version, build, role in rows:
-            if kind not in _MARKER_KINDS:
-                continue
-            key = (kind, version, build, int(at // 300))
-            if key in merged:
-                if role not in merged[key]["info"]["roles"]:
-                    merged[key]["info"]["roles"].append(role)
-                continue
-            word = {"restart": "Restart", "rollback": "Rollback"}.get(kind, "Deploy")
-            merged[key] = {"at": _iso(at), "label": f"{word} {version} {str(build)[:7]}", "kind": _MARKER_KINDS[kind],
-                           "version": version, "build": build,
-                           "info": {"run_kind": kind, "version": version, "build": build, "roles": [role]}}
-        return list(merged.values())[-_MAX_MARKERS:]
+        return deployment_markers(conn, start, end)
 
     # ------------------------------------------------------------------ section
     def _span(self, filters: MetricsFilter) -> tuple[float, float]:
