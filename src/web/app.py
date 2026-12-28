@@ -57,6 +57,8 @@ from src.utils.uploads import UploadTooLarge
 from src.utils.i18n import InputError, error_code, error_message, message, messages
 from src.utils.version import app_build, app_version, version_info
 from src.config.settings import WEB_SESSION_SECRET_ENV
+from src.observability.http_counters import HttpCounterMiddleware
+from src.observability.runtime import ObservabilityRuntime
 from src.service.files import FileGrants
 from src.web.files_api import SID_KEY as FILES_SID_KEY, build_router as build_files_router
 
@@ -358,11 +360,15 @@ def _event_stream(events, language: str, user_id: str, agent_id: str, chat_id: s
     yield _sse("done", "", generation_id)
 
 
-def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Optional[bool] = None) -> FastAPI:
+def create_app(
+    service: Optional[ChatService] = None, *, dream_scheduler: Optional[bool] = None,
+    observability: Optional[ObservabilityRuntime] = None,
+) -> FastAPI:
     """Web channel: an HTTP/SSE adapter over `ChatService`.
 
     The user comes from a signed session cookie set after password authentication. The dream
     scheduler runs while the app is up; by default only when the app builds its own service.
+    With an `observability` runtime the app records its run and passive HTTP counters; without one it records nothing.
     """
     if dream_scheduler is None:
         dream_scheduler = service is None
@@ -373,7 +379,11 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
         if dream_scheduler:
             service.start_dream_scheduler()
         start_memory_reporter()
+        if observability is not None:
+            observability.start()
         yield
+        if observability is not None:
+            observability.stop()
         service.close()
 
     app = FastAPI(title="RECALL", lifespan=lifespan)
@@ -1338,6 +1348,9 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
         return FileResponse(_STATIC / "icons" / "apple-touch-icon-180.png")
 
     app.mount("/static", StaticFiles(directory=_STATIC), name="static")
+    if observability is not None:
+        # added after every other middleware, so it is the outermost layer and sees every exchange
+        app.add_middleware(HttpCounterMiddleware, recorder=observability, run_id=observability.run_id)
     return app
 
 
