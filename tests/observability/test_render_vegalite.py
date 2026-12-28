@@ -26,6 +26,26 @@ class RenderVegaLiteTests(unittest.TestCase):
             self.assertIn(text, svg)
         self.assertIn("marker 2026-03-03T00:00:00", svg)
 
+    def test_count_axis_has_whole_number_ticks_only(self):
+        days = [f"2026-03-0{d}T00:00:00" for d in range(1, 4)]
+        for top in (1, 2, 40, 12000):
+            with self.subTest(top=top):
+                chart = make_chart("c", "Errors", "line", "time", "count",
+                                   [{"key": "a", "label": "Timeout", "points": [[days[0], 0], [days[1], top], [days[2], 0]]}], bucket="day")
+                svg = render_svg(chart, "dark")
+                ticks = [t for t in re.findall(r'text-anchor="end"[^>]*>([^<]*)</text>', svg)]
+                self.assertTrue(ticks)
+                for tick in ticks:
+                    self.assertNotRegex(tick, r"\d(m|µ|\.\d)", tick)
+                self.assertFalse(any(t.endswith("m") for t in ticks), ticks)
+
+    def test_ms_and_bytes_axes_keep_their_units(self):
+        days = [f"2026-03-0{d}T00:00:00" for d in range(1, 4)]
+        ms = make_chart("m", "Latency", "line", "time", "ms", [{"key": "a", "label": "p50", "points": [[days[0], 120], [days[1], 3500]]}], bucket="day")
+        self.assertIn("~s", str(to_vegalite(ms)["layer"][0]["encoding"]["y"]["axis"]))
+        raw = make_chart("b", "Size", "line", "time", "bytes", [{"key": "a", "label": "s", "points": [[days[0], 2048], [days[1], 4096]]}], bucket="day")
+        self.assertEqual(to_vegalite(raw)["layer"][0]["encoding"]["y"]["axis"]["title"], "KB")
+
     def test_themes_differ(self):
         self.assertNotEqual(render_svg(spec(), "dark"), render_svg(spec(), "light"))
 

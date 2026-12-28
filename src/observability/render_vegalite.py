@@ -69,7 +69,11 @@ def _y_axis(spec: dict) -> dict:
     if name:
         return {"title": name, "format": ",.2~f"}
     axis = {"title": title, "format": _AXIS_FORMAT[unit]}
-    if axis["format"] == "~s":
+    if unit == "count":
+        # counts are whole numbers: no tick between two integers (SI would draw "500m"); thousands and up keep the SI suffix
+        axis["tickMinStep"] = 1
+        axis["labelExpr"] = "abs(datum.value) < 1000 ? format(datum.value, ',d') : format(datum.value, '~s')"
+    elif axis["format"] == "~s":
         axis["labelExpr"] = "datum.value == 0 ? '0' : format(datum.value, '~s')"  # SI format would draw "0k" at zero
     return axis
 
