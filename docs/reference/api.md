@@ -275,6 +275,8 @@ Pending approvals are visible both ways: replayed as `approval` events and liste
 3. Each change arrives as `event: chat`, data `{"notices": [{"slot", "generation", "kinds": [...]}]}` with kinds among `renamed`, `deleted`, `queue`, `turn`, `reply_started`, `reply_done` (the same kinds as `GET .../chats/<chat_id>/events`). Kinds that happen close together coalesce per slot, but `queue` always stays a separate kind from `turn`, so a page can tell a queue edit from a stored turn. A notice names the slot, never the chat; ignore notices whose generation is older than the last one you posted. Pending notices of a slot are dropped when its chat is replaced, so nothing of the old chat arrives under the new one.
 4. If the person loses access (leaves the space, the agent is unshared) the next change on that chat sends `{"slot", "generation", "gone": true}` once and the slot is released.
 
+The web page opens `?chats=1` once per visible tab and subscribes the chats it shows (the panes of a split, else the open chat); a pane iframe has no stream of its own and gets its notices from its parent by `postMessage` (same origin, checked source). A page that sees no `ready` within 5 s treats the server as older and opens `GET .../chats/<chat_id>/events` per chat.
+
 Reply and token streams (`/messages`, `/stream`) stay separate connections. `GET .../chats/<chat_id>/events` keeps working unchanged. A person may hold 16 streams; opening more closes the oldest.
 
 ## Terminal approvals
