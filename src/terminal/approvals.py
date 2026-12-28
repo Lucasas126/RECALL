@@ -15,6 +15,8 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Literal
 from uuid import uuid4
 
+from src.observability.records import ApprovalKind, StepKind, StepOutcome
+from src.observability.steps import record_step
 from src.utils.i18n import InputError, UserMessageError
 from src.utils.logger import get_logger
 from src.utils.logjson import log_event
@@ -111,7 +113,7 @@ class ApprovalBroker:
         self, user_id: str, agent_id: str, chat_id: str, run: Any, tool: str, command: str, cwd: str,
         reason: str, risk: Risk, *, backend: str = "", timeout_seconds: float | None = None, task: dict | None = None,
         options: tuple[str, ...] = ("once",), learn: Learn | None = None, explanation: str = "",
-        denied_by_rule: bool = False, review_reason: str = "",
+        denied_by_rule: bool = False, review_reason: str = "", backend_kind: str = "",
     ) -> Outcome:
         """Emit an approval event and block until it is decided; `run` has `.emit(kind, data)` and `.cancellation`.
 
@@ -122,6 +124,8 @@ class ApprovalBroker:
         A given `explanation` (the smart-mode reviewer's) is on the card from the start and replaces the separate
         explainer; a `review_reason` says the reviewer FAILED to decide (the card shows it apart from any explanation);
         `denied_by_rule` flags a card asked although a rule denies the action (unrestricted mode).
+        `backend_kind` (local, sandbox, machine; empty for a card that is not a terminal action) is the only thing about
+        the backend that the wait's performance record keeps: never the backend's own name.
         """
         timeout = self._timeout_for(user_id) if timeout_seconds is None else timeout_seconds
         expires = timeout > 0  # 0: the card waits until it is answered, cancelled or the service stops
@@ -152,6 +156,7 @@ class ApprovalBroker:
         waiting = getattr(run, "approval_wait", None)
         if waiting is not None:
             _safe(waiting, True)
+        waited_from = time.monotonic()
         try:
             try:
                 _emitter(run)("approval", dict(payload))
@@ -170,6 +175,7 @@ class ApprovalBroker:
             if waiting is not None:
                 _safe(waiting, False)
         outcome = item.outcome or Outcome(False, "cancelled")
+        _note_wait(run, user_id, backend_kind, outcome, time.monotonic() - waited_from)
         if not outcome.explanation:
             outcome.explanation = str(item.payload.get("explanation") or "")
         return outcome
@@ -358,6 +364,32 @@ class ApprovalBroker:
             items = list(self._pending.values())
         for item in items:
             self._close(item, Outcome(False, "service shutdown"))
+
+
+class UnknownOutcomeReason(Exception):
+    """Stands for a card that closed with a reason this recorder does not know (its text is never recorded)."""
+
+
+_WAIT_OUTCOMES = {
+    "denied by user": StepOutcome.DENIED, "timed out": StepOutcome.TIMED_OUT, "cancelled": StepOutcome.CANCELLED,
+    "service shutdown": StepOutcome.SHUTDOWN,
+}
+
+
+def add_approval_wait(run: Any, seconds: float) -> None:
+    """Add a wait to the run's tool-call accumulator, so the tool's own time can leave it out. Never raises."""
+    try:
+        run.approval_wait_s = float(run.approval_wait_s) + max(0.0, seconds)
+    except (AttributeError, TypeError, ValueError):  # a run without the field (a stand-in): nothing to subtract from
+        pass
+
+
+def _note_wait(run: Any, user_id: str, backend_kind: str, outcome: Outcome, waited_s: float) -> None:
+    """Record how long a card was open and how it ended (only a card that was asked; rule allows never get here)."""
+    add_approval_wait(run, waited_s)
+    result = StepOutcome.USER_APPROVED if outcome.approved else _WAIT_OUTCOMES.get(outcome.reason, StepOutcome.ERROR)
+    record_step(user_id, StepKind.APPROVAL, backend_kind or ApprovalKind.INTERNAL.value, result, waited_s * 1000,
+                error=UnknownOutcomeReason() if result is StepOutcome.ERROR else None)
 
 
 def _emitter(run: Any):

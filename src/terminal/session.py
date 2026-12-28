@@ -16,8 +16,10 @@ from src.terminal.context import current_run
 from src.terminal import powershell
 from src.terminal.policy import Assessment, assess
 from src.terminal.protected import ProtectedPaths, build_protected
-from src.terminal.approvals import Learn
+from src.terminal.approvals import Learn, add_approval_wait
 from src.terminal.rules import Action, ApprovalRule, Decision, RuleSet, action_signature, evaluate, offered_scopes, rule_key, rules_for_action
+from src.observability.records import ApprovalKind, StepKind, StepOutcome
+from src.observability.steps import record_step
 from src.utils.logger import get_logger
 from src.utils.logjson import log_event
 
@@ -50,6 +52,10 @@ PROTECTED_NOTICE = (
 def tool_kind(tool: str) -> str:
     """The rule kind of a terminal tool: `terminal`, `file_read` (sandbox_read/search) or `file_write` (write/patch)."""
     return "file_write" if tool in WRITE_TOOLS else "file_read" if tool in READ_TOOLS else "terminal"
+
+
+class ReviewFailed(Exception):
+    """Stands for a reviewer that gave no decision, so its step has an error type to record (never any text)."""
 
 
 @dataclass(frozen=True)
@@ -225,7 +231,7 @@ class TerminalSession:
         explanation = ""
         review_reason = ""
         if review:
-            result = self._review(run, {
+            result = self._timed_review(run, {
                 "tool": tool, "command": shown, "cwd": cwd, "reason": reason, "risk": risk, "backend": self.name,
                 "agent_id": target_agent, "chat_id": target_chat, **({"task": dict(run.task)} if run.task else {}),
                 "round_steps": run.round_steps.snapshot(),
@@ -244,7 +250,7 @@ class TerminalSession:
             options, learn = ("once",), None
         outcome = run.broker.request(
             self.user_id, target_agent, target_chat, run, tool, shown, cwd, reason, risk, backend=self.name, task=run.task,
-            **({"options": options, "learn": learn} if learn else {}),
+            backend_kind=self.kind, **({"options": options, "learn": learn} if learn else {}),
             **({"explanation": explanation} if explanation else {}), **({"review_reason": review_reason} if review_reason else {}),
             **({"denied_by_rule": True} if denied_by_rule else {}),
         )
@@ -259,6 +265,26 @@ class TerminalSession:
             False, f"Denied: the user did not approve this action ({outcome.reason}). {DENIED_HINT}",
             f"denied:{outcome.reason}", decision, decision.layer, decision.rule, approval_id, "deny", explanation, review_reason,
         )
+
+    def _timed_review(self, run, payload: dict):
+        """`_review`, recorded as an approval step of kind `reviewer` (approved, escalated or error); the model call counts
+        as approval wait, not as the tool's own time. Nothing is recorded where the run has no reviewer."""
+        if run.review is None:
+            return None
+        started = time.monotonic()
+        outcome = StepOutcome.CANCELLED
+        try:
+            result = self._review(run, payload)
+            if result is None or getattr(result, "reason", ""):  # broke its contract, or escalated without a decision
+                outcome = StepOutcome.ERROR
+            else:
+                outcome = StepOutcome.APPROVED if getattr(result, "approved", False) else StepOutcome.ESCALATED
+            return result
+        finally:
+            waited = time.monotonic() - started
+            add_approval_wait(run, waited)
+            record_step(self.user_id, StepKind.APPROVAL, ApprovalKind.REVIEWER.value, outcome, waited * 1000,
+                        error=ReviewFailed() if outcome is StepOutcome.ERROR else None)
 
     @staticmethod
     def _review(run, payload: dict):
