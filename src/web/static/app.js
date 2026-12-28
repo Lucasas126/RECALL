@@ -15319,7 +15319,9 @@ function listPollDue({ pane, tick, healthy, now, last, healthyMs }) {
 function userEventActions(kinds, { pane, settingsBusy, editingTitle }) {
   const wanted = new Set(kinds.filter((kind) => USER_EVENT_KINDS.includes(kind)));
   const actions = { chats: false, agents: false, invitations: !pane && wanted.has("invitations"), preferences: false, deferred: [] };
-  const lists = [wanted.has("chats") && "chats", !pane && wanted.has("agents") && "agents"].filter(Boolean);
+  // the agents refresh ends with a chat list read of its own: asking for both would read the list twice
+  const agents = !pane && wanted.has("agents");
+  const lists = agents ? ["agents"] : wanted.has("chats") ? ["chats"] : [];
   if (editingTitle) actions.deferred.push(...lists);
   else for (const kind of lists) actions[kind] = true;
   if (wanted.has("preferences")) {

@@ -202,14 +202,24 @@ test("actions: nothing is dropped; a rename or saving settings defers instead", 
   const ctx = { pane: false, settingsBusy: false, editingTitle: false };
   const every = ["chats", "invitations", "agents", "preferences"];
   assert.deepEqual(plain(api.userEventActions(every, ctx)),
-    { chats: true, agents: true, invitations: true, preferences: true, deferred: [] });
+    { chats: false, agents: true, invitations: true, preferences: true, deferred: [] });
   assert.deepEqual(plain(api.userEventActions([...every, "tasks"], { ...ctx, pane: true })),
     { chats: true, agents: false, invitations: false, preferences: true, deferred: [] });
   assert.deepEqual(plain(api.userEventActions(every, { ...ctx, editingTitle: true })),
-    { chats: false, agents: false, invitations: true, preferences: true, deferred: ["chats", "agents"] });
+    { chats: false, agents: false, invitations: true, preferences: true, deferred: ["agents"] });
   assert.deepEqual(plain(api.userEventActions(every, { ...ctx, settingsBusy: true })),
-    { chats: true, agents: true, invitations: true, preferences: false, deferred: ["preferences"] });
+    { chats: false, agents: true, invitations: true, preferences: false, deferred: ["preferences"] });
   assert.deepEqual(plain(api.userEventActions(["preferences"], ctx)).preferences, true, "a read just before does not suppress it");
+});
+
+test("agents and chats together read the chat list once: the agents refresh already ends with it", () => {
+  const ctx = { pane: false, settingsBusy: false, editingTitle: false };
+  assert.deepEqual(plain(api.userEventActions(["chats", "agents"], ctx)),
+    { chats: false, agents: true, invitations: false, preferences: false, deferred: [] });
+  assert.equal(api.userEventActions(["chats"], ctx).chats, true);
+  assert.equal(api.userEventActions(["agents"], ctx).chats, false);
+  assert.equal(api.userEventActions(["chats", "agents"], { ...ctx, pane: true }).chats, true, "a pane has no agents refresh");
+  assert.deepEqual(plain(api.userEventActions(["chats", "agents"], { ...ctx, editingTitle: true }).deferred), ["agents"]);
 });
 
 test("split relay: a pane accepts only its owner page, same origin, the events action", () => {
