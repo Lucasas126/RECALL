@@ -8,6 +8,7 @@ from src.config.models import ChatGPTSubscriptionConfig, ClaudeSubscriptionConfi
 from src.config.secrets import get_secret
 from src.providers.chatgpt_subscription import chatgpt_subscription_provider
 from src.providers.claude_subscription import claude_subscription_provider
+from src.observability.model_calls import observed
 from src.providers.provider import LLMProvider, ProviderUnavailable, get_provider
 
 
@@ -22,9 +23,9 @@ def provider_for(
     its key variable set, Claude Code reports a missing install or login when it runs, ChatGPT needs a stored sign-in, Ollama when it is down.
     """
     if name == CLAUDE_SUBSCRIPTION:
-        return claude_subscription_provider(claude, user_id=user_id, purpose=purpose)
+        return observed(claude_subscription_provider(claude, user_id=user_id, purpose=purpose))
     if name == CHATGPT_SUBSCRIPTION:
-        return chatgpt_subscription_provider(chatgpt or ChatGPTSubscriptionConfig(), user_id=user_id, purpose=purpose)
+        return observed(chatgpt_subscription_provider(chatgpt or ChatGPTSubscriptionConfig(), user_id=user_id, purpose=purpose))
     settings = {OPENROUTER: openrouter, OLLAMA: ollama}.get(name)
     if settings is None:
         raise ValueError(f"unknown provider {name!r} for {purpose}")
@@ -35,8 +36,8 @@ def provider_for(
                 f"provider not available: {LABELS[name]}: API key variable '{openrouter.api_key}' is not set "
                 f"(needed by {purpose})"
             )
-        return get_provider(OPENROUTER, api_key=key)
-    return get_provider(OLLAMA, api_key=main_api_key if name == main else "", base_url=ollama.host or "")
+        return observed(get_provider(OPENROUTER, api_key=key))
+    return observed(get_provider(OLLAMA, api_key=main_api_key if name == main else "", base_url=ollama.host or ""))
 
 
 def provider_for_reference(model: str, *, purpose: str = "this model", **settings) -> LLMProvider:

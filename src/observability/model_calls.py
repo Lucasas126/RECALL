@@ -12,7 +12,7 @@ import contextvars
 import re
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -311,3 +311,33 @@ class ObservedProvider:
             return self._recorder.call(
                 self._provider, kwargs.get("model"), lambda: self._provider.transcribe(*args, **kwargs), lambda r: None
             )
+
+
+# ------------------------------------------------------------------ process recorder
+_ACTIVE: CallRecorder | None = None
+
+
+def install_recorder(recorder: CallRecorder) -> None:
+    """Make `recorder` the one `observed()` wraps providers with; the runtime does this at start (one per process)."""
+    global _ACTIVE
+    _ACTIVE = recorder
+
+
+def uninstall_recorder(recorder: CallRecorder) -> None:
+    """Stop wrapping new providers (providers already wrapped keep their recorder, whose sink then drops records)."""
+    global _ACTIVE
+    if _ACTIVE is recorder:
+        _ACTIVE = None
+
+
+def calls_as(user_id: str, function: CallFunction):
+    """`call_context` while observability is on, a no-op context otherwise."""
+    return nullcontext() if _ACTIVE is None else call_context(user_id, function)
+
+
+def observed(provider):
+    """`provider` wrapped for recording while observability is on; the same object, untouched, when it is off."""
+    recorder = _ACTIVE
+    if recorder is None or isinstance(provider, ObservedProvider):
+        return provider
+    return recorder.observe(provider)

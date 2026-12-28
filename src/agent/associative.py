@@ -16,6 +16,8 @@ from src.config import platform_overrides
 from src.config.settings import ASSOC
 from src.config.zdr import zdr_required
 from src.core.chunking import excerpt
+from src.observability.model_calls import calls_as, observed
+from src.observability.records import CallFunction
 from src.providers.cancellation import CancellationToken, GenerationCancelled
 from src.providers.openrouter import OpenRouterProvider
 from src.providers.provider import LLMProvider
@@ -339,7 +341,7 @@ def _query_model(agent: "Agent") -> tuple[LLMProvider, str, bool]:
     api_key = get_secret(ASSOC.api_key).strip()
     if not api_key:
         raise RuntimeError(f"associative query model needs the env var {ASSOC.api_key} to be set")
-    return OpenRouterProvider(api_key=api_key), query_model, zdr
+    return observed(OpenRouterProvider(api_key=api_key)), query_model, zdr
 
 
 def _propose_query(
@@ -355,11 +357,13 @@ def _propose_query(
     provider, model, zdr = _query_model(agent)
     # streamed to stay reliable on models whose non-streaming content can come back empty (e.g. R1)
     text = ""
-    with closing(provider.invoke(
-        messages, model, stream=True, reasoning=False, tools=None,
-        cancellation=cancellation,
-        zdr=zdr,
-    )) as chunks:
+    with calls_as(agent.config.user_id, CallFunction.ASSOCIATIVE):
+        started = provider.invoke(
+            messages, model, stream=True, reasoning=False, tools=None,
+            cancellation=cancellation,
+            zdr=zdr,
+        )
+    with closing(started) as chunks:
         for chunk in chunks:
             if isinstance(chunk, tuple) and chunk[0] == "content":
                 text += chunk[1]

@@ -325,6 +325,16 @@ class ObservabilityStore:
                 (float(cutoff), int(limit)),
             ).rowcount
 
+    def delete_model_calls_before(self, cutoff: float, limit: int) -> int:
+        """Delete at most `limit` model call records older than `cutoff` (oldest first) in one short transaction."""
+        if limit < 1:
+            raise ValueError("limit must be at least 1")
+        with self._write() as conn:
+            return conn.execute(
+                "DELETE FROM model_calls WHERE id IN (SELECT id FROM model_calls WHERE at < ? ORDER BY at, id LIMIT ?)",
+                (float(cutoff), int(limit)),
+            ).rowcount
+
     def count_http_samples(self, run_id: str | None = None) -> int:
         query, args = "SELECT count(*) FROM http_samples", ()
         if run_id is not None:

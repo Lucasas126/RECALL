@@ -11,6 +11,8 @@ from typing import Callable, Iterator, Optional, Union
 import src.providers.openrouter  # noqa: F401  (registers the openrouter provider)
 import src.providers.ollama  # noqa: F401  (registers the ollama provider)
 from src.config.model_refs import CLAUDE_SUBSCRIPTION, OPENROUTER, is_claude_subscription, is_subscription, prefix_of, provider_of
+from src.observability.model_calls import calls_as, observed
+from src.observability.records import CallFunction
 from src.providers.routing import provider_for
 from src.agent import usage
 from src.agent import associative
@@ -186,7 +188,7 @@ def embeddings_provider(config: ResolvedAgent, chat_provider: LLMProvider) -> LL
         return named_provider(config, named, "models.embeddings")
     if config.embeddings_provider_name == config.provider_name and config.embeddings_api_key == config.api_key:
         return chat_provider
-    return get_provider(config.embeddings_provider_name, api_key=config.embeddings_api_key)
+    return observed(get_provider(config.embeddings_provider_name, api_key=config.embeddings_api_key))
 
 
 def model_provider(config: ResolvedAgent, model: str) -> LLMProvider:
@@ -506,6 +508,10 @@ class Agent:
         self._mcp_notes = toolset.notes
         self.messages[0] = {"role": "system", "content": self._system_prompt()}
 
+    def _model_call(self):
+        """Attribute the next provider call to this chat's user: a subagent task's worker or a chat turn."""
+        return calls_as(self.config.user_id, CallFunction.TASK_WORKER if self._task is not None else CallFunction.CHAT_TURN)
+
     def _embeddings_provider(self) -> LLMProvider:
         return embeddings_provider(self.config, self._base_provider)
 
@@ -788,14 +794,16 @@ class Agent:
                             stack.enter_context(cancellation._link(call_token))
                             job.attach(call_token, cut_ok)
                             stack.callback(job.detach)
-                        chunks = stack.enter_context(closing(self.provider.invoke(
-                            context, self.config.models.chat,
-                            stream=True, reasoning=self.config.reasoning,
-                            reasoning_tokens=self.config.reasoning_tokens,
-                            reasoning_effort=self.config.reasoning_effort, tools=tools,
-                            cancellation=call_token,
-                            zdr=self.zdr_required,
-                        )))
+                        with self._model_call():
+                            started = self.provider.invoke(
+                                context, self.config.models.chat,
+                                stream=True, reasoning=self.config.reasoning,
+                                reasoning_tokens=self.config.reasoning_tokens,
+                                reasoning_effort=self.config.reasoning_effort, tools=tools,
+                                cancellation=call_token,
+                                zdr=self.zdr_required,
+                            )
+                        chunks = stack.enter_context(closing(started))
                         for chunk in chunks:
                             # A chunk the provider already produced is never thrown away because a memory hit
                             # cancelled the call meanwhile: providers that emit reasoning and the finished tool
@@ -995,13 +1003,14 @@ class Agent:
             elif warning := _hops_warning(hop, max_hops):
                 context = context + [{"role": "system", "content": warning}]
             model_started_at = perf_counter()
-            result = self.provider.invoke(
-                context, self.config.models.chat,
-                stream=False, reasoning=self.config.reasoning,
-                reasoning_tokens=self.config.reasoning_tokens,
-                reasoning_effort=self.config.reasoning_effort, tools=tools,
-                zdr=self.zdr_required,
-            )
+            with self._model_call():
+                result = self.provider.invoke(
+                    context, self.config.models.chat,
+                    stream=False, reasoning=self.config.reasoning,
+                    reasoning_tokens=self.config.reasoning_tokens,
+                    reasoning_effort=self.config.reasoning_effort, tools=tools,
+                    zdr=self.zdr_required,
+                )
             self._model_spans.append((model_started_at, perf_counter()))
             self._report_usage(result.get("usage"))
             reasoning = result.get("reasoning") or ""
@@ -1521,11 +1530,12 @@ class Agent:
         older, tail = self.messages[1:cut.start], self.messages[cut.start:]
         provider, model, zdr = self._compaction_model()
         text = compaction.transcript(older, self._summary, instructions)
-        try:
-            summary = compaction.summarise(provider, model, text, zdr=zdr)
-        except Exception:
-            logger.warning("agent.compaction.retry", exc_info=True)
-            summary = compaction.summarise(provider, model, text, zdr=zdr)
+        with calls_as(self.config.user_id, CallFunction.COMPACTION):
+            try:
+                summary = compaction.summarise(provider, model, text, zdr=zdr)
+            except Exception:
+                logger.warning("agent.compaction.retry", exc_info=True)
+                summary = compaction.summarise(provider, model, text, zdr=zdr)
         previous = len(compaction.summary_message(self._summary)["content"]) // 4 if self._summary else 0
         after = max(0, total - cut.summarised_tokens - previous) + len(compaction.summary_message(summary)["content"]) // 4
         result = compaction.CompactionResult(summary, total, after, model, manual, kept_percent=cut.kept_percent)

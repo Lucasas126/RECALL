@@ -28,6 +28,8 @@ from src.config.levels import Level
 from src.config.model_refs import is_subscription
 from src.config.models import ResolvedAgent
 from src.core.review import ReviewQueue
+from src.observability.model_calls import calls_as
+from src.observability.records import CallFunction
 from src.core.sources.registry import SourceRegistry
 from src.providers.cancellation import CancellationToken, GenerationCancelled
 from src.providers.provider import LLMProvider
@@ -554,10 +556,11 @@ class DreamRunner:
         text = compaction.transcript(older, previous)
         notes, failed = "", None
         try:
-            result = self.provider.invoke(
-                [{"role": "system", "content": dream_compaction.DREAM_SUMMARY_PROMPT}, {"role": "user", "content": text}],
-                self.model, stream=False, reasoning=False, tools=None, zdr=self.config.require_zdr,
-            )
+            with calls_as(self.config.user_id, CallFunction.DREAM):
+                result = self.provider.invoke(
+                    [{"role": "system", "content": dream_compaction.DREAM_SUMMARY_PROMPT}, {"role": "user", "content": text}],
+                    self.model, stream=False, reasoning=False, tools=None, zdr=self.config.require_zdr,
+                )
             notes = (result.get("response") or "").strip() if isinstance(result, dict) else ""
             usage = (result or {}).get("usage") or {} if isinstance(result, dict) else {}
             compact["tokens_in"] = usage.get("prompt_tokens") or len(text) // 4
@@ -629,6 +632,10 @@ class DreamRunner:
                     else runner._call_plain(tools, name, args)
 
             def one(chat_id: str) -> dream_workers.WorkerOutcome:
+                with calls_as(runner.config.user_id, CallFunction.DREAM):  # pool threads start with no context
+                    return read(chat_id)
+
+            def read(chat_id: str) -> dream_workers.WorkerOutcome:
                 return dream_workers.run_worker(
                     provider=runner._worker_provider or runner.provider, model=runner.worker_model,
                     zdr=runner.config.require_zdr and not is_subscription(runner.worker_model),
@@ -729,11 +736,12 @@ class DreamRunner:
 
         def work() -> None:
             try:
-                box["result"] = self.provider.invoke(
-                    messages, self.model, stream=False,
-                    reasoning=dream.reasoning_effort is not None, reasoning_effort=dream.reasoning_effort,
-                    tools=specs, cancellation=token, zdr=self.config.require_zdr,
-                )
+                with calls_as(self.config.user_id, CallFunction.DREAM):  # a thread starts with no context
+                    box["result"] = self.provider.invoke(
+                        messages, self.model, stream=False,
+                        reasoning=dream.reasoning_effort is not None, reasoning_effort=dream.reasoning_effort,
+                        tools=specs, cancellation=token, zdr=self.config.require_zdr,
+                    )
             except BaseException as exc:  # handed to the runner thread
                 box["error"] = exc
             finally:

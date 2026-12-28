@@ -29,6 +29,8 @@ from src.agent.tools import chat_folder_options
 from src.agent.dream import DEFAULT_DREAM_PROMPT
 from src.agent.default_soul import default_soul
 from src.observability.dashboard import build_section
+from src.observability.model_calls import bind, calls_as, observed
+from src.observability.records import CallFunction
 from src.observability.source import MetricsFilter, MetricsSource, NullSource
 from src.config.agents import AgentConfigError, AgentStore
 from src.config.levels_help import levels_catalog
@@ -199,6 +201,10 @@ _AGENT_SWEEP_SECONDS = 60  # how often the cache of chat agents is swept
 _CLEANUP_INTERVAL_SECONDS = 3600  # how often the scheduler removes expired disposable chats
 _NAMING_IDLE_SECONDS = 3600  # a chat with no title is named by the idle sweep once its last message is this old
 _NAMING_SWEEP_SECONDS = 15 * 60  # how often the scheduler looks for such chats
+
+_AUX_FUNCTIONS = {
+    "title": CallFunction.TITLE, "approval_explain": CallFunction.EXPLAIN, "approval_review": CallFunction.REVIEWER,
+}  # the other profile roles (the Telegram router) are recorded as "other"
 
 AgentFactory = Callable[[str, str, Optional[str]], Agent]
 IndexFactory = Callable[[ResolvedAgent, SourceRegistry], VectorIndex]
@@ -1970,12 +1976,13 @@ class ChatService:
         zdr: bool | None, tools: list[dict] | None = None, tool_choice: dict | None = None,
     ) -> dict:
         provider = self._profile_provider(user, model, role)
-        if provider_of(model, user.provider.name) == OPENROUTER:
-            return provider.invoke_sync(
-                messages, model=model, api_key=provider.api_key, zdr=zdr_required(user.require_zdr, zdr),
-                tools=tools, tool_choice=tool_choice,
-            )
-        return provider.invoke(messages, model, stream=False, tools=tools)
+        with calls_as(user.id, _AUX_FUNCTIONS.get(role, CallFunction.OTHER)):
+            if provider_of(model, user.provider.name) == OPENROUTER:
+                return provider.invoke_sync(
+                    messages, model=model, api_key=provider.api_key, zdr=zdr_required(user.require_zdr, zdr),
+                    tools=tools, tool_choice=tool_choice,
+                )
+            return provider.invoke(messages, model, stream=False, tools=tools)
 
     def list_favorite_models(self, user_id: str) -> list[str]:
         """Return saved OpenRouter IDs, including favorites no longer in the catalog."""
@@ -2219,7 +2226,7 @@ class ChatService:
         pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="telegram-router")
         try:
             reply = pool.submit(
-                self._invoke_profile_aux, user, "telegram_router", model, messages, zdr=ORCHESTRATOR.zdr,
+                bind(self._invoke_profile_aux), user, "telegram_router", model, messages, zdr=ORCHESTRATOR.zdr,
                 tools=[_router_tool(list(criteria))],
                 tool_choice={"type": "function", "function": {"name": _ROUTER_TOOL_NAME}},
             ).result(timeout=ORCHESTRATOR.timeout_seconds)
@@ -3141,8 +3148,9 @@ class ChatService:
         encoded = base64.b64encode(data).decode("ascii")
 
         def work() -> str:
-            heard = OpenRouterProvider(api_key=api_key).transcribe(
-                encoded, audio_format, model=model, language=language, prompt=prompt, zdr=zdr)
+            with calls_as(owner, CallFunction.TRANSCRIPTION):
+                heard = observed(OpenRouterProvider(api_key=api_key)).transcribe(
+                    encoded, audio_format, model=model, language=language, prompt=prompt, zdr=zdr)
             log_event(logger, logging.INFO, "service.transcription.early_done", size_bytes=len(data), count=len(heard or ""))
             return heard
 
@@ -4583,7 +4591,7 @@ class ChatService:
             return text, attachments
         self._require_chat(self._conversations(user_id, agent_id), chat_id)
         transcription_model, language, zdr, api_key, prompt = self._speech_settings(user_id, agent_id)
-        transcriber = OpenRouterProvider(api_key=api_key)
+        transcriber = observed(OpenRouterProvider(api_key=api_key))
         voice_scope = (user_id, author or user_id, agent_id)
         transcripts = []
         remaining = []
@@ -4602,14 +4610,15 @@ class ChatService:
                 early_key = _EarlyTranscripts.key(user_id, encoded, transcription_model, language, zdr, prompt)
                 transcript = self._early_transcripts.take(early_key)  # heard while the message waited in the queue
             if transcript is None:
-                transcript = transcriber.transcribe(
-                    encoded,
-                    attachment["format"],
-                    model=transcription_model,
-                    language=language,
-                    prompt=prompt,
-                    zdr=zdr,
-                )
+                with calls_as(user_id, CallFunction.TRANSCRIPTION):
+                    transcript = transcriber.transcribe(
+                        encoded,
+                        attachment["format"],
+                        model=transcription_model,
+                        language=language,
+                        prompt=prompt,
+                        zdr=zdr,
+                    )
             log_event(logger, logging.INFO, "service.transcription.done", size_bytes=len(encoded) * 3 // 4, count=len(transcript))
             if not transcript:
                 log_event(logger, logging.WARNING, "service.transcription.no_text", size_bytes=len(encoded) * 3 // 4)
@@ -4676,8 +4685,9 @@ class ChatService:
             if not encoded:
                 continue
             def work(attachment=attachment, encoded=encoded) -> str:
-                heard = OpenRouterProvider(api_key=api_key).transcribe(
-                    encoded, attachment["format"], model=model, language=language, prompt=prompt, zdr=zdr)
+                with calls_as(user_id, CallFunction.TRANSCRIPTION):
+                    heard = observed(OpenRouterProvider(api_key=api_key)).transcribe(
+                        encoded, attachment["format"], model=model, language=language, prompt=prompt, zdr=zdr)
                 self._show_queued_transcript(user_id, agent_id, chat_id, attachment["data_url"], heard)
                 return heard
 
@@ -4999,23 +5009,25 @@ class ChatService:
                     )
             elif is_claude_subscription(naming_model := platform_overrides.effective_model("chat_naming", CHAT_NAMING.model)):  # ZDR is an OpenRouter filter; it never applies here
                 # runs with the requesting user's own Claude login, never another user's
-                provider = claude_subscription_provider(user.claude_subscription, user_id=user.claude_owner, purpose="chat_naming.model")
+                provider = observed(claude_subscription_provider(user.claude_subscription, user_id=user.claude_owner, purpose="chat_naming.model"))
 
                 def ask(history: list[dict]) -> dict:
-                    return provider.invoke(history, naming_model, stream=False, tools=[_NAMING_TOOL])
+                    with calls_as(user.id, CallFunction.TITLE):
+                        return provider.invoke(history, naming_model, stream=False, tools=[_NAMING_TOOL])
             else:
                 zdr = zdr_required(user.require_zdr, CHAT_NAMING.zdr)
                 api_key = get_secret(CHAT_NAMING.api_key).strip()
                 if not api_key:
                     log_event(logger, logging.WARNING, "service.naming.key_missing")
                     return
-                openrouter = OpenRouterProvider(api_key=api_key)
+                openrouter = observed(OpenRouterProvider(api_key=api_key))
 
                 def ask(history: list[dict]) -> dict:
-                    return openrouter.invoke_sync(
-                        history, model=naming_model, api_key=api_key, zdr=zdr, tools=[_NAMING_TOOL],
-                        tool_choice={"type": "function", "function": {"name": _NAMING_TOOL_NAME}},
-                    )
+                    with calls_as(user.id, CallFunction.TITLE):
+                        return openrouter.invoke_sync(
+                            history, model=naming_model, api_key=api_key, zdr=zdr, tools=[_NAMING_TOOL],
+                            tool_choice={"type": "function", "function": {"name": _NAMING_TOOL_NAME}},
+                        )
 
             reply = ask(messages)
             title = _naming_title(reply)
@@ -5066,16 +5078,18 @@ class ChatService:
         if model := (profiles if profiles is not None else self._profiles_for(user)).model_for("approval_explain"):
             reply = self._invoke_profile_aux(user, "approval_explain", model, messages, zdr=config.zdr)
         elif is_claude_subscription(model := platform_overrides.effective_model("approval_explain", config.model)):
-            provider = claude_subscription_provider(user.claude_subscription, user_id=user.claude_owner, purpose="approval_explain.model")
-            reply = provider.invoke(messages, model, stream=False)
+            provider = observed(claude_subscription_provider(user.claude_subscription, user_id=user.claude_owner, purpose="approval_explain.model"))
+            with calls_as(user.id, CallFunction.EXPLAIN):
+                reply = provider.invoke(messages, model, stream=False)
         else:
             api_key = get_secret(config.api_key).strip()
             if not api_key:
                 log_event(logger, logging.WARNING, "service.approvals.explain_key_missing")
                 return None
-            reply = OpenRouterProvider(api_key=api_key).invoke_sync(
-                messages, model=model, api_key=api_key, zdr=zdr_required(user.require_zdr, config.zdr),
-            )
+            with calls_as(user.id, CallFunction.EXPLAIN):
+                reply = observed(OpenRouterProvider(api_key=api_key)).invoke_sync(
+                    messages, model=model, api_key=api_key, zdr=zdr_required(user.require_zdr, config.zdr),
+                )
         return " ".join((reply.get("response") or "").split())[:400] or None
 
     def reviewer_guidance(self, user_id: str) -> str:
@@ -5115,21 +5129,23 @@ class ChatService:
                         tools=[reviewer.TOOL], tool_choice=reviewer.TOOL_CHOICE,
                     )
             elif is_claude_subscription(review_model := platform_overrides.effective_model("approval_review", config.model)):
-                provider = claude_subscription_provider(user.claude_subscription, user_id=user.claude_owner, purpose="approval_review.model")
+                provider = observed(claude_subscription_provider(user.claude_subscription, user_id=user.claude_owner, purpose="approval_review.model"))
 
                 def ask(messages: list[dict]) -> dict:
-                    return provider.invoke(messages, review_model, stream=False, tools=[reviewer.TOOL])
+                    with calls_as(user.id, CallFunction.REVIEWER):
+                        return provider.invoke(messages, review_model, stream=False, tools=[reviewer.TOOL])
             else:
                 api_key = get_secret(config.api_key).strip()
                 if not api_key:
                     return reviewer.ReviewResult("escalate", "", False, 0, f"env var {config.api_key} is not set")
-                openrouter = OpenRouterProvider(api_key=api_key)
+                openrouter = observed(OpenRouterProvider(api_key=api_key))
                 zdr = zdr_required(user.require_zdr, config.zdr)
 
                 def ask(messages: list[dict]) -> dict:
-                    return openrouter.invoke_sync(
-                        messages, model=review_model, api_key=api_key, zdr=zdr, tools=[reviewer.TOOL], tool_choice=reviewer.TOOL_CHOICE,
-                    )
+                    with calls_as(user.id, CallFunction.REVIEWER):
+                        return openrouter.invoke_sync(
+                            messages, model=review_model, api_key=api_key, zdr=zdr, tools=[reviewer.TOOL], tool_choice=reviewer.TOOL_CHOICE,
+                        )
             return reviewer.review(
                 payload, turns, ask, language=_LANGUAGE_NAMES.get(self.language(user_id), "English"),
                 guidance=self.reviewer_guidance(user_id), timeout_seconds=config.timeout_seconds, max_attempts=config.max_attempts, max_input_chars=config.max_input_chars,

@@ -24,7 +24,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -39,6 +39,8 @@ from src.core.chunking import CHUNKING_VERSION, Chunk, ChunkSizes, chunk_exchang
 from src.core.sources.base import Source, scan_files
 from src.core.sources.folders import FolderSource
 from src.core.sources.registry import SourceRegistry
+from src.observability.model_calls import calls_as
+from src.observability.records import CallFunction
 from src.providers.cancellation import CancellationToken
 from src.providers.provider import LLMProvider
 from src.utils.files import NonBlockingFileLock, exclusive_file_lock
@@ -487,16 +489,18 @@ def close_index(path: Path) -> None:
 
 
 class _Embedder:
-    def __init__(self, provider: LLMProvider, model: str, batch: int):
+    def __init__(self, provider: LLMProvider, model: str, batch: int, owner: str | None = None):
         self._provider = provider
         self._model = model
         self._batch = batch
+        self._owner = owner  # the user the calls are recorded for; None records nothing
 
     def __call__(self, texts: list[str], cancellation: CancellationToken | None = None) -> list[list[float]]:
         vectors: list[list[float]] = []
         extra = {} if cancellation is None else {"cancellation": cancellation}
-        for start in range(0, len(texts), self._batch):
-            vectors.extend(self._provider.invoke_embeddings(texts[start:start + self._batch], self._model, **extra))
+        with calls_as(self._owner, CallFunction.EMBEDDINGS) if self._owner else nullcontext():
+            for start in range(0, len(texts), self._batch):
+                vectors.extend(self._provider.invoke_embeddings(texts[start:start + self._batch], self._model, **extra))
         if len(vectors) != len(texts):
             raise RuntimeError(f"the embeddings provider returned {len(vectors)} vectors for {len(texts)} texts")
         return vectors
@@ -527,11 +531,11 @@ class VectorIndex:
 
     def __init__(
         self, path: Path, registry: SourceRegistry, provider: LLMProvider, model: str,
-        settings: IndexConfig = INDEX,
+        settings: IndexConfig = INDEX, owner: str | None = None,
     ):
         self._registry = registry
         self._settings = settings
-        self._embed = _Embedder(provider, model, settings.embed_batch)
+        self._embed = _Embedder(provider, model, settings.embed_batch, owner)
         self.identity = IndexIdentity(
             model_name(model), chunking_signature(settings), getattr(provider, "name", "") or "",
         )
@@ -547,7 +551,7 @@ class VectorIndex:
     ) -> "VectorIndex":
         root = (data_dir or DATA_DIR) / user_id / agent_id / INDEX.dir_name
         identity = IndexIdentity(model_name(model), chunking_signature(INDEX), getattr(provider, "name", "") or "")
-        return cls(root / identity.key, registry, provider, model)
+        return cls(root / identity.key, registry, provider, model, owner=user_id)
 
     # ------------------------------------------------------------------ scheduling
 
