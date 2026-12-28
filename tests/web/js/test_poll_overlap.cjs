@@ -21,7 +21,7 @@ function load(extra = {}) {
     renderProcesses() {}, finishedProcessIds: () => [], ensureTaskPolling() {}, chatGone() {},
     WAKE_GRACE_MS: 1, expectWakeUntil: 0,
     refreshChatsNow: () => { calls.list += 1; return new Promise((resolve) => gates.push(resolve)); },
-    AbortSignal, POLL_TIMEOUT_MS: 15000,
+    AbortSignal, POLL_TIMEOUT_MS: 15000, browserOffline: () => false, userEventsHealthy: () => false, idleLookDelay: (healthy, original) => original,
     ...extra,
   });
   vm.runInContext(`${chatsBlock.replace("async function refreshChatsNow", "")}\n${procBlock}\nthis.refreshChats = refreshChats; this.pollProcesses = pollProcesses;`, context);
