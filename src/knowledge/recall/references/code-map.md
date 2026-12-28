@@ -122,7 +122,8 @@ Paths are relative to the repository root. In Docker the same tree sits under `/
 | Path | Role |
 | --- | --- |
 | `src/utils/logger.py` | JSON-lines process logs (handler, rotation, retention) |
-| `src/utils/logjson.py` | log record format and field allowlist |
+| `src/utils/logjson.py` | log record format, field shapes, message and component boundary |
+| `src/utils/logevents.py` | closed lists of fixed log events, components and providers (register new ones here) |
 | `src/utils/logview.py` | log reader CLI |
 | `src/utils/i18n.py` | English/Spanish message catalog and `InputError` |
 | `src/utils/files.py` | atomic writes and file locks |
