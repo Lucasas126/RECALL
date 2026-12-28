@@ -18,7 +18,7 @@ from typing import Final, Iterator
 
 from src.observability.records import (
     CallFunction, CallOutcome, ContentEncoding, HttpMeasurement, HttpMethod, ModelCallRecord, ModelProvider,
-    ProcessSample, ReplyRecord, RouteGroup, SessionHourRecord, StepKind, StepOutcome, StepRecord, TrafficKind,
+    ProcessSample, ReplyRecord, RouteGroup, StepKind, StepOutcome, StepRecord, TrafficKind,
     TurnChannel, TurnOutcome, TurnRecord,
 )
 from src.utils.version import UNKNOWN, version_info
@@ -142,7 +142,7 @@ MIGRATIONS: Final[tuple[tuple[str, ...], ...]] = (
         "ALTER TABLE http_samples ADD COLUMN kind TEXT",
     ),
     (
-        # Turns, reads after web replies and per-hour session aggregates. No text, no session or chat identity.
+        # Turns and reads after web replies. No text, no session or chat identity.
         """CREATE TABLE turns (
             id INTEGER PRIMARY KEY,
             run_id TEXT NOT NULL,
@@ -164,24 +164,6 @@ MIGRATIONS: Final[tuple[tuple[str, ...], ...]] = (
         )""",
         "CREATE INDEX replies_at ON replies (at)",
         "CREATE INDEX replies_run_at ON replies (run_id, at)",
-        """CREATE TABLE session_hours (
-            id INTEGER PRIMARY KEY,
-            run_id TEXT NOT NULL,
-            hour_start INTEGER NOT NULL,
-            sessions_active INTEGER NOT NULL,
-            sessions_idle INTEGER NOT NULL,
-            requests_active INTEGER NOT NULL,
-            requests_idle INTEGER NOT NULL,
-            bytes_active INTEGER NOT NULL,
-            bytes_idle INTEGER NOT NULL,
-            anonymous_requests INTEGER NOT NULL,
-            anonymous_bytes INTEGER NOT NULL,
-            overflow_requests INTEGER NOT NULL,
-            overflow_bytes INTEGER NOT NULL,
-            partial INTEGER NOT NULL
-        )""",
-        "CREATE INDEX session_hours_hour ON session_hours (hour_start)",
-        "CREATE INDEX session_hours_run_hour ON session_hours (run_id, hour_start)",
     ),
 )
 SCHEMA_VERSION: Final = len(MIGRATIONS)
@@ -624,34 +606,6 @@ class ObservabilityStore:
         with closing(self._connect()) as conn:
             return [ReplyRecord(*r) for r in conn.execute(query + " ORDER BY id", args).fetchall()]
 
-    _SESSION_HOUR_COLUMNS = (
-        "run_id, hour_start, sessions_active, sessions_idle, requests_active, requests_idle, bytes_active, bytes_idle,"
-        " anonymous_requests, anonymous_bytes, overflow_requests, overflow_bytes, partial"
-    )
-
-    def insert_session_hours(self, hours: Sequence[SessionHourRecord]) -> int:
-        rows = [
-            (h.run_id, h.hour_start, h.sessions_active, h.sessions_idle, h.requests_active, h.requests_idle,
-             h.bytes_active, h.bytes_idle, h.anonymous_requests, h.anonymous_bytes, h.overflow_requests,
-             h.overflow_bytes, int(h.partial))
-            for h in hours
-        ]
-        if not rows:
-            return 0
-        with self._write() as conn:
-            conn.executemany(
-                f"INSERT INTO session_hours ({self._SESSION_HOUR_COLUMNS}) VALUES ({', '.join('?' * 13)})", rows,
-            )
-        return len(rows)
-
-    def list_session_hours(self, run_id: str | None = None) -> list[SessionHourRecord]:
-        query, args = f"SELECT {self._SESSION_HOUR_COLUMNS} FROM session_hours", ()
-        if run_id is not None:
-            query, args = query + " WHERE run_id = ?", (run_id,)
-        with closing(self._connect()) as conn:
-            rows = conn.execute(query + " ORDER BY id", args).fetchall()
-        return [SessionHourRecord(*r[:12], bool(r[12])) for r in rows]
-
     def _delete_before(self, table: str, column: str, cutoff: float, limit: int) -> int:
         if limit < 1:
             raise ValueError("limit must be at least 1")
@@ -667,9 +621,6 @@ class ObservabilityStore:
 
     def delete_replies_before(self, cutoff: float, limit: int) -> int:
         return self._delete_before("replies", "at", cutoff, limit)
-
-    def delete_session_hours_before(self, cutoff: float, limit: int) -> int:
-        return self._delete_before("session_hours", "hour_start", cutoff, limit)
 
     # -------------------------------------------------------------- runs
     def start_run(self, identity: RunIdentity) -> RunRecord:

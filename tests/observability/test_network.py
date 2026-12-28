@@ -257,15 +257,15 @@ class NetworkApiTests(UiApiFixture):
 
     def test_runtime_wires_the_store_source_for_the_network_section_only(self):
         from src.observability.source import NullSource
-        from src.observability.sessions import SessionTracker
+        from src.observability.replies import ReplyWindows
         from src.web.app import create_app
 
         class Runtime:
-            """The contract create_app reads: store, run_id, process_sample_s, sessions, start/stop/record."""
+            """The contract create_app reads: store, run_id, process_sample_s, replies, start/stop/record."""
             store = self.store
             run_id = "r"
             process_sample_s = 60
-            sessions = SessionTracker("r", lambda record: True)
+            replies = ReplyWindows("r", lambda record: True)
 
             def start(self): return False
             def stop(self): pass

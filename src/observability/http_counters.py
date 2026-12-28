@@ -4,7 +4,7 @@ from __future__ import annotations
 import time
 from typing import Callable, Protocol
 
-from src.observability.sessions import SessionTracker
+from src.observability.replies import ReplyWindows
 from src.observability.records import (
     ContentEncoding, HttpMeasurement, HttpMethod, MAX_TEMPLATE_LENGTH, RouteGroup, TrafficKind,
 )
@@ -120,10 +120,10 @@ class HttpCounterMiddleware:
         *,
         monotonic: Callable[[], float] = time.monotonic,
         wall: Callable[[], float] = time.time,
-        sessions: SessionTracker | None = None,
+        replies: ReplyWindows | None = None,
     ) -> None:
         self.app = app
-        self.sessions = sessions  # per-hour session aggregates and reads after a reply; None = not tracked
+        self.replies = replies  # reads after a web reply; None = not tracked
         self.recorder = recorder
         self.run_id = run_id
         self._monotonic = monotonic
@@ -166,8 +166,6 @@ class HttpCounterMiddleware:
                     if name == b"content-type":
                         lowered = v.lower()
                         st["sse"] = lowered.startswith(b"text/event-stream")
-                        if st["sse"]:
-                            self._track_stream(scope, st, key)
                         st["media"] = lowered.startswith(_MEDIA_TYPES)
                     elif name == b"content-length":
                         st["has_length"] = True
@@ -192,39 +190,22 @@ class HttpCounterMiddleware:
             self._track(scope, st, key, started_wall)
 
     def _track_start(self, scope) -> tuple[float, bytes | None]:
-        """The wall start and in-memory session key of one request; (0.0, None) when untracked or on any failure."""
-        if self.sessions is None:
+        """The wall start and in-memory cookie key of one request; (0.0, None) when untracked or on any failure."""
+        if self.replies is None:
             return 0.0, None
         try:
-            return self.sessions.now(), self.sessions.session_key(scope.get("headers"))
+            return self.replies.now(), self.replies.session_key(scope.get("headers"))
         except Exception:
             self.record_errors += 1
             return 0.0, None
-
-    def _track_stream(self, scope, st, key) -> None:
-        """Marks the session as connected while its SSE stream is open; never raises."""
-        if self.sessions is None or key is None:
-            return
-        try:
-            if route_group(scope) is not RouteGroup.DASHBOARD:
-                self.sessions.stream_opened(key)
-                st["stream_key"] = key
-        except Exception:
-            self.record_errors += 1
 
     def _track(self, scope, st, key, started_wall: float) -> None:
-        """Session-hour and reply-window accounting for one finished exchange; never raises."""
-        if self.sessions is None:
+        """Reply-window accounting for one finished exchange; never raises."""
+        if self.replies is None:
             return
-        if st.get("stream_key") is not None:
-            try:
-                self.sessions.stream_closed(st["stream_key"])
-            except Exception:
-                self.record_errors += 1
         try:
-            self.sessions.request_finished(
-                key, dashboard=route_group(scope) is RouteGroup.DASHBOARD,
-                response_bytes=None if st["status"] is None else st["res"], template=route_template(scope),
+            self.replies.request_finished(
+                key, dashboard=route_group(scope) is RouteGroup.DASHBOARD, template=route_template(scope),
                 method=scope.get("method", ""), status=st["status"], started=started_wall,
             )
         except Exception:

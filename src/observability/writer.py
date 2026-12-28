@@ -12,11 +12,11 @@ from dataclasses import dataclass
 from typing import Final, Protocol
 
 from src.observability.records import (
-    HttpMeasurement, ModelCallRecord, ProcessSample, ReplyRecord, SessionHourRecord, StepRecord, TurnRecord,
+    HttpMeasurement, ModelCallRecord, ProcessSample, ReplyRecord, StepRecord, TurnRecord,
 )
 
 Sample = (
-    HttpMeasurement | ModelCallRecord | ProcessSample | StepRecord | TurnRecord | ReplyRecord | SessionHourRecord
+    HttpMeasurement | ModelCallRecord | ProcessSample | StepRecord | TurnRecord | ReplyRecord
 )
 
 # Each sample type and the sink method that stores a batch of it; the batches of one type share a transaction.
@@ -27,7 +27,6 @@ _KINDS: Final = (
     (StepRecord, "insert_agent_steps"),
     (TurnRecord, "insert_turns"),
     (ReplyRecord, "insert_replies"),
-    (SessionHourRecord, "insert_session_hours"),
 )
 
 DEFAULT_CAPACITY: Final = 2048
@@ -62,10 +61,6 @@ class SampleSink(Protocol):
 
     def insert_replies(self, replies: Sequence[ReplyRecord]) -> int:
         """Needed only when reply records are queued."""
-        ...
-
-    def insert_session_hours(self, hours: Sequence[SessionHourRecord]) -> int:
-        """Needed only when session-hour records are queued."""
         ...
 
 
