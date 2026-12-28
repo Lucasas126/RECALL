@@ -113,6 +113,43 @@ def _error_type(exc: BaseException) -> str:
     return name if _ERROR_TYPE_RE.fullmatch(name) else "Exception"
 
 
+class _ObservedStream:
+    """Iterator over a provider stream that reports how it ended. `close()` works even before the first read."""
+
+    def __init__(self, call: "_Call", source: Iterator) -> None:
+        self._call = call
+        self._source = source
+
+    def __iter__(self) -> "_ObservedStream":
+        return self
+
+    def __next__(self):
+        try:
+            item = next(self._source)
+        except StopIteration:
+            self._call.finish(CallOutcome.OK)  # no final dict: success, usage unknown
+            raise
+        except (Exception, asyncio.CancelledError) as exc:
+            self._call.fail(exc)
+            raise
+        self._call.first_item()
+        if isinstance(item, dict):  # the single final result
+            self._call.finish(CallOutcome.OK, Usage.from_api(item.get("usage")))
+        return item
+
+    def close(self) -> None:
+        self._call.finish(CallOutcome.ABANDONED)  # no-op when a result was already recorded
+        close = getattr(self._source, "close", None)
+        if close:
+            close()
+
+    def __del__(self) -> None:  # dropped without close: still one record
+        try:
+            self._call.finish(CallOutcome.ABANDONED)
+        except Exception:  # noqa: BLE001
+            pass
+
+
 # ------------------------------------------------------------------ recorder
 class _Call:
     """One call in flight: measures time and emits exactly one record."""
@@ -159,6 +196,7 @@ class CallRecorder:
         self._clock = clock
         self._monotonic = monotonic
         self.unattributed = 0  # calls made outside any call_context: not recorded
+        self.sink_errors: dict[str, int] = {}  # sink failures by exception class name only: not recorded
         self.rejected = 0  # records that failed validation (a bug at the caller): not recorded
 
     def _begin(self, provider: object, model: object) -> _Call | None:
@@ -178,7 +216,10 @@ class CallRecorder:
         except ValueError:
             self.rejected += 1
             return
-        self._sink(record)
+        try:
+            self._sink(record)
+        except Exception as exc:  # noqa: BLE001 - observing a call must never break it
+            self.sink_errors[_error_type(exc)] = self.sink_errors.get(_error_type(exc), 0) + 1
 
     # one call, no streaming
     def call(self, provider: object, model: object, fn: Callable[[], Any], usage_of: Callable[[Any], object] | None = None):
@@ -197,29 +238,22 @@ class CallRecorder:
         return result
 
     # streaming
-    def stream(self, provider: object, model: object, source: Iterator):
-        """Yield `source` unchanged and record once: at the final dict (ok, with its usage), at an error or
-        cancellation, or when the consumer closes the generator early (abandoned, usage unknown)."""
+    def stream(self, provider: object, model: object, start: Callable[[], Iterator]):
+        """Call `start()` now and return its items unchanged, recording once.
+
+        Timing starts here, not at the first read. A failure of `start()` itself is recorded as an error and raised.
+        Afterwards the record is made at the final dict (ok, with its usage), at an error or cancellation, or when
+        the consumer closes the stream before a final result (abandoned, usage unknown); later events add nothing.
+        """
         call = self._begin(provider, model)
         if call is None:
-            yield from source
-            return
+            return start()
         try:
-            for item in source:
-                call.first_item()
-                if isinstance(item, dict):  # the single final result
-                    call.finish(CallOutcome.OK, Usage.from_api(item.get("usage")))
-                yield item
-        except GeneratorExit:
-            call.finish(CallOutcome.ABANDONED)
-            close = getattr(source, "close", None)
-            if close:
-                close()
-            raise
+            source = start()
         except (Exception, asyncio.CancelledError) as exc:
             call.fail(exc)
             raise
-        call.finish(CallOutcome.OK)  # ended without a final dict: success, usage unknown
+        return _ObservedStream(call, source)
 
     def observe(self, provider: object, function: CallFunction | None = None) -> "ObservedProvider":
         return ObservedProvider(provider, self, function)
@@ -258,7 +292,7 @@ class ObservedProvider:
         model = self._arg(args, kwargs, 1, "model")
         if not self._arg(args, kwargs, 2, "stream", True):
             return self._recorder.call(self._provider, model, lambda: self._provider.invoke(*args, **kwargs))
-        return self._recorder.stream(self._provider, model, self._provider.invoke(*args, **kwargs))
+        return self._recorder.stream(self._provider, model, lambda: self._provider.invoke(*args, **kwargs))
 
     def invoke_sync(self, *args, **kwargs):
         model = self._arg(args, kwargs, 1, "model")

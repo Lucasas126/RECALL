@@ -379,13 +379,73 @@ class ObserveTests(unittest.TestCase):
             self.p.invoke([], "pos/model", False)
         self.assertEqual(self.records[0].model, "pos/model")
 
-    def test_sink_failure_does_not_break_the_call(self) -> None:
+    def test_sink_failure_never_reaches_the_caller(self) -> None:
         def boom(_):
-            raise RuntimeError("sink down")
+            raise RuntimeError("sink down: secret")
         rec = CallRecorder(RUN, boom)
+        p = rec.observe(self.fake)
         with call_context("user-a", CallFunction.CHAT_TURN):
-            with self.assertRaises(RuntimeError):  # documented: the sink must not raise; MetricsWriter.record never does
-                rec.observe(self.fake).invoke_sync([], "m")
+            self.assertEqual(p.invoke_sync([], "m")["response"], "abc")
+            self.assertEqual(len(list(p.invoke([], "m"))), 4)
+            self.fake.raise_at = 0
+            with self.assertRaises(ConnectionError):
+                list(p.invoke([], "m"))
+        self.assertEqual(rec.sink_errors, {"RuntimeError": 3})
+
+    def test_stream_timing_starts_at_invoke_not_at_first_read(self) -> None:
+        with call_context("user-a", CallFunction.CHAT_TURN):
+            gen = self.p.invoke([], "m")
+            for _ in range(5):
+                self.rec._monotonic()  # time passes before anyone reads
+            next(gen)
+            list(gen)
+        (r,) = self.records
+        self.assertGreaterEqual(r.ttft_ms, 60)
+
+    def test_invoke_raising_before_the_generator_is_an_error_record(self) -> None:
+        def broken(*a, **k):
+            raise ValueError("bad request")
+        self.fake.invoke = broken
+        with call_context("user-a", CallFunction.CHAT_TURN), self.assertRaises(ValueError):
+            self.p.invoke([], "m")
+        (r,) = self.records
+        self.assertEqual((r.outcome, r.error_type), (CallOutcome.ERROR, "ValueError"))
+
+    def test_invoke_cancelled_before_the_generator(self) -> None:
+        def cancelled(*a, **k):
+            raise GenerationCancelled("stopped")
+        self.fake.invoke = cancelled
+        with call_context("user-a", CallFunction.CHAT_TURN), self.assertRaises(GenerationCancelled):
+            self.p.invoke([], "m")
+        self.assertEqual(self.records[0].outcome, CallOutcome.CANCELLED)
+
+    def test_stream_never_read_then_closed_is_one_abandoned_record(self) -> None:
+        with call_context("user-a", CallFunction.CHAT_TURN):
+            gen = self.p.invoke([], "m")
+        gen.close()
+        gen.close()
+        self.assertEqual([r.outcome for r in self.records], [CallOutcome.ABANDONED])
+        self.assertIsNone(self.records[0].ttft_ms)
+
+    def test_final_dict_then_early_close_is_exactly_one_ok_record(self) -> None:
+        from contextlib import closing
+        with call_context("user-a", CallFunction.CHAT_TURN):
+            with closing(self.p.invoke([], "m")) as gen:
+                for item in gen:
+                    if isinstance(item, dict):
+                        break  # consumer stops right after the final result
+            gen.close()
+        self.assertEqual([(r.outcome, r.input_tokens) for r in self.records], [(CallOutcome.OK, 100)])
+        self.assertTrue(self.fake.closed)
+
+    def test_stream_dropped_without_close_is_still_one_record(self) -> None:
+        import gc
+        with call_context("user-a", CallFunction.CHAT_TURN):
+            gen = self.p.invoke([], "m")
+            next(gen)
+        del gen
+        gc.collect()
+        self.assertEqual([r.outcome for r in self.records], [CallOutcome.ABANDONED])
 
 
 class ContextTests(unittest.TestCase):
