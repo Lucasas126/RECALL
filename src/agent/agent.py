@@ -12,7 +12,8 @@ import src.providers.openrouter  # noqa: F401  (registers the openrouter provide
 import src.providers.ollama  # noqa: F401  (registers the ollama provider)
 from src.config.model_refs import CLAUDE_SUBSCRIPTION, OPENROUTER, is_claude_subscription, is_subscription, prefix_of, provider_of
 from src.observability.model_calls import calls_as, observed
-from src.observability.records import CallFunction
+from src.observability.records import TOOL_KIND_MCP, CallFunction, StepKind, StepOutcome
+from src.observability.steps import record_step
 from src.providers.routing import provider_for
 from src.agent import usage
 from src.agent import associative
@@ -1117,6 +1118,7 @@ class Agent:
             tool_started_at = perf_counter()
             if (run := current_run()) is not None:
                 run.auto_approval = None
+                run.approval_wait_s = 0.0
             if self._disposable and (name in self._blocked_tools() or name in self._mcp_tool_names):  # defence in depth: the specs already omit these
                 result, failed = f"error: '{name}' is not available in a disposable chat", True
             elif handler is not None and not tool_allowed(self.config.level, name, self._mcp_tool_names):
@@ -1129,7 +1131,9 @@ class Agent:
                 args = coerced[0]  # lists sent as JSON text are parsed back
                 try:
                     result = handler(**args)
+                    self._record_tool_step(name, StepOutcome.OK, tool_started_at)
                 except GenerationCancelled:
+                    self._record_tool_step(name, StepOutcome.CANCELLED, tool_started_at)
                     # the user pressed Stop while this tool was running: say so, so the next turn knows it was cut
                     self.messages.append({"role": "tool", "tool_call_id": tc["id"], "name": name,
                                           "content": STOPPED_WHILE_RUNNING})
@@ -1138,6 +1142,7 @@ class Agent:
                     raise
                 except Exception as e:  # surfaced back to the model, not fatal
                     result, failed = f"error: {e}", True
+                    self._record_tool_step(name, StepOutcome.ERROR, tool_started_at, e)
             log_event(logger, logging.WARNING if failed else logging.INFO,
                       "agent.tool.failed" if failed else "agent.tool.completed",
                       user_id=self.config.user_id, duration_ms=round((perf_counter() - tool_started_at) * 1000))
@@ -1163,6 +1168,26 @@ class Agent:
             run.round_steps.clear()  # the round is saved now (or the chat keeps no memory): the saved steps carry it
         if cancellation is not None:
             cancellation.raise_if_cancelled()
+
+    def _record_tool_step(
+        self, name: str, outcome: StepOutcome, started_at: float, error: BaseException | None = None,
+    ) -> None:
+        """Record one executed tool call: its native name (`mcp` for every MCP tool) and how long the handler ran, minus
+        the time it waited for an approval. Calls refused before the handler (level, unknown tool, bad arguments) are not
+        executions and are not recorded. Never raises."""
+        try:
+            if name in self._mcp_tool_names:
+                kind = TOOL_KIND_MCP
+            elif name in TOOL_ORDER:
+                kind = name
+            else:
+                return
+            run = current_run()
+            waited = run.approval_wait_s if run is not None else 0.0
+            record_step(self.config.user_id, StepKind.TOOL, kind, outcome,
+                        max(0.0, (perf_counter() - started_at - waited) * 1000), error=error)
+        except Exception as exc:  # noqa: BLE001 - observing a tool must never break it
+            log_event(logger, logging.DEBUG, "agent.tool.step_failed", user_id=self.config.user_id, error_type=type(exc).__name__)
 
     @staticmethod
     def _note_round_step(name: str, args: Any, result: str) -> None:
