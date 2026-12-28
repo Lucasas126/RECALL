@@ -219,14 +219,14 @@
       const wrap = el("div", "dash-table-wrap");
       const table = el("table", "dash-table");
       const head = el("tr");
-      for (const name of columns) head.append(el("th", "", name));
+      for (const name of columns) head.append(el("th", "", reasonText(name)));
       const thead = el("thead");
       thead.append(head);
       table.append(thead);
       const body = el("tbody");
       for (const row of rows) {
         const line = el("tr");
-        row.forEach((cell, index) => line.append(el(index === 0 ? "th" : "td", "", formatCell(cell))));
+        row.forEach((cell, index) => line.append(el(index === 0 ? "th" : "td", "", index === 0 && typeof cell === "string" ? reasonText(cell) : formatCell(cell))));
         body.append(line);
       }
       table.append(body);
@@ -445,7 +445,7 @@
       body.append(grid);
       for (const table of data.tables) {
         const card = el("section", "dash-card");
-        card.append(el("h3", "dash-card-title", table.title), dataTable(table.columns, table.rows));
+        card.append(el("h3", "dash-card-title", reasonText(table.title)), dataTable(table.columns, table.rows));
         body.append(card);
       }
     }
