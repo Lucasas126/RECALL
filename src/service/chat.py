@@ -3991,7 +3991,7 @@ class ChatService:
 
     def admin_dashboard(
         self, admin_id: str, section: str, *, user: str | None = None, range_key: str = "30d", theme: str = "",
-        start: str = "", end: str = "",
+        start: str = "", end: str = "", a_start: str = "", a_end: str = "", b_start: str = "", b_end: str = "", overlay: bool = False,
     ) -> dict:
         """One section of the admin dashboard (data and drawn charts); administrators only.
 
@@ -4005,7 +4005,15 @@ class ChatService:
                 lo, hi = _utc_instant(start), _utc_instant(end)
                 if hi <= lo or hi - lo > timedelta(days=366):
                     raise ValueError("the window must be between a moment and 366 days")
-                filters = MetricsFilter(user=user or None, start=lo, end=hi, bucket="day")
+                windows = None
+                given = [a_start, a_end, b_start, b_end]
+                if any(given):
+                    if not all(given):
+                        raise ValueError("the four window bounds go together")
+                    windows = tuple((_utc_instant(x), _utc_instant(y)) for x, y in ((a_start, a_end), (b_start, b_end)))
+                    if any(y <= x for x, y in windows):
+                        raise ValueError("the window must end after it starts")
+                filters = MetricsFilter(user=user or None, start=lo, end=hi, bucket="day", windows=windows, overlay=overlay)
             else:
                 filters = MetricsFilter.for_range(range_key, user)
             return build_section(self.metrics_source, section, filters, theme)

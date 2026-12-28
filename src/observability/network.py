@@ -18,6 +18,7 @@ _MAX_MARKERS: Final = 100
 NOT_INSTRUMENTED: Final = "denominator not instrumented yet"
 _FEW_SAMPLES: Final = f"fewer than {MIN_PERCENTILE_SAMPLES} samples"
 _MARKER_KINDS: Final = {"first": "release", "deploy": "release", "rollback": "release", "restart": "restart"}
+_CHART_MARKERS: Final = ("release",)  # restarts stay in the compare payload; the charts show deployments only
 
 _FROM = (
     " FROM http_samples s LEFT JOIN runs r ON r.run_id = s.run_id"
@@ -174,6 +175,21 @@ class StoreSource(NullSource):
 
     def network(self, filters: MetricsFilter) -> dict:
         start, end = self._span(filters)
+        if filters.windows is None:
+            built = self._built(start, end, filters)
+            return built if isinstance(built, dict) else {"kpis": self._kpis(built[0]), "tables": [], "charts": built[1]}
+        spans = [self._span(MetricsFilter(None, lo, hi, "day")) for lo, hi in filters.windows]
+        if filters.overlay:
+            built = [self._built(lo, hi, filters) for lo, hi in spans]
+            if any(isinstance(item, dict) for item in built):
+                return next(item for item in built if isinstance(item, dict))
+            return {"kpis": self._kpis(built[1][0]), "tables": [], "charts": self._overlay(built[0][1], built[1][1], spans[0][0], spans[1][0])}
+        built = self._built(start, end, filters)
+        if isinstance(built, dict):
+            return built
+        return {"kpis": self._kpis(built[0]), "tables": [], "charts": self._with_bands(built[1], *spans)}
+
+    def _built(self, start: float, end: float, filters: MetricsFilter):
         size = choose_bucket_seconds(end - start)
         origin = math.floor(start / size) * size
         params = self._params(start, end, size, origin)
@@ -185,8 +201,33 @@ class StoreSource(NullSource):
             for row in _aggregate(conn, params):
                 groups[(row["b"], row["dep"])].add(row)
             pcts = _percentiles(conn, params, by_bucket=True)
-            markers = self._markers(conn, start, end)
-        return {"kpis": self._kpis(stats), "tables": [], "charts": self._charts(groups, pcts, origin, size, start, end, markers, filters)}
+            markers = [m for m in self._markers(conn, start, end) if m["kind"] in _CHART_MARKERS]
+        return stats, self._charts(groups, pcts, origin, size, start, end, markers, filters)
+
+    @staticmethod
+    def _with_bands(charts: list[dict], a: tuple[float, float], b: tuple[float, float]) -> list[dict]:
+        bands = [{"start": _iso(lo), "end": _iso(hi), "label": label} for label, (lo, hi) in (("A", a), ("B", b))]
+        return [{**c, "bands": bands} if c["series"] else c for c in charts]
+
+    @staticmethod
+    def _overlay(a_charts: list[dict], b_charts: list[dict], a_start: float, b_start: float) -> list[dict]:
+        """B drawn on A's time axis: every point of B moves by the distance between the two window starts."""
+        shift = a_start - b_start
+        by_id = {c["id"]: c for c in a_charts}
+        out = []
+        for chart in b_charts:
+            a = by_id.get(chart["id"])
+            if not chart["series"] or a is None or not a["series"]:
+                out.append(chart)
+                continue
+            series = [{**s, "key": f"a_{s['key']}", "label": f"{s['label']} A"} for s in a["series"]]
+            for s in chart["series"]:
+                points = [[_iso(datetime.fromisoformat(x).timestamp() + shift), y] for x, y in s["points"]]
+                series.append({**s, "key": f"b_{s['key']}", "label": f"{s['label']} B", "points": points})
+            markers = list(a["markers"])  # deployments are shown on A's timeline only: B's would sit at shifted, misleading dates
+            out.append({**chart, "series": series, "markers": markers, "subtitle": "B shifted onto the dates of A",
+                        "bands": []})
+        return out
 
     @staticmethod
     def _no_data(stats: dict) -> dict:
@@ -244,8 +285,8 @@ class StoreSource(NullSource):
                        subtitle=note, **common),
             make_chart("net_bytes_request", "Download per request", "line", "time", "bytes",
                        [series("bytes_per_request", "Bytes per request", lambda k, g: _ratio(g.bytes, g.nb))], **common),
-            make_chart("net_requests", "Requests per minute", "line", "time", "count",
-                       [series("requests", "Requests", lambda k, g: g.n / span_min(k))], **common),
+            make_chart("net_requests", "Requests per minute", "line", "time", "rate",
+                       [series("requests", "Requests", lambda k, g: g.n / span_min(k))], y_label="req/min", **common),
             make_chart("net_latency", "HTTP latency (streams excluded)", "line", "time", "ms",
                        [series("p50", "p50", pc(0, 50)), series("p95", "p95", pc(0, 95))], **common),
             make_chart("net_rates", "Errors, incomplete and 304 share", "line", "time", "percent", [
@@ -260,7 +301,7 @@ class StoreSource(NullSource):
             ], subtitle="open streams are not recorded", **common),
             make_chart("net_stream_duration", "Stream duration", "line", "time", "ms",
                        [series("p50", "p50", pc(1, 50)), series("p95", "p95", pc(1, 95))], **common),
-            empty_chart("net_rss", "Process memory (RSS)", "not available: process memory is not recorded yet", unit="bytes"),
+            empty_chart("net_rss", "Process memory (RSS)", "not instrumented yet: process memory is not recorded", unit="bytes"),
             make_chart("net_samples", "Samples per point", "bar", "time", "count",
                        [series("samples", "Samples", lambda k, g: g.n)], **common),
         ]

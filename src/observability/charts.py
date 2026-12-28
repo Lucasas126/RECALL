@@ -7,7 +7,7 @@ from typing import Any, Final
 
 KINDS: Final = ("line", "stacked_area", "stacked_bar", "bar", "kpi")
 X_TYPES: Final = ("time", "category")
-UNITS: Final = ("tokens", "count", "percent", "ms", "bytes")
+UNITS: Final = ("tokens", "count", "percent", "ms", "bytes", "rate")  # rate: a per-minute (or per-second) rate shown as a plain decimal
 STACKS: Final = ("none", "absolute", "normalized")
 MARKER_KINDS: Final = ("release", "restart", "config", "note", "reset")
 BUCKETS: Final = ("hour", "day", "week")
@@ -59,6 +59,16 @@ def validate_chart(spec: Any) -> dict:
     if spec.get("bucket") not in (None, *BUCKETS):
         _fail(".bucket", f"must be null or one of {', '.join(BUCKETS)}")
     _check_text(spec, "empty_reason", "", optional=True)
+    bands = spec.get("bands", [])
+    if not isinstance(bands, list):
+        _fail(".bands", "must be a list")
+    for i, band in enumerate(bands):
+        where = f".bands[{i}]"
+        if not isinstance(band, dict):
+            _fail(where, "must be a dict")
+        _check_iso(band.get("start"), f"{where}.start")
+        _check_iso(band.get("end"), f"{where}.end")
+        _check_text(band, "label", where)
     series, markers = spec.get("series"), spec.get("markers", [])
     if not isinstance(series, list):
         _fail(".series", "must be a list")
@@ -102,13 +112,14 @@ def validate_chart(spec: Any) -> dict:
 
 def make_chart(id: str, title: str, kind: str, x_type: str, unit: str, series: list[dict], *, subtitle: str | None = None,
                x_label: str | None = None, y_label: str | None = None, stack: str = "none", markers: list[dict] | None = None,
-               bucket: str | None = None, empty_reason: str | None = None) -> dict:
+               bucket: str | None = None, empty_reason: str | None = None, bands: list[dict] | None = None) -> dict:
     """Build and validate a ChartSpec."""
     return validate_chart({
         "id": id, "title": title, "subtitle": subtitle, "kind": kind,
         "x": {"type": x_type, "label": x_label},
         "y": {"unit": unit, "label": y_label, "stack": stack},
         "series": series, "markers": markers or [], "bucket": bucket, "empty_reason": empty_reason,
+        **({"bands": bands} if bands else {}),
     })
 
 
@@ -127,6 +138,8 @@ def format_number(value: float | int | None, unit: str = "count") -> str:
             if abs(value) >= limit:
                 return f"{value / limit:.1f} {suffix}"
         return f"{value:.0f} B"
+    if unit == "rate":
+        return f"{value:.2f}".rstrip("0").rstrip(".") if abs(value) < 100 else f"{value:.0f}"
     if unit == "ms":
         return f"{value / 1000:.1f} s" if abs(value) >= 1000 else f"{value:.0f} ms"
     for limit, suffix in ((1_000_000, "M"), (1_000, "k")):

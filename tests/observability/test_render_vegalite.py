@@ -1,7 +1,7 @@
 import re
 import unittest
 
-from src.observability.charts import empty_chart, make_chart
+from src.observability.charts import empty_chart, make_chart, validate_chart
 from src.observability.render_vegalite import RENDERERS, render, render_svg, to_vegalite
 
 
@@ -106,3 +106,35 @@ class TypographyTests(unittest.TestCase):
         self.assertEqual(texts["Early"]["align"], "left")
         self.assertEqual(texts["Release 1.5.0"]["align"], "right")
         self.assertLess(texts["Release 1.5.0"]["dx"], 0)
+
+
+class PolishTests(unittest.TestCase):
+    def line(self, n, markers, **extra):
+        pts = [[f"2026-03-{1 + i // 24:02d}T{i % 24:02d}:00:00", i % 5] for i in range(n)]
+        return make_chart("p", "P", "line", "time", extra.pop("unit", "count"), [{"key": "a", "label": "A", "points": pts}], markers=markers, **extra)
+
+    def test_dense_lines_have_no_dots_and_sparse_ones_do(self):
+        self.assertNotIn("point", to_vegalite(self.line(120, []))["layer"][0]["mark"])
+        self.assertIn("point", to_vegalite(self.line(10, []))["layer"][0]["mark"])
+
+    def test_duplicate_markers_draw_one_label_each(self):
+        m = {"at": "2026-03-02T00:00:00", "label": "Deploy 1.1.0 bbbbbbb", "kind": "release"}
+        texts = [l["data"]["values"] for l in to_vegalite(self.line(60, [m, dict(m), dict(m)]))["layer"] if l["mark"]["type"] == "text"]
+        self.assertEqual(sum(len(v) for v in texts), 1)
+
+    def test_neighbouring_labels_use_different_rows(self):
+        ms = [{"at": f"2026-03-0{d}T00:00:00", "label": f"Deploy {d}", "kind": "release"} for d in (2, 3)]
+        dys = {l["mark"]["dy"] for l in to_vegalite(self.line(60, ms))["layer"] if l["mark"]["type"] == "text"}
+        self.assertEqual(len(dys), 2)
+
+    def test_rate_axis_is_a_plain_decimal(self):
+        axis = to_vegalite(self.line(10, [], unit="rate", y_label="req/min"))["layer"][0]["encoding"]["y"]["axis"]
+        self.assertEqual((axis["title"], axis["format"]), ("req/min", ",.2~f"))
+
+    def test_bands_are_validated_and_drawn(self):
+        band = {"start": "2026-03-01T00:00:00", "end": "2026-03-01T12:00:00", "label": "A"}
+        spec = self.line(30, [], bands=[band])
+        marks = [l["mark"]["type"] for l in to_vegalite(spec)["layer"]]
+        self.assertIn("rect", marks)
+        with self.assertRaises(ValueError):
+            validate_chart({**spec, "bands": [{"start": "x", "end": "y", "label": "A"}]})

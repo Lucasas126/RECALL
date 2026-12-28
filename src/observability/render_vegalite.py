@@ -20,7 +20,8 @@ TITLE_SIZE = 15
 CACHE_SIZE = 64
 FONT = "Inter"  # the app UI font, bundled as TTF in utils/chart_fonts (vl-convert cannot read WOFF2)
 _MARK = {"line": "line", "stacked_area": "area", "stacked_bar": "bar", "bar": "bar"}
-_AXIS_FORMAT = {"percent": ".0f", "tokens": "~s", "bytes": "~s", "count": "~s", "ms": "~s"}
+_AXIS_FORMAT = {"percent": ".0f", "tokens": "~s", "bytes": "~s", "count": "~s", "ms": "~s", "rate": ",.2~f"}
+POINTS_MAX = 40  # lines show a dot per point only below this many points; denser lines are plain
 
 
 def _rows(spec: dict) -> list[dict]:
@@ -58,6 +59,18 @@ def _flip_labels(markers: list[dict], spec: dict) -> set[str]:
     return {m["at"] for m in markers if (datetime.fromisoformat(m["at"]) - lo).total_seconds() / span > 0.75}
 
 
+def _unique_markers(markers: list[dict]) -> list[dict]:
+    """One marker per (moment, label): the same deployment never draws its rule and label twice."""
+    seen: set[tuple[str, str]] = set()
+    out = []
+    for m in sorted(markers, key=lambda m: m["at"]):
+        key = (m["at"], m["label"])
+        if key not in seen:
+            seen.add(key)
+            out.append(m)
+    return out
+
+
 def _empty_vl(spec: dict) -> dict:
     return {
         "width": WIDTH, "height": 120, "data": {"values": [{"t": spec["empty_reason"]}]},
@@ -87,15 +100,30 @@ def to_vegalite(spec: dict) -> dict:
              "sort": [s["label"] for s in spec["series"]], "scale": {"domain": [s["label"] for s in spec["series"]]}}
     mark_type = _MARK[spec["kind"]]
     mark = {"type": mark_type, "tooltip": False}
-    if mark_type == "line":
+    if mark_type == "line" and max((len(s["points"]) for s in spec["series"]), default=0) < POINTS_MAX:
         mark["point"] = {"size": 30}
     elif mark_type == "area":
         mark["opacity"] = 0.85
     layers: list[dict] = [{"mark": mark, "encoding": {"x": x_enc, "y": y_enc, "color": color}}]
-    markers = spec.get("markers") or []
+    bands = spec.get("bands") or []
+    palette = ("#7c9cd6", "#ff6b9d")
+    for i, band in enumerate(bands):
+        data = [{"start": band["start"], "end": band["end"], "label": band["label"]}]
+        layers.insert(0, {
+            "data": {"values": data}, "mark": {"type": "rect", "opacity": 0.07, "color": palette[i % 2]},
+            "encoding": {"x": {"field": "start", "type": "temporal"}, "x2": {"field": "end"}},
+        })
+        layers.append({
+            "data": {"values": data},
+            "mark": {"type": "text", "align": "left", "baseline": "bottom", "dx": 4, "dy": -4, "fontSize": LABEL_SIZE - 1, "opacity": 0.8, "color": palette[i % 2]},
+            "encoding": {"x": {"field": "start", "type": "temporal"}, "y": {"value": {"expr": "height"}}, "text": {"field": "label"}},
+        })
+    markers = _unique_markers(spec.get("markers") or [])
     if markers and time:
         flip = _flip_labels(markers, spec)
-        data = [{"at": m["at"], "label": m["label"], "kind": m["kind"], "side": "right" if m["at"] in flip else "left"} for m in markers]
+        # labels alternate between two rows so neighbouring markers never print over each other
+        data = [{"at": m["at"], "label": m["label"], "kind": m["kind"], "side": "right" if m["at"] in flip else "left", "row": i % 2}
+                for i, m in enumerate(markers)]
         rule_enc = {"x": {"field": "at", "type": "temporal"}, "strokeDash": {"field": "kind", "type": "nominal", "legend": None}}
         layers.append({
             "data": {"values": data},
@@ -103,14 +131,15 @@ def to_vegalite(spec: dict) -> dict:
             "encoding": {**rule_enc, "color": {"value": "#E76F51"}},
         })
         for side, align, dx in (("left", "left", 3), ("right", "right", -3)):
-            rows = [d for d in data if d["side"] == side]
-            if rows:
-                layers.append({
-                    "data": {"values": rows},
-                    "mark": {"type": "text", "align": align, "baseline": "top", "dx": dx, "dy": 2, "fontSize": LABEL_SIZE - 1, "angle": 0},
-                    "encoding": {"x": {"field": "at", "type": "temporal"}, "y": {"value": 0}, "text": {"field": "label"},
-                                 "color": {"value": "#E76F51"}},
-                })
+            for row in (0, 1):
+                rows = [d for d in data if d["side"] == side and d["row"] == row]
+                if rows:
+                    layers.append({
+                        "data": {"values": rows},
+                        "mark": {"type": "text", "align": align, "baseline": "top", "dx": dx, "dy": 2 + row * (LABEL_SIZE + 2), "fontSize": LABEL_SIZE - 1, "angle": 0},
+                        "encoding": {"x": {"field": "at", "type": "temporal"}, "y": {"value": 0}, "text": {"field": "label"},
+                                     "color": {"value": "#E76F51"}},
+                    })
     title = {"text": spec["title"], "fontSize": TITLE_SIZE}
     if spec.get("subtitle"):
         title["subtitle"] = spec["subtitle"]

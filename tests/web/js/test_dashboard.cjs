@@ -24,7 +24,7 @@ test("cells show a gap as an en dash and group thousands", () => {
 });
 
 test("every section and range is listed", () => {
-  assert.deepEqual(D.SECTIONS.map(([id]) => id), ["overview", "tokens", "performance", "errors", "system", "deployments", "network"]);
+  assert.deepEqual(D.SECTIONS.map(([id]) => id), ["overview", "tokens", "performance", "network", "errors", "system", "deployments"]);
   assert.equal(D.SECTIONS.length, 7);
   assert.deepEqual(D.RANGES.map(([id]) => id), ["7d", "30d", "90d", "1y"]);
 });
@@ -71,4 +71,11 @@ test("the ETag is sent back and a 304 reuses the cached JSON", async () => {
   assert.deepEqual(seen, [undefined, '"v1"']);
   assert.equal((await D.cachedJson(cache, "/other", server)).n, 1);
   await assert.rejects(D.cachedJson(new Map(), "/x", async () => ({ status: 304 })), /without a cached copy/);
+});
+
+test("the overlay url carries both windows", () => {
+  const f = { start: "s", end: "e", a: ["a1", "a2"], b: ["b1", "b2"], overlay: true };
+  const url = D.dashboardUrl("network", f, "dark");
+  assert.match(url, /a_start=a1&a_end=a2&b_start=b1&b_end=b2&overlay=true/);
+  assert.doesNotMatch(D.dashboardUrl("network", { ...f, overlay: false }, "dark"), /overlay/);
 });

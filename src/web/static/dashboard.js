@@ -4,7 +4,7 @@
   "use strict";
 
   const SECTIONS = [
-    ["overview", "Overview"], ["tokens", "Tokens"], ["performance", "Performance"], ["errors", "Errors"], ["system", "System"], ["deployments", "Deployments"], ["network", "Network"],
+    ["overview", "Overview"], ["tokens", "Tokens"], ["performance", "Performance"], ["network", "Network"], ["errors", "Errors"], ["system", "System"], ["deployments", "Deployments"],
   ];
   const DAY = 86400000;
   // KPI cards of the network section: metric id, label, unit, whether lower is better (null: no judgement)
@@ -22,6 +22,10 @@
 
   function dashboardUrl(section, filters, theme) {
     const query = new URLSearchParams(filters.start ? { start: filters.start, end: filters.end, theme } : { range: filters.range, theme });
+    if (filters.a) {
+      query.set("a_start", filters.a[0]); query.set("a_end", filters.a[1]); query.set("b_start", filters.b[0]); query.set("b_end", filters.b[1]);
+      if (filters.overlay) query.set("overlay", "true");
+    }
     if (filters.user) query.set("user", filters.user);
     return `/api/admin/dashboard/${encodeURIComponent(section)}?${query}`;
   }
@@ -106,7 +110,7 @@
     let section = "overview";
     let ticket = 0;
     const cache = new Map();                 // url -> {etag, body} for the conditional requests of the network section
-    const net = { a: "prev:7", b: "last:7", markers: new Map() };   // chosen windows and the deployments seen so far (at -> label)
+    const net = { a: "prev:7", b: "last:7", overlay: false, markers: new Map() };   // chosen windows and the deployments seen so far (at -> label)
 
     function el(tag, className, text) {
       const node = document.createElement(tag);
@@ -236,7 +240,7 @@
       if (chart.spec.series.length) return chartCard(chart);
       const card = el("section", "dash-card dash-card-empty");
       card.setAttribute("aria-label", chart.spec.title);
-      const text = el("p", "dash-na", tr("Not available"));
+      const text = el("p", "dash-na dash-na-small", tr(chart.spec.id === "net_rss" ? "Not instrumented yet" : "Not available"));
       text.title = reasonText(chart.spec.empty_reason || "no data");
       card.append(el("h3", "dash-card-title", reasonText(chart.spec.title)), text);
       return card;
@@ -254,7 +258,12 @@
       for (const win of Object.values(compare.windows)) for (const marker of win.markers) net.markers.set(marker.at, marker.label);
       for (const chart of data.charts) for (const marker of chart.spec.markers || []) net.markers.set(marker.at, marker.label);
       const bar = el("div", "dash-net-bar");
-      bar.append(windowSelect("a", tr("Window A")), windowSelect("b", tr("Window B")), el("p", "dash-net-note", tr("Comparable activity, dashboard excluded")));
+      const mode = el("label");
+      const modeSelect = el("select");
+      modeSelect.append(option("timeline", tr("Timeline"), !net.overlay), option("overlay", tr("Overlay A and B"), net.overlay));
+      modeSelect.addEventListener("change", () => { net.overlay = modeSelect.value === "overlay"; load(); });
+      mode.append(el("span", "", tr("Charts")), modeSelect);
+      bar.append(windowSelect("a", tr("Window A")), windowSelect("b", tr("Window B")), mode, el("p", "dash-net-note", tr("Comparable activity, dashboard excluded")));
       body.append(bar);
       const rows = new Map(compare.metrics.map((row) => [row.id, row]));
       const kpis = el("div", "dash-kpis");
@@ -279,7 +288,7 @@
       const [start, end] = spanOf(a, b);
       const get = (url) => cachedJson(cache, url, conditional);
       const [compare, data] = await Promise.all([
-        get(compareUrl(a, b)), get(dashboardUrl("network", { start, end }, theme())),
+        get(compareUrl(a, b)), get(dashboardUrl("network", { start, end, a, b, overlay: net.overlay }, theme())),
       ]);
       if (mine !== ticket) return;
       $("dashboard-status").textContent = "";

@@ -236,7 +236,7 @@ class NetworkApiTests(UiApiFixture):
             self.assertIn(wanted, ids)
         rss = next(c for c in res.json()["charts"] if c["spec"]["id"] == "net_rss")
         self.assertEqual(rss["spec"]["series"], [])
-        self.assertIn("not available", rss["spec"]["empty_reason"])
+        self.assertIn("not instrumented yet", rss["spec"]["empty_reason"])
         again = self.admin.get(self.url, headers={"If-None-Match": res.headers["ETag"]})
         self.assertEqual(again.status_code, 304)
 
@@ -273,3 +273,50 @@ class NetworkApiTests(UiApiFixture):
         create_app(self.service, observability=Runtime())
         self.assertIsInstance(self.service.metrics_source, StoreSource)
         self.assertEqual(self.admin.get("/api/admin/dashboard/tokens?range=7d").json()["charts"][0]["spec"]["empty_reason"], NO_DATA)
+
+
+class NetworkChartPolishTests(StoreFixture):
+    def make(self):
+        old = self.run_for("1.0.0", "aaaaaaa")
+        self.clock[0] += 3 * 86400
+        new = self.run_for("1.1.0", "bbbbbbb")
+        rows = []
+        for i in range(0, 6 * 86400, 600):
+            rows.append(sample(old if i < 3 * 86400 else new, NOW.timestamp() - 7 * 86400 + i, resp=100))
+        self.store.insert_http_samples(rows)
+
+    def test_markers_are_deployments_only_and_unique_per_chart(self):
+        self.make()
+        data = self.source.network(MetricsFilter.for_range("30d", now=NOW))
+        for chart in data["charts"]:
+            keys = [(m["at"], m["label"]) for m in chart["markers"]]
+            self.assertEqual(len(keys), len(set(keys)), chart["id"])
+            self.assertTrue(all(m["kind"] == "release" for m in chart["markers"]))
+
+    def test_requests_chart_is_a_rate_in_req_per_minute(self):
+        self.make()
+        chart = self.chart(self.source.network(MetricsFilter.for_range("7d", now=NOW)), "net_requests")
+        self.assertEqual((chart["y"]["unit"], chart["y"]["label"]), ("rate", "req/min"))
+
+    def test_rss_card_says_not_instrumented(self):
+        self.make()
+        self.assertIn("not instrumented yet", self.chart(self.source.network(MetricsFilter.for_range("7d", now=NOW)), "net_rss")["empty_reason"])
+
+    def windows(self):
+        a = (NOW - timedelta(days=7), NOW - timedelta(days=4))
+        b = (NOW - timedelta(days=4), NOW - timedelta(days=1))
+        return a, b
+
+    def test_two_windows_give_bands_and_overlay_shifts_b_onto_a(self):
+        self.make()
+        a, b = self.windows()
+        base = MetricsFilter(None, a[0], b[1], "day", windows=(a, b))
+        data = self.source.network(base)
+        req = self.chart(data, "net_requests")
+        self.assertEqual([x["label"] for x in req["bands"]], ["A", "B"])
+        over = self.source.network(MetricsFilter(None, a[0], b[1], "day", windows=(a, b), overlay=True))
+        req = self.chart(over, "net_requests")
+        self.assertEqual([s["label"] for s in req["series"]], ["Requests A", "Requests B"])
+        first = [min(x for x, _ in s["points"]) for s in req["series"]]
+        self.assertLess(abs(datetime.fromisoformat(first[0]) - datetime.fromisoformat(first[1])).total_seconds(), 3600)
+        self.assertFalse(req.get("bands"))

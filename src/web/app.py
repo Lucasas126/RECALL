@@ -1211,9 +1211,10 @@ def create_app(
     @app.get("/api/admin/dashboard/{section}")
     def admin_dashboard(
         section: str, request: Request, user: str = "", range: str = "30d", theme: str = "", start: str = "", end: str = "",
-        user_id: str = Depends(current_user),
+        a_start: str = "", a_end: str = "", b_start: str = "", b_end: str = "", overlay: bool = False, user_id: str = Depends(current_user),
     ):
-        body = service.admin_dashboard(user_id, section, user=user or None, range_key=range, theme=theme, start=start, end=end)
+        body = service.admin_dashboard(user_id, section, user=user or None, range_key=range, theme=theme, start=start, end=end,
+                                       a_start=a_start, a_end=a_end, b_start=b_start, b_end=b_end, overlay=overlay)
         # the filters carry the request instant; the data is cut to the minute, so the tag ignores them
         return _etag_response(request, body, ignore=("filters",)) if section == "network" else body
 

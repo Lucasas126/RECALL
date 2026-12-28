@@ -20,6 +20,8 @@ class MetricsFilter:
     start: datetime
     end: datetime
     bucket: str
+    windows: tuple[tuple[datetime, datetime], tuple[datetime, datetime]] | None = None  # network: windows A and B inside start..end
+    overlay: bool = False  # draw B over A by relative time instead of the absolute timeline
 
     @classmethod
     def for_range(cls, range_key: str, user: str | None = None, now: datetime | None = None) -> "MetricsFilter":
