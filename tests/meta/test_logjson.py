@@ -409,6 +409,39 @@ class BoundaryTest(unittest.TestCase):
         self.assertTrue(found)
         self.assertEqual(found - logevents.EVENTS, set(), "register these fixed events in src/utils/logevents.py")
 
+    def test_migrated_modules_log_only_registered_events(self):
+        """Every string-literal logger call of the migrated modules is a registered fixed event."""
+        root = Path(logjson.__file__).resolve().parents[1]
+        files = [*sorted((root / "terminal").glob("*.py")), root / "agent" / "agent.py", root / "agent" / "associative.py",
+                 root / "agent" / "graph.py"]
+        levels = {"debug", "info", "warning", "error", "exception", "critical"}
+        bad = []
+        for path in files:
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in levels
+                        and isinstance(node.func.value, ast.Name) and node.func.value.id == "logger" and node.args):
+                    arg = node.args[0]
+                    if not (isinstance(arg, ast.Constant) and arg.value in logevents.EVENTS):
+                        bad.append(f"{path.name}:{node.lineno}")
+        self.assertEqual(bad, [], "log a registered fixed event (src/utils/logevents.py)")
+
+    def test_numeric_fields_on_integrated_values(self):
+        cases = {"attempt": [0, 1, 3], "count": [0, 5], "duration_ms": [0, 12, 3.5], "size_bytes": [0, 100]}
+        for key, values in cases.items():
+            for value in values:
+                data = json.loads(_line(_record("terminal.review.approve", extra={key: value})))
+                self.assertEqual(data[key], value)
+        for value in (None,):
+            self.assertIsNone(json.loads(_line(_record("terminal.review.approve", extra={"attempt": value})))["attempt"])
+        for value in (-1, True, float("nan"), "2", 10**20):
+            self.assertEqual(json.loads(_line(_record("terminal.review.approve", extra={"attempt": value})))["attempt"], "<redacted>")
+
+    def test_error_type_shapes(self):
+        for good in ("OSError", "YAMLError", "ConnectError", "McpError"):
+            self.assertEqual(logjson.safe_field("error_type", good), good)
+        for bad in (f"Error: {USER_TEXT}", "a b", "", "os.error/x", "x" * 81, 5, ["OSError"]):
+            self.assertEqual(logjson.safe_field("error_type", bad), "<redacted>")
+
     def test_every_source_component_is_registered(self):
         root = Path(logjson.__file__).resolve().parents[1]
         found = set()
