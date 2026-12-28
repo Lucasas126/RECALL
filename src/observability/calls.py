@@ -17,17 +17,13 @@ from src.observability.buckets import (
 from src.observability.charts import empty_chart, make_chart
 from src.observability.kpis import FEW_SAMPLES, kpi as _kpi, percentile_kpi as _percentile_kpi, percentile_of as _p
 from src.observability.source import NO_DATA, MetricsFilter
+from src.observability.step_charts import step_sections
 
 NOT_CHAT_DATA: Final = "chats are not recorded with model calls"
 MAX_TABLE_ROWS: Final = 50
 PROVIDER_LABELS: Final = {
     "openrouter": "OpenRouter", "claude_subscription": "Claude subscription", "chatgpt_subscription": "ChatGPT subscription",
     "ollama": "Ollama", "other": "Other",
-}
-NOT_INSTRUMENTED_CHARTS: Final = {
-    "perf_memory_latency": ("Associative memory latency", "the search step is not timed: only the query model call is recorded"),
-    "perf_tools": ("Tool execution time", "tool execution is not recorded yet"),
-    "perf_approval": ("Approval wait time", "approval waits are not recorded yet"),
 }
 _FROM = (
     " FROM model_calls m LEFT JOIN runs r ON r.run_id = m.run_id"
@@ -336,10 +332,11 @@ class CallsSections:
                            empty_reason=None if speed_series else "no call knows both its output tokens and its first-token time",
                            subtitle="Output tokens per second after the first token, per provider", **win.common),
             ]
-            charts += [empty_chart(cid, title, why, unit="ms") for cid, (title, why) in NOT_INSTRUMENTED_CHARTS.items()]
+            steps = step_sections(win)
+            charts += steps["charts"]
             charts.append(make_chart("perf_samples", "Samples per bucket", "bar", "time", "count", [lay.series("samples", "Replies", replies)],
                                      subtitle="Low-volume buckets give weak percentiles", **win.common))
-            return {"kpis": kpis, "tables": [], "charts": charts}
+            return {"kpis": kpis + steps["kpis"], "tables": steps["tables"], "charts": charts}
         return self._calls("performance", filters, build)
 
     # ------------------------------------------------------------------ overview

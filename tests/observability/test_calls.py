@@ -8,7 +8,7 @@ from pathlib import Path
 from src.observability.charts import validate_chart
 from src.observability.dashboard import build_section
 from src.observability.network import StoreSource
-from src.observability.records import CallFunction, CallOutcome, ModelCallRecord, ModelProvider
+from src.observability.records import CallFunction, CallOutcome, ModelCallRecord, ModelProvider, StepKind, StepOutcome, StepRecord
 from src.observability.source import NO_DATA, MetricsFilter
 from src.observability.store import ObservabilityStore, RunIdentity
 from tests.permissions.test_permission_ui_api import UiApiFixture
@@ -84,7 +84,7 @@ class EmptyAndShapeTests(CallsFixture):
         expected = {
             "overview": {"tokens_by_function", "errors_by_type", "overview_response"},
             "tokens": {"tokens_area", "tokens_provider", "tokens_io", "tokens_share"},
-            "performance": {"perf_response", "perf_ttft", "perf_speed", "perf_memory_latency", "perf_tools", "perf_approval", "perf_samples"},
+            "performance": {"perf_response", "perf_ttft", "perf_speed", "perf_memory_latency", "perf_memory_outcomes", "perf_tools", "perf_approval", "perf_samples"},
             "errors": {"errors_time"},
         }
         for name, ids in expected.items():
@@ -267,10 +267,10 @@ class PerformanceTests(CallsFixture):
         self.assertIn("output tokens", self.kpi(data, "output_speed")["reason"])
         self.assertTrue(self.chart(data, "perf_speed")["empty_reason"])
 
-    def test_uninstrumented_charts_say_why(self):
+    def test_step_charts_without_steps_say_why(self):
         self.insert(call(self.run_for(), T0))
         data = self.section("performance")
-        for cid in ("perf_memory_latency", "perf_tools", "perf_approval"):
+        for cid in ("perf_memory_latency", "perf_memory_outcomes", "perf_tools", "perf_approval"):
             chart = self.chart(data, cid)
             self.assertEqual(chart["series"], [])
             self.assertTrue(chart["empty_reason"])
@@ -399,6 +399,9 @@ class CallsApiTests(UiApiFixture):
         _FrozenDatetime.current = self
         store.insert_model_calls([call(ident.run_id, now - 3600 + i, user="user-a", ttft=100) for i in range(6)]
                                  + [call(ident.run_id, now - 3000, user="user-b", tin=7, tout=1)])
+        store.insert_agent_steps([
+            StepRecord(ident.run_id, now - 3500 + i, "user-a", StepKind.TOOL, "sandbox_read", StepOutcome.OK, 100 + i) for i in range(6)
+        ] + [StepRecord(ident.run_id, now - 3400, "user-a", StepKind.APPROVAL, "local", StepOutcome.USER_APPROVED, 900)])
         self.service.metrics_source = StoreSource(store)
 
     def test_admin_only_and_user_filter(self):
