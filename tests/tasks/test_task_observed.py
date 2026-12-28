@@ -119,3 +119,26 @@ class GitFieldTests(base.AsyncFixture):
         from src.service.tasks import TaskError
         with self.assertRaises(TaskError):
             self.manager.resolve_git("user-two", live.task_id, object())
+
+
+class GitRouteTests(base.AsyncFixture):
+    def test_the_route_resolves_under_the_parent_agent_and_needs_a_session(self) -> None:
+        from fastapi.testclient import TestClient
+        from src.web.app import create_app
+        from tests.support.auth_helpers import login
+
+        self.child_behavior = "slow"
+        live = self.start()
+        self.addCleanup(lambda: (self.release_child.set(), base.until(lambda: live.done.is_set())))
+        self.manager._observe(USER, live.task_id, "box", "proj")
+        anonymous = TestClient(create_app(self.service))
+        self.assertEqual(anonymous.get(f"/api/tasks/{live.task_id}/git").status_code, 401)
+        with TestClient(create_app(self.service)) as client:
+            login(client, USER)
+            calls = []
+            git = {"state": "not_git", "resolved_at": "t"}
+            with patch("src.web.files_api.load_panel", side_effect=lambda *a: calls.append(a[1]) or object()), \
+                    patch("src.service.task_git.resolve_folder", return_value=git):
+                body = client.get(f"/api/tasks/{live.task_id}/git").json()
+            self.assertEqual(calls, [base.AGENT])
+            self.assertEqual(body["git"]["state"], "not_git")

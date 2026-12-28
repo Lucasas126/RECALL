@@ -963,6 +963,14 @@ function tabDropIndex(centers, x) {
         if (!filesBody.dataset.openRowKeys) { filesBody.dataset.openRowKeys = "1"; filesBody.addEventListener("keydown", openRowKeys); }
         if (gitCommit && !filesBody.dataset.commitKeys) { filesBody.dataset.commitKeys = "1"; filesBody.addEventListener("keydown", commitKeys); }
       }
+      // Open a Git project for `agent` (the roots are read first when the explorer shows another agent or none yet).
+      async function openProjectFor(agent, rootId, path) {
+        if (!agent || !gitProjects) return false;
+        if (explorer.agent !== agent || explorer.state !== "ready") await loadRoots(agent);   // also when a read started by opening the panel is still running
+        if (explorer.agent !== agent || !explorer.roots.some((r) => r.id === rootId)) return false;
+        await openProject(rootId, path);
+        return true;
+      }
       // ---- saved Git projects (state and rules in gitprojects.js; this is only the drawing and the wiring)
       let focusKey = "";
       async function openProject(rootId, path) {   // a fresh discovery first; the folder is shown only when it succeeded
@@ -1279,7 +1287,7 @@ function tabDropIndex(centers, x) {
       // a step of the history: back to a folder (no new stop is recorded) or to a tab
       const go = (stop) => loadList(stop.root, stop.path, { remember: false });
       return {
-        state: explorer, ensure, render: renderExplorer, syncRefresh, dispose: () => { statusRefresh?.dispose(); gitCommit?.dispose(); }, record, here, syncNav, go, validStop, restoreOrigin, originHolds,
+        state: explorer, ensure, openProjectFor, render: renderExplorer, syncRefresh, dispose: () => { statusRefresh?.dispose(); gitCommit?.dispose(); }, record, here, syncNav, go, validStop, restoreOrigin, originHolds,
         history: () => explorer.hist, setHistory: (h) => { explorer.hist = h; syncNav(); },
       };
     }
@@ -2064,6 +2072,22 @@ function tabDropIndex(centers, x) {
     api.cardElement = cardElement;
     api.attachmentButton = attachmentButton;
     api.setOpen = setOpen;
+    // Show the Git project `path` of backend root `root` (a `backend:NAME` id) of `agent` in the files panel; resolves to
+    // false when the panel cannot show it (a pane page, an agent without that root, no panel).
+    api.openGitProject = async (agent, root, path) => {
+      if (IS_PANE_PAGE || !panelEl || !agent || !root) return false;
+      let target = main;
+      if (shared.on) {
+        const section = shared.sections.get(agent);
+        if (!section) return false;
+        target = section.explorer;
+        shared.sel.selected = agent;
+        paintSwitcher();
+      } else if (currentAgent() !== agent) return false;
+      setOpen(true);
+      activate("files");
+      return target.openProjectFor(agent, root, String(path ?? ""));
+    };
     api.setShared = setShared;
     api.toggleShared = toggleShared;
     api.isOpen = () => isOpen();
