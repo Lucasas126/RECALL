@@ -11,7 +11,9 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Final, Protocol
 
-from src.observability.records import HttpMeasurement
+from src.observability.records import HttpMeasurement, ModelCallRecord
+
+Sample = HttpMeasurement | ModelCallRecord
 
 DEFAULT_CAPACITY: Final = 2048
 DEFAULT_BATCH_SIZE: Final = 100
@@ -26,6 +28,10 @@ class SampleSink(Protocol):
     """What the writer needs from a store: an all-or-nothing batch insert."""
 
     def insert_http_samples(self, samples: Sequence[HttpMeasurement]) -> int: ...
+
+    def insert_model_calls(self, calls: Sequence[ModelCallRecord]) -> int:
+        """Needed only when model call records are queued; a sink without it makes `record` refuse them."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,7 +79,7 @@ class MetricsWriter:
         self._retry_delay = retry_delay_s
         self._monotonic = monotonic
         self._cond = threading.Condition()
-        self._queue: deque[tuple[float, HttpMeasurement]] = deque()
+        self._queue: deque[tuple[float, Sample]] = deque()
         self._inflight_since: float | None = None  # enqueue time of the oldest sample of the batch being stored
         self._inflight = 0
         self._thread: threading.Thread | None = None
@@ -96,8 +102,18 @@ class MetricsWriter:
             self._thread = threading.Thread(target=self._run, name="obs-writer", daemon=True)
             self._thread.start()
 
-    def record(self, sample: HttpMeasurement) -> bool:
-        """Queue a sample without blocking. False when it was dropped (queue full or writer stopping); counted."""
+    def record(self, sample: Sample) -> bool:
+        """Queue a sample without blocking. False when it was dropped (queue full or writer stopping); counted.
+
+        One queue, one thread and one set of counters serve both kinds; each batch is split by kind and every kind
+        is stored in its own all-or-nothing transaction. A sample of another type, or a model call record for a sink
+        that cannot store them, is a programming error and raises.
+        """
+        if isinstance(sample, ModelCallRecord):
+            if not hasattr(self._sink, "insert_model_calls"):
+                raise TypeError("this sink cannot store model call records")
+        elif not isinstance(sample, HttpMeasurement):
+            raise TypeError("sample must be an HttpMeasurement or a ModelCallRecord")
         with self._cond:
             if self._stopping:
                 self._shutdown += 1
@@ -168,7 +184,7 @@ class MetricsWriter:
     def _expired(self) -> bool:
         return self._deadline is not None and self._monotonic() >= self._deadline
 
-    def _take_batch(self) -> list[tuple[float, HttpMeasurement]] | None:
+    def _take_batch(self) -> list[tuple[float, Sample]] | None:
         """Wait for a batch (full, flush interval elapsed, flush requested or stopping); None when it is time to exit."""
         with self._cond:
             while True:
@@ -196,24 +212,34 @@ class MetricsWriter:
             if batch is None:
                 return
             samples = [sample for _, sample in batch]
-            stored = self._store(samples)
+            http = [s for s in samples if isinstance(s, HttpMeasurement)]
+            calls = [s for s in samples if isinstance(s, ModelCallRecord)]
+            results = [
+                (len(group), self._store(insert, group))
+                for insert, group in (
+                    (getattr(self._sink, "insert_http_samples", None), http),
+                    (getattr(self._sink, "insert_model_calls", None), calls),
+                )
+                if group
+            ]
             with self._cond:
                 if self._abandoned:
                     return
-                if stored:
-                    self._written += len(samples)
-                else:
-                    self._failed += len(samples)
-                    self._failed_batches += 1
+                for size, stored in results:
+                    if stored:
+                        self._written += size
+                    else:
+                        self._failed += size
+                        self._failed_batches += 1
                 self._inflight = 0
                 self._inflight_since = None
                 self._cond.notify_all()
 
-    def _store(self, samples: list[HttpMeasurement]) -> bool:
-        """Insert one batch with bounded attempts. A failure is counted, never raised and never logged."""
+    def _store(self, insert: Callable[[list], int], samples: list) -> bool:
+        """Insert one single-kind batch with bounded attempts. A failure is counted, never raised and never logged."""
         for attempt in range(self._max_attempts):
             try:
-                self._sink.insert_http_samples(samples)
+                insert(samples)
                 return True
             except Exception as exc:  # noqa: BLE001 - the writer must survive any store failure
                 with self._cond:
