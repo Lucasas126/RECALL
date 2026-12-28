@@ -92,3 +92,30 @@ class RecordFolderTests(base.unittest.TestCase):
         task_git.record_folder(items, "b", "a", "t2", "t3", 2)
         self.assertEqual(items, [{"backend": "b", "folder": "a", "first_ts": "t1", "last_ts": "t3", "count": 3}])
         self.assertEqual(task_git.pick(items), (None, []))
+
+
+class GitFieldTests(base.AsyncFixture):
+    def test_the_view_shows_cached_git_only_and_never_runs_discovery(self) -> None:
+        self.child_behavior = "slow"
+        live = self.start()
+        self.addCleanup(lambda: (self.release_child.set(), base.until(lambda: live.done.is_set())))
+        self.assertIsNone(self.service.get_task(USER, live.task_id)["git"])
+        self.manager._observe(USER, live.task_id, "box", "proj")
+        with patch("src.service.git_projects.discover", side_effect=AssertionError("hot path")):
+            self.assertEqual(self.service.get_task(USER, live.task_id)["git"]["state"], "pending")
+            self.assertEqual(self.service.list_tasks(USER, None)["tasks"][0]["git"]["state"], "pending")
+
+    def test_resolving_caches_and_user_isolation(self) -> None:
+        self.child_behavior = "slow"
+        live = self.start()
+        self.addCleanup(lambda: (self.release_child.set(), base.until(lambda: live.done.is_set())))
+        self.manager._observe(USER, live.task_id, "box", "proj")
+        answers = {"state": "ok", "project": "proj", "branch": "main", "worktree": None, "commit": "a" * 40, "resolved_at": "t"}
+        with patch("src.service.task_git.resolve_folder", return_value=answers) as resolve:
+            out = self.manager.resolve_git(USER, live.task_id, object())
+            self.manager.resolve_git(USER, live.task_id, object())
+        self.assertEqual(resolve.call_count, 1)
+        self.assertEqual((out["git"]["project"], out["git"]["commit_short"]), ("proj", "aaaaaaaa"))
+        from src.service.tasks import TaskError
+        with self.assertRaises(TaskError):
+            self.manager.resolve_git("user-two", live.task_id, object())

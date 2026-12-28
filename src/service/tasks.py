@@ -2277,6 +2277,7 @@ class TaskManager:
             "unattended": bool(record.get("unattended")), "trigger": record.get("trigger"),
             "created_at": record.get("created_at"),
             "activity": activity,
+            "git": task_git.view(record.get("observed") or []),
         }
         if full:
             out["result"] = text[:FULL_RESULT_CHARS]
@@ -2300,6 +2301,24 @@ class TaskManager:
         if limit and limit > 0:
             records = records[-limit:]
         return [self.view(r) for r in records]
+
+    def resolve_git(self, user_id: str, task_id: str, panel, *, refresh: bool = False) -> dict:
+        """Resolve the folders a task worked in to Git projects through `panel` (the parent agent's file panel) and cache them.
+
+        Only folders without a cached answer are resolved, unless `refresh`; the HEAD of the first resolution is kept.
+        """
+        observed = copy.deepcopy(self._record(user_id, task_id, None).get("observed") or [])
+        found = task_git.resolve_pending(panel, observed, _now(), refresh=refresh)
+
+        def change(record: dict) -> bool | None:
+            stored = record.get("observed") or []
+            for index, git in found:
+                if index < len(stored) and (stored[index]["backend"], stored[index]["folder"]) == (observed[index]["backend"], observed[index]["folder"]):
+                    stored[index]["git"] = git
+            return bool(found)
+
+        self.store.update(user_id, task_id, change, final_ok=True)
+        return self.detail(user_id, task_id)
 
     def detail(self, user_id: str, task_id: str) -> dict:
         """One of the user's tasks, in full; raises TaskError when it does not exist."""

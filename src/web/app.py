@@ -1288,6 +1288,16 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
     def get_task(task_id: str, user_id: str = Depends(current_user)):
         return service.get_task(user_id, task_id)
 
+    @app.get("/api/tasks/{task_id}/git")
+    def get_task_git(task_id: str, request: Request, refresh: bool = False, user_id: str = Depends(current_user)):
+        """The task with the Git projects of its observed folders resolved now (the list and detail only show cached ones)."""
+        from src.web.files_api import load_panel, session_id
+
+        def panel_for(agent: str, owner: str):
+            return load_panel(service, agent, owner, file_grants, session_id(request))
+
+        return service.resolve_task_git(user_id, task_id, panel_for, refresh=refresh)
+
     @app.post("/api/tasks/{task_id}/steer")
     def steer_task(task_id: str, body: TaskSteerIn, user_id: str = Depends(current_user)):
         return service.steer_task(user_id, task_id, body.text)
