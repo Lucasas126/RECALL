@@ -120,9 +120,14 @@ def _unique_markers(markers: list[dict]) -> list[dict]:
 
 
 def _empty_vl(spec: dict) -> dict:
+    """An empty chart: a 'Not available' heading, then the reason wrapped to at most SUBTITLE_LINES lines."""
+    centre = {"x": {"value": {"expr": "width / 2"}}}
     return {
-        "width": WIDTH, "height": 120, "data": {"values": [{"t": spec["empty_reason"]}]},
-        "mark": {"type": "text", "fontSize": LABEL_SIZE, "opacity": 0.8}, "encoding": {"text": {"field": "t"}},
+        "width": WIDTH, "height": 120, "data": {"values": [{"t": "Not available", "why": _wrap_subtitle(spec["empty_reason"])}]},
+        "layer": [
+            {"mark": {"type": "text", "fontSize": LABEL_SIZE, "fontWeight": 600, "dy": -16}, "encoding": {**centre, "y": {"value": 52}, "text": {"field": "t"}}},
+            {"mark": {"type": "text", "fontSize": LABEL_SIZE, "baseline": "top", "lineHeight": LABEL_SIZE + 4}, "encoding": {**centre, "y": {"value": 62}, "text": {"field": "why"}}},
+        ],
         "title": spec["title"],
     }
 
@@ -233,6 +238,7 @@ def render_svg(spec: dict, theme: str = "") -> str:
     config["background"] = "transparent"  # transparent: the card behind it shows the app theme
     config["font"] = FONT
     config["axis"].update({"labelPadding": 3, "titlePadding": 4, "labelFont": FONT, "titleFont": FONT, "labelFontSize": LABEL_SIZE, "titleFontSize": LABEL_SIZE, "labelColor": palette["muted"], "titleColor": palette["muted"]})
+    config["text"] = {**config.get("text", {}), "color": palette["muted"]}  # empty-chart text: the same muted grey as the axis labels
     config["legend"].update({"labelFont": FONT, "titleFont": FONT, "labelFontSize": LABEL_SIZE, "labelLimit": 180})
     config["title"].update({"anchor": "middle", "fontWeight": 600, "subtitleFontWeight": 400, "font": FONT, "subtitleFont": FONT, "fontSize": TITLE_SIZE, "subtitleFontSize": LABEL_SIZE, "subtitleColor": palette["muted"]})
     svg = render_vegalite_svg(final)

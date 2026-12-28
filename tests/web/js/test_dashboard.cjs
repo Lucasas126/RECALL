@@ -125,3 +125,13 @@ test("a change that rounds to zero has no sign and no better or worse verdict", 
   assert.equal(D.kpiView({ a: { value: 100 }, b: { value: 90 }, delta: -10, percent: -10 }, "ms", true).verdict, "better");
   assert.equal(D.kpiView({ a: { value: 100 }, b: { value: 90 }, delta: -10, percent: -10 }, "ms", true).percentText, "\u221210.0%");
 });
+
+test("an empty chart reason wraps to at most two lines and is never cut without an ellipsis", () => {
+  assert.deepEqual(D.wrapReason("tool execution is not recorded yet"), ["tool execution is not recorded yet"]);
+  const two = D.wrapReason("the search step is not timed: only the query model call is recorded");
+  assert.equal(two.length, 2);
+  assert.ok(two.every((line) => line.length <= 56));
+  const long = D.wrapReason("word ".repeat(60));
+  assert.equal(long.length, 2);
+  assert.ok(long[1].endsWith("\u2026") && long[1].length <= 56);
+});

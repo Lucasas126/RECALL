@@ -129,6 +129,22 @@
 
   const api = { kpiDisplay, SECTIONS, KIND_WORDS, markerRows, RANGES, NET_TITLES, NET_WINDOWS, NET_KPIS, NET_CHARTS, dashboardUrl, formatCell, resolveWindow, compareUrl, spanOf, formatValue, kpiView, cachedJson };
 
+  // The reason of an empty chart as at most `maxLines` lines of `width` characters; the last is cut with an ellipsis, never clipped by the box.
+  api.wrapReason = function wrapReason(text, width = 56, maxLines = 2) {
+    const lines = [];
+    let line = "";
+    for (const word of String(text).split(/\s+/).filter(Boolean)) {
+      if (line && (line + " " + word).length > width) { lines.push(line); line = word; } else line = line ? line + " " + word : word;
+    }
+    if (line) lines.push(line);
+    if (lines.length > maxLines) {
+      const last = lines.slice(maxLines - 1).join(" ");
+      lines.length = maxLines;
+      lines[maxLines - 1] = last.length > width ? last.slice(0, width - 1).trimEnd() + "\u2026" : last;
+    }
+    return lines.length ? lines : [""];
+  };
+
   api.mount = function mount({ $, tr, api: request, conditional, sanitizeSvg, theme, users }) {
     const view = $("dashboard-view");
     const filters = { range: "30d", user: "" };
@@ -276,6 +292,22 @@
       }
     }
 
+    // an empty chart keeps its box; the server draws its text in English, here it is drawn again in the user's language
+    function localizeEmpty(image, spec) {
+      const [head, why] = image.querySelectorAll(".mark-text.role-mark text");
+      if (!head || !why) return;
+      head.textContent = tr("Not available");
+      const x = why.querySelector("tspan")?.getAttribute("x") || "0";
+      const lines = api.wrapReason(reasonText(spec.empty_reason));
+      why.replaceChildren(...lines.map((line, i) => {
+        const row = document.createElementNS("http://www.w3.org/2000/svg", "tspan");
+        row.setAttribute("x", x);
+        if (i) row.setAttribute("dy", "17");
+        row.textContent = line;
+        return row;
+      }));
+    }
+
     function chartCard({ spec, svg }) {
       const card = el("section", "dash-card");
       card.setAttribute("aria-label", spec.title);
@@ -283,6 +315,7 @@
       figure.innerHTML = sanitizeSvg(svg);
       const image = figure.querySelector("svg");
       if (image) { image.setAttribute("role", "img"); image.setAttribute("aria-label", spec.title); }
+      if (image && !spec.series.length && spec.empty_reason) localizeEmpty(image, spec);
       markerTips(figure, spec.markers);
       card.append(figure);
       return card;

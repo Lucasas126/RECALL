@@ -49,6 +49,19 @@ class RenderVegaLiteTests(unittest.TestCase):
     def test_empty_chart_shows_reason(self):
         self.assertIn("not available on this platform", render_svg(empty_chart("e", "RSS", "not available on this platform"), "dark"))
 
+    def test_empty_chart_text_follows_the_theme_and_wraps(self):
+        reason = "the search step is not timed: only the query model call is recorded and nothing else is measured for it yet, so no figure can be drawn here at all"
+        for theme, muted in (("dark", "#a8a8a8"), ("light", "#4a4a45")):
+            svg = render_svg(empty_chart("e", "Memory", reason), theme)
+            texts = re.findall(r'<text[^>]*role="graphics-symbol"[^>]*fill="([^"]+)"[^>]*>(.*?)</text>', svg)
+            body = [t for t in texts if "Not available" in t[1] or "<tspan" in t[1]]
+            self.assertEqual({c for c, _ in body}, {muted})
+            self.assertIn("Not available", body[0][1])
+            lines = re.findall(r"<tspan[^>]*>([^<]*)</tspan>", body[1][1])
+            self.assertEqual(len(lines), 2)
+            self.assertTrue(lines[1].endswith("\u2026"))
+            self.assertTrue(all(len(line) <= 56 for line in lines))
+
     def test_kpi_and_unknown_renderer_rejected(self):
         kpi = make_chart("k", "K", "kpi", "category", "count", [{"key": "k", "label": "K", "points": [["now", 3]]}])
         with self.assertRaises(ValueError):

@@ -272,7 +272,8 @@ class PerformanceTests(CallsFixture):
         for cid in ("perf_memory_latency", "perf_tools", "perf_approval"):
             chart = self.chart(data, cid)
             self.assertEqual(chart["series"], [])
-            self.assertTrue(chart["empty_reason"].startswith("not available"))
+            self.assertTrue(chart["empty_reason"])
+            self.assertFalse(chart["empty_reason"].lower().startswith("not available"))
 
 
 class ErrorsTests(CallsFixture):

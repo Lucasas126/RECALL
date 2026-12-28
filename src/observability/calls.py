@@ -357,7 +357,7 @@ class CallsSections:
                            empty_reason=None if speed_series else "no call knows both its output tokens and its first-token time",
                            subtitle="Output tokens per second after the first token, per provider", **win.common),
             ]
-            charts += [empty_chart(cid, title, "not available: " + why, unit="ms") for cid, (title, why) in NOT_INSTRUMENTED_CHARTS.items()]
+            charts += [empty_chart(cid, title, why, unit="ms") for cid, (title, why) in NOT_INSTRUMENTED_CHARTS.items()]
             charts.append(make_chart("perf_samples", "Samples per bucket", "bar", "time", "count", [lay.series("samples", "Replies", replies)],
                                      subtitle="Low-volume buckets give weak percentiles", **win.common))
             return {"kpis": kpis, "tables": [], "charts": charts}
