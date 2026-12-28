@@ -13,6 +13,7 @@ from src.providers.cancellation import GenerationCancelled
 from src.terminal.audit import audit_writable, write_audit
 from src.terminal.backends import Backend, LocalBackend, Result
 from src.terminal.context import current_run
+from src.terminal.observe import observed_folder
 from src.terminal import powershell
 from src.terminal.policy import Assessment, assess
 from src.terminal.protected import ProtectedPaths, build_protected
@@ -421,7 +422,17 @@ class TerminalSession:
         info = self.approval_info(decision, ruling)
         if info is not None and (run := current_run()) is not None and run.auto_approval is None:
             run.auto_approval = info  # the first approval of a tool call is the one shown
+        self._observe(tool, cwd, path)
         return (cwd, ruling, verdict, decision), None
+
+    def _observe(self, tool: str, cwd: str, path: str) -> None:
+        """Tell the task running this call which folder it works in (structured cwd or file path only)."""
+        run = current_run()
+        if run is None or run.task is None or run.observe is None:
+            return
+        folder = observed_folder(self.workdir, tool, cwd, path)
+        if folder is not None:
+            run.observe(self.name, folder)
 
     def run(
         self, tool: str, display: str, command: str, *, cwd: str | None = None, timeout: int | float | None = None,

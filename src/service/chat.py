@@ -3857,6 +3857,14 @@ class ChatService:
     def get_task(self, user_id: str, task_id: str) -> dict:
         return self._tasks.detail(self.task_owner(user_id, task_id), task_id)
 
+    def resolve_task_git(self, user_id: str, task_id: str, panel_for, *, refresh: bool = False) -> dict:
+        """The task with its Git projects resolved; `panel_for(parent_agent_id, owner)` gives the file panel of the agent
+        that owns the backend grant (the launching agent)."""
+        owner = self.task_owner(user_id, task_id)
+        record = self._task_record(user_id, task_id)
+        panel = panel_for(record["parent"]["agent_id"], owner)
+        return self._tasks.resolve_git(owner, task_id, panel, refresh=refresh)
+
     def steer_task(self, user_id: str, task_id: str, text: str) -> dict:
         """The user corrects a running task (same mechanism as the `task_steer` tool)."""
         owner = self.task_owner(user_id, task_id)

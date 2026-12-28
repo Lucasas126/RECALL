@@ -92,3 +92,7 @@ this entry on the agent's outbox:
   assistant turn as `media` and replayed on reload, so the card survives reopening the chat. Consumers must ignore entries
   they do not know: the Telegram bot skips cards, and code reading `media` uses `.get("modality")`.
 - Not built in a disposable chat or an automation's task.
+
+## Task Git link
+
+The web task card opens a task's observed Git project through `FilePanel.openGitProject(agent, root, path)`, which loads the agent's roots and runs the usual discovery (`GET /api/files/git/project`) before showing the folder. The folders a task used are noted by the terminal session and resolved with `GET /api/tasks/<task_id>/git` (see the API reference); the panel adds no endpoint.

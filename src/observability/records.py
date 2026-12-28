@@ -487,4 +487,3 @@ class ReplyRecord:
         _check_count("window_s", self.window_s)
         if self.reads_after is None or not self.window_s:
             raise ValueError("reads_after and a positive window_s are required")
-

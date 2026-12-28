@@ -41,6 +41,7 @@ from src.config.ceiling import delegation_targets_allowed, group_allowed, worker
 from src.config.levels import Level, effective_agent_level
 from src.config.settings import SUBAGENTS
 from src.core.sources.conversations import ChatTask
+from src.service import task_git
 from src.providers.cancellation import GenerationCancelled
 from src.terminal.context import RunContext
 from src.utils.files import NonBlockingFileLock, atomic_write_text, exclusive_file_lock
@@ -72,6 +73,7 @@ CLOSEOUT_CONTEXT_CALLS = 3  # model calls at the latest context size one closeou
 MAX_APPROVALS_PER_RUN = 20  # approval requests a worker may make in one run; more are denied
 MAX_PAUSE_FACTOR = 2  # a run's timeout is paused at most this many times the timeout while it awaits approvals
 TASK_KEEP_DAYS = 30  # final task records (and their hidden worker chats) older than this are pruned
+OBSERVE_FLUSH_SECONDS = 5.0  # a task's noted folders are written to its record at most this often (a new folder at once)
 PRUNE_EVERY_SECONDS = 3600  # at most once per hour per user
 
 
@@ -473,6 +475,9 @@ class _LiveTask:
     paused: float = 0.0  # seconds already spent waiting for approvals
 
     approvals: int = 0  # approval requests of this run so far
+    seen: dict = field(default_factory=dict)  # (backend, folder) -> [first_ts, last_ts, calls] not yet written to the record
+    known: set = field(default_factory=set)  # (backend, folder) pairs already noted; never cleared, so only a new one flushes at once
+    seen_flushed: float = 0.0  # monotonic time of the last write of `seen`
     closeout_started: float = 0.0  # monotonic start of the current (or last) closeout attempt; 0 = no closeout yet
     closeout_used: int = 0  # closeout attempts made
     closeout_ok: bool = False  # a closeout attempt produced the final answer
@@ -614,6 +619,7 @@ class TaskManager:
         channel = self.origin_of(user_id, agent_id, chat_id)
         context.approval_emit = emit
         context.approval_wait = waiting
+        context.observe = lambda backend, folder: self._observe(user_id, task.task_id, backend, folder)
 
         def gate() -> str | None:
             with self._guard:
@@ -622,6 +628,41 @@ class TaskManager:
 
         context.approval_gate = gate
         return context
+
+    def _observe(self, user_id: str, task_id: str, backend: str, folder: str) -> None:
+        """Note a folder the worker works in. Hot path: memory only, the record is written for a new folder or every few seconds."""
+        with self._guard:
+            live = self._live.get((user_id, task_id))
+        if live is None:
+            return
+        now = _now()
+        with live.guard:
+            fresh = (backend, folder) not in live.known
+            live.known.add((backend, folder))
+            entry = live.seen.setdefault((backend, folder), [now, now, 0])
+            entry[1] = now
+            entry[2] += 1
+            due = fresh or monotonic() - live.seen_flushed >= OBSERVE_FLUSH_SECONDS
+        if due:
+            self._flush_observed(live)
+
+    def _flush_observed(self, live: _LiveTask) -> None:
+        """Write the folders noted since the last flush into the record (merged under the store lock)."""
+        with live.guard:
+            pending, live.seen = live.seen, {}
+            live.seen_flushed = monotonic()
+        if not pending:
+            return
+
+        def change(record: dict) -> None:
+            observed = record.setdefault("observed", [])
+            for (backend, folder), (first, last, count) in pending.items():
+                task_git.record_folder(observed, backend, folder, first, last, count)
+
+        try:
+            self.store.update(live.user_id, live.task_id, change, final_ok=True)
+        except Exception:
+            logger.warning("could not record the folders of task %s", live.task_id, exc_info=True)
 
     def awaiting_approval(self, user_id: str, task_id: str) -> int:
         """Approvals the worker of a task is waiting on right now (0 when none)."""
@@ -1341,6 +1382,7 @@ class TaskManager:
     def _finish(self, live: _LiveTask, status: str, *, reason: str | None = None, error: str | None = None, text: str = "") -> None:
         """End the task once: a final record is never rewritten, so whichever of the driver and the watchdog is first wins."""
         capped, truncated = _cap(text, live.limits.result_max_chars) if text else ("", False)
+        self._flush_observed(live)
 
         won: list[dict] = []
 
@@ -2237,6 +2279,7 @@ class TaskManager:
             "unattended": bool(record.get("unattended")), "trigger": record.get("trigger"),
             "created_at": record.get("created_at"),
             "activity": activity,
+            "git": task_git.view(record.get("observed") or []),
         }
         if full:
             out["result"] = text[:FULL_RESULT_CHARS]
@@ -2260,6 +2303,30 @@ class TaskManager:
         if limit and limit > 0:
             records = records[-limit:]
         return [self.view(r) for r in records]
+
+    def resolve_git(self, user_id: str, task_id: str, panel, *, refresh: bool = False) -> dict:
+        """Resolve the folders a task worked in to Git projects through `panel` (the parent agent's file panel) and cache them.
+
+        Only folders without a cached answer are resolved, unless `refresh`; the HEAD of the first resolution is kept.
+        """
+        record = self._record(user_id, task_id, None)
+        observed = copy.deepcopy(record.get("observed") or [])
+        found = task_git.resolve_pending(panel, observed, _now(), refresh=refresh)
+        keep = [(index, git) for index, git in found if git["state"] in task_git.STORED]
+
+        def change(record: dict) -> bool | None:
+            stored = record.get("observed") or []
+            for index, git in keep:
+                if index < len(stored) and (stored[index]["backend"], stored[index]["folder"]) == (observed[index]["backend"], observed[index]["folder"]):
+                    stored[index]["git"] = git
+            return bool(keep)
+
+        self.store.update(user_id, task_id, change, final_ok=True)
+        for index, git in found:  # this session's answers, refusals included, only in this reply
+            observed[index]["git"] = git
+        out = self.detail(user_id, task_id)
+        out["git"] = task_git.resolved_view(observed)
+        return out
 
     def detail(self, user_id: str, task_id: str) -> dict:
         """One of the user's tasks, in full; raises TaskError when it does not exist."""

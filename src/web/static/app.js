@@ -1,6 +1,7 @@
 const $ = (id) => document.getElementById(id);
 // inline line icons (currentColor); constants only, never built from user data
 const ICONS = {
+  gitBranch: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><circle cx=\"6\" cy=\"5\" r=\"2\"/><circle cx=\"6\" cy=\"19\" r=\"2\"/><circle cx=\"18\" cy=\"8\" r=\"2\"/><path d=\"M6 7v10M18 10c0 5-12 2-12 7\"/></svg>",
   compact: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M4 4l6 6M4 10h6V4M20 20l-6-6m0 6v-6h6\"/></svg>",
   lock: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><rect x=\"4\" y=\"11\" width=\"16\" height=\"10\" rx=\"2\"/><path d=\"M8 11V7a4 4 0 0 1 8 0v4\"/></svg>",
   shield: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z\"/></svg>",
@@ -21,6 +22,7 @@ const ICONS = {
   eyeOff: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24\"/><path d=\"M1 1l22 22\"/></svg>",
   pause: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M8 5v14M16 5v14\"/></svg>",
   play: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M7 4.5v15l12-7.5z\"/></svg>",
+  chat: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z\"/></svg>",
   open: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M7 17 17 7\"/><path d=\"M8 7h9v9\"/></svg>",
   moon: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z\"/></svg>",
 };
@@ -8740,6 +8742,21 @@ function chatWorking(chat) {
   return Boolean(chat.active) || chat.processes > 0 || chat.tasks > 0 || chat.task_results > 0;
 }
 
+// The Git line of a task card from the `git` field of the task view (cached by the server, see task_git.view): what to draw,
+// whether the button works and why not. `running`: the task still works, so the note about shared changes shows.
+function taskGitState(git, running) {
+  if (!git || typeof git !== "object") return null;
+  const refused = { no_access: "No access to this folder", protected: "Protected folder", not_git: "Not a Git project" }[git.state];
+  const base = { state: git.state, pending: git.state === "pending" || git.pending === true, folders: Number(git.folders) || 0, refused: refused ?? null, project: "", branch: "", worktree: "", sha: "", extra: [], note: running };
+  if (git.state === "pending") return { ...base, canOpen: false };   // a pending folder beside a resolved project keeps the project below
+  if (refused) return { ...base, canOpen: false };
+  const extra = Array.isArray(git.extra_folders) ? git.extra_folders.filter((item) => item && typeof item.project === "string") : [];
+  return {
+    ...base, canOpen: typeof git.project === "string" && typeof git.backend === "string",
+    project: git.project || ".", branch: git.branch || "", worktree: git.worktree || "", sha: git.commit_short || "", extra,
+  };
+}
+
 // ---- end task cards
 
 // A tool step: closed it is one line (icon, name, backend, summary); open it shows the arguments and the result.
@@ -8876,17 +8893,18 @@ function taskCardStep(action) {
   result.append(resultLabel, resultText);
   const error = element("div", { className: "task-error", hidden: true });
   error.setAttribute("role", "alert");
-  const button = (text, className, handler) => {
+  const button = (text, className, handler, icon) => {
     const node = element("button", { type: "button", className, textContent: text });
     node.addEventListener("click", handler);
+    if (icon) taskButtonIcon(node, icon, text);
     return node;
   };
-  const stop = button(tr("Stop"), "secondary task-stop", () => taskStop(card, error));
+  const stop = button(tr("Stop"), "secondary task-stop", () => taskStop(card, error), ICONS.stop);
   const steer = button(tr("Steer"), "secondary task-steer-toggle", () => {
     form.hidden = !form.hidden;
     if (!form.hidden) field.focus();
-  });
-  const open = button(tr("Open chat"), "secondary task-open", () => openTaskChat(card._taskId));
+  }, ICONS.pencil);
+  const open = button(tr("Open chat"), "secondary task-open", () => openTaskChat(card._taskId), ICONS.chat);
   const field = element("input", { type: "text", className: "task-steer-input", maxLength: 2000, placeholder: tr("Tell the worker what to change") });
   field.setAttribute("aria-label", tr("Steer"));
   const send = button(tr("Send"), "primary task-steer-send", () => taskSteer(card, field, form, error));
@@ -8897,9 +8915,21 @@ function taskCardStep(action) {
     }
   });
   const form = element("div", { className: "task-steer-form", hidden: true }, field, send);
-  const buttons = element("div", { className: "task-actions" }, stop, steer, open);
-  card.append(summary, result, buttons, form, error);
-  card._parts = { title, target, badge, tokens, activity, resultText, result, stop, steer, open, form, error };
+  const gitLine = element("div", { className: "task-git", hidden: true });
+  const gitIcon = element("span", { className: "task-git-icon" });
+  gitIcon.innerHTML = ICONS.gitBranch;
+  const gitText = element("span", { className: "task-git-text" });
+  const gitSha = element("code", { className: "task-git-sha" });
+  const gitBadge = element("span", { className: "task-git-badge", textContent: tr("First observation") });
+  const gitExtra = element("span", { className: "task-git-extra", hidden: true });
+  const gitNote = element("div", { className: "task-git-note", hidden: true, textContent: tr("Uncommitted changes in the folder may include other work.") });
+  gitLine.append(gitIcon, gitText, gitSha, gitBadge, gitExtra);
+  const gitOpen = element("button", { type: "button", className: "secondary task-git-open", hidden: true });
+  gitOpen.addEventListener("click", () => taskGitOpen(card, error));
+  const buttons = element("div", { className: "task-actions" }, stop, steer, open, gitOpen);
+  card.append(summary, result, gitLine, gitNote, buttons, form, error);
+  card.addEventListener("toggle", () => taskGitToggle(card));
+  card._parts = { title, target, badge, tokens, activity, resultText, result, stop, steer, open, form, error, gitLine, gitIcon, gitText, gitSha, gitBadge, gitExtra, gitNote, gitOpen };
   card._action = action;
   card._taskId = taskActionId(action);
   taskCards.add(card);
@@ -8934,6 +8964,121 @@ function refreshTaskCard(card) {
   parts.steer.hidden = !view.canSteer;
   parts.open.hidden = !view.canOpen;
   if (!view.canSteer) parts.form.hidden = true;
+  paintTaskGit(card, view);
+}
+
+// The Git line, chip and button of a card. The task list only carries a neutral state (no Git metadata); the detail of the
+// project comes from `GET /api/tasks/<id>/git`, is checked against the current authorization, and lives only in
+// `card._gitDetail` (never in `taskRecords`, which every poll replaces). It is read once when the card is expanded, once more
+// when the observed count changes while it is open, and again on reopen or on the button; never by a poll or a hidden card.
+function taskGitScope(card) {
+  return `${state.agentId}:${state.chatId}:${card._taskId}`;
+}
+
+// Forget the private detail and drop any answer still on its way.
+function taskGitClear(card) {
+  card._gitDetail = null;
+  card._gitAsked = null;
+  card._gitFailed = null;
+  card._gitSeq = (card._gitSeq || 0) + 1;
+}
+
+// A card that is expanded asks again from scratch; a collapsed one forgets.
+function taskGitToggle(card) {
+  taskGitClear(card);
+  refreshTaskCard(card);
+}
+
+// For a grant that was lost: every card forgets its detail.
+function taskGitInvalidateAll() {
+  for (const card of [...taskCards]) {
+    taskGitClear(card);
+    refreshTaskCard(card);
+  }
+}
+
+function paintTaskGit(card, view) {
+  const parts = card._parts;
+  const scope = taskGitScope(card);
+  if (card._gitScope !== scope) {   // another task, chat or agent: nothing of the old one stays
+    taskGitClear(card);
+    card._gitScope = scope;
+  }
+  const listed = taskRecords.get(card._taskId)?.git;
+  if (!listed || !card.open) taskGitClear(card);   // collapsed or no observation: no private detail kept
+  const key = `${card._taskId}:${Number(listed?.folders) || 0}`;
+  const wanted = Boolean(listed?.pending || listed?.state === "pending") && card.open && Boolean(card._taskId) && card.isConnected;
+  const ask = wanted && card._gitAsked !== key;
+  if (ask && card._gitAsked) { card._gitDetail = null; card._gitSeq = (card._gitSeq || 0) + 1; }   // the observed set changed
+  const git = taskGitState(card._gitDetail ?? listed, view.running);
+  card._git = git;
+  parts.gitLine.hidden = !git;
+  parts.gitNote.hidden = !git || !git.note || !git.canOpen;
+  parts.gitOpen.hidden = !git;
+  if (!git) return;
+  parts.gitIcon.innerHTML = git.refused ? ICONS.lock : ICONS.gitBranch;
+  parts.gitSha.hidden = !git.sha;
+  parts.gitSha.textContent = git.sha;
+  parts.gitBadge.hidden = !git.canOpen;
+  const failed = card._gitFailed === card._taskId;
+  if (failed && !git.canOpen) parts.gitText.textContent = tr("Could not read the Git project");
+  else if (git.state === "pending") parts.gitText.textContent = tr("Looking for the project…");
+  else if (git.refused) parts.gitText.textContent = tr(git.refused);
+  else if (git.worktree) parts.gitText.textContent = tr("{project}, worktree {name}", { project: git.project, name: git.worktree });
+  else if (git.branch) parts.gitText.textContent = tr("{project} on {branch}", { project: git.project, branch: git.branch });
+  else parts.gitText.textContent = git.project;
+  const count = git.extra.length;
+  parts.gitExtra.hidden = !count;
+  parts.gitExtra.textContent = count ? tr(count === 1 ? "Also used: {count} folder" : "Also used: {count} folders", { count }) : "";
+  parts.gitExtra.title = git.extra.map((item) => `${item.backend}: ${item.project || "."}`).join("\n");
+  parts.gitOpen.replaceChildren();
+  parts.gitOpen.insertAdjacentHTML("beforeend", git.refused ? ICONS.lock : ICONS.gitBranch);
+  parts.gitOpen.append(failed ? tr("Try again") : tr("Open in the Git viewer"));
+  parts.gitOpen.disabled = !git.canOpen && !failed;
+  parts.gitOpen.title = failed ? tr("Could not read the Git project") : git.refused ? tr(git.refused) : git.state === "pending" ? tr("Looking for the project…") : tr("Uncommitted changes in the folder may include other work.");
+  // one read per expansion and per observed count (`folders`): a changed count asks again and drops the old detail
+  if (ask) taskGitLoad(card, false, key).catch(() => {});
+}
+
+// Read the task's Git detail (`GET /api/tasks/<id>/git`) into the card only. An answer that arrives after the card was
+// collapsed, changed task or asked again is dropped; any failure (denied, grant lost, error) clears the detail and shows
+// the failure on the card; never retried by itself, never on a timer.
+async function taskGitLoad(card, refresh, key = null) {
+  const id = card._taskId;
+  if (!id) return null;
+  card._gitAsked = key ?? `${id}:${Number(taskRecords.get(id)?.git?.folders) || 0}`;
+  const seq = card._gitSeq = (card._gitSeq || 0) + 1;
+  const scope = taskGitScope(card);
+  const current = () => card._gitSeq === seq && taskGitScope(card) === scope;
+  try {
+    const data = await api(taskUrl(id, "/git") + (refresh ? "?refresh=true" : ""));
+    if (!current()) return null;
+    card._gitFailed = null;
+    card._gitDetail = data?.git && typeof data.git === "object" ? data.git : null;
+    refreshTaskCard(card);
+    return data;
+  } catch (err) {
+    if (current()) {
+      card._gitDetail = null;
+      card._gitFailed = id;
+      refreshTaskCard(card);
+    }
+    throw err;
+  }
+}
+
+async function taskGitOpen(card, box) {
+  const id = card._taskId;
+  try {
+    const data = await taskGitLoad(card, true);
+    const git = data?.git;
+    const record = taskRecords.get(id);
+    if (!git || git.state !== "ok" || !record || card._taskId !== id) return;
+    const opened = await globalThis.FilePanel?.openGitProject?.(record.parent?.agent_id, `backend:${git.backend}`, git.project, { section: "changes" });
+    if (opened === false) showTaskError(box, new Error(tr("The Git viewer cannot show this project here.")));
+  } catch (err) {
+    showTaskError(box, err);
+  }
 }
 
 function refreshTaskCards() {
@@ -8949,7 +9094,21 @@ function showTaskError(box, err) {
   box.hidden = false;
 }
 
+// A task button with an inline icon before its label (the icon is a fixed SVG of ICONS, the label is plain text).
+function taskButtonIcon(node, icon, text) {
+  node.replaceChildren();
+  node.insertAdjacentHTML("beforeend", icon);
+  node.append(text);
+  return node;
+}
+
+// Stopping ends the worker at once, so it asks first (a danger confirmation); Cancel does nothing and focus returns to Stop.
 async function taskStop(card, box) {
+  const confirmed = await confirmDialog({
+    title: tr("Stop the task?"), message: tr("The worker stops now and the unsaved progress of its current step may be lost."),
+    confirmLabel: tr("Stop"), cancelLabel: tr("Cancel"), danger: true,
+  });
+  if (!confirmed) return;
   box.hidden = true;
   try {
     await api(taskUrl(card._taskId, "/stop"), { method: "POST" });
@@ -9007,9 +9166,10 @@ function renderTaskTray() {
     const handle = { _taskId: row.id };
     const error = element("div", { className: "task-error", hidden: true });
     error.setAttribute("role", "alert");
-    const button = (text, className, handler) => {
+    const button = (text, className, handler, icon) => {
       const node = element("button", { type: "button", className, textContent: text });
       node.addEventListener("click", handler);
+      if (icon) taskButtonIcon(node, icon, text);
       return node;
     };
     const field = element("input", { type: "text", className: "task-steer-input", maxLength: 2000, placeholder: tr("Tell the worker what to change") });
@@ -9023,12 +9183,12 @@ function renderTaskTray() {
       }
     });
     form.append(field, send);
-    const stop = button(tr("Stop"), "secondary task-stop", () => taskStop(handle, error));
+    const stop = button(tr("Stop"), "secondary task-stop", () => taskStop(handle, error), ICONS.stop);
     const steer = button(tr("Steer"), "secondary task-steer-toggle", () => {
       form.hidden = !form.hidden;
       if (!form.hidden) field.focus();
-    });
-    const open = button(tr("Open chat"), "secondary task-open", () => openTaskChat(row.id));
+    }, ICONS.pencil);
+    const open = button(tr("Open chat"), "secondary task-open", () => openTaskChat(row.id), ICONS.chat);
     open.hidden = !row.canOpenChat;
     const time = element("span", { className: "process-time task-tray-time", textContent: taskTrayTime(row) });
     const item = element("li", { className: "task-tray-row" },
