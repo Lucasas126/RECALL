@@ -6,7 +6,7 @@ import threading
 from datetime import datetime
 from time import monotonic, perf_counter
 from contextlib import ExitStack, closing
-from typing import Callable, Iterator, Optional, Union
+from typing import Any, Callable, Iterator, Optional, Union
 
 import src.providers.openrouter  # noqa: F401  (registers the openrouter provider)
 import src.providers.ollama  # noqa: F401  (registers the ollama provider)
@@ -195,6 +195,16 @@ def embeddings_provider(config: ResolvedAgent, chat_provider: LLMProvider) -> LL
 def model_provider(config: ResolvedAgent, model: str) -> LLMProvider:
     """The provider serving a model reference: its `<provider>:` prefix, else the user's main provider."""
     return named_provider(config, provider_of(model, config.provider_name), f"the model {model}")
+
+
+class ToolErrorResult(Exception):
+    """Stands for a tool that returned an `error:` text: its step records this class name, never the text."""
+
+
+def returns_error_text(result: Any) -> bool:
+    """True when a tool result is a failure report: every toolset and the dream loop use the lowercase `error:` prefix.
+    MCP results are JSON envelopes (a failing MCP call raises), so they never match. The word later in a text is not one."""
+    return isinstance(result, str) and result.startswith("error:")
 
 
 STOPPED_WHILE_RUNNING = "stopped by the user while running; the command was killed and may have had partial effects"
@@ -1131,7 +1141,10 @@ class Agent:
                 args = coerced[0]  # lists sent as JSON text are parsed back
                 try:
                     result = handler(**args)
-                    self._record_tool_step(name, StepOutcome.OK, tool_started_at)
+                    if returns_error_text(result):  # tools report most failures as an `error:` text, not by raising
+                        self._record_tool_step(name, StepOutcome.ERROR, tool_started_at, ToolErrorResult())
+                    else:
+                        self._record_tool_step(name, StepOutcome.OK, tool_started_at)
                 except GenerationCancelled:
                     self._record_tool_step(name, StepOutcome.CANCELLED, tool_started_at)
                     # the user pressed Stop while this tool was running: say so, so the next turn knows it was cut
@@ -1172,7 +1185,7 @@ class Agent:
     def _record_tool_step(
         self, name: str, outcome: StepOutcome, started_at: float, error: BaseException | None = None,
     ) -> None:
-        """Record one executed tool call: its native name (`mcp` for every MCP tool) and how long the handler ran, minus
+        """Record one executed tool call (chat and task turns; dream-session calls in dream.py `_call` are intentionally not recorded): its native name (`mcp` for every MCP tool) and how long the handler ran, minus
         the time it waited for an approval. Calls refused before the handler (level, unknown tool, bad arguments) are not
         executions and are not recorded. Never raises."""
         try:

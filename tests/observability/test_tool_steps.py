@@ -87,8 +87,20 @@ class ToolOutcomeTest(ToolStepCase):
             self.run_tools(self.agent({"read": stopped}), "read")
         self.assertEqual(self.pairs(), [("tool", "read", "cancelled", 50)])
 
-    def test_a_handler_that_returns_an_error_text_is_still_ok(self) -> None:
-        self.run_tools(self.agent({"read": lambda **kw: "error: nothing there"}), "read")
+    def test_a_handler_that_returns_an_error_text_is_an_error_step(self) -> None:
+        self.run_tools(self.agent({"read": lambda **kw: f"error: cannot open {CANARY}"}), "read")
+        self.assertEqual([(r.outcome, r.error_type) for r in self.rows], [(StepOutcome.ERROR, "ToolErrorResult")])
+        self.assertNotIn(CANARY, repr(self.rows))
+
+    def test_the_word_error_elsewhere_in_a_result_is_ok(self) -> None:
+        for text in ("found 3 lines with error: in the log", "Error handling notes", "", '{"content": "error: x"}'):
+            with self.subTest(text=text):
+                self.rows.clear()
+                self.run_tools(self.agent({"read": lambda **kw: text}), "read")
+                self.assertEqual([r.outcome for r in self.rows], [StepOutcome.OK])
+
+    def test_a_non_text_result_is_ok(self) -> None:
+        self.run_tools(self.agent({"read": lambda **kw: [{"type": "text", "text": "error: x"}]}), "read")
         self.assertEqual([r.outcome for r in self.rows], [StepOutcome.OK])
 
     def test_every_mcp_tool_is_recorded_as_mcp_whatever_its_name(self) -> None:
