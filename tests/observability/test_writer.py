@@ -343,14 +343,15 @@ class RealStoreTests(unittest.TestCase):
         self.assertEqual(old.schema_version, 1)
         new = ObservabilityStore(self.path)
         self.assertEqual(new.schema_version, obs.SCHEMA_VERSION)
-        self.assertEqual(obs.SCHEMA_VERSION, 5)
+        self.assertGreaterEqual(obs.SCHEMA_VERSION, 6)
         self.assertEqual(new.get_run(run.run_id).run_id, run.run_id)
         self.assertEqual(new.deployments()[0].build, "abc1234")
         self.assertEqual(new.insert_http_samples([sample()]), 1)
         with closing(sqlite3.connect(self.path)) as conn:
             cols = {r[1] for r in conn.execute("PRAGMA table_info(http_samples)")}
         self.assertEqual(cols, {"id", "run_id", "at", "route", "method", "status", "request_bytes",
-                                "response_bytes", "duration_s", "incomplete", "stream"})
+                                "response_bytes", "duration_s", "incomplete", "stream", "template", "encoding",
+                                "body_bytes_pre", "kind"})
 
     def test_unknown_stays_null_in_the_database(self) -> None:
         store = ObservabilityStore(self.path)

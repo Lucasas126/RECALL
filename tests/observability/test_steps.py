@@ -110,7 +110,7 @@ class StoreTests(unittest.TestCase):
         ident = RunIdentity.create("web", "1.0.0", "aaaaaaa")
         old.start_run(ident)
         new = ObservabilityStore(path)
-        self.assertEqual((new.schema_version, obs.SCHEMA_VERSION), (5, 5))
+        self.assertEqual(new.schema_version, obs.SCHEMA_VERSION)
         self.assertEqual(len(new.list_runs()), 1)
         new.insert_agent_steps([step()])
         with closing(sqlite3.connect(path)) as conn:

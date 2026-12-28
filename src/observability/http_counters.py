@@ -4,7 +4,17 @@ from __future__ import annotations
 import time
 from typing import Callable, Protocol
 
-from src.observability.records import HttpMeasurement, HttpMethod, RouteGroup
+from src.observability.records import (
+    ContentEncoding, HttpMeasurement, HttpMethod, MAX_TEMPLATE_LENGTH, RouteGroup, TrafficKind,
+)
+
+
+# Scope extension for a future compressing middleware placed INSIDE this one: before it replaces the body it sets
+# `scope[PRE_BYTES_SCOPE_KEY]` to the response body size it received (an int >= 0, written once the body is complete,
+# on the same scope dict). This middleware stays outermost, so response_bytes is what actually left the process;
+# without the key, body_bytes_pre equals response_bytes only for identity encoding, else it is unknown (NULL).
+PRE_BYTES_SCOPE_KEY = "recall.obs.pre_bytes"
+_MEDIA_TYPES = (b"image/", b"audio/", b"video/")
 
 
 class MeasurementRecorder(Protocol):
@@ -69,6 +79,29 @@ def route_group(scope: dict) -> RouteGroup:
     return RouteGroup.OTHER
 
 
+def route_template(scope: dict) -> str | None:
+    """The matched route's declared path (placeholders, never the request path); None when no route matched."""
+    template = getattr(scope.get("route"), "path", None)
+    if isinstance(template, str) and template.startswith("/") and len(template) <= MAX_TEMPLATE_LENGTH:
+        return template
+    return None
+
+
+def traffic_kind(group: RouteGroup, sse: bool, media: bool) -> TrafficKind | None:
+    """Closed kind from the route group and the response type; None for unmatched routes (group other)."""
+    if sse:
+        return TrafficKind.SSE
+    if media:
+        return TrafficKind.MEDIA
+    if group is RouteGroup.STATIC:
+        return TrafficKind.STATIC
+    if group is RouteGroup.PAGE:
+        return TrafficKind.PAGE
+    if group is RouteGroup.OTHER:
+        return None
+    return TrafficKind.API
+
+
 class HttpCounterMiddleware:
     """Pure ASGI wrapper counting body bytes actually received and sent. Websocket and lifespan pass through.
 
@@ -105,7 +138,7 @@ class HttpCounterMiddleware:
             (k == b"content-length" and v.strip() not in (b"0", b"")) or k == b"transfer-encoding" for k, v in headers
         )
         st = {"req": 0, "req_done": False, "status": None, "res": 0, "res_done": False, "sse": False,
-              "has_length": False, "multi": False, "send_failed": False}
+              "has_length": False, "multi": False, "send_failed": False, "enc": None, "media": False}
 
         async def counted_receive():
             message = await receive()
@@ -125,10 +158,16 @@ class HttpCounterMiddleware:
             if kind == "http.response.start":
                 st["status"] = message["status"]
                 for k, v in message.get("headers") or ():
-                    if k.lower() == b"content-type" and v.lower().startswith(b"text/event-stream"):
-                        st["sse"] = True
-                    elif k.lower() == b"content-length":
+                    name = k.lower()
+                    if name == b"content-type":
+                        lowered = v.lower()
+                        st["sse"] = lowered.startswith(b"text/event-stream")
+                        st["media"] = lowered.startswith(_MEDIA_TYPES)
+                    elif name == b"content-length":
                         st["has_length"] = True
+                    elif name == b"content-encoding":
+                        st["enc"] = v.decode("latin-1")
+                st["encoding"] = ContentEncoding.from_header(st["enc"])
             elif kind == "http.response.body" and st["status"] is not None:
                 st["res"] += len(message.get("body") or b"")
                 if message.get("more_body", False):
@@ -151,10 +190,17 @@ class HttpCounterMiddleware:
             response_bytes = None if st["status"] is None else st["res"]
             # A declared body the app never read is unknown, not zero.
             request_bytes = None if declared and not st["req_done"] and st["req"] == 0 else st["req"]
+            group = route_group(scope)
+            encoding = st.get("encoding")  # None until a response started
+            pre = scope.get(PRE_BYTES_SCOPE_KEY)
+            if isinstance(pre, bool) or not isinstance(pre, int) or pre < 0:
+                pre = None
+            if pre is None and encoding is ContentEncoding.IDENTITY:
+                pre = response_bytes
             sample = HttpMeasurement(
                 run_id=self.run_id,
                 at=self._wall(),
-                route=route_group(scope),
+                route=group,
                 method=HttpMethod.normalize(scope.get("method", "")),
                 status=st["status"],
                 request_bytes=request_bytes,
@@ -162,6 +208,10 @@ class HttpCounterMiddleware:
                 duration_s=max(0.0, self._monotonic() - started),
                 incomplete=incomplete,
                 stream=st["sse"] or (not st["has_length"] and st["multi"]),
+                template=route_template(scope),
+                encoding=encoding,
+                body_bytes_pre=pre,
+                kind=None if st["status"] is None else traffic_kind(group, st["sse"], st["media"]),
             )
             if not self.recorder.record(sample):
                 self.dropped += 1

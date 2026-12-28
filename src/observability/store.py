@@ -17,8 +17,8 @@ from pathlib import Path
 from typing import Final, Iterator
 
 from src.observability.records import (
-    CallFunction, CallOutcome, HttpMeasurement, HttpMethod, ModelCallRecord, ModelProvider, ProcessSample, RouteGroup,
-    StepKind, StepOutcome, StepRecord,
+    CallFunction, CallOutcome, ContentEncoding, HttpMeasurement, HttpMethod, ModelCallRecord, ModelProvider,
+    ProcessSample, RouteGroup, StepKind, StepOutcome, StepRecord, TrafficKind,
 )
 from src.utils.version import UNKNOWN, version_info
 
@@ -132,6 +132,13 @@ MIGRATIONS: Final[tuple[tuple[str, ...], ...]] = (
         "CREATE INDEX agent_steps_at ON agent_steps (at)",
         "CREATE INDEX agent_steps_user_at ON agent_steps (user_id, at)",
         "CREATE INDEX agent_steps_run_at ON agent_steps (run_id, at)",
+    ),
+    (
+        # Route detail (v6). NULL means unknown or not applicable (unmatched route, no response), never zero.
+        "ALTER TABLE http_samples ADD COLUMN template TEXT",
+        "ALTER TABLE http_samples ADD COLUMN encoding TEXT",
+        "ALTER TABLE http_samples ADD COLUMN body_bytes_pre INTEGER",
+        "ALTER TABLE http_samples ADD COLUMN kind TEXT",
     ),
 )
 SCHEMA_VERSION: Final = len(MIGRATIONS)
@@ -351,6 +358,8 @@ class ObservabilityStore:
             (
                 m.run_id, float(m.at), m.route.value, m.method.value, m.status, m.request_bytes, m.response_bytes,
                 float(m.duration_s), int(m.incomplete), int(m.stream),
+                m.template, None if m.encoding is None else m.encoding.value, m.body_bytes_pre,
+                None if m.kind is None else m.kind.value,
             )
             for m in samples
         ]
@@ -359,7 +368,8 @@ class ObservabilityStore:
         with self._write() as conn:
             conn.executemany(
                 "INSERT INTO http_samples (run_id, at, route, method, status, request_bytes, response_bytes,"
-                " duration_s, incomplete, stream) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " duration_s, incomplete, stream, template, encoding, body_bytes_pre, kind)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 rows,
             )
         return len(rows)
@@ -415,13 +425,15 @@ class ObservabilityStore:
     def list_http_samples(self, run_id: str | None = None) -> list[HttpMeasurement]:
         """Stored samples in insertion order (for checks and later readers; no unbounded use in request paths)."""
         query, args = "SELECT run_id, at, route, method, status, request_bytes, response_bytes, duration_s," \
-            " incomplete, stream FROM http_samples", ()
+            " incomplete, stream, template, encoding, body_bytes_pre, kind FROM http_samples", ()
         if run_id is not None:
             query, args = query + " WHERE run_id = ?", (run_id,)
         with closing(self._connect()) as conn:
             rows = conn.execute(query + " ORDER BY id", args).fetchall()
         return [
-            HttpMeasurement(r[0], r[1], RouteGroup(r[2]), HttpMethod(r[3]), r[4], r[5], r[6], r[7], bool(r[8]), bool(r[9]))
+            HttpMeasurement(r[0], r[1], RouteGroup(r[2]), HttpMethod(r[3]), r[4], r[5], r[6], r[7], bool(r[8]), bool(r[9]),
+                r[10], None if r[11] is None else ContentEncoding(r[11]), r[12],
+                None if r[13] is None else TrafficKind(r[13]))
             for r in rows
         ]
 

@@ -53,6 +53,40 @@ class HttpMethod(str, Enum):
             return cls.OTHER
 
 
+class ContentEncoding(str, Enum):
+    """Response Content-Encoding as a closed set; any other value is OTHER, never the raw header."""
+
+    IDENTITY = "identity"
+    GZIP = "gzip"
+    BR = "br"
+    DEFLATE = "deflate"
+    OTHER = "other"
+
+    @classmethod
+    def from_header(cls, value: str | None) -> "ContentEncoding":
+        """No header or `identity` is IDENTITY; a single known coding its member; anything else OTHER."""
+        token = (value or "").strip().lower()
+        if token in ("", "identity"):
+            return cls.IDENTITY
+        try:
+            return cls(token)
+        except ValueError:
+            return cls.OTHER
+
+
+class TrafficKind(str, Enum):
+    """What a response carried, so bytes can be split by kind. Derived by code from route and response, never stored raw."""
+
+    STATIC = "static"
+    API = "api"
+    SSE = "sse"
+    MEDIA = "media"
+    PAGE = "page"
+
+
+MAX_TEMPLATE_LENGTH = 200
+
+
 def _check_bytes(name: str, value: int | None) -> None:
     if value is None:
         return
@@ -66,6 +100,10 @@ class HttpMeasurement:
 
     `at` is the UTC epoch second of completion, `duration_s` a monotonic duration. `incomplete` marks an exchange
     that ended early (disconnect, abort), so its byte counts are partial; `stream` marks a long-lived stream.
+
+    Route detail (all optional, None = unknown or not applicable, never a guess): `template` is the matched route's
+    declared path with placeholders (never the request path), `encoding` the response Content-Encoding,
+    `body_bytes_pre` the response body size before RECALL's own encoding, `kind` the traffic kind.
     """
 
     run_id: str
@@ -78,6 +116,10 @@ class HttpMeasurement:
     duration_s: float
     incomplete: bool = False
     stream: bool = False
+    template: str | None = None
+    encoding: ContentEncoding | None = None
+    body_bytes_pre: int | None = None
+    kind: TrafficKind | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.run_id, str) or not _RUN_ID_RE.fullmatch(self.run_id):
@@ -96,6 +138,16 @@ class HttpMeasurement:
             raise ValueError("status must be None (no response sent) or an HTTP status 100-599")
         _check_bytes("request_bytes", self.request_bytes)
         _check_bytes("response_bytes", self.response_bytes)
+        _check_bytes("body_bytes_pre", self.body_bytes_pre)
+        if self.template is not None and (
+            not isinstance(self.template, str) or not self.template.startswith("/")
+            or len(self.template) > MAX_TEMPLATE_LENGTH
+        ):
+            raise ValueError("template must be None or a route template path of bounded length")
+        if self.encoding is not None and not isinstance(self.encoding, ContentEncoding):
+            raise ValueError("encoding must be None or a ContentEncoding")
+        if self.kind is not None and not isinstance(self.kind, TrafficKind):
+            raise ValueError("kind must be None or a TrafficKind")
         if not isinstance(self.incomplete, bool) or not isinstance(self.stream, bool):
             raise ValueError("incomplete and stream must be booleans")
 
