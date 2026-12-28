@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Final, Iterator
 
+from src.observability.records import HttpMeasurement, HttpMethod, RouteGroup
 from src.utils.version import UNKNOWN, version_info
 
 APPLICATION_ID: Final = 0x52434F42  # "RCOB": refuses to adopt a foreign SQLite file
@@ -54,6 +55,24 @@ MIGRATIONS: Final[tuple[tuple[str, ...], ...]] = (
         )""",
         "CREATE INDEX runs_role_started ON runs (role, started_at)",
         "CREATE INDEX runs_deployment ON runs (deployment_id)",
+    ),
+    (
+        # NULL byte counts and status mean unknown or not sent, never zero.
+        """CREATE TABLE http_samples (
+            id INTEGER PRIMARY KEY,
+            run_id TEXT NOT NULL,
+            at REAL NOT NULL,
+            route TEXT NOT NULL,
+            method TEXT NOT NULL,
+            status INTEGER,
+            request_bytes INTEGER,
+            response_bytes INTEGER,
+            duration_s REAL NOT NULL,
+            incomplete INTEGER NOT NULL,
+            stream INTEGER NOT NULL
+        )""",
+        "CREATE INDEX http_samples_at ON http_samples (at)",
+        "CREATE INDEX http_samples_run_at ON http_samples (run_id, at)",
     ),
 )
 SCHEMA_VERSION: Final = len(MIGRATIONS)
@@ -240,6 +259,46 @@ class ObservabilityStore:
     def schema_version(self) -> int:
         with closing(self._connect()) as conn:
             return conn.execute("PRAGMA user_version").fetchone()[0]
+
+    # -------------------------------------------------------------- http samples
+    def insert_http_samples(self, samples: Sequence[HttpMeasurement]) -> int:
+        """Insert a batch in one transaction (all or nothing) and return its size."""
+        rows = [
+            (
+                m.run_id, float(m.at), m.route.value, m.method.value, m.status, m.request_bytes, m.response_bytes,
+                float(m.duration_s), int(m.incomplete), int(m.stream),
+            )
+            for m in samples
+        ]
+        if not rows:
+            return 0
+        with self._write() as conn:
+            conn.executemany(
+                "INSERT INTO http_samples (run_id, at, route, method, status, request_bytes, response_bytes,"
+                " duration_s, incomplete, stream) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                rows,
+            )
+        return len(rows)
+
+    def count_http_samples(self, run_id: str | None = None) -> int:
+        query, args = "SELECT count(*) FROM http_samples", ()
+        if run_id is not None:
+            query, args = query + " WHERE run_id = ?", (run_id,)
+        with closing(self._connect()) as conn:
+            return conn.execute(query, args).fetchone()[0]
+
+    def list_http_samples(self, run_id: str | None = None) -> list[HttpMeasurement]:
+        """Stored samples in insertion order (for checks and later readers; no unbounded use in request paths)."""
+        query, args = "SELECT run_id, at, route, method, status, request_bytes, response_bytes, duration_s," \
+            " incomplete, stream FROM http_samples", ()
+        if run_id is not None:
+            query, args = query + " WHERE run_id = ?", (run_id,)
+        with closing(self._connect()) as conn:
+            rows = conn.execute(query + " ORDER BY id", args).fetchall()
+        return [
+            HttpMeasurement(r[0], r[1], RouteGroup(r[2]), HttpMethod(r[3]), r[4], r[5], r[6], r[7], bool(r[8]), bool(r[9]))
+            for r in rows
+        ]
 
     # -------------------------------------------------------------- runs
     def start_run(self, identity: RunIdentity) -> RunRecord:
