@@ -16,7 +16,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Final, Iterator
 
-from src.observability.records import HttpMeasurement, HttpMethod, RouteGroup
+from src.observability.records import (
+    CallFunction, CallOutcome, HttpMeasurement, HttpMethod, ModelCallRecord, ModelProvider, RouteGroup,
+)
 from src.utils.version import UNKNOWN, version_info
 
 APPLICATION_ID: Final = 0x52434F42  # "RCOB": refuses to adopt a foreign SQLite file
@@ -73,6 +75,30 @@ MIGRATIONS: Final[tuple[tuple[str, ...], ...]] = (
         )""",
         "CREATE INDEX http_samples_at ON http_samples (at)",
         "CREATE INDEX http_samples_run_at ON http_samples (run_id, at)",
+    ),
+    (
+        # NULL token counts, cost, ttft and error_type mean unknown or not applicable, never zero.
+        """CREATE TABLE model_calls (
+            id INTEGER PRIMARY KEY,
+            run_id TEXT NOT NULL,
+            at REAL NOT NULL,
+            user_id TEXT NOT NULL,
+            function TEXT NOT NULL,
+            provider TEXT NOT NULL,
+            model TEXT,
+            outcome TEXT NOT NULL,
+            duration_ms INTEGER NOT NULL,
+            input_tokens INTEGER,
+            output_tokens INTEGER,
+            cached_tokens INTEGER,
+            reasoning_tokens INTEGER,
+            cost_usd REAL,
+            ttft_ms INTEGER,
+            error_type TEXT
+        )""",
+        "CREATE INDEX model_calls_at ON model_calls (at)",
+        "CREATE INDEX model_calls_user_at ON model_calls (user_id, at)",
+        "CREATE INDEX model_calls_run_at ON model_calls (run_id, at)",
     ),
 )
 SCHEMA_VERSION: Final = len(MIGRATIONS)
@@ -307,6 +333,51 @@ class ObservabilityStore:
             rows = conn.execute(query + " ORDER BY id", args).fetchall()
         return [
             HttpMeasurement(r[0], r[1], RouteGroup(r[2]), HttpMethod(r[3]), r[4], r[5], r[6], r[7], bool(r[8]), bool(r[9]))
+            for r in rows
+        ]
+
+    # -------------------------------------------------------------- model calls
+    _CALL_COLUMNS = (
+        "run_id, at, user_id, function, provider, model, outcome, duration_ms, input_tokens, output_tokens,"
+        " cached_tokens, reasoning_tokens, cost_usd, ttft_ms, error_type"
+    )
+
+    def insert_model_calls(self, calls: Sequence[ModelCallRecord]) -> int:
+        """Insert a batch in one transaction (all or nothing) and return its size."""
+        rows = [
+            (
+                c.run_id, float(c.at), c.user_id, c.function.value, c.provider.value, c.model, c.outcome.value,
+                c.duration_ms, c.input_tokens, c.output_tokens, c.cached_tokens, c.reasoning_tokens,
+                None if c.cost_usd is None else float(c.cost_usd), c.ttft_ms, c.error_type,
+            )
+            for c in calls
+        ]
+        if not rows:
+            return 0
+        with self._write() as conn:
+            conn.executemany(
+                f"INSERT INTO model_calls ({self._CALL_COLUMNS}) VALUES ({', '.join('?' * 15)})", rows
+            )
+        return len(rows)
+
+    def count_model_calls(self, run_id: str | None = None) -> int:
+        query, args = "SELECT count(*) FROM model_calls", ()
+        if run_id is not None:
+            query, args = query + " WHERE run_id = ?", (run_id,)
+        with closing(self._connect()) as conn:
+            return conn.execute(query, args).fetchone()[0]
+
+    def list_model_calls(self, run_id: str | None = None) -> list[ModelCallRecord]:
+        """Stored records in insertion order (for checks and later readers; no unbounded use in request paths)."""
+        query, args = f"SELECT {self._CALL_COLUMNS} FROM model_calls", ()
+        if run_id is not None:
+            query, args = query + " WHERE run_id = ?", (run_id,)
+        with closing(self._connect()) as conn:
+            rows = conn.execute(query + " ORDER BY id", args).fetchall()
+        return [
+            ModelCallRecord(
+                r[0], r[1], r[2], CallFunction(r[3]), ModelProvider(r[4]), r[5], CallOutcome(r[6]), *r[7:]
+            )
             for r in rows
         ]
 
