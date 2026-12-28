@@ -16,6 +16,10 @@ from src.providers.provider import safe_model
 from src.utils.logjson import JsonFormatter
 
 CANARIES = ("CANARY-RESPONSE", "CANARY-REASONING", "CANARY-PROMPT", "CANARY-BODY", "canary.example.invalid", "CANARY-SECRET")
+# the provider logger namespaces (component names without the "recall." prefix); only these get strict checks
+PROVIDER_COMPONENTS = frozenset({
+    "provider-ollama", "provider-openrouter", "provider-chatgpt-subscription", "provider-claude-subscription",
+})
 MESSAGES = [{"role": "user", "content": "CANARY-PROMPT"}]
 
 
@@ -44,16 +48,39 @@ class _Capture:
 
 class LogEventTests(unittest.TestCase):
     def assertSafe(self, capture: _Capture) -> list[dict]:
-        records = capture.records()
-        self.assertTrue(records)
+        """Canaries are scanned in every record; structure is checked only in provider-namespace records."""
         for canary in CANARIES:
             self.assertNotIn(canary, capture.text)
+        records = [r for r in capture.records() if r["component"] in PROVIDER_COMPONENTS]
+        self.assertTrue(records, "no provider log record was captured")
         for record in records:
             self.assertNotIn("args", record)
             self.assertNotIn("dropped_fields", record)
-            self.assertNotIn("\\n", record["event"])
+            self.assertNotIn("\n", record["event"])
             self.assertEqual(record["event"], record["event"].strip())
         return records
+
+    def test_unrelated_component_logs_do_not_affect_provider_checks(self):
+        provider_logger = logging.getLogger("recall.provider-ollama")
+        with _Capture() as cap:
+            logging.getLogger("recall.memory").info("memory: %s", "unrelated formatted text")
+            provider_logger.info("llm response")
+        self.assertIn("args", cap.records()[0])
+        self.assertEqual([r["event"] for r in self.assertSafe(cap)], ["llm response"])
+
+    def test_malformed_provider_record_fails(self):
+        provider_logger = logging.getLogger("recall.provider-openrouter")
+        for emit in (lambda: provider_logger.info("llm response %s", "formatted"),
+                     lambda: provider_logger.info("llm\nresponse"),
+                     lambda: provider_logger.info("llm response", extra={"not_allowed": 1})):
+            with self.subTest(), _Capture() as cap:
+                emit()
+                with self.assertRaises(AssertionError):
+                    self.assertSafe(cap)
+        with _Capture() as cap:
+            logging.getLogger("recall.memory").info("only unrelated")
+            with self.assertRaises(AssertionError):
+                self.assertSafe(cap)
 
     def status_error(self, status: int) -> httpx.HTTPStatusError:
         request = httpx.Request("POST", "https://canary.example.invalid/api")
