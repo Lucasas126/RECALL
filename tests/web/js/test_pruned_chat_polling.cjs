@@ -22,10 +22,11 @@ function harness(total) {
     api: async (url) => { calls.push(url); throw gone; },
     isGenerating: () => false, liveSyncDelay: () => 0, queueIsOpen: () => true, rememberLiveSummary() {}, liveSyncAction: () => "none",
     refreshMessageQueue: undefined, liveSyncClose() {}, clearTimeout() {}, taskPollTimer: 0, chatGoneBusy: false, isQueueChange: () => false,
+    IS_PANE: false, chatsLegacy: true, paneChat: {}, chatWatch: { confirmed: () => false }, SplitView: undefined,
     messageQueueForOpenChat: () => state.messageQueue, vanishedEmptyChat: undefined,
   });
-  vm.runInContext(`${grab("vanishedEmptyChat")}\n${pruned}\n${grab("chatGone")}\n${grab("liveSyncStream")}\n${grab("liveSyncCheck")}\n${grab("refreshMessageQueue")}\n`
-    + "this.chatGone = chatGone; this.chatPruned = chatPruned; this.liveSyncStream = liveSyncStream; this.liveSyncCheck = liveSyncCheck; this.refreshMessageQueue = refreshMessageQueue;", context);
+  vm.runInContext(`${grab("vanishedEmptyChat")}\n${pruned}\n${grab("chatGone")}\n${grab("liveSyncStream")}\n${grab("chatLive")}\n${grab("liveSyncCheck")}\n${grab("refreshMessageQueue")}\n`
+    + "this.chatGone = chatGone; this.chatPruned = chatPruned; this.liveSyncStream = liveSyncStream; this.chatLive = chatLive; this.liveSyncCheck = liveSyncCheck; this.refreshMessageQueue = refreshMessageQueue;", context);
   return context;
 }
 

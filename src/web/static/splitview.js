@@ -831,7 +831,7 @@
         if (index < 0) return;
         const { action } = event.data;
         const request = filesRequest(event.data);
-        if (action === "ready") pushLayout(entry[1]);
+        if (action === "ready") { pushLayout(entry[1]); api.paneReady?.(split.panes[index]); }
         else if (request) {
           if (!visibleSplit()) return;
           if (request.action === "toggle") root.FilePanel?.toggleShared?.();
@@ -884,6 +884,14 @@
           try { node.frame.contentWindow?.postMessage({ type: MESSAGE_TYPE, ...message }, root.location.origin); } catch { /* frame not ready */ }
         });
       };
+      // a message for the pane that shows this chat (same origin only)
+      api.relay = (agentId, chatId, message) => {
+        const pane = split.panes.find((p) => p.agentId === agentId && p.chatId === chatId);
+        const node = pane && nodes.get(pane.id);
+        if (!node) return;
+        try { node.frame.contentWindow?.postMessage({ type: MESSAGE_TYPE, ...message }, root.location.origin); } catch { /* frame not ready */ }
+      };
+      api.visible = visibleSplit;
       api.decorate = decorate;
       api.relabel = relabel;
       // after login: bring back the panes of this user (only agents they still have)

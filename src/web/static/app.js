@@ -15307,14 +15307,15 @@ document.addEventListener("keydown", (event) => {
 // Only the top-level visible page opens it; split panes get the same notices and the health from it by postMessage (same
 // origin), so a split costs one stream. While it is open and healthy the list polls below slow down; closed, broken,
 // unsupported or hidden, they return to their original intervals, so a missed notice costs at most the old delay.
-const USER_EVENTS_URL = "/api/events";
+const USER_EVENTS_URL = "/api/events?chats=1";   // `chats=1`: the same stream also follows the chats on screen (see createChatWatch)
+const USER_EVENTS_READY_MS = 5000;         // a stream that says nothing of `ready` this long comes from a server without chat subscriptions
 const USER_EVENT_KINDS = ["chats", "agents", "invitations", "preferences", "tasks", "processes"];
 const USER_EVENTS_DEBOUNCE_MS = 200;
 const USER_EVENTS_MIN_GAP_MS = 1000;       // between two flushes: a busy reply must not turn into a request storm
 const USER_EVENTS_BACKOFF_MS = [2000, 5000, 15000, 30000, 60000, 120000];
 const USER_EVENTS_STABLE_MS = 30000;       // a stream that lived this long was healthy: its end starts the backoff over
+const CHAT_WATCH_URL = "/api/events/chats";
 const USER_EVENTS_PANE_FRESH_MS = 20000;   // a pane trusts the owner's "healthy" this long
-const USER_EVENTS_MAX_PANES = 2;           // more panes: their chat streams and this one would leave the browser few of its 6 connections to one server
 const CHAT_LIST_PUSH_POLL_MS = 30000;
 const INVITATIONS_PUSH_POLL_MS = 60000;
 const IDLE_PUSH_POLL_MS = 30000;           // the idle looks at tasks and processes while the stream is healthy
@@ -15373,8 +15374,182 @@ function paneEventsMessage(event, { origin, parent }) {
   return { healthy: data.healthy === true, kinds: Array.isArray(data.kinds) ? data.kinds.filter((kind) => USER_EVENT_KINDS.includes(kind)) : [] };
 }
 
+// ---- the chats on screen, over the same stream: one `POST /api/events/chats` names up to four chats (one per slot) under a
+// generation number; their notices come back on the stream as `{slot, generation, kinds | gone}`. The ids never travel on the
+// stream: a notice is resolved here through the generation it carries. A chat is "confirmed" once the server accepted it;
+// until then (and whenever it is not) the page polls at the normal fast rate.
+const CHAT_WATCH_SLOTS = 4;
+const CHAT_WATCH_BLOCK_MS = 30000;         // a chat the server refused is not asked for again this long
+const CHAT_WATCH_HISTORY = 8;              // generations kept to resolve late notices
+const CHAT_NOTICE_KINDS = ["renamed", "deleted", "queue", "turn", "reply_started", "reply_done"];
+
+const watchKey = (chat) => `${chat.agentId}/${chat.chatId}`;
+
+// The chats to subscribe (pure): each once, at most CHAT_WATCH_SLOTS, the focused one always kept, order unchanged.
+function watchedChats(chats, focusKey) {
+  const seen = new Set();
+  const unique = chats.filter((chat) => !seen.has(watchKey(chat)) && seen.add(watchKey(chat)));
+  if (unique.length <= CHAT_WATCH_SLOTS) return unique;
+  const keep = new Set(unique.filter((chat) => watchKey(chat) === focusKey));
+  for (const chat of unique) if (keep.size < CHAT_WATCH_SLOTS) keep.add(chat);
+  return unique.filter((chat) => keep.has(chat));
+}
+
+// What a notice makes a page do (pure): read the queue and/or check the chat. A queue change never hides a turn and the reverse.
+function chatNoticeActions(kinds) {
+  const known = kinds.filter((kind) => CHAT_NOTICE_KINDS.includes(kind) || kind === "gone");
+  return { queue: known.includes("queue"), check: known.some((kind) => kind !== "queue") };
+}
+
+// The subscription's lifecycle with everything it touches passed in.
+// env = { wanted() -> {chats, focus}, post(body) -> Promise<{status}>, now, random,
+//         onNotice(chat, kinds), onConfirmed([{chat, recovered}]), onLost([chat]), onBroken() }
+// `recovered`: the chat was unwatched for a while (stream gap, refused, access lost): the page reads what it may have missed.
+function createChatWatch(env) {
+  let handle = null;
+  let epoch = 0;                    // one per connection: answers and notices of an older one are ignored
+  let generation = 0;
+  let running = null;               // the epoch whose reconcile loop is running
+  let dirty = false;
+  let applied = [];                 // what the server holds for this handle
+  let confirmedKeys = new Set();
+  let failures = 0;
+  let retryAt = 0;
+  const history = new Map();        // generation -> chats by slot
+  const parked = new Map();         // key -> when it may be asked for again
+  const recover = new Set();
+
+  const same = (a, b) => a.length === b.length && a.every((chat, i) => watchKey(chat) === watchKey(b[i]));
+  const wanted = () => {
+    const { chats, focus } = env.wanted();
+    return watchedChats(chats, focus).filter((chat) => !(parked.get(watchKey(chat)) > env.now()));
+  };
+  const refusal = (status) => status === 404 || status === 400 || status === 422;
+
+  async function post(chats) {
+    generation += 1;
+    history.set(generation, chats);
+    for (const old of [...history.keys()]) if (old <= generation - CHAT_WATCH_HISTORY) history.delete(old);
+    const mine = epoch;
+    let status = 0;
+    try { status = (await env.post({ handle, generation, slots: chats.map((chat, slot) => ({ slot, agent_id: chat.agentId, chat_id: chat.chatId })) })).status; } catch { /* a network failure is a failed post */ }
+    return mine === epoch ? status : null;   // null: the connection changed meanwhile
+  }
+  function adopt(list) {
+    const before = confirmedKeys;
+    applied = list;
+    confirmedKeys = new Set(list.map(watchKey));
+    failures = 0;
+    const items = list.filter((chat) => !before.has(watchKey(chat))).map((chat) => ({ chat, recovered: recover.delete(watchKey(chat)) }));
+    if (items.length) env.onConfirmed(items);
+  }
+  function failed() {
+    failures += 1;
+    retryAt = env.now() + userEventsBackoff(failures, env.random);
+  }
+  async function reconcile() {
+    const list = wanted();
+    if (same(list, applied)) return;
+    const status = await post(list);
+    if (status === null) return;
+    if (status === 204) return adopt(list);
+    if (status === 409) return env.onBroken();
+    if (!refusal(status) || !list.length) return failed();
+    // one chat the server refuses must not take the others down: add them one at a time, park the refused
+    const accepted = [];
+    const refused = [];
+    for (const chat of list) {
+      const one = list.length === 1 ? status : await post([...accepted, chat]);
+      if (one === null) return;
+      if (one === 204) accepted.push(chat);
+      else if (refusal(one)) { refused.push(chat); parked.set(watchKey(chat), env.now() + CHAT_WATCH_BLOCK_MS); recover.add(watchKey(chat)); }
+      else return failed();
+    }
+    if (!accepted.length && applied.length) {   // release what the server still holds for the earlier layout
+      const released = await post([]);
+      if (released === null) return;
+      if (released !== 204) return failed();
+    }
+    adopt(accepted);
+    env.onLost(refused);
+  }
+  const lose = (keys) => {
+    const chats = applied.filter((chat) => keys.has(watchKey(chat)));
+    for (const key of keys) { confirmedKeys.delete(key); recover.add(key); }
+    if (chats.length) env.onLost(chats);
+    return chats;
+  };
+
+  return {
+    async sync() {
+      if (!handle) return;
+      if (running === epoch) { dirty = true; return; }
+      if (env.now() < retryAt) return;
+      const mine = epoch;
+      running = mine;
+      try {
+        do { dirty = false; await reconcile(); } while (dirty && mine === epoch);
+      } finally { if (running === mine) running = null; }
+    },
+    setHandle(next) {
+      epoch += 1;
+      handle = next;
+      generation = 0;
+      applied = [];
+      confirmedKeys = new Set();
+      history.clear();
+      parked.clear();
+      failures = retryAt = 0;
+      return this.sync();
+    },
+    clear() {   // the connection is gone: nothing is confirmed, and what each chat missed is read when it is watched again
+      lose(new Set(confirmedKeys));
+      epoch += 1;
+      handle = null;
+      applied = [];
+      history.clear();
+      parked.clear();
+    },
+    notices(list) {
+      for (const notice of list) {
+        const chat = history.get(notice?.generation)?.[notice?.slot];
+        if (!chat || !confirmedKeys.has(watchKey(chat))) continue;   // a chat no longer on screen, or a generation never posted
+        if (notice.gone === true) {   // access was lost: revalidate the chat and ask for it again later
+          const key = watchKey(chat);
+          lose(new Set([key]));
+          applied = applied.filter((one) => watchKey(one) !== key);
+          parked.set(key, env.now() + CHAT_WATCH_BLOCK_MS);
+          env.onNotice(chat, ["gone"]);
+          continue;
+        }
+        const kinds = Array.isArray(notice.kinds) ? notice.kinds.filter((kind) => CHAT_NOTICE_KINDS.includes(kind)) : [];
+        if (kinds.length) env.onNotice(chat, kinds);
+      }
+    },
+    confirmed: (key) => confirmedKeys.has(key),
+    epoch: () => epoch,
+  };
+}
+
+// A message from the page that owns the layout about the chat a pane shows (pure), or null for anything else: same origin,
+// that parent window, this person. `chat-live`: the chat is (not) followed by the stream; `chat-notice`: what changed in it.
+function paneChatMessage(event, { origin, parent, user }) {
+  const data = event?.data;
+  if (event?.origin !== origin || event.source !== parent || data?.type !== "recall-split") return null;
+  if (data.action !== "chat-notice" && data.action !== "chat-live") return null;
+  if (!user || data.user !== user || !Number.isInteger(data.conn)) return null;
+  if (typeof data.agentId !== "string" || !data.agentId || typeof data.chatId !== "string" || !data.chatId) return null;
+  const base = { action: data.action, conn: data.conn, agentId: data.agentId, chatId: data.chatId };
+  if (data.action === "chat-live") {
+    return { ...base, live: data.live === true, ...(data.recovered === true ? { recovered: true } : {}), ...(data.legacy === true ? { legacy: true } : {}) };
+  }
+  const kinds = Array.isArray(data.kinds) ? data.kinds.filter((kind) => CHAT_NOTICE_KINDS.includes(kind) || kind === "gone") : [];
+  return kinds.length ? { ...base, kinds } : null;
+}
+
 // The stream's lifecycle with everything it touches passed in (tests drive it with a fake EventSource and clock):
-// env = { wanted() -> session key or null, open(url) -> EventSource, now, setTimeout, clearTimeout, random, onChange(kinds), onHealth(healthy) }
+// env = { wanted() -> session key or null, open(url) -> EventSource, now, setTimeout, clearTimeout, random, onChange(kinds), onHealth(healthy),
+//         optional: onReady(handle), onChat(notices), onDown() (the connection ended), onLegacy() (no `ready`: an older server) }
 function createUserEvents(env) {
   let source = null;
   let key = null;
@@ -15385,6 +15560,7 @@ function createUserEvents(env) {
   let everOpened = false;
   let catchUp = false;
   let timer = null;
+  let readyTimer = null;
   let lastFlush = -Infinity;
   const pending = new Set();
 
@@ -15396,8 +15572,11 @@ function createUserEvents(env) {
   const close = () => {
     const old = source;
     source = null;
+    env.clearTimeout(readyTimer);
+    readyTimer = null;
     setHealthy(false);
     old?.close();
+    if (old) env.onDown?.();
   };
   const reset = () => {  // logout or another session: nothing carries over
     close();
@@ -15438,7 +15617,24 @@ function createUserEvents(env) {
       setHealthy(true);
       if (catchUp) { catchUp = false; queue(USER_EVENT_KINDS); }  // everything that could have changed while it was away
       everOpened = true;
+      env.clearTimeout(readyTimer);
+      readyTimer = env.setTimeout(() => { if (source === opened) env.onLegacy?.(); }, USER_EVENTS_READY_MS);
     };
+    opened.addEventListener("ready", (event) => {
+      if (source !== opened) return;
+      let handle = null;
+      try { handle = JSON.parse(event.data)?.handle; } catch { /* a malformed notice is ignored */ }
+      if (typeof handle !== "string" || !handle) return;
+      env.clearTimeout(readyTimer);
+      readyTimer = null;
+      env.onReady?.(handle);
+    });
+    opened.addEventListener("chat", (event) => {
+      if (source !== opened) return;
+      let notices = [];
+      try { notices = JSON.parse(event.data)?.notices ?? []; } catch { /* a malformed notice is ignored */ }
+      if (Array.isArray(notices)) env.onChat?.(notices);
+    });
     opened.addEventListener("change", (event) => {
       if (source !== opened) return;
       let kinds = [];
@@ -15463,6 +15659,7 @@ function createUserEvents(env) {
       open();
     },
     stop: reset,
+    recycle() { if (source) failed(source); },   // this connection cannot be used (its subscription was refused as stale): start over with backoff
     online() { retryAt = 0; },  // the network is back: no reason to wait out the backoff
   };
 }
@@ -15477,8 +15674,7 @@ let invitationsAt = 0;
 let deferredEvents = null;   // { session, kinds }: notices held back while a title or the settings are being edited
 const paneEvents = { healthy: false, at: 0 };
 const userEvents = IS_PANE ? null : createUserEvents({
-  wanted: () => (state.user && !document.hidden && navigator.onLine !== false && typeof EventSource !== "undefined"
-    && (globalThis.SplitView?.state?.()?.panes?.length ?? 0) <= USER_EVENTS_MAX_PANES ? state.session : null),
+  wanted: () => (state.user && !document.hidden && navigator.onLine !== false && typeof EventSource !== "undefined" ? state.session : null),
   open: (url) => new EventSource(url),
   now: () => Date.now(),
   setTimeout: (fn, ms) => setTimeout(fn, ms),
@@ -15486,7 +15682,60 @@ const userEvents = IS_PANE ? null : createUserEvents({
   random: () => Math.random(),
   onChange: (kinds, session) => { globalThis.SplitView?.broadcast?.({ action: "events", healthy: true, kinds }); runUserEvents(kinds, session); },
   onHealth: (healthy) => { if (!healthy) globalThis.SplitView?.broadcast?.({ action: "events", healthy: false, kinds: [] }); },
+  onReady: (handle) => { chatsLegacy = false; void chatWatch.setHandle(handle); },
+  onChat: (notices) => chatWatch.notices(notices),
+  onDown: () => chatWatch.clear(),
+  onLegacy: () => { chatsLegacy = true; for (const pane of globalThis.SplitView?.state?.().panes ?? []) relayChatLive(pane); },   // no `ready` in time: a server without chat subscriptions
 });
+let chatsLegacy = false;      // the stream is open but never offered chat subscriptions: every page keeps its own per-chat stream
+const chatWatch = IS_PANE ? null : createChatWatch({
+  wanted: watchLayout,
+  post: async (body) => {
+    const res = await fetch(CHAT_WATCH_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    return { status: res.status };
+  },
+  now: () => Date.now(),
+  random: () => Math.random(),
+  onNotice: dispatchChatNotice,
+  onConfirmed: (items) => { for (const { chat, recovered } of items) chatConfirmed(chat, recovered); },
+  onLost: (chats) => { for (const chat of chats) relayChatLive(chat); },
+  onBroken: () => userEvents.recycle(),
+});
+
+// The chats this top-level page asks the server to follow: the panes of a visible split (the page's own chat is hidden
+// behind them and is not followed), otherwise the page's own chat.
+function watchLayout() {
+  const split = globalThis.SplitView;
+  if (split?.visible?.()) {
+    const panes = split.state().panes;
+    return { chats: panes.map((pane) => ({ agentId: pane.agentId, chatId: pane.chatId })), focus: split.state().focus };
+  }
+  const own = state.user && state.agentId && state.chatId && !chatPruned(state.agentId, state.chatId) ? [{ agentId: state.agentId, chatId: state.chatId }] : [];
+  return { chats: own, focus: null };
+}
+
+const isOwnChat = (chat) => !globalThis.SplitView?.visible?.() && chat.agentId === state.agentId && chat.chatId === state.chatId;
+
+// Tells the pane showing `chat` (or all, for no chat) whether the stream follows it now.
+function relayChatLive(chat, recovered = false) {
+  if (!state.user) return;
+  const split = globalThis.SplitView;
+  const base = { action: "chat-live", user: state.user.id, conn: chatWatch.epoch(), legacy: chatsLegacy };
+  split?.relay?.(chat.agentId, chat.chatId, { ...base, agentId: chat.agentId, chatId: chat.chatId, live: chatWatch.confirmed(watchKey(chat)), recovered });
+}
+
+if (!IS_PANE && globalThis.SplitView) globalThis.SplitView.paneReady = (pane) => { if (pane) relayChatLive(pane); };   // a frame that loads after the subscription was confirmed hears of it
+
+function chatConfirmed(chat, recovered) {
+  if (isOwnChat(chat)) chatLiveChanged(recovered);
+  else relayChatLive(chat, recovered);
+}
+
+function dispatchChatNotice(chat, kinds) {
+  if (isOwnChat(chat)) { applyChatNotice(kinds); return; }
+  if (!state.user) return;
+  globalThis.SplitView?.relay?.(chat.agentId, chat.chatId, { action: "chat-notice", user: state.user.id, conn: chatWatch.epoch(), agentId: chat.agentId, chatId: chat.chatId, kinds });
+}
 
 function userEventsHealthy() {
   if (IS_PANE) return paneEvents.healthy && Date.now() - paneEvents.at < USER_EVENTS_PANE_FRESH_MS;
@@ -15511,6 +15760,8 @@ function runUserEvents(kinds, session = state.session) {
 
 if (IS_PANE) {
   window.addEventListener("message", (event) => {
+    const chatMessage = paneChatMessage(event, { origin: window.location.origin, parent: window.parent, user: state.user?.id });
+    if (chatMessage) { paneChatReceived(chatMessage); return; }
     const message = paneEventsMessage(event, { origin: window.location.origin, parent: window.parent });
     if (!message) return;
     paneEvents.healthy = message.healthy;
@@ -15569,10 +15820,51 @@ function liveSyncClose() {
   liveSync.sourceKey = null;
 }
 
-// Keeps the stream matching the open chat: one while the tab is visible, none otherwise.
+// The open chat is followed by the person's one event stream (see createChatWatch): this page's own chat when it owns the
+// view, the pane's chat through its parent. Only a server without chat subscriptions keeps the per-chat stream below.
+const paneChat = { conn: 0, live: false, legacy: false, key: null };
+
+function chatLive() {
+  if (liveSync.source) return true;
+  if (!state.agentId || !state.chatId) return false;
+  const key = chatKey(state.agentId, state.chatId);
+  return IS_PANE ? paneChat.live && paneChat.key === key : chatWatch.confirmed(key);
+}
+
+// The chat just became followed (or followed again): read what the connection may not have told.
+function chatLiveChanged(recovered) {
+  void refreshMessageQueue();
+  if (recovered || Date.now() - liveSync.last > LIVE_SYNC_MS) void liveSyncCheck(true);
+}
+
+// What a batch of notices for the open chat makes this page do: a queue change and a stored turn in one batch do both.
+function applyChatNotice(kinds) {
+  const actions = chatNoticeActions(kinds);
+  if (actions.queue) void refreshMessageQueue();
+  if (actions.check) void liveSyncCheck(true);
+}
+
+// A pane hears from its parent whether (and what) its chat is followed. Older connections' messages are ignored.
+function paneChatReceived(message) {
+  if (message.conn < paneChat.conn) return;
+  paneChat.conn = message.conn;
+  const key = chatKey(message.agentId, message.chatId);
+  if (message.action === "chat-live") {
+    paneChat.legacy = message.legacy === true;
+    paneChat.live = message.live === true;
+    paneChat.key = key;
+    if (!message.live && !message.legacy) return;
+    if (message.live && key === chatKey(state.agentId, state.chatId)) chatLiveChanged(message.recovered === true);
+    return;
+  }
+  if (paneChat.key !== key || key !== chatKey(state.agentId, state.chatId)) return;   // `gone` arrives after the chat stopped being live
+  applyChatNotice(message.kinds);
+}
+
+// Keeps the per-chat stream only where the server has no chat subscriptions.
 function liveSyncStream() {
-  // every open chat: other members of a shared agent, or the same person on another device or tab
-  const key = state.user && state.chatId && !document.hidden && !chatPruned(state.agentId, state.chatId) ? chatKey(state.agentId, state.chatId) : null;
+  const legacy = IS_PANE ? paneChat.legacy : chatsLegacy;
+  const key = legacy && state.user && state.chatId && !document.hidden && (IS_PANE || !globalThis.SplitView?.visible?.()) && !chatPruned(state.agentId, state.chatId) ? chatKey(state.agentId, state.chatId) : null;
   if (liveSync.sourceKey !== key) liveSyncClose();
   if (!key || liveSync.source || Date.now() < liveSync.retryAt || typeof EventSource === "undefined") return;
   const agentId = state.agentId;
@@ -15604,10 +15896,11 @@ function rememberLiveSummary(agentId, chatId, chat) {
 
 async function liveSyncCheck(pushed = false) {
   if (document.hidden || !state.user || !state.chatId || state.modelBusy || liveSync.busy) return;
+  if (!IS_PANE && globalThis.SplitView?.visible?.()) return;   // the page's own chat is hidden behind the columns: its panes look after theirs
   if (chatPruned(state.agentId, state.chatId)) return;
   const agentId = state.agentId;
   const chatId = state.chatId;
-  if (!pushed && Date.now() - liveSync.last < liveSyncDelay(Boolean(liveSync.source))) return;
+  if (!pushed && Date.now() - liveSync.last < liveSyncDelay(chatLive())) return;
   // this page's own reply is running: its reader owns the view and the answer would be dropped below; the end of the reply
   // settles the summary (rememberLiveSummary) and a change after it still comes as its own notice or poll
   if (isGenerating(agentId, chatId)) return;
@@ -15632,6 +15925,7 @@ async function liveSyncCheck(pushed = false) {
 
 setInterval(() => {
   liveSyncStream();
+  void chatWatch?.sync();   // the chats on screen may have changed (opened, replaced, a pane moved on)
   liveSyncCheck();
 }, LIVE_SYNC_MS);
 document.addEventListener("visibilitychange", () => { if (document.hidden) liveSyncClose(); });

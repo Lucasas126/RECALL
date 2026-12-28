@@ -8,7 +8,7 @@ const vm = require("node:vm");
 
 const source = readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", "app.js"), "utf8");
 const block = source.slice(source.indexOf("const USER_EVENTS_URL"), source.indexOf("// the chat list shows which chats are working"));
-const code = `const PANE_LIST_EVERY = 5;\n${block}\nthis.api = { userEventsBackoff, listPollDue, userEventActions, paneEventsMessage, createUserEvents, idleLookDelay, readRecently, MAX: USER_EVENTS_MAX_PANES };`;
+const code = `const PANE_LIST_EVERY = 5;\n${block}\nthis.api = { userEventsBackoff, listPollDue, userEventActions, paneEventsMessage, createUserEvents, idleLookDelay, readRecently };`;
 const { api } = (() => { const context = vm.createContext({}); vm.runInContext(code, context); return context; })();
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
@@ -43,7 +43,7 @@ test("one stream opens on the first sync and the first open is not a catch-up", 
   const h = harness();
   h.events.sync(); h.events.sync();
   assert.equal(FakeSource.all.length, 1);
-  assert.equal(FakeSource.all[0].url, "/api/events");
+  assert.equal(FakeSource.all[0].url, "/api/events?chats=1");
   h.last().open();
   h.advance(5000);
   assert.deepEqual(h.log.changes, []);
@@ -260,8 +260,71 @@ test("split relay: a pane accepts only its owner page, same origin, the events a
   assert.deepEqual(plain(accept({ ...ok, data: { ...ok.data, healthy: false, kinds: "x" } })), { healthy: false, kinds: [] });
 });
 
-test("more panes than the cap leaves no stream (the owner keeps its original polls)", () => {
-  assert.equal(api.MAX, 2);
+test("the stream has no pane cap: a wanted session opens it whatever the layout", () => {
+  assert.equal(source.includes("USER_EVENTS_MAX_PANES"), false);
+});
+
+function hooked() {
+  const calls = [];
+  const h = harness();
+  h.hooks = calls;
+  return { h, calls };
+}
+
+test("ready, chat notices, the end of the connection and a missing ready reach their hooks; stale sources are ignored", () => {
+  FakeSource.all = [];
+  const calls = [];
+  const clock = { now: 1000000, timers: [] };
+  const events = api.createUserEvents({
+    wanted: () => "s1", open: (url) => new FakeSource(url), now: () => clock.now,
+    setTimeout: (fn, ms) => { const t = { fn, at: clock.now + ms }; clock.timers.push(t); return t; },
+    clearTimeout: (t) => { clock.timers = clock.timers.filter((x) => x !== t); }, random: () => 0.5,
+    onChange() {}, onHealth() {},
+    onReady: (handle) => calls.push(["ready", handle]), onChat: (notices) => calls.push(["chat", plain(notices)]),
+    onDown: () => calls.push(["down"]), onLegacy: () => calls.push(["legacy"]),
+  });
+  const advance = (ms) => { clock.now += ms; for (const t of clock.timers.filter((x) => x.at <= clock.now)) { clock.timers = clock.timers.filter((x) => x !== t); t.fn(); } };
+  events.sync();
+  const first = FakeSource.all[0];
+  first.open();
+  first.listeners.ready({ data: JSON.stringify({ handle: "h1" }) });
+  first.listeners.ready({ data: "not json" });
+  first.listeners.chat({ data: JSON.stringify({ notices: [{ slot: 0, generation: 1, kinds: ["queue"] }] }) });
+  first.listeners.chat({ data: "{}" });
+  advance(10000);
+  assert.deepEqual(calls, [["ready", "h1"], ["chat", [{ slot: 0, generation: 1, kinds: ["queue"] }]], ["chat", []]]);
+  first.fail();
+  assert.deepEqual(calls.slice(3), [["down"]]);
+  first.listeners.chat({ data: JSON.stringify({ notices: [{ slot: 0, generation: 1, kinds: ["turn"] }] }) });
+  assert.equal(calls.length, 4, "a closed connection's late notices are dropped");
+  advance(2000); events.sync();
+  FakeSource.all[1].open();
+  advance(5000);
+  assert.deepEqual(calls.slice(4), [["legacy"]], "an open stream that never says ready is an older server");
+});
+
+test("a stream that says ready never reports legacy, and a refused subscription recycles the connection with backoff", () => {
+  FakeSource.all = [];
+  const calls = [];
+  const clock = { now: 1000000, timers: [] };
+  const events = api.createUserEvents({
+    wanted: () => "s1", open: (url) => new FakeSource(url), now: () => clock.now,
+    setTimeout: (fn, ms) => { const t = { fn, at: clock.now + ms }; clock.timers.push(t); return t; },
+    clearTimeout: (t) => { clock.timers = clock.timers.filter((x) => x !== t); }, random: () => 0.5,
+    onChange() {}, onHealth() {}, onReady: () => {}, onLegacy: () => calls.push("legacy"), onDown: () => calls.push("down"),
+  });
+  const advance = (ms) => { clock.now += ms; for (const t of clock.timers.filter((x) => x.at <= clock.now)) { clock.timers = clock.timers.filter((x) => x !== t); t.fn(); } };
+  events.sync(); FakeSource.all[0].open();
+  FakeSource.all[0].listeners.ready({ data: JSON.stringify({ handle: "h" }) });
+  advance(10000);
+  assert.deepEqual(calls, []);
+  events.recycle();
+  assert.deepEqual(calls, ["down"]);
+  assert.equal(FakeSource.all[0].closed, true);
+  events.sync();
+  assert.equal(FakeSource.all.length, 1, "waits out the backoff");
+  advance(2000); events.sync();
+  assert.equal(FakeSource.all.length, 2);
 });
 
 // runUserEvents with the page's refreshes replaced by counters
