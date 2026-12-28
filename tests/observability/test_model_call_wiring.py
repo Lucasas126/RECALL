@@ -21,6 +21,7 @@ from src.providers.cancellation import CancellationToken, GenerationCancelled
 from src.providers.provider import LLMProvider
 from src.providers.routing import provider_for
 from src.service.chat import ChatService
+from tests.agent import test_associative_parallel as parallel
 from tests.agent import test_compaction
 from tests.support.auth_helpers import TEST_PASSWORD_HASH
 from tests.tasks import test_service_steering as steering
@@ -173,6 +174,34 @@ class AssociativeTests(RecordingCase):
         next(stream)
         stream.close()
         self.assertEqual(self.functions(), [(CallFunction.ASSOCIATIVE, CallOutcome.ABANDONED)])
+
+
+class PausedReplyTests(RecordingCase, parallel.ParallelRecallTests):
+    """A reply paused for a memory hit is closed by the agent: the cut call is abandoned, the continuation is ok."""
+
+    def setUp(self) -> None:
+        RecordingCase.setUp(self)
+        parallel.ParallelRecallTests.setUp(self)
+        self.agent.provider = observed(self.provider)
+
+    def test_the_cut_call_is_abandoned_and_the_continuation_recorded(self) -> None:
+        written = threading.Event()
+
+        def first_call(cancellation):
+            yield "content", "Partial."
+            written.set()
+            yield from self._wait_for_cancel(cancellation)
+
+        def recall(agent, user_input, cancellation, history=None, chat_id=None):
+            self.assertTrue(written.wait(3))
+            return parallel.HINT, 1
+
+        self._model(first_call)
+        with patch("src.agent.agent.associative.recall", side_effect=recall):
+            list(self.agent.invoke("What is my cat called?"))
+        self.assertEqual(
+            self.functions(), [(CallFunction.CHAT_TURN, CallOutcome.CANCELLED), (CallFunction.CHAT_TURN, CallOutcome.OK)],
+        )
 
 
 class EmbeddingTests(RecordingCase):
