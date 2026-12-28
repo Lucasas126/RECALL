@@ -474,6 +474,7 @@ class _LiveTask:
 
     approvals: int = 0  # approval requests of this run so far
     seen: dict = field(default_factory=dict)  # (backend, folder) -> [first_ts, last_ts, calls] not yet written to the record
+    known: set = field(default_factory=set)  # (backend, folder) pairs already noted; never cleared, so only a new one flushes at once
     seen_flushed: float = 0.0  # monotonic time of the last write of `seen`
     closeout_started: float = 0.0  # monotonic start of the current (or last) closeout attempt; 0 = no closeout yet
     closeout_used: int = 0  # closeout attempts made
@@ -634,7 +635,8 @@ class TaskManager:
             return
         now = _now()
         with live.guard:
-            fresh = (backend, folder) not in live.seen
+            fresh = (backend, folder) not in live.known
+            live.known.add((backend, folder))
             entry = live.seen.setdefault((backend, folder), [now, now, 0])
             entry[1] = now
             entry[2] += 1

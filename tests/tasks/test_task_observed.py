@@ -1,0 +1,94 @@
+"""Folders a task's worker works in, recorded in the task record."""
+from __future__ import annotations
+
+from unittest.mock import patch
+
+from tests.tasks import test_subagents_async as base
+from src.service import task_git
+from src.service.tasks import OBSERVE_FLUSH_SECONDS
+
+USER = base.USER
+
+
+class ObservedFolderTests(base.AsyncFixture):
+    def setUp(self) -> None:
+        super().setUp()
+        self.child_behavior = "slow"
+        self.live = self.start()
+        self.addCleanup(self.finish)
+
+    def finish(self) -> None:
+        self.release_child.set()
+        base.until(lambda: self.live.done.is_set())
+
+    def observed(self) -> list[dict]:
+        return self.record(self.live.task_id).get("observed", [])
+
+    def see(self, folder: str, backend: str = "box", times: int = 1) -> None:
+        for _ in range(times):
+            self.manager._observe(USER, self.live.task_id, backend, folder)
+
+    def test_many_calls_in_a_known_folder_do_not_write_every_time(self) -> None:
+        self.see("proj")
+        with patch.object(self.manager.store, "update", wraps=self.manager.store.update) as update:
+            self.see("proj", times=200)
+        self.assertEqual(update.call_count, 0)
+        self.assertEqual(self.observed()[0]["count"], 1)  # the rest waits for the next flush
+
+    def test_a_new_folder_is_written_at_once_and_counts_merge(self) -> None:
+        self.see("proj", times=3)
+        self.see("other")
+        entries = {e["folder"]: e for e in self.observed()}
+        self.assertEqual(entries["proj"]["count"], 3)
+        self.assertEqual(entries["other"]["count"], 1)
+        self.assertEqual(set(entries["proj"]), {"backend", "folder", "first_ts", "last_ts", "count"})
+
+    def test_a_known_folder_is_flushed_again_after_the_interval(self) -> None:
+        self.see("proj")
+        self.see("proj", times=4)
+        with patch("src.service.tasks.monotonic", lambda: self.live_seen_time() + OBSERVE_FLUSH_SECONDS + 1):
+            self.see("proj")
+        self.assertEqual(self.observed()[0]["count"], 6)
+
+    def live_seen_time(self) -> float:
+        return self.manager._live[(USER, self.live.task_id)].seen_flushed
+
+    def test_the_cap_keeps_the_first_folders(self) -> None:
+        for number in range(task_git.MAX_FOLDERS + 5):
+            self.see(f"p{number}")
+        entries = self.observed()
+        self.assertEqual(len(entries), task_git.MAX_FOLDERS)
+        self.assertEqual(entries[0]["folder"], "p0")
+        self.assertNotIn(f"p{task_git.MAX_FOLDERS}", [e["folder"] for e in entries])
+
+    def test_the_same_folder_on_two_backends_is_two_entries(self) -> None:
+        self.see("proj", "one")
+        self.see("proj", "two")
+        self.assertEqual({(e["backend"], e["folder"]) for e in self.observed()}, {("one", "proj"), ("two", "proj")})
+
+    def test_the_folders_survive_a_new_store_and_the_end_of_the_task(self) -> None:
+        self.see("proj", times=3)
+        self.release_child.set()
+        self.assertTrue(base.until(lambda: self.live.done.is_set()))
+        from src.service.tasks import TaskStore
+        again = TaskStore(self.data).get(USER, self.live.task_id)
+        self.assertEqual(again["observed"][0]["count"], 3)  # flushed at finish
+
+    def test_a_task_of_another_user_is_not_touched(self) -> None:
+        self.manager._observe("user-two", self.live.task_id, "box", "proj")
+        self.assertEqual(self.observed(), [])
+
+    def test_a_finished_task_ignores_more_folders(self) -> None:
+        self.release_child.set()
+        self.assertTrue(base.until(lambda: self.live.done.is_set()))
+        self.see("late")
+        self.assertEqual([e["folder"] for e in self.observed()], [])
+
+
+class RecordFolderTests(base.unittest.TestCase):
+    def test_dedup_and_pick(self) -> None:
+        items: list[dict] = []
+        task_git.record_folder(items, "b", "a", "t1", "t1")
+        task_git.record_folder(items, "b", "a", "t2", "t3", 2)
+        self.assertEqual(items, [{"backend": "b", "folder": "a", "first_ts": "t1", "last_ts": "t3", "count": 3}])
+        self.assertEqual(task_git.pick(items), (None, []))
