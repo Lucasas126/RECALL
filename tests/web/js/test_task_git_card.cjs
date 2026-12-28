@@ -130,7 +130,7 @@ test("the button refreshes once and opens the project for the parent agent", asy
   taskRecords.set("t1", { id: "t1", git: ok, parent: { agent_id: "example_agent", chat_id: "c" } });
   await context.taskGitOpen(card, {});
   assert.deepEqual(calls, ["/api/tasks/t1/git?refresh=true"]);
-  assert.deepEqual(plain(opened), [["example_agent", "backend:atlas", "proj"]]);
+  assert.deepEqual(plain(opened), [["example_agent", "backend:atlas", "proj", { section: "changes" }]]);
 });
 
 test("the button opens nothing when the refreshed answer is refused, and says so when the viewer cannot show it", async () => {

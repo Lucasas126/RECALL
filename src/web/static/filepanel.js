@@ -964,20 +964,25 @@ function tabDropIndex(centers, x) {
         if (gitCommit && !filesBody.dataset.commitKeys) { filesBody.dataset.commitKeys = "1"; filesBody.addEventListener("keydown", commitKeys); }
       }
       // Open a Git project for `agent` (the roots are read first when the explorer shows another agent or none yet).
-      async function openProjectFor(agent, rootId, path) {
+      // `section: "changes"` (the task card) lands on the local Changes of the project once it was found; any other open shows Files.
+      // Resolves to false when nothing was opened (no such root, a failed or superseded discovery).
+      async function openProjectFor(agent, rootId, path, { section = "files" } = {}) {
         if (!agent || !gitProjects) return false;
         if (explorer.agent !== agent || explorer.state !== "ready") await loadRoots(agent);   // also when a read started by opening the panel is still running
         if (explorer.agent !== agent || !explorer.roots.some((r) => r.id === rootId)) return false;
-        await openProject(rootId, path);
-        return true;
+        return openProject(rootId, path, section);
       }
       // ---- saved Git projects (state and rules in gitprojects.js; this is only the drawing and the wiring)
       let focusKey = "";
-      async function openProject(rootId, path) {   // a fresh discovery first; the folder is shown only when it succeeded
+      async function openProject(rootId, path, section = "files") {   // a fresh discovery first; the folder is shown only when it succeeded
+        const agent = explorer.agent;
         const project = await gitProjects.open(rootId, path);
-        if (!project) return;
+        if (!project) return false;
         focusKey = "branch";
         await loadList(rootId, path);
+        const active = gitProjects.state.active;
+        if (section === "changes" && explorer.agent === agent && active?.root === rootId && active.path === normalizePath(path)) showSection("changes");   // not when another project or agent took over meanwhile
+        return true;
       }
       // The project's own sections: Files, Changes and History, each read only on an explicit action. Leaving one drops its answers.
       function loadHistory() {
@@ -2073,8 +2078,9 @@ function tabDropIndex(centers, x) {
     api.attachmentButton = attachmentButton;
     api.setOpen = setOpen;
     // Show the Git project `path` of backend root `root` (a `backend:NAME` id) of `agent` in the files panel; resolves to
-    // false when the panel cannot show it (a pane page, an agent without that root, no panel).
-    api.openGitProject = async (agent, root, path) => {
+    // false when the panel cannot show it (a pane page, an agent without that root, no panel, a failed discovery). `section: "changes"`
+    // opens its local Changes instead of Files.
+    api.openGitProject = async (agent, root, path, { section = "files" } = {}) => {
       if (IS_PANE_PAGE || !panelEl || !agent || !root) return false;
       let target = main;
       if (shared.on) {
@@ -2086,7 +2092,7 @@ function tabDropIndex(centers, x) {
       } else if (currentAgent() !== agent) return false;
       setOpen(true);
       activate("files");
-      return target.openProjectFor(agent, root, String(path ?? ""));
+      return target.openProjectFor(agent, root, String(path ?? ""), { section });
     };
     api.setShared = setShared;
     api.toggleShared = toggleShared;
