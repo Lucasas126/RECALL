@@ -158,7 +158,7 @@ def _tools(win) -> tuple[dict, list[dict], dict | None]:
         ordered = sorted(rows, key=lambda r: (-r[1], r[0]))[:MAX_TABLE_ROWS]
         table = {"id": "tools", "title": "Tools by kind", "columns": ["Tool", "Calls", "p50 (ms)", "p95 (ms)", "Error share (%)"],
                  "rows": [[("MCP tools" if kind == "mcp" else kind), n, _p(by_kind.get((kind,)), 50), _p(by_kind.get((kind,)), 95),
-                           ratio(err, n, 100)] for kind, n, err in ordered]}
+                           round(err * 100 / n, 1)] for kind, n, err in ordered]}
     return chart, kpis, table
 
 
