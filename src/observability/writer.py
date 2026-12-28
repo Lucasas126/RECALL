@@ -40,6 +40,7 @@ class WriterHealth:
     dropped_overflow: int
     dropped_failed: int
     dropped_shutdown: int
+    unconfirmed_shutdown: int  # in flight at stop: may or may not have been committed, so not a drop
     failed_batches: int
     retries: int
     lag_s: float
@@ -80,7 +81,7 @@ class MetricsWriter:
         self._deadline: float | None = None
         self._flush_requested = False
         self._abandoned = False
-        self._written = self._overflow = self._failed = self._shutdown = 0
+        self._written = self._overflow = self._failed = self._shutdown = self._unconfirmed = 0
         self._failed_batches = self._retries = self._max_queued = 0
         self._last_error: str | None = None
 
@@ -124,7 +125,9 @@ class MetricsWriter:
             return True
 
     def stop(self, timeout_s: float = DEFAULT_STOP_TIMEOUT_S) -> bool:
-        """Stop accepting samples, write what is queued within `timeout_s`, count the rest as dropped.
+        """Stop accepting samples and write what is queued within `timeout_s`.
+
+        Queued samples left over count as dropped; a batch still inside the store call counts as unconfirmed.
 
         Returns True when everything queued was written. Never blocks longer than the timeout, even on a stuck store.
         """
@@ -138,10 +141,11 @@ class MetricsWriter:
             thread.join(timeout_s)
         with self._cond:
             clean = not self._queue and not self._inflight
-            self._shutdown += len(self._queue) + self._inflight
+            self._shutdown += len(self._queue)
             self._queue.clear()
-            if self._inflight:  # the thread is stuck in the store: its batch is given up and not counted again
+            if self._inflight:  # stuck in the store: unconfirmed, late completion changes no counter
                 self._abandoned = True
+                self._unconfirmed += self._inflight
                 self._inflight = 0
                 self._inflight_since = None
             self._cond.notify_all()
@@ -155,7 +159,8 @@ class MetricsWriter:
                 running=self._thread is not None and self._thread.is_alive() and not self._stopping,
                 capacity=self._capacity, queued=len(self._queue) + self._inflight, max_queued=self._max_queued,
                 written=self._written, dropped_overflow=self._overflow, dropped_failed=self._failed,
-                dropped_shutdown=self._shutdown, failed_batches=self._failed_batches, retries=self._retries,
+                dropped_shutdown=self._shutdown, unconfirmed_shutdown=self._unconfirmed,
+                failed_batches=self._failed_batches, retries=self._retries,
                 lag_s=max(0.0, now - min(oldest)) if oldest else 0.0, last_error=self._last_error,
             )
 
@@ -212,6 +217,8 @@ class MetricsWriter:
                 return True
             except Exception as exc:  # noqa: BLE001 - the writer must survive any store failure
                 with self._cond:
+                    if self._abandoned:
+                        return False
                     self._last_error = type(exc).__name__
                     last = attempt + 1 >= self._max_attempts or self._expired()
                     if not last:

@@ -231,11 +231,13 @@ class WriterBehaviourTests(unittest.TestCase):
         self.assertFalse(w.stop(0.2))
         self.assertLess(time.monotonic() - started, 2.0)
         h = w.health()
-        self.assertEqual((h.dropped_shutdown, h.queued), (5, 0))
+        self.assertEqual((h.dropped_shutdown, h.unconfirmed_shutdown, h.dropped, h.queued), (3, 2, 3, 0))
+        before = w.health()
         sink.gate.set()
-        time.sleep(0.1)
-        h = w.health()
-        self.assertEqual((h.written, h.dropped_failed), (0, 0))  # the abandoned batch is not counted twice
+        self.assertTrue(wait_for(lambda: sink.total == 2))  # the late insert did commit
+        w._thread.join(5)
+        self.assertEqual(w.health(), before)  # but no counter moved: never written, failed or dropped as well
+        self.assertEqual((before.written, before.dropped_failed, before.failed_batches), (0, 0, 0))
 
     def test_stop_gives_up_retrying_at_the_deadline(self) -> None:
         sink = FakeSink()
