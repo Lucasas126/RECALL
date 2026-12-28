@@ -12,6 +12,7 @@ pass through memory to the upstream and are never logged or stored.
 """
 from __future__ import annotations
 
+import logging
 import base64
 import codecs
 import copy
@@ -31,6 +32,7 @@ from urllib.parse import SplitResult, unquote, urlsplit
 
 from src.providers.claude_subscription.cache import cache_ready
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 
 logger = get_logger("provider-claude-subscription")
 
@@ -285,7 +287,8 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             payload = self.rfile.read(int(self.headers["Content-Length"]))
             payload, gate.unrestored = cache_ready(payload, gate.queried)
-            logger.info("upstream request %s", request_profile(payload))
+            profile = request_profile(payload)
+            log_event(logger, logging.INFO, "upstream request", provider="claude_subscription", size_bytes=profile["bytes"], count=profile.get("messages"))
             conn, upstream_socket = self._connect()
             if conn is None:
                 return
