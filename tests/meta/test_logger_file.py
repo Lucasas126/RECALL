@@ -41,12 +41,12 @@ class _LoggerCase(unittest.TestCase):
 class OneFilePerProcessTest(_LoggerCase):
     def test_single_file_no_duplicates(self):
         app_logger.setup_logging("test", level=logging.INFO)
-        app_logger.get_logger("agent").info("first")
-        app_logger.get_logger("sources").info("second")
+        app_logger.get_logger("agent").info("llm request")
+        app_logger.get_logger("sources").info("free text is not an event")
         logging.getLogger("other.lib").warning("third")
         self.assertEqual([p.name for p in self.dir.iterdir()], ["test.jsonl"])
-        self.assertEqual([r["event"] for r in self.lines()], ["first", "second", "third"])
-        self.assertEqual([r["component"] for r in self.lines()], ["agent", "sources", "other.lib"])
+        self.assertEqual([r["event"] for r in self.lines()], ["llm request", "log.info", "log.warning"])
+        self.assertEqual([r["component"] for r in self.lines()], ["agent", "sources", "external"])
 
     def test_setup_twice_keeps_one_handler(self):
         app_logger.setup_logging("test", level=logging.INFO)
@@ -60,9 +60,9 @@ class OneFilePerProcessTest(_LoggerCase):
 
     def test_debug_suppressed_at_info(self):
         app_logger.setup_logging("test", level=logging.INFO)
-        app_logger.get_logger("agent").debug("hidden")
-        app_logger.get_logger("agent").info("shown")
-        self.assertEqual([r["event"] for r in self.lines()], ["shown"])
+        app_logger.get_logger("agent").debug("llm response")
+        app_logger.get_logger("agent").info("llm request")
+        self.assertEqual([r["event"] for r in self.lines()], ["llm request"])
 
     def test_canary_files(self):
         app_logger.setup_logging("test", level=logging.DEBUG)

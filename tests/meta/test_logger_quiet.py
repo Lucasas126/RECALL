@@ -31,12 +31,13 @@ class QuietThirdPartyLoggersTest(unittest.TestCase):
             self.assertEqual(logging.getLogger(name).level, logging.WARNING, name)
         logging.getLogger("httpx").info("HTTP Request: POST https://api.example.org/bot123:SECRET/getUpdates")
         logging.getLogger("telegram.ext.ExtBot").debug("Set Bot API URL: https://api.example.org/bot123:SECRET")
-        logging.getLogger("httpx").warning("kept warning")
+        logging.getLogger("httpx").warning("kept warning")  # free text becomes a generic event
         for handler in logging.getLogger().handlers:
             handler.flush()
         text = (run_dir / "test.jsonl").read_text(encoding="utf-8")
         self.assertNotIn("SECRET", text)
-        self.assertIn("kept warning", text)
+        self.assertIn('"component":"httpx","event":"log.warning"', text)
+        self.assertNotIn("kept warning", text)
 
     def test_higher_app_level_is_not_lowered(self):
         self._setup(logging.ERROR)
