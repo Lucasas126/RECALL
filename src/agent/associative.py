@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import threading
@@ -15,10 +16,14 @@ from src.config import platform_overrides
 from src.config.settings import ASSOC
 from src.config.zdr import zdr_required
 from src.core.chunking import excerpt
+from src.observability.model_calls import calls_as, observed
+from src.observability.records import AssociativeMode, CallFunction, StepKind, StepOutcome
+from src.observability.steps import record_step, steps_enabled
 from src.providers.cancellation import CancellationToken, GenerationCancelled
 from src.providers.openrouter import OpenRouterProvider
 from src.providers.provider import LLMProvider
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 
 if TYPE_CHECKING:
     from src.agent.agent import Agent
@@ -78,6 +83,7 @@ class RecallResult(tuple):
     fragments: list[dict]
     query: Optional[str]
     searched: bool = True  # False when no lookup ran at all (the proposal was NONE): a skip, not "no matches"
+    skip: Optional[StepOutcome] = None  # why no lookup ran: DECLINED (NONE) or DISCARDED (unusable model output)
 
     def __new__(
         cls, suggestion: Optional[str], count: int,
@@ -87,6 +93,36 @@ class RecallResult(tuple):
         result.fragments = list(fragments or [])
         result.query = query
         return result
+
+
+def _mode(agent: "Agent") -> str:
+    """`parallel` when the search runs beside the model, else `sequential` (what the turn set up for this lookup)."""
+    parallel = getattr(agent, "_assoc_parallel", False)
+    return (AssociativeMode.PARALLEL if parallel is True else AssociativeMode.SEQUENTIAL).value
+
+
+def _search(agent: "Agent", query: str, limit: int, chat_id: str | None, extra: dict) -> list[dict]:
+    """`agent.query_memory`, timed as an `associative_search` step (outcome and raw candidate count only)."""
+    if not steps_enabled():
+        return agent.query_memory(query, max(limit, _CANDIDATES), exclude_chat=chat_id, **extra)
+    started = perf_counter()
+
+    def step(outcome: StepOutcome, count: int | None = None, error: BaseException | None = None) -> None:
+        record_step(
+            agent.config.user_id, StepKind.ASSOCIATIVE_SEARCH, _mode(agent), outcome, (perf_counter() - started) * 1000,
+            count, error,
+        )
+
+    try:
+        found = agent.query_memory(query, max(limit, _CANDIDATES), exclude_chat=chat_id, **extra)
+    except GenerationCancelled:
+        step(StepOutcome.CANCELLED)
+        raise
+    except Exception as exc:
+        step(StepOutcome.ERROR, error=exc)
+        raise
+    step(StepOutcome.OK, len(found))
+    return found
 
 
 def max_matches(agent: "Agent") -> int:
@@ -202,33 +238,34 @@ def recall(
     Chunks of `chat_id` (the chat being answered, already in the context) are never suggested.
     """
     started_at = perf_counter()
+    skip = StepOutcome.DECLINED
     if agent.config.associative_memory == "question_only":
         query = user_input.strip()[:_QUESTION_LIMIT] or None
         proposed = None  # the user's own message: not worth repeating
     else:
-        query = proposed = _propose_query(agent, user_input, cancellation, history)
+        verdict: list[StepOutcome] = []
+        query = proposed = _propose_query(agent, user_input, cancellation, history, verdict=verdict)
+        skip = verdict[0] if verdict else StepOutcome.DECLINED
     proposed_at = perf_counter()
     if cancellation is not None:
         cancellation.raise_if_cancelled()
     if not query:
-        logger.info("no lookup needed (query proposal %.0f ms)", (proposed_at - started_at) * 1000)
+        log_event(logger, logging.INFO, "associative.lookup.skipped", duration_ms=round((proposed_at - started_at) * 1000))
         no_lookup = RecallResult(None, 0)
         no_lookup.searched = False
+        no_lookup.skip = skip
         return no_lookup
     limit = max_matches(agent)
     extra = {} if cancellation is None else {"cancellation": cancellation}
-    found = agent.query_memory(query, max(limit, _CANDIDATES), exclude_chat=chat_id, **extra)
-    logger.info(
-        "query=%r proposed in %.0f ms, memory search took %.0f ms",
-        query, (proposed_at - started_at) * 1000, (perf_counter() - proposed_at) * 1000,
-    )
+    found = _search(agent, query, limit, chat_id, extra)
+    log_event(logger, logging.INFO, "associative.search.finished", duration_ms=round((perf_counter() - proposed_at) * 1000))
     hits = select_hits(found, limit, palace_slots(agent))
     if cancellation is not None:
         cancellation.raise_if_cancelled()
     if not hits:
-        logger.debug("query=%r -> no hits above threshold %.2f", query, ASSOC.score_threshold)
+        log_event(logger, logging.DEBUG, "associative.search.no_hits")
         return RecallResult(None, 0, query=proposed)
-    logger.info("query=%r -> %d hit(s)", query, len(hits))
+    log_event(logger, logging.INFO, "associative.search.hits", count=len(hits))
     lines = "\n".join(f"- [{_label(h)}] {_fragment(h.get('body', h['document']))}" for h in hits)
     suggestion = (
         "[associative memory] possibly-relevant fragments from your own memory "
@@ -269,6 +306,10 @@ class RecallJob:
         self._cut_ok: threading.Event | None = None
         self._result: tuple[Optional[str], int] = RecallResult(None, 0)
         self.failed = False  # the lookup raised, as opposed to finding nothing
+        self._step: tuple[StepOutcome, int | None] | None = None  # how the lookup ended, for the step records
+        self._use: StepOutcome | None = None  # USED or LATE, once the turn has settled a found hint
+        self._use_recorded = False
+        self._mode = _mode(agent)
         self.started_at = perf_counter()
         self.finished_at: float | None = None
         self._thread = threading.Thread(target=self._run, name="associative-recall", daemon=True)
@@ -305,19 +346,59 @@ class RecallJob:
         with self._lock:
             self._waker = self._cut_ok = None
 
+    def settle(self, used: bool) -> None:
+        """The turn's decision on a found hint: used, or late (it came after the reply stopped accepting it).
+
+        Only the first call counts. Records the `associative_use` step once the lookup has also finished with a hit.
+        """
+        with self._lock:
+            if self._use is None:
+                self._use = StepOutcome.USED if used else StepOutcome.LATE
+            self._record_use()
+
+    def _record_use(self) -> None:
+        """Caller holds the lock. One `associative_use` row per found lookup, once both facts are known."""
+        if self._use_recorded or self._use is None or self._step is None or self._step[0] is not StepOutcome.FOUND:
+            return
+        self._use_recorded = True
+        if steps_enabled():
+            record_step(self._agent.config.user_id, StepKind.ASSOCIATIVE_USE, self._mode, self._use, 0)
+
+    def _outcome(self, error: BaseException | None) -> tuple[StepOutcome, int | None]:
+        """How the finished lookup counts as a step: a skip, no match, N found, an error or a cancellation."""
+        if self.failed:
+            return StepOutcome.ERROR, None
+        if error is not None:
+            return StepOutcome.CANCELLED, None
+        suggestion, count = self._result
+        if getattr(self._result, "searched", True) is False:
+            return getattr(self._result, "skip", None) or StepOutcome.DECLINED, None
+        return (StepOutcome.FOUND, count) if suggestion else (StepOutcome.NO_MATCH, 0)
+
     def _run(self) -> None:
+        error: BaseException | None = None
         try:
             self._result = recall(
                 self._agent, self._user_input, self._token, history=self._history, chat_id=self._chat_id,
             )
-        except GenerationCancelled:
-            logger.debug("associative recall cancelled")
-        except Exception:  # a failed lookup must never break the turn
+        except GenerationCancelled as exc:
+            error = exc
+            log_event(logger, logging.DEBUG, "associative.recall.cancelled")
+        except Exception as exc:  # a failed lookup must never break the turn
+            error = exc
             self.failed = True
-            logger.exception("associative recall failed")
+            logger.error("associative.recall.failed", exc_info=True)
         finally:
             with self._lock:
                 self.finished_at = perf_counter()
+                outcome, count = self._outcome(error)
+                self._step = (outcome, count)
+                if steps_enabled():
+                    record_step(
+                        self._agent.config.user_id, StepKind.ASSOCIATIVE, self._mode, outcome,
+                        (self.finished_at - self.started_at) * 1000, count, error if self.failed else None,
+                    )
+                self._record_use()
                 self._done.set()
                 if self._result[0] and self._waker is not None and self._cut_ok.is_set():
                     self._waker.cancel()
@@ -340,14 +421,17 @@ def _query_model(agent: "Agent") -> tuple[LLMProvider, str, bool]:
     api_key = get_secret(ASSOC.api_key).strip()
     if not api_key:
         raise RuntimeError(f"associative query model needs the env var {ASSOC.api_key} to be set")
-    return OpenRouterProvider(api_key=api_key), query_model, zdr
+    return observed(OpenRouterProvider(api_key=api_key)), query_model, zdr
 
 
 def _propose_query(
     agent: "Agent", user_input: str, cancellation: CancellationToken | None = None,
-    history: list[dict] | None = None,
+    history: list[dict] | None = None, verdict: list[StepOutcome] | None = None,
 ) -> Optional[str]:
-    """Ask the memory subagent (trimmed context) for a search query, or None when no lookup is needed."""
+    """Ask the memory subagent (trimmed context) for a search query, or None when no lookup is needed.
+
+    When `verdict` is a list and there is no query, it receives DECLINED (NONE or empty) or DISCARDED (unusable output).
+    """
     recent = [
         m for m in (agent.messages[1:] if history is None else history)
         if m.get("role") in ("user", "assistant") and _text(m.get("content"))
@@ -356,29 +440,39 @@ def _propose_query(
     provider, model, zdr = _query_model(agent)
     # streamed to stay reliable on models whose non-streaming content can come back empty (e.g. R1)
     text = ""
-    with closing(provider.invoke(
-        messages, model, stream=True, reasoning=False, tools=None,
-        cancellation=cancellation,
-        zdr=zdr,
-    )) as chunks:
+    with calls_as(agent.config.user_id, CallFunction.ASSOCIATIVE):
+        started = provider.invoke(
+            messages, model, stream=True, reasoning=False, tools=None,
+            cancellation=cancellation,
+            zdr=zdr,
+        )
+    with closing(started) as chunks:
         for chunk in chunks:
             if isinstance(chunk, tuple) and chunk[0] == "content":
                 text += chunk[1]
             elif isinstance(chunk, dict):
                 text = chunk.get("response") or text
-    return _clean_query(text)
+    query, skip = _classify_query(text)
+    if verdict is not None and skip is not None:
+        verdict.append(skip)
+    return query
+
+
+def _classify_query(text: str) -> tuple[Optional[str], Optional[StepOutcome]]:
+    """`(query, None)`, or `(None, DECLINED)` for NONE and `(None, DISCARDED)` for output that is not a keyword query."""
+    text = text.strip()
+    if not text or _NONE.match(text):
+        return None, StepOutcome.DECLINED
+    line = text.splitlines()[0].strip().strip('"').strip()
+    if not line or len(line.split()) > _QUERY_MAX_WORDS or _NOT_A_QUERY.search(line):
+        log_event(logger, logging.INFO, "associative.query.discarded")
+        return None, StepOutcome.DISCARDED
+    return line, None
 
 
 def _clean_query(text: str) -> Optional[str]:
     """The proposed query, or None for NONE and for output that is not a keyword query (an answer, markdown, a command)."""
-    text = text.strip()
-    if not text or _NONE.match(text):
-        return None
-    line = text.splitlines()[0].strip().strip('"').strip()
-    if not line or len(line.split()) > _QUERY_MAX_WORDS or _NOT_A_QUERY.search(line):
-        logger.info("query proposal discarded (not a keyword query): %r", line[:120])
-        return None
-    return line
+    return _classify_query(text)[0]
 
 
 def _text(content: object) -> str:

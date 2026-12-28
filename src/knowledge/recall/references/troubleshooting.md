@@ -4,7 +4,7 @@ Only the user (or administrator) can fix configuration, keys and services. Your 
 
 ## Logs
 
-Each process run writes a new folder `logs/<YYYYmmdd_HHMMSS+zzzz>_<run>/` where `<run>` is `web`, `telegram` or `cli` (Docker: `/app/logs`, mounted from `RECALL_LOGS_DIR`). Inside: `recall.log` with everything, plus one file per component (for example `sources.log`). Level is DEBUG; files roll at UTC midnight. Look in the newest folder of the process involved. Lines look like `time LEVEL recall.<component>: message`. Terminal actions are in `data/<user_id>/<agent_id>/terminal_audit.jsonl`; dream traces in `data/<user_id>/<agent_id>/dream/sessions/`.
+Each process writes one JSON-lines file `logs/<run>.jsonl` where `<run>` is `web`, `telegram` or `cli` (Docker: `/app/logs`, mounted from `RECALL_LOGS_DIR`), rolled daily to `<run>.YYYY-MM-DD.jsonl` and early above `logging.max_file_mb`; rotated files are deleted after `logging.retention_days` (older `<timestamp>_<run>` folders are never touched). Level is INFO (`logging.level`, or env `RECALL_LOG_LEVEL`). Each line has `ts level run component event args`; `event` is a fixed registered name or `log.<level>` (free text is never written) plus allowlisted fields (`user_id`, `error_code`, `duration_ms`...) and `exc` (type and frames, no message); positional arguments are shown only as kinds and sizes (never values, not even numbers). Read them with `python -m src.utils.logview`. Terminal actions are in `data/<user_id>/<agent_id>/terminal_audit.jsonl`; dream traces in `data/<user_id>/<agent_id>/dream/sessions/`.
 
 ## Error cards in the web chat
 

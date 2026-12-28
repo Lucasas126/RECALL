@@ -7,12 +7,14 @@ only reach their sources, and the sandbox tools only reach the sandbox, so none 
 from __future__ import annotations
 
 import json
+import logging
 import threading
 import time
 from pathlib import Path
 
 from src.terminal.output import redact
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 
 logger = get_logger("terminal")
 AUDIT_FILE = "terminal_audit.jsonl"
@@ -33,8 +35,8 @@ def audit_writable(path: Path | None) -> bool:
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("a", encoding="utf-8"):
                 pass
-    except OSError:
-        logger.exception("the terminal audit file %s is not writable", path)
+    except OSError as exc:
+        log_event(logger, logging.ERROR, "terminal.audit.unwritable", error_type=type(exc).__name__)
         return False
     return True
 
@@ -54,8 +56,8 @@ def write_audit(path: Path | None, **fields) -> bool:
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(record, ensure_ascii=False) + "\n")
-    except OSError:
-        logger.exception("could not write the terminal audit file %s", path)
+    except OSError as exc:
+        log_event(logger, logging.ERROR, "terminal.audit.write_failed", error_type=type(exc).__name__)
         return False
     return True
 

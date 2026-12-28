@@ -1,6 +1,7 @@
 """Model catalog of the ChatGPT Codex backend: live `/models` with a TTL cache and a small static fallback."""
 from __future__ import annotations
 
+import logging
 import threading
 from dataclasses import dataclass
 from time import monotonic
@@ -12,6 +13,7 @@ from src.config.model_refs import CHATGPT_SUBSCRIPTION, CHATGPT_SUBSCRIPTION_PRE
 from src.providers.catalog import CatalogUnavailable
 from src.providers.chatgpt_subscription.headers import BASE_URL, request_headers
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 
 logger = get_logger("provider-chatgpt-subscription")
 
@@ -99,10 +101,10 @@ class ModelCatalog:
         try:
             found = self._fetch(credentials, base_url) if timeout is None else self._fetch(credentials, base_url, timeout=timeout)
         except (httpx.HTTPError, ValueError) as exc:
-            logger.warning("ChatGPT model catalog unavailable (%s)", type(exc).__name__)
+            log_event(logger, logging.WARNING, "provider.chatgpt.catalog_unavailable", error_type=type(exc).__name__)
             return []
         if not found:
-            logger.warning("ChatGPT model catalog is empty")
+            log_event(logger, logging.WARNING, "provider.chatgpt.catalog_empty")
             return []
         with self._lock:
             self._cache[key] = (self._clock(), found)

@@ -121,7 +121,10 @@ Paths are relative to the repository root. In Docker the same tree sits under `/
 
 | Path | Role |
 | --- | --- |
-| `src/utils/logger.py` | per-run log folders |
+| `src/utils/logger.py` | JSON-lines process logs (handler, rotation, retention) |
+| `src/utils/logjson.py` | log record format, field shapes, message and component boundary |
+| `src/utils/logevents.py` | closed lists of fixed log events, components and providers (register new ones here) |
+| `src/utils/logview.py` | log reader CLI |
 | `src/utils/i18n.py` | English/Spanish message catalog and `InputError` |
 | `src/utils/files.py` | atomic writes and file locks |
 | `src/utils/pdf.py` | PDF text and OCR |
@@ -136,4 +139,5 @@ Paths are relative to the repository root. In Docker the same tree sits under `/
 - why a config is rejected: `src/config/models.py`
 - why a write is refused: `src/agent/toolsets/common.py` and the `Source` flags in `src/core/sources/registry.py`
 - why a command was denied: `src/terminal/policy.py`, `src/terminal/session.py`
+- why a dashboard figure is missing or "Not available": `src/observability/calls.py` (model calls) and `src/observability/network.py` (network, system); unknown values are null with a reason, never 0
 - tests: `tests/` (standard `unittest`, one file per area)

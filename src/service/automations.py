@@ -21,6 +21,7 @@ tick, up to `MAX_START_RETRIES` times, then skipped for that run.
 
 from __future__ import annotations
 
+import logging
 import json
 import re
 import secrets
@@ -36,6 +37,7 @@ from croniter import croniter
 from src.utils.cron import normalize_cron
 from src.utils.files import atomic_write_text, exclusive_file_lock
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 
 logger = get_logger("automations")
 
@@ -178,7 +180,7 @@ class AutomationStore:
         except FileNotFoundError:
             return None
         except (OSError, ValueError):
-            logger.warning("unreadable automation record %s/%s", user_id, automation_id)
+            log_event(logger, logging.WARNING, "automations.record.unreadable", user_id=user_id)
             return None
 
     def list(self, user_id: str) -> list[dict]:
@@ -349,7 +351,7 @@ class AutomationService:
                     if self._due(record) and self._run(record):
                         started.append((user_id, record["id"]))
                 except Exception:  # one broken automation must not stop the others
-                    logger.exception("automation check failed for %s/%s", user_id, record.get("id"))
+                    log_event(logger, logging.ERROR, "automations.check_failed", user_id=user_id, exc_info=True)
             self._prune(user_id)
         return started
 
@@ -364,7 +366,7 @@ class AutomationService:
                     if self._run(record, reason=f"process {process_id} ended"):
                         fired.append(record["id"])
                 except Exception:
-                    logger.exception("automation %s/%s failed to start", user_id, record["id"])
+                    log_event(logger, logging.ERROR, "automations.start_failed", user_id=user_id, exc_info=True)
         return fired
 
     def _due(self, record: dict) -> bool:
@@ -437,7 +439,7 @@ class AutomationService:
                     record["user_id"], record["agent_id"], _report_title(record, now), goal, f"The run could not start: {error[:300]}",
                 )
             except Exception:
-                logger.exception("automation %s/%s: could not write the report chat of a failed start", record["user_id"], record["id"])
+                log_event(logger, logging.ERROR, "automations.report.write_failed", user_id=record["user_id"], exc_info=True)
         return False
 
     def _finish(self, record: dict, now: datetime, outcome: str, *, launched: bool, task_id: str | None = None) -> None:
@@ -479,7 +481,7 @@ class AutomationService:
                 try:
                     self.tick()
                 except Exception:
-                    logger.warning("the automation scheduler failed", exc_info=True)
+                    log_event(logger, logging.WARNING, "automations.scheduler_failed", exc_info=True)
 
         self._thread = threading.Thread(target=loop, daemon=True, name="automations")
         self._thread.start()

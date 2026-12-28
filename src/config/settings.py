@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import threading
 from pathlib import Path
@@ -7,7 +8,7 @@ from pathlib import Path
 import yaml
 
 from src.config.models import (
-    ApprovalExplainConfig, ApprovalReviewConfig, AssociativeMemoryConfig, ChatNamingConfig, ClaudeLoginSettings, FilePanelSettings, IndexConfig, McpSettings, MemoryLimits, OrchestratorConfig, PdfConfig, PromptCacheConfig, SpeechToTextConfig, TavilyConfig, TerminalSettings, UploadsConfig,
+    ApprovalExplainConfig, ApprovalReviewConfig, AssociativeMemoryConfig, ChatNamingConfig, ClaudeLoginSettings, FilePanelSettings, IndexConfig, LoggingConfig, McpSettings, MemoryLimits, ObservabilityConfig, OrchestratorConfig, PdfConfig, PromptCacheConfig, SpeechToTextConfig, TavilyConfig, TerminalSettings, UploadsConfig,
     AgentMemoryLimits, SubagentSettings, VideoDecompositionConfig,
 )
 
@@ -33,7 +34,33 @@ _pdf = _raw["pdf"]
 # ------------------------------------------------------------------ paths
 CONFIG_DIR = Path(_paths["config_dir"])  # user & agent yaml configs
 DATA_DIR = Path(_paths["data_dir"])      # per-agent data plane (sources + index)
-LOGS_DIR = Path(_paths["logs_dir"])      # per-run log folders
+LOGS_DIR = Path(_paths["logs_dir"])      # <run>.jsonl log files (and legacy per-run folders)
+
+# ------------------------------------------------------------------ logging
+LOGGING = LoggingConfig.model_validate(_raw.get("logging") or {})
+
+
+def parse_log_level(yaml_value: str, env_value: str | None = None) -> int:
+    """The log level as a `logging` number: `logging.level`, overridden by the RECALL_LOG_LEVEL environment variable."""
+    name = env_value.strip().upper() if env_value is not None and env_value.strip() else yaml_value
+    level = {"DEBUG": 10, "INFO": 20, "WARNING": 30, "ERROR": 40, "CRITICAL": 50}.get(name)
+    if level is None:
+        raise ValueError(f"RECALL_LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR or CRITICAL, got {env_value!r}")
+    return level
+
+# ------------------------------------------------------------------ observability
+OBSERVABILITY = ObservabilityConfig.model_validate(_raw.get("observability") or {})
+
+
+def parse_observability_enabled(yaml_value: bool, env_value: str | None = None) -> bool:
+    """Whether local metrics run: `observability.enabled`, overridden by the RECALL_OBSERVABILITY environment variable (0 or 1)."""
+    if env_value is None or not env_value.strip():
+        return yaml_value
+    value = env_value.strip()
+    if value not in ("0", "1"):
+        raise ValueError(f"RECALL_OBSERVABILITY must be 0 or 1, got {env_value!r}")
+    return value == "1"
+
 
 # ------------------------------------------------------------------ user folders
 _folders = _raw.get("folders") or {}
@@ -190,8 +217,9 @@ class _McpCatalog:
                     self._settings = _mcp_settings(self._raw, self._file)
                 except (OSError, ValueError, yaml.YAMLError) as exc:  # pydantic's ValidationError is a ValueError
                     from src.utils.logger import get_logger
+                    from src.utils.logjson import log_event
 
-                    get_logger("config").error("%s is invalid, keeping the previous MCP catalog: %s", self._file, exc)
+                    log_event(get_logger("config"), logging.ERROR, "config.mcp_catalog.invalid", error_type=type(exc).__name__)
             return self._settings
 
 

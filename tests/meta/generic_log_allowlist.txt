@@ -1,0 +1,2 @@
+# Files (repo-relative) whose logger calls are intentionally generic: they are written as log.<level> events.
+# Keep this list empty unless a file really cannot use a fixed registered event.

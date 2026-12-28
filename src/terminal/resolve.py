@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import logging
+
 from src.config.models import AgentTerminalConfig, TerminalBackendConfig, UserConfig
 from src.utils.i18n import InputError
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 
 logger = get_logger("terminal")
 
@@ -41,7 +44,7 @@ def resolve_backends(
             resolved[name] = resolve_backend(user, name, allow_local=allow_local)
         except InputError as exc:
             first_error = first_error or exc
-            logger.warning("agent %s/%s: terminal backend '%s' disabled: %s", user.id, agent_id, name, exc)
+            log_event(logger, logging.WARNING, "terminal.backend.disabled", user_id=user.id, error_type=type(exc).__name__)
     if not resolved:
         assert first_error is not None
         raise first_error

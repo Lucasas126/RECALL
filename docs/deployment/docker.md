@@ -121,7 +121,7 @@ The containers run from `/app`, and the relative paths in `settings.yaml`
 | --- | --- | --- |
 | `./config` (`RECALL_CONFIG_DIR`) | `/app/.config` | `user.yaml`, agent YAML (written by the Agents tab), preferences, favorites, lock files, MCP tokens under `<user_id>/mcp/` |
 | `./data` (`RECALL_DATA_DIR`) | `/app/data` | per-agent `mind_palace/`, `conversations/` and the Chroma vector index (`.index/`) |
-| `./logs` (`RECALL_LOGS_DIR`) | `/app/logs` | one folder per run (`<timestamp>_web`, `<timestamp>_telegram`) |
+| `./logs` (`RECALL_LOGS_DIR`) | `/app/logs` | one JSON-lines file per process (`web.jsonl`, `telegram.jsonl`) plus rotated days |
 
 Back up `config` and `data`. Nothing else in the container needs to persist.
 The image never contains `.config/`, `data/`, `logs/`, `.env` or OAuth key

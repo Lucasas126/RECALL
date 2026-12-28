@@ -1,11 +1,14 @@
 import json
+import logging
 import os
+import time
 from contextlib import closing
 
 import requests
 import httpx
 
-from src.providers.provider import LLMProvider, format_completion
+from src.utils.logjson import log_event
+from src.providers.provider import LLMProvider, elapsed_ms, log_llm
 from src.providers.cancellation import CancellationToken
 from src.providers.transport import post_chat, stream_chat
 from src.utils.i18n import CodedError
@@ -77,6 +80,12 @@ def _think_unsupported(error: httpx.HTTPStatusError) -> bool:
     return error.response.status_code == 400 and "does not support thinking" in error.response.text.lower()
 
 
+def _log_failure(model: str, error: Exception, started: float) -> None:
+    status = error.response.status_code if isinstance(error, httpx.HTTPStatusError) else None
+    log_llm(logger, logging.ERROR, "llm request failed", "ollama", model,
+            error_type=type(error).__name__, status_code=status, duration_ms=elapsed_ms(started))
+
+
 class OllamaProvider(LLMProvider):
 
     name: ClassVar[str] = "ollama"
@@ -98,7 +107,7 @@ class OllamaProvider(LLMProvider):
         zdr has no effect on local Ollama requests.
         """
         model = self.own_model(model)
-        logger.debug("request model=%s stream=%s reasoning=%s msgs=%d", model, stream, reasoning, len(messages))
+        log_llm(logger, logging.DEBUG, "llm request", "ollama", model, count=len(messages))
         if stream:
             return self._stream_without_think_fallback(messages, model, reasoning, reasoning_effort, tools, cancellation)
         try:
@@ -106,7 +115,7 @@ class OllamaProvider(LLMProvider):
         except httpx.HTTPStatusError as e:
             if not (reasoning and _think_unsupported(e)):
                 raise
-            logger.warning("model %s does not support thinking; retrying without it", model)
+            log_llm(logger, logging.WARNING, "llm retry without thinking", "ollama", model)
             return self.invoke_sync(messages, model, reasoning=False, tools=tools, cancellation=cancellation)
 
     def _stream_without_think_fallback(self, messages, model, reasoning, reasoning_effort, tools, cancellation):
@@ -119,7 +128,7 @@ class OllamaProvider(LLMProvider):
         except httpx.HTTPStatusError as e:
             if started or not (reasoning and _think_unsupported(e)):
                 raise
-            logger.warning("model %s does not support thinking; retrying without it", model)
+            log_llm(logger, logging.WARNING, "llm retry without thinking", "ollama", model)
             yield from self.invoke_stream(messages, model, reasoning=False, tools=tools, cancellation=cancellation)
 
     def invoke_stream(self, messages: list[dict], model: str, reasoning=False, reasoning_effort=None, tools=None, cancellation: CancellationToken | None = None):
@@ -134,7 +143,7 @@ class OllamaProvider(LLMProvider):
             payload["think"] = reasoning_effort or True
         if tools:
             payload["tools"] = tools
-        logger.debug("ollama streaming request; payload=%s", payload)
+        started = time.monotonic()
 
         try:
             response_text = ""
@@ -173,14 +182,14 @@ class OllamaProvider(LLMProvider):
                             "completion_tokens": data_obj.get("eval_count"),
                         }
 
-            logger.debug(format_completion("streaming", reasoning_text, response_text, usage_info, model))
+            log_llm(logger, logging.DEBUG, "llm response", "ollama", model, duration_ms=elapsed_ms(started))
             yield {"reasoning": reasoning_text, "response": response_text, "usage": usage_info, "model": model, "tool_calls": tool_calls or None}
 
         except (httpx.ConnectError, httpx.ConnectTimeout) as e:
-            logger.error(f"Ollama API not reachable (streaming): {e}")
+            log_event(logger, logging.ERROR, "provider.ollama.unreachable_streaming", exc_info=True)
             raise OllamaUnavailable(f"Ollama at {self.base_url} did not answer: {type(e).__name__}") from e
         except httpx.HTTPError as e:
-            logger.error(f"Error during streaming from Ollama API: {e}")
+            _log_failure(model, e, started)
             raise
 
     def invoke_sync(self, messages: list[dict], model: str, reasoning=False, reasoning_effort=None, tools=None, cancellation: CancellationToken | None = None) -> dict:
@@ -192,7 +201,7 @@ class OllamaProvider(LLMProvider):
             payload["think"] = reasoning_effort or True
         if tools:
             payload["tools"] = tools
-        logger.debug("ollama non-streaming request; payload=%s", payload)
+        started = time.monotonic()
         try:
             data_obj = post_chat(url, payload, cancellation=cancellation)
             message = data_obj.get("message", {})
@@ -204,7 +213,7 @@ class OllamaProvider(LLMProvider):
                 {"id": f"call_{i}", "name": tc.get("function", {}).get("name", ""), "arguments": tc.get("function", {}).get("arguments", {})}
                 for i, tc in enumerate(message.get("tool_calls") or [])
             ] or None
-            logger.debug(format_completion("non-streaming", message.get("thinking", ""), message.get("content", ""), usage_info, model))
+            log_llm(logger, logging.DEBUG, "llm response", "ollama", model, duration_ms=elapsed_ms(started))
             return {
                 "reasoning": message.get("thinking", ""),
                 "response": message.get("content", ""),
@@ -213,16 +222,15 @@ class OllamaProvider(LLMProvider):
                 "tool_calls": tool_calls,
             }
         except (httpx.ConnectError, httpx.ConnectTimeout) as e:
-            logger.error(f"Ollama API not reachable (non-streaming): {e}")
+            log_event(logger, logging.ERROR, "provider.ollama.unreachable_non_streaming", exc_info=True)
             raise OllamaUnavailable(f"Ollama at {self.base_url} did not answer: {type(e).__name__}") from e
         except httpx.HTTPError as e:
-            logger.error(f"Error invoking Ollama API (non-streaming): {e}")
+            _log_failure(model, e, started)
             raise
 
     def invoke_embeddings(self, input: list[str], model: str, cancellation: CancellationToken | None = None) -> list[list[float]]:
         model = self.own_model(model)
         payload = {"model": model, "input": list(input)}
-        logger.debug("ollama embeddings request; payload=%s", payload)
         if cancellation is not None:  # the in-flight request is aborted when the token is cancelled
             return post_chat(f"{self.base_url}/api/embed", payload, cancellation=cancellation, timeout=60)["embeddings"]
         response = requests.post(f"{self.base_url}/api/embed", json=payload, timeout=60)
@@ -240,7 +248,7 @@ class OllamaProvider(LLMProvider):
                 if key.endswith(".context_length"):
                     return value
         except Exception as e:
-            logger.warning("could not fetch ollama context: %s", e)
+            log_llm(logger, logging.WARNING, "llm context lookup failed", "ollama", model, error_type=type(e).__name__)
         return None
 
     def supported_modalities(self, model: str) -> set[str]:

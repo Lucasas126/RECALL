@@ -190,9 +190,9 @@ class StoreRobustnessTests(unittest.TestCase):
         self.store.save(self.record("aaaaaaaaaaaa"))
         (self.store.folder("u") / "bbbbbbbbbbbb.json").write_text("{not json", encoding="utf-8")
         (self.store.folder("u") / "cccccccccccc.json").write_bytes(b"\xff\xfe\x00bad")
-        with patch.object(tasks_module.logger, "warning") as warned:
+        with self.assertLogs("recall.tasks", level="WARNING") as logs:
             self.assertEqual([r["id"] for r in self.store.list("u")], ["aaaaaaaaaaaa"])
-        self.assertEqual(warned.call_count, 2)
+        self.assertEqual(len(logs.output), 2)
         self.assertIsNone(self.store.get("u", "bbbbbbbbbbbb"))
 
     def test_list_is_cached_but_follows_changes_and_hands_out_copies(self) -> None:

@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import logging
+import re
+import time
 from typing import ClassVar
 
 from pydantic import BaseModel
 
 from src.providers.cancellation import CancellationToken
 from src.utils.i18n import CodedError
+from src.utils.logjson import log_event
 
 
 class ProviderUnavailable(CodedError, RuntimeError):
@@ -42,15 +46,26 @@ def unsupported_modality_message(language: str, modality: str) -> str:
     return language_messages.format(modality=language_labels.get(modality, modality))
 
 
-def format_completion(kind: str, reasoning: str, response: str, usage, model: str) -> str:
-    """Render a model completion as a readable multi-line block for the logs."""
-    return (
-        f"\n=== {kind} response ===\n"
-        f"model: {model}\n"
-        f"usage: {usage}\n"
-        f"\n-- reasoning --\n{reasoning or '(none)'}\n"
-        f"\n-- response --\n{response or '(none)'}\n"
-    )
+_SAFE_MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@+-]*(/[A-Za-z0-9][A-Za-z0-9_.:@+-]*)?$")
+
+
+def safe_model(model: object) -> str | None:
+    """A model id fit for a log line: a short plain id such as `vendor/name:tag`, never a path or free text."""
+    return model if isinstance(model, str) and len(model) <= 80 and _SAFE_MODEL.match(model) and ".." not in model else None
+
+
+def elapsed_ms(started: float) -> int:
+    """Milliseconds since a `time.monotonic()` reading."""
+    return round((time.monotonic() - started) * 1000)
+
+
+def log_llm(logger: logging.Logger, level: int, event: str, provider: str, model: object, **fields) -> None:
+    """Log a fixed provider event with only technical fields (provider, vetted model id, status, duration, counts).
+
+    Never pass a response, reasoning, payload, URL or exception text here: the fields are allowlisted by the log
+    formatter and the template must stay a constant.
+    """
+    log_event(logger, level, event, provider=provider, model=safe_model(model), **fields)
 
 
 class LLMProvider(BaseModel):

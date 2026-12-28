@@ -1,0 +1,557 @@
+// Admin dashboard view: section nav, filters and chart cards. The data and the drawn SVG come from
+// /api/admin/dashboard/{section}; this file only lays them out. Pure helpers are exported for Node tests.
+(function (root) {
+  "use strict";
+
+  const SECTIONS = [
+    ["overview", "Overview"], ["tokens", "Tokens"], ["performance", "Performance"], ["network", "Network"], ["errors", "Errors"], ["system", "System"], ["deployments", "Deployments"],
+  ];
+  const DAY = 86400000;
+  // KPI cards of the network section: metric id, label, unit, whether lower is better (null: no judgement)
+  const NET_KPIS = [
+    ["bytes_per_request", "Download per request", "bytes", true],
+    ["requests_per_min", "Requests per minute", "count", null],
+    ["http_p95_ms", "HTTP latency p95", "ms", true],
+    ["error_rate", "Server errors (5xx)", "percent", true],
+    ["encoded_ratio", "Sent per byte before encoding", "ratio", true],
+    ["bytes_per_web_turn", "Response bytes per web turn (aggregate)", "bytes", null],
+    ["web_turns", "Web turns", "count", null],
+    ["reads_p50", "Reads after a reply p50 (approximate)", "count", null],
+    ["reads_p95", "Reads after a reply p95 (approximate)", "count", null],
+  ];
+  const NET_CHARTS = ["net_bytes_request", "net_requests", "net_latency", "net_encoding", "net_bytes_turn", "net_reads", "net_rss", "net_cpu"];
+  // window choices: "<kind>:<days>"; kinds last (ends now) and prev (the same length just before)
+  const NET_WINDOWS = [["last:7", "Last 7 days"], ["prev:7", "Previous 7 days"], ["last:1", "Last 24 hours"], ["prev:1", "Previous 24 hours"], ["last:30", "Last 30 days"], ["prev:30", "Previous 30 days"]];
+  const RANGES = [["7d", "7 days"], ["30d", "30 days"], ["90d", "90 days"], ["1y", "1 year"]];
+
+  function dashboardUrl(section, filters, theme) {
+    const query = new URLSearchParams(filters.start ? { start: filters.start, end: filters.end, theme } : { range: filters.range, theme });
+    if (filters.a) {
+      query.set("a_start", filters.a[0]); query.set("a_end", filters.a[1]); query.set("b_start", filters.b[0]); query.set("b_end", filters.b[1]);
+      if (filters.overlay) query.set("overlay", "true");
+    }
+    if (filters.user) query.set("user", filters.user);
+    return `/api/admin/dashboard/${encodeURIComponent(section)}?${query}`;
+  }
+
+  function formatCell(value) {
+    if (value === null || value === undefined) return "\u2013";
+    return typeof value === "number" ? value.toLocaleString("en") : String(value);
+  }
+
+  const minute = (ms) => Math.floor(ms / 60000) * 60000;
+  const iso = (ms) => new Date(ms).toISOString();
+
+  // One window as [start, end) ISO strings, cut to the minute so a repeated request is byte-identical (the ETag can match).
+  // "last:7" ends now, "prev:7" is the 7 days before that, "before:<iso>" / "after:<iso>" are 7 days around a deployment.
+  function resolveWindow(value, now) {
+    const [kind, ...rest] = value.split(":");
+    const arg = rest.join(":");
+    const end = minute(now);
+    if (kind === "last") return [iso(end - Number(arg) * DAY), iso(end)];
+    if (kind === "prev") return [iso(end - 2 * Number(arg) * DAY), iso(end - Number(arg) * DAY)];
+    const at = minute(Date.parse(arg));
+    if (kind === "before") return [iso(at - 7 * DAY), iso(at)];
+    if (kind === "after") return [iso(at), iso(Math.min(at + 7 * DAY, Math.max(end, at + 60000)))];
+    throw new Error(`unknown window ${value}`);
+  }
+
+  function compareUrl(a, b) {
+    return `/api/admin/dashboard/network/compare?${new URLSearchParams({ a_start: a[0], a_end: a[1], b_start: b[0], b_end: b[1] })}`;
+  }
+
+  // The visible range of the charts: from the earliest start to the latest end of the two windows.
+  function spanOf(a, b) {
+    return [a[0] < b[0] ? a[0] : b[0], a[1] > b[1] ? a[1] : b[1]];
+  }
+
+  function formatValue(value, unit) {
+    if (value === null || value === undefined) return "\u2013";
+    if (unit === "percent") return `${value.toFixed(1)}%`;
+    if (unit === "bytes") {
+      for (const [limit, suffix] of [[2 ** 30, "GB"], [2 ** 20, "MB"], [2 ** 10, "KB"]]) if (Math.abs(value) >= limit) return `${(value / limit).toFixed(1)} ${suffix}`;
+      return `${value.toFixed(0)} B`;
+    }
+    if (unit === "ratio") return value.toFixed(2);
+    if (unit === "ms") return Math.abs(value) >= 1000 ? `${(value / 1000).toFixed(1)} s` : `${value.toFixed(0)} ms`;
+    if (Math.abs(value) >= 1000) return `${(value / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+    return Number.isInteger(value) ? String(value) : value.toFixed(1);
+  }
+
+  // Delta of one compared metric: text, percent text and the verdict ("better", "worse" or "" when neutral or unknown).
+  // A null value is never turned into 0: the card says it is not available and why.
+  function kpiView(row, unit, lowerIsBetter) {
+    const a = row?.a?.value ?? null, b = row?.b?.value ?? null;
+    if (a === null || b === null) {
+      const reason = row?.reason || (a === null && b === null ? "no data in both windows" : a === null ? "no data in window A" : "no data in window B");
+      return { available: false, reason };
+    }
+    const delta = row.delta, percent = row.percent;
+    const sign = (n) => (n > 0 ? "+" : n < 0 ? "\u2212" : "");
+    // a change that rounds to zero in the shown unit reads "0.0" or "0 B", never "-0.0"
+    const shown = formatValue(Math.abs(delta), unit);
+    const flat = delta === 0 || /^0(\.0+)?(\s|$)/.test(shown);
+    const deltaText = delta === 0 ? "0" : flat ? shown : `${sign(delta)}${shown}`;
+    const pct = percent === null || percent === undefined ? null : Math.abs(percent).toFixed(1);
+    const percentText = pct === null ? "" : `${pct === "0.0" ? "" : sign(percent)}${pct}%`;
+    // a change that rounds to zero is neutral: no sign and no better or worse colour
+    const verdict = lowerIsBetter === null || flat ? "" : (delta < 0) === lowerIsBetter ? "better" : "worse";
+    const samples = (row.a?.samples ?? null) === null ? "" : `${row.a.samples.toLocaleString("en")} / ${(row.b?.samples ?? 0).toLocaleString("en")}`;
+    return { available: true, from: formatValue(a, unit), to: formatValue(b, unit), deltaText, percentText, verdict, samples };
+  }
+
+  // GET with If-None-Match: a 304 returns the JSON kept for that URL. `conditional(url, etag)` resolves
+  // {status, etag, body}; the cache is a Map url -> {etag, body}.
+  async function cachedJson(cache, url, conditional) {
+    const held = cache.get(url);
+    const res = await conditional(url, held?.etag);
+    if (res.status === 304) {
+      if (!held) throw new Error("304 without a cached copy");
+      return held.body;
+    }
+    if (res.etag) cache.set(url, { etag: res.etag, body: res.body });
+    return res.body;
+  }
+
+  const KIND_WORDS = { first: "First run", deploy: "Deployment", rollback: "Rollback", restart: "Restart", unproven: "Unproven build" };
+
+  // Tooltip rows of a chart marker: [label, value] pairs; `tr` translates the labels, `local` formats the instant in local time.
+  function markerRows(marker, tr, local) {
+    const info = marker.info || {};
+    const rows = [[tr("Event"), tr(KIND_WORDS[info.run_kind] || (marker.kind === "release" ? "Deployment" : marker.kind))]];
+    if (info.version) rows.push([tr("Version"), String(info.version)]);
+    if (info.build) rows.push([tr("Build"), String(info.build).slice(0, 12)]);
+    rows.push([tr("Effective"), local(info.effective_at || marker.at)]);
+    if (info.window) rows.push([tr("Window"), info.window]);
+    if (info.roles && info.roles.length) rows.push([tr("Process"), info.roles.join(", ")]);
+    return rows;
+  }
+
+  // What a generic KPI card shows: an unknown value (null) is never 0, it is "not available" with the server's reason.
+  function kpiDisplay(kpi) {
+    if (kpi.value === null || kpi.value === undefined) return { available: false, reason: kpi.reason || "no data" };
+    return { available: true, text: kpi.text };
+  }
+
+  const api = { kpiDisplay, SECTIONS, KIND_WORDS, markerRows, RANGES, NET_WINDOWS, NET_KPIS, NET_CHARTS, dashboardUrl, formatCell, resolveWindow, compareUrl, spanOf, formatValue, kpiView, cachedJson };
+
+  // Subtitle clauses that carry a number: the pattern reads the server's English text, the template is the translated sentence.
+  api.SUBTITLE_CLAUSES = [
+    [/^(\d+) calls without usage not counted$/, "{count} calls without usage not counted"],
+    [/^showing the latest (\d+) points$/, "showing the latest {count} points"],
+  ];
+
+  // A drawn text is translated whole; a subtitle is clauses joined by "; ", some with a number: each clause is translated alone,
+  // the number passed as a value. A clause without translation throws, like tr().
+  api.translateText = function translateText(text, tr) {
+    try { return tr(text); } catch (error) {
+      if (!text.includes("; ") && !api.SUBTITLE_CLAUSES.some(([pattern]) => pattern.test(text))) throw error;
+    }
+    return text.split("; ").map((clause) => {
+      for (const [pattern, template] of api.SUBTITLE_CLAUSES) {
+        const match = pattern.exec(clause);
+        if (match) return tr(template, { count: match[1] });
+      }
+      return tr(clause);
+    }).join("; ");
+  };
+
+  // The reason of an empty chart as at most `maxLines` lines of `width` characters; the last is cut with an ellipsis, never clipped by the box.
+  api.wrapReason = function wrapReason(text, width = 56, maxLines = 2) {
+    const lines = [];
+    let line = "";
+    for (const word of String(text).split(/\s+/).filter(Boolean)) {
+      if (line && (line + " " + word).length > width) { lines.push(line); line = word; } else line = line ? line + " " + word : word;
+    }
+    if (line) lines.push(line);
+    if (lines.length > maxLines) {
+      const last = lines.slice(maxLines - 1).join(" ");
+      lines.length = maxLines;
+      lines[maxLines - 1] = last.length > width ? last.slice(0, width - 1).trimEnd() + "\u2026" : last;
+    }
+    return lines.length ? lines : [""];
+  };
+
+  api.mount = function mount({ $, tr, api: request, conditional, sanitizeSvg, theme, users }) {
+    const view = $("dashboard-view");
+    const filters = { range: "30d", user: "" };
+    let section = "overview";
+    let ticket = 0;
+    const cache = new Map();                 // url -> {etag, body} for the conditional requests of the network section
+    const net = { a: "prev:7", b: "last:7", overlay: false, markers: new Map() };   // chosen windows and the deployments seen so far (at -> label)
+
+    function el(tag, className, text) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined) node.textContent = text;
+      return node;
+    }
+
+    function option(value, label, selected) {
+      const node = el("option", "", label);
+      node.value = value;
+      node.selected = selected;
+      return node;
+    }
+
+    function paintNav() {
+      const nav = $("dashboard-nav");
+      nav.replaceChildren();
+      for (const [id, label] of SECTIONS) {
+        const button = el("button", "", tr(label));
+        button.type = "button";
+        button.setAttribute("aria-pressed", String(id === section));
+        button.addEventListener("click", () => { section = id; paintNav(); load(); });
+        nav.append(button);
+      }
+    }
+
+    async function paintFilters() {
+      const user = $("dashboard-user");
+      user.replaceChildren(option("", tr("All users"), !filters.user));
+      let list = [];
+      try { list = await users(); } catch { list = []; }
+      for (const item of list) if (item.id) user.append(option(item.id, item.name || item.id, item.id === filters.user));
+      const range = $("dashboard-range");
+      range.replaceChildren(...RANGES.map(([id, label]) => option(id, tr(label), id === filters.range)));
+    }
+
+    function kpiCard(kpi) {
+      const card = el("div", "dash-kpi");
+      const shown = kpiDisplay(kpi);
+      card.append(el("span", "dash-kpi-label", reasonText(kpi.label)));   // a label without a translation shows in English, never a blank page
+      if (shown.available) {
+        card.append(el("strong", "dash-kpi-value", shown.text));
+        return card;
+      }
+      // reachable by keyboard, announced with its reason, and a tap or Enter shows the reason (a tooltip alone never shows on touch)
+      const reason = reasonText(shown.reason);
+      const value = el("strong", "dash-kpi-value dash-na", tr("Not available"));
+      const why = el("small", "dash-na-reason", reason);
+      why.hidden = true;
+      why.id = `kpi-why-${kpi.id}`;
+      value.tabIndex = 0;
+      value.title = reason;
+      value.setAttribute("role", "button");
+      value.setAttribute("aria-describedby", why.id);
+      value.setAttribute("aria-expanded", "false");
+      const toggle = () => { why.hidden = !why.hidden; value.setAttribute("aria-expanded", String(!why.hidden)); };
+      value.addEventListener("click", toggle);
+      value.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggle(); } });
+      card.append(value, why);
+      return card;
+    }
+
+    function dataTable(columns, rows) {
+      const wrap = el("div", "dash-table-wrap");
+      const table = el("table", "dash-table");
+      const head = el("tr");
+      for (const name of columns) head.append(el("th", "", reasonText(name)));
+      const thead = el("thead");
+      thead.append(head);
+      table.append(thead);
+      const body = el("tbody");
+      for (const row of rows) {
+        const line = el("tr");
+        row.forEach((cell, index) => line.append(el(index === 0 ? "th" : "td", "", index === 0 && typeof cell === "string" ? labelText(cell) : formatCell(cell))));
+        body.append(line);
+      }
+      table.append(body);
+      wrap.append(table);
+      return wrap;
+    }
+
+    const localTime = (iso) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+    // One tooltip at a time over the whole view: Esc or a tap anywhere else closes it
+    let closeTip = null;
+    document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeTip?.(); });
+    document.addEventListener("pointerdown", (event) => { if (!event.target.closest?.(".dash-marker, .dash-marker-hit")) closeTip?.(); });
+    const HIT_SIZE = 32;   // chart units, about 26 CSS px at phone width: a finger can tap the dot (the dot itself is 8 units)
+
+    // The server draws one dot per marker (aria-label "marker <at>"); here each becomes a focusable control with a tooltip
+    // and gets a larger transparent circle behind it as the pointer target.
+    function markerTips(figure, markers) {
+      const byAt = new Map((markers || []).map((marker) => [`marker ${marker.at}`, marker]));
+      if (!byAt.size) return;
+      let tip = null, owner = null;
+      const hide = () => { tip?.remove(); tip = null; owner = null; if (closeTip === hide) closeTip = null; };
+      const show = (dot, marker) => {
+        if (owner === dot) return;
+        closeTip?.();
+        owner = dot;
+        closeTip = hide;
+        tip = el("div", "dash-tip");
+        tip.setAttribute("role", "tooltip");
+        for (const [name, value] of markerRows(marker, tr, localTime)) {
+          const row = el("div", "dash-tip-row");
+          row.append(el("span", "dash-tip-name", name), el("span", "", value));
+          tip.append(row);
+        }
+        figure.append(tip);
+        const box = figure.getBoundingClientRect(), at = dot.getBoundingClientRect();
+        const left = Math.min(Math.max(at.left - box.left + at.width / 2 - tip.offsetWidth / 2, 0), Math.max(box.width - tip.offsetWidth, 0));
+        tip.style.left = `${left}px`;
+        tip.style.top = `${at.bottom - box.top + 6}px`;
+      };
+      for (const dot of figure.querySelectorAll("[aria-label^='marker ']")) {
+        const marker = byAt.get(dot.getAttribute("aria-label"));
+        if (!marker) continue;
+        const text = markerRows(marker, tr, localTime).map(([name, value]) => `${name}: ${value}`).join(", ");
+        dot.setAttribute("aria-label", text);
+        dot.setAttribute("tabindex", "0");
+        dot.setAttribute("role", "button");
+        dot.classList.add("dash-marker");
+        const hit = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+        hit.setAttribute("class", "dash-marker-hit");   // the dots sit 6 units below the top edge: the target starts at the edge
+        for (const [name, value] of [["x", -HIT_SIZE / 2], ["y", -6], ["width", HIT_SIZE], ["height", HIT_SIZE]]) hit.setAttribute(name, String(value));
+        hit.setAttribute("transform", dot.getAttribute("transform") || "");
+        hit.setAttribute("aria-hidden", "true");
+        dot.before(hit);   // behind the dot, so the dot stays on top
+        for (const target of [dot, hit]) {
+          // hover is for a mouse or pen only: a touch tap also sends mouse events and would open and close the tip at once
+          target.addEventListener("pointerenter", (event) => { if (event.pointerType !== "touch") show(dot, marker); });
+          target.addEventListener("pointerleave", (event) => { if (event.pointerType !== "touch" && owner === dot && document.activeElement !== dot) hide(); });
+          target.addEventListener("click", () => (owner === dot ? hide() : show(dot, marker)));  // touch: tap toggles
+        }
+        dot.addEventListener("focus", () => { if (dot.matches(":focus-visible")) show(dot, marker); });   // keyboard focus, not the focus a tap gives
+        dot.addEventListener("blur", () => { if (owner === dot) hide(); });
+      }
+    }
+
+    // an empty chart keeps its box; the server draws its text in English, here it is drawn again in the user's language
+    function localizeEmpty(image, spec) {
+      const [head, why] = image.querySelectorAll(".mark-text.role-mark text");
+      if (!head || !why) return;
+      head.textContent = tr("Not available");
+      const x = why.querySelector("tspan")?.getAttribute("x") || "0";
+      const lines = api.wrapReason(reasonText(spec.empty_reason));
+      why.replaceChildren(...lines.map((line, i) => {
+        const row = document.createElementNS("http://www.w3.org/2000/svg", "tspan");
+        row.setAttribute("x", x);
+        if (i) row.setAttribute("dy", "17");
+        row.textContent = line;
+        return row;
+      }));
+    }
+
+    // Titles, axis titles, legends and subtitles are drawn by the server in English: each text that has a translation is replaced
+    // (a wrapped subtitle is joined, translated and wrapped again); anything else, numbers and data names included, stays as drawn.
+    function localizeLabels(image) {
+      for (const text of image.querySelectorAll("text")) {
+        const spans = [...text.querySelectorAll("tspan")];
+        const whole = (spans.length ? spans.map((span) => span.textContent).join(" ") : text.textContent).trim();
+        if (!whole) continue;
+        let shown;
+        try { shown = api.translateText(whole, tr); } catch { continue; }
+        if (shown === whole) continue;
+        if (!spans.length) { text.textContent = shown; continue; }
+        const x = spans[0].getAttribute("x") || "0", dy = spans[1]?.getAttribute("dy") || "15";
+        text.replaceChildren(...api.wrapReason(shown).map((line, i) => {
+          const row = document.createElementNS("http://www.w3.org/2000/svg", "tspan");
+          row.setAttribute("x", x);
+          if (i) row.setAttribute("dy", dy);
+          row.textContent = line;
+          return row;
+        }));
+      }
+    }
+
+    // "(no route template: chats)" is built from a fixed word and a route group: the sentence is translated, the group is kept
+    function labelText(text) {
+      const match = /^\(no route template: (\w+)\)$/.exec(text);
+      return match ? tr("(no route template: {route})", { route: match[1] }) : reasonText(text);
+    }
+
+    function chartCard({ spec, svg }) {
+      const card = el("section", "dash-card");
+      card.setAttribute("aria-label", spec.title);
+      const figure = el("div", "dash-chart");
+      figure.innerHTML = sanitizeSvg(svg);
+      const image = figure.querySelector("svg");
+      if (image) { image.setAttribute("role", "img"); image.setAttribute("aria-label", spec.title); }
+      if (image && !spec.series.length && spec.empty_reason) localizeEmpty(image, spec);
+      else if (image) localizeLabels(image);
+      markerTips(figure, spec.markers);
+      card.append(figure);
+      return card;
+    }
+
+    // reasons come from the server in English: translated when known, shown as they are otherwise
+    function reasonText(text) {
+      try { return tr(text); } catch { return text; }
+    }
+
+    function svgIcon(path) {
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("class", "icon");
+      svg.setAttribute("viewBox", "0 0 24 24");
+      svg.setAttribute("aria-hidden", "true");
+      svg.setAttribute("focusable", "false");
+      const shape = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      shape.setAttribute("d", path);
+      svg.append(shape);
+      return svg;
+    }
+
+    function windowOptions() {
+      const list = NET_WINDOWS.map(([id, label]) => [id, tr(label)]);
+      const marks = [...net.markers].sort((x, y) => (x[0] < y[0] ? 1 : -1)).slice(0, 8);
+      for (const [at, label] of marks) {
+        list.push([`before:${at}`, tr("Before {label}", { label })], [`after:${at}`, tr("After {label}", { label })]);
+      }
+      return list;
+    }
+
+    function windowSelect(key, labelText) {
+      const label = el("label");
+      const select = el("select");
+      for (const [id, text] of windowOptions()) select.append(option(id, text, id === net[key]));
+      select.addEventListener("change", () => { net[key] = select.value; load(); });
+      label.append(el("span", "", labelText), select);
+      return label;
+    }
+
+    function netKpiCard([id, label, unit, lowerIsBetter], rows) {
+      const view = kpiView(rows.get(id), unit, lowerIsBetter);
+      const card = el("div", "dash-kpi dash-net-kpi");
+      card.append(el("span", "dash-kpi-label", tr(label)));
+      if (!view.available) {
+        const value = el("strong", "dash-kpi-value dash-na", tr("Not available"));
+        value.title = reasonText(view.reason);
+        card.append(value);
+        return card;
+      }
+      const values = el("strong", "dash-kpi-value");
+      values.append(view.from, svgIcon("M5 12h14M13 6l6 6-6 6"), view.to);
+      const delta = el("span", `dash-delta ${view.verdict}`.trim(), [view.deltaText, view.percentText && `(${view.percentText})`].filter(Boolean).join(" "));
+      card.append(values, delta);
+      if (view.samples) card.append(el("small", "dash-kpi-samples", tr("samples A / B: {samples}", { samples: view.samples })));
+      return card;
+    }
+
+    function netChartCard(chart) {
+      if (chart.spec.series.length) return chartCard(chart);
+      const card = el("section", "dash-card dash-card-empty");
+      card.setAttribute("aria-label", chart.spec.title);
+      const text = el("p", "dash-na dash-na-small", tr("Not available"));
+      text.title = reasonText(chart.spec.empty_reason || "no data");
+      card.append(el("h3", "dash-card-title", reasonText(chart.spec.title)), text);
+      return card;
+    }
+
+    function coverageText(label, win) {
+      const share = win.coverage.share;
+      const covered = share === null ? tr("coverage not available") : tr("coverage {share}%", { share: Math.round(share * 100) });
+      return tr("{label}: {samples} samples, {covered}", { label, samples: win.samples.toLocaleString("en"), covered });
+    }
+
+    function paintNetwork(compare, data) {
+      const body = $("dashboard-body");
+      body.replaceChildren();
+      for (const win of Object.values(compare.windows)) for (const marker of win.markers) net.markers.set(marker.at, marker.label);
+      for (const chart of data.charts) for (const marker of chart.spec.markers || []) net.markers.set(marker.at, marker.label);
+      const bar = el("div", "dash-net-bar");
+      const mode = el("label");
+      const modeSelect = el("select");
+      modeSelect.append(option("timeline", tr("Timeline"), !net.overlay), option("overlay", tr("Overlay A and B"), net.overlay));
+      modeSelect.addEventListener("change", () => { net.overlay = modeSelect.value === "overlay"; load(); });
+      mode.append(el("span", "", tr("Charts")), modeSelect);
+      bar.append(windowSelect("a", tr("Window A")), windowSelect("b", tr("Window B")), mode, el("p", "dash-net-note", tr("Comparable activity, dashboard excluded")));
+      body.append(bar);
+      const rows = new Map(compare.metrics.map((row) => [row.id, row]));
+      const kpis = el("div", "dash-kpis");
+      const cards = NET_KPIS.filter(([id]) => rows.has(id)).map((kpi) => netKpiCard(kpi, rows));
+      kpis.append(...cards);
+      body.append(kpis);
+      const grid = el("div", "dash-grid dash-net-grid");
+      const byId = new Map(data.charts.map((chart) => [chart.spec.id, chart]));
+      // only what the server returned: the chosen charts, or its own empty chart when the windows hold no samples
+      const wanted = NET_CHARTS.map((id) => byId.get(id)).filter(Boolean);
+      const drawn = (wanted.length ? wanted : data.charts).map(netChartCard);
+      grid.append(...drawn);
+      body.append(grid);
+      for (const table of data.tables || []) {
+        const card = el("section", "dash-card");
+        const title = table.window ? `${reasonText(table.title)} (${tr("Window")} ${table.window})` : reasonText(table.title);
+        card.append(el("h3", "dash-card-title", title), dataTable(table.columns, table.rows));
+        body.append(card);
+      }
+      const foot = el("p", "dash-net-foot");
+      foot.append(coverageText(tr("Window A"), compare.windows.a), el("br"), coverageText(tr("Window B"), compare.windows.b), el("br"),
+        tr("HTTP bodies after compression, headers and TLS excluded"));
+      body.append(foot);
+    }
+
+    async function loadNetwork(mine) {
+      const now = Date.now();
+      const a = resolveWindow(net.a, now), b = resolveWindow(net.b, now);
+      const [start, end] = spanOf(a, b);
+      const get = (url) => cachedJson(cache, url, conditional);
+      const [compare, data] = await Promise.all([
+        get(compareUrl(a, b)), get(dashboardUrl("network", { start, end, a, b, overlay: net.overlay }, theme())),
+      ]);
+      if (mine !== ticket) return;
+      $("dashboard-status").textContent = "";
+      paintNetwork(compare, data);
+    }
+
+    function paint(data) {
+      const body = $("dashboard-body");
+      body.replaceChildren();
+      if (data.kpis.length) {
+        const row = el("div", "dash-kpis");
+        row.append(...data.kpis.map(kpiCard));
+        body.append(row);
+      }
+      const grid = el("div", "dash-grid");
+      grid.append(...data.charts.map(chartCard));
+      body.append(grid);
+      for (const table of data.tables) {
+        const card = el("section", "dash-card");
+        card.append(el("h3", "dash-card-title", reasonText(table.title)), dataTable(table.columns, table.rows));
+        body.append(card);
+      }
+    }
+
+    // the network windows replace the period; its samples carry no user, so the user filter is off there
+    function syncFilters() {
+      const network = section === "network";
+      $("dashboard-range").closest("label").hidden = network;
+      const user = $("dashboard-user");
+      user.disabled = network;
+      user.title = network ? tr("Network samples are not recorded per user") : "";
+    }
+
+    async function load() {
+      const mine = ++ticket;
+      $("dashboard-error").textContent = "";
+      $("dashboard-status").textContent = tr("Loading…");
+      try {
+        syncFilters();
+        if (section === "network") return await loadNetwork(mine);
+        const data = await request(dashboardUrl(section, filters, theme()));
+        if (mine !== ticket) return;
+        $("dashboard-status").textContent = "";
+        paint(data);
+      } catch (err) {
+        if (mine !== ticket) return;
+        $("dashboard-status").textContent = "";
+        $("dashboard-error").textContent = err.message;
+      }
+    }
+
+    $("dashboard-user").addEventListener("change", (event) => { filters.user = event.target.value; load(); });
+    $("dashboard-range").addEventListener("change", (event) => { filters.range = event.target.value; load(); });
+    $("dashboard-refresh").addEventListener("click", load);
+
+    return {
+      show() { view.hidden = false; paintNav(); paintFilters(); load(); },
+      hide() { view.hidden = true; ticket += 1; },
+      relabel() { paintNav(); paintFilters(); },
+    };
+  };
+
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.Dashboard = api;
+})(typeof globalThis !== "undefined" ? globalThis : this);

@@ -307,7 +307,7 @@ class AdminUsersTests(UiApiFixture):
             response = self.put(self.admin, "user-c", "OPERATOR")
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual((response.json()["id"], response.json()["max_level"]), ("user-c", "operator"))
-        self.assertTrue(any("user-a" in line and "user-c" in line and "collaborator -> operator" in line for line in logs.output))
+        self.assertTrue(any("service.admin.max_level_changed" in line for line in logs.output))
         self.assertEqual(self.user_file("user-c")["max_level"], "operator")
         self.assertIn("# kept comment", self.read("user-c/user.yaml"))
         self.assertEqual(load_user("user-c").max_level, Level.OPERATOR)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import json
 import re
 from dataclasses import dataclass, field
@@ -10,6 +11,7 @@ from src.config.levels import Level
 from src.config.models import AgentMcpConfig
 from src.providers.mcp import McpError, McpManager, McpTool, UnknownMcpServer
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 
 logger = get_logger("agent")
 
@@ -67,12 +69,12 @@ def build_mcp_tools(
         try:
             server = manager.server(server_id)
         except UnknownMcpServer:
-            logger.warning("MCP server %s is enabled for the agent but not in the catalog; skipped", server_id)
+            log_event(logger, logging.WARNING, "agent.mcp.server_not_in_catalog")
             continue
         try:
             tools = select_tools(manager.list_tools(user_id, server_id), selection)
         except McpError as exc:
-            logger.warning("MCP server %s unavailable for user %s: %s", server_id, user_id, exc)
+            log_event(logger, logging.WARNING, "agent.mcp.server_unavailable", user_id=user_id, error_type=type(exc).__name__)
             toolset.notes.append(
                 f"{server.name} is enabled for you but unavailable right now: {exc} "
                 "If the user asks for it, explain this; the user can connect it in Settings > Connections."

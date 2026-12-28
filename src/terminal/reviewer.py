@@ -19,8 +19,10 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from src.config.models import APPROVAL_REVIEW_PROMPT_MAX
+from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 
-logger = logging.getLogger(__name__)
+logger = get_logger("terminal")
 
 TOOL_NAME = "decide"
 TOOL = {
@@ -299,7 +301,7 @@ def review(
             except TimeoutError:
                 return _escalate(f"timed out after {timeout_seconds:g}s", attempts)
             except Exception as e:
-                logger.warning("approval review failed: %s", e)
+                log_event(logger, logging.WARNING, "terminal.review.call_failed", error_type=type(e).__name__)
                 return _escalate(f"review failed: {type(e).__name__}: {e}"[:300], attempts)
             decision = parse_decision(reply)
             if decision is None:
@@ -318,12 +320,12 @@ def review(
                 try:
                     again = parse_decision(_call_with_timeout(ask, rewrite, left))
                 except Exception as e:  # timeout or provider failure: the first decision stands
-                    logger.warning("approval review rewrite failed: %s", e)
+                    log_event(logger, logging.WARNING, "terminal.review.rewrite_failed", error_type=type(e).__name__)
                     break
                 if again is not None and again[0] == verdict and again[1] == enough and 0 < len(again[2]) <= EXPLANATION_CHARS:
                     return ReviewResult(verdict, again[2], enough, attempts)
             return ReviewResult(verdict, _shorten(explanation), enough, attempts)
         return _escalate(f"no valid decide call after {attempts} attempts", attempts)
     except Exception as e:  # defensive: the reviewer must never break the run
-        logger.exception("approval review crashed")
+        logger.error("terminal.review.crashed", exc_info=True)
         return _escalate(f"review crashed: {type(e).__name__}", attempts)

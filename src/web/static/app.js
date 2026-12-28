@@ -1,6 +1,7 @@
 const $ = (id) => document.getElementById(id);
 // inline line icons (currentColor); constants only, never built from user data
 const ICONS = {
+  gitBranch: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><circle cx=\"6\" cy=\"5\" r=\"2\"/><circle cx=\"6\" cy=\"19\" r=\"2\"/><circle cx=\"18\" cy=\"8\" r=\"2\"/><path d=\"M6 7v10M18 10c0 5-12 2-12 7\"/></svg>",
   compact: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M4 4l6 6M4 10h6V4M20 20l-6-6m0 6v-6h6\"/></svg>",
   lock: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><rect x=\"4\" y=\"11\" width=\"16\" height=\"10\" rx=\"2\"/><path d=\"M8 11V7a4 4 0 0 1 8 0v4\"/></svg>",
   shield: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z\"/></svg>",
@@ -21,6 +22,7 @@ const ICONS = {
   eyeOff: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24\"/><path d=\"M1 1l22 22\"/></svg>",
   pause: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M8 5v14M16 5v14\"/></svg>",
   play: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M7 4.5v15l12-7.5z\"/></svg>",
+  chat: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z\"/></svg>",
   open: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M7 17 17 7\"/><path d=\"M8 7h9v9\"/></svg>",
   moon: "<svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z\"/></svg>",
 };
@@ -275,7 +277,7 @@ function queueLabel(key) {
 function tr(template, values = {}) {
   const text = state.preferences?.language === "es" ? state.translations[template] : template;
   if (typeof text !== "string") throw new Error(`Missing translation: ${template}`);
-  return text.replace(/\{(\w+)\}/g, (_, key) => values[key]);
+  return text.replace(/\{(\w+)\}/g, (match, key) => (Object.hasOwn(values, key) ? values[key] : match));  // a name without a value stays as written (route templates)
 }
 
 // ---- code blocks (copy button and syntax colours; the helpers take what they touch as arguments so tests run them without a browser)
@@ -1105,6 +1107,7 @@ function translateAppearance() {
 }
 
 function translateInterface() {
+  dashboardInstance?.relabel();
   renderVersion();
   translateAppearance();
   renderMessageQueue();
@@ -1195,7 +1198,8 @@ function translateInterface() {
     ["agent-label", "Agent"], ["chat-model-label", "Chat model"], ["chat-effort-text", "Reasoning effort"],
     
     ["model-zdr-warning", "ZDR is not required for your next selection. Providers may retain your prompts and replies. Your OpenRouter account may still enforce ZDR."],
-    ["tab-chats", "Chats"], ["tab-agents", "Agents"],
+    ["tab-chats", "Chats"], ["tab-agents", "Agents"], ["tab-dashboard", "Dashboard"],
+    ["dashboard-title", "Dashboard"], ["dashboard-user-label", "User"], ["dashboard-range-label", "Period"],
     ["agent-hidden-label", "Hidden"],
     ["agent-share-legend", "Share"], ["agent-share-invite", "Invite"], ["agent-leave", "Leave"], ["agent-unshare", "Unshare"],
     ["agent-share-hint", "Invite another user by their user id. They get access to this agent and all its chats."],
@@ -1354,7 +1358,7 @@ function translateInterface() {
   for (const name of [...AGENT_PANELS, ...DREAM_PANELS]) $(`agent-tab-${name}`).title = $(`agent-tab-${name}-text`).textContent;
   for (const [id, text] of [
     ["settings-open", "Settings"], ["pane-close", "Return to side list"], ["settings-close", "Close"], ["tasks-open", "Automations"], ["tasks-close", "Close"], ["assoc-close", "Close"],
-    ["notify-menu", "Notifications"], ["logout", "Log out"], ["jump-latest", "Jump to latest"], ["composer-options", "Chat options"], ["claude-usage-toggle", "Subscription usage"], ["approval-mode-menu", "Approval mode"], ["claude-usage-body", "Subscription usage"], ["theme-toggle", "Switch theme"], ["header-resizer", "Resize the header"],
+    ["notify-menu", "Notifications"], ["dashboard-refresh", "Refresh"], ["dashboard-nav", "Dashboard sections"], ["logout", "Log out"], ["jump-latest", "Jump to latest"], ["composer-options", "Chat options"], ["claude-usage-toggle", "Subscription usage"], ["approval-mode-menu", "Approval mode"], ["claude-usage-body", "Subscription usage"], ["theme-toggle", "Switch theme"], ["header-resizer", "Resize the header"],
   ]) {
     $(id).title = tr(text);
     $(id).setAttribute("aria-label", tr(text));
@@ -2283,23 +2287,49 @@ function rememberChat(agentId, chatId, hasTurns) {
 // ------------------------------------------------------------------ agents tab
 
 function showTab(tab) {
+  if (tab === "dashboard" && !isAdministrator(state.user)) tab = "chats";
   const agents = tab === "agents";
+  const dashboard = tab === "dashboard";
   state.tab = tab;
   paintNavAttention();
   renderShowHiddenButton();
-  $("tab-chats").setAttribute("aria-pressed", String(!agents));
+  $("tab-dashboard").hidden = !isAdministrator(state.user);
+  $("tab-chats").setAttribute("aria-pressed", String(!agents && !dashboard));
   $("tab-agents").setAttribute("aria-pressed", String(agents));
-  $("chat-view").hidden = agents;
+  $("tab-dashboard").setAttribute("aria-pressed", String(dashboard));
+  $("chat-view").hidden = agents || dashboard;
   $("agents-view").hidden = !agents;
-  $("chat-list").hidden = agents;
-  $("new-chat-row").hidden = agents;
+  $("chat-list").hidden = agents || dashboard;
+  $("new-chat-row").hidden = agents || dashboard;
   $("agent-list").hidden = !agents;
   $("agent-new").hidden = !agents;
+  $("show-hidden").hidden = dashboard;
   globalThis.SplitView?.sync?.();
+  if (dashboard) { stopDreamPoll(); dashboardView().show(); return Promise.resolve(); }
+  dashboardView().hide();
   if (agents) { refreshInvitations(); return loadAgentConfigs(); }
   stopDreamPoll();
   setDreamHash(state.agentId && state.chatId ? chatHash(state.agentId, state.chatId) : null);
   return Promise.resolve();
+}
+
+let dashboardInstance = null;
+function dashboardView() {
+  dashboardInstance ??= globalThis.Dashboard.mount({
+    $, tr, api,
+    sanitizeSvg: (svg) => DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: true } }),
+    // conditional GET for the network section: a 304 means the copy kept by dashboard.js is current
+    conditional: async (url, etag) => {
+      const res = await fetch(url, { headers: { "Accept-Language": state.preferences?.language ?? "en", ...(etag ? { "If-None-Match": etag } : {}) } });
+      if (res.status === 304) return { status: 304, etag };
+      if (res.status === 401) { showLogin(); throw new Error(tr("not logged in")); }
+      if (!res.ok) throw httpError(await res.json().catch(() => ({})), res.status);
+      return { status: res.status, etag: res.headers.get("ETag"), body: await res.json() };
+    },
+    theme: effectiveTheme,
+    users: () => api("/api/admin/users"),
+  });
+  return dashboardInstance;
 }
 
 async function loadAgentConfigs() {
@@ -3522,6 +3552,7 @@ $("tab-chats").addEventListener("click", async () => {
   if (state.user && state.agentId && !state.chatId) await newChat();
 });
 $("tab-agents").addEventListener("click", () => showTab("agents"));
+$("tab-dashboard").addEventListener("click", () => { showTab("dashboard"); setNav(false); });  // the drawer has nothing more to offer here: show the charts
 $("agent-new").addEventListener("click", openNewAgent);
 for (const name of [...AGENT_PANELS, ...DREAM_PANELS]) $(`agent-tab-${name}`).addEventListener("click", async () => {
   // the Soul and Dream edits stay in their fields while moving between those two tabs; leaving them asks first
@@ -8711,6 +8742,21 @@ function chatWorking(chat) {
   return Boolean(chat.active) || chat.processes > 0 || chat.tasks > 0 || chat.task_results > 0;
 }
 
+// The Git line of a task card from the `git` field of the task view (cached by the server, see task_git.view): what to draw,
+// whether the button works and why not. `running`: the task still works, so the note about shared changes shows.
+function taskGitState(git, running) {
+  if (!git || typeof git !== "object") return null;
+  const refused = { no_access: "No access to this folder", protected: "Protected folder", not_git: "Not a Git project" }[git.state];
+  const base = { state: git.state, pending: git.state === "pending" || git.pending === true, folders: Number(git.folders) || 0, refused: refused ?? null, project: "", branch: "", worktree: "", sha: "", extra: [], note: running };
+  if (git.state === "pending") return { ...base, canOpen: false };   // a pending folder beside a resolved project keeps the project below
+  if (refused) return { ...base, canOpen: false };
+  const extra = Array.isArray(git.extra_folders) ? git.extra_folders.filter((item) => item && typeof item.project === "string") : [];
+  return {
+    ...base, canOpen: typeof git.project === "string" && typeof git.backend === "string",
+    project: git.project || ".", branch: git.branch || "", worktree: git.worktree || "", sha: git.commit_short || "", extra,
+  };
+}
+
 // ---- end task cards
 
 // A tool step: closed it is one line (icon, name, backend, summary); open it shows the arguments and the result.
@@ -8847,17 +8893,18 @@ function taskCardStep(action) {
   result.append(resultLabel, resultText);
   const error = element("div", { className: "task-error", hidden: true });
   error.setAttribute("role", "alert");
-  const button = (text, className, handler) => {
+  const button = (text, className, handler, icon) => {
     const node = element("button", { type: "button", className, textContent: text });
     node.addEventListener("click", handler);
+    if (icon) taskButtonIcon(node, icon, text);
     return node;
   };
-  const stop = button(tr("Stop"), "secondary task-stop", () => taskStop(card, error));
+  const stop = button(tr("Stop"), "secondary task-stop", () => taskStop(card, error), ICONS.stop);
   const steer = button(tr("Steer"), "secondary task-steer-toggle", () => {
     form.hidden = !form.hidden;
     if (!form.hidden) field.focus();
-  });
-  const open = button(tr("Open chat"), "secondary task-open", () => openTaskChat(card._taskId));
+  }, ICONS.pencil);
+  const open = button(tr("Open chat"), "secondary task-open", () => openTaskChat(card._taskId), ICONS.chat);
   const field = element("input", { type: "text", className: "task-steer-input", maxLength: 2000, placeholder: tr("Tell the worker what to change") });
   field.setAttribute("aria-label", tr("Steer"));
   const send = button(tr("Send"), "primary task-steer-send", () => taskSteer(card, field, form, error));
@@ -8868,9 +8915,21 @@ function taskCardStep(action) {
     }
   });
   const form = element("div", { className: "task-steer-form", hidden: true }, field, send);
-  const buttons = element("div", { className: "task-actions" }, stop, steer, open);
-  card.append(summary, result, buttons, form, error);
-  card._parts = { title, target, badge, tokens, activity, resultText, result, stop, steer, open, form, error };
+  const gitLine = element("div", { className: "task-git", hidden: true });
+  const gitIcon = element("span", { className: "task-git-icon" });
+  gitIcon.innerHTML = ICONS.gitBranch;
+  const gitText = element("span", { className: "task-git-text" });
+  const gitSha = element("code", { className: "task-git-sha" });
+  const gitBadge = element("span", { className: "task-git-badge", textContent: tr("First observation") });
+  const gitExtra = element("span", { className: "task-git-extra", hidden: true });
+  const gitNote = element("div", { className: "task-git-note", hidden: true, textContent: tr("Uncommitted changes in the folder may include other work.") });
+  gitLine.append(gitIcon, gitText, gitSha, gitBadge, gitExtra);
+  const gitOpen = element("button", { type: "button", className: "secondary task-git-open", hidden: true });
+  gitOpen.addEventListener("click", () => taskGitOpen(card, error));
+  const buttons = element("div", { className: "task-actions" }, stop, steer, open, gitOpen);
+  card.append(summary, result, gitLine, gitNote, buttons, form, error);
+  card.addEventListener("toggle", () => taskGitToggle(card));
+  card._parts = { title, target, badge, tokens, activity, resultText, result, stop, steer, open, form, error, gitLine, gitIcon, gitText, gitSha, gitBadge, gitExtra, gitNote, gitOpen };
   card._action = action;
   card._taskId = taskActionId(action);
   taskCards.add(card);
@@ -8905,6 +8964,121 @@ function refreshTaskCard(card) {
   parts.steer.hidden = !view.canSteer;
   parts.open.hidden = !view.canOpen;
   if (!view.canSteer) parts.form.hidden = true;
+  paintTaskGit(card, view);
+}
+
+// The Git line, chip and button of a card. The task list only carries a neutral state (no Git metadata); the detail of the
+// project comes from `GET /api/tasks/<id>/git`, is checked against the current authorization, and lives only in
+// `card._gitDetail` (never in `taskRecords`, which every poll replaces). It is read once when the card is expanded, once more
+// when the observed count changes while it is open, and again on reopen or on the button; never by a poll or a hidden card.
+function taskGitScope(card) {
+  return `${state.agentId}:${state.chatId}:${card._taskId}`;
+}
+
+// Forget the private detail and drop any answer still on its way.
+function taskGitClear(card) {
+  card._gitDetail = null;
+  card._gitAsked = null;
+  card._gitFailed = null;
+  card._gitSeq = (card._gitSeq || 0) + 1;
+}
+
+// A card that is expanded asks again from scratch; a collapsed one forgets.
+function taskGitToggle(card) {
+  taskGitClear(card);
+  refreshTaskCard(card);
+}
+
+// For a grant that was lost: every card forgets its detail.
+function taskGitInvalidateAll() {
+  for (const card of [...taskCards]) {
+    taskGitClear(card);
+    refreshTaskCard(card);
+  }
+}
+
+function paintTaskGit(card, view) {
+  const parts = card._parts;
+  const scope = taskGitScope(card);
+  if (card._gitScope !== scope) {   // another task, chat or agent: nothing of the old one stays
+    taskGitClear(card);
+    card._gitScope = scope;
+  }
+  const listed = taskRecords.get(card._taskId)?.git;
+  if (!listed || !card.open) taskGitClear(card);   // collapsed or no observation: no private detail kept
+  const key = `${card._taskId}:${Number(listed?.folders) || 0}`;
+  const wanted = Boolean(listed?.pending || listed?.state === "pending") && card.open && Boolean(card._taskId) && card.isConnected;
+  const ask = wanted && card._gitAsked !== key;
+  if (ask && card._gitAsked) { card._gitDetail = null; card._gitSeq = (card._gitSeq || 0) + 1; }   // the observed set changed
+  const git = taskGitState(card._gitDetail ?? listed, view.running);
+  card._git = git;
+  parts.gitLine.hidden = !git;
+  parts.gitNote.hidden = !git || !git.note || !git.canOpen;
+  parts.gitOpen.hidden = !git;
+  if (!git) return;
+  parts.gitIcon.innerHTML = git.refused ? ICONS.lock : ICONS.gitBranch;
+  parts.gitSha.hidden = !git.sha;
+  parts.gitSha.textContent = git.sha;
+  parts.gitBadge.hidden = !git.canOpen;
+  const failed = card._gitFailed === card._taskId;
+  if (failed && !git.canOpen) parts.gitText.textContent = tr("Could not read the Git project");
+  else if (git.state === "pending") parts.gitText.textContent = tr("Looking for the project…");
+  else if (git.refused) parts.gitText.textContent = tr(git.refused);
+  else if (git.worktree) parts.gitText.textContent = tr("{project}, worktree {name}", { project: git.project, name: git.worktree });
+  else if (git.branch) parts.gitText.textContent = tr("{project} on {branch}", { project: git.project, branch: git.branch });
+  else parts.gitText.textContent = git.project;
+  const count = git.extra.length;
+  parts.gitExtra.hidden = !count;
+  parts.gitExtra.textContent = count ? tr(count === 1 ? "Also used: {count} folder" : "Also used: {count} folders", { count }) : "";
+  parts.gitExtra.title = git.extra.map((item) => `${item.backend}: ${item.project || "."}`).join("\n");
+  parts.gitOpen.replaceChildren();
+  parts.gitOpen.insertAdjacentHTML("beforeend", git.refused ? ICONS.lock : ICONS.gitBranch);
+  parts.gitOpen.append(failed ? tr("Try again") : tr("Open in the Git viewer"));
+  parts.gitOpen.disabled = !git.canOpen && !failed;
+  parts.gitOpen.title = failed ? tr("Could not read the Git project") : git.refused ? tr(git.refused) : git.state === "pending" ? tr("Looking for the project…") : tr("Uncommitted changes in the folder may include other work.");
+  // one read per expansion and per observed count (`folders`): a changed count asks again and drops the old detail
+  if (ask) taskGitLoad(card, false, key).catch(() => {});
+}
+
+// Read the task's Git detail (`GET /api/tasks/<id>/git`) into the card only. An answer that arrives after the card was
+// collapsed, changed task or asked again is dropped; any failure (denied, grant lost, error) clears the detail and shows
+// the failure on the card; never retried by itself, never on a timer.
+async function taskGitLoad(card, refresh, key = null) {
+  const id = card._taskId;
+  if (!id) return null;
+  card._gitAsked = key ?? `${id}:${Number(taskRecords.get(id)?.git?.folders) || 0}`;
+  const seq = card._gitSeq = (card._gitSeq || 0) + 1;
+  const scope = taskGitScope(card);
+  const current = () => card._gitSeq === seq && taskGitScope(card) === scope;
+  try {
+    const data = await api(taskUrl(id, "/git") + (refresh ? "?refresh=true" : ""));
+    if (!current()) return null;
+    card._gitFailed = null;
+    card._gitDetail = data?.git && typeof data.git === "object" ? data.git : null;
+    refreshTaskCard(card);
+    return data;
+  } catch (err) {
+    if (current()) {
+      card._gitDetail = null;
+      card._gitFailed = id;
+      refreshTaskCard(card);
+    }
+    throw err;
+  }
+}
+
+async function taskGitOpen(card, box) {
+  const id = card._taskId;
+  try {
+    const data = await taskGitLoad(card, true);
+    const git = data?.git;
+    const record = taskRecords.get(id);
+    if (!git || git.state !== "ok" || !record || card._taskId !== id) return;
+    const opened = await globalThis.FilePanel?.openGitProject?.(record.parent?.agent_id, `backend:${git.backend}`, git.project, { section: "changes" });
+    if (opened === false) showTaskError(box, new Error(tr("The Git viewer cannot show this project here.")));
+  } catch (err) {
+    showTaskError(box, err);
+  }
 }
 
 function refreshTaskCards() {
@@ -8920,7 +9094,21 @@ function showTaskError(box, err) {
   box.hidden = false;
 }
 
+// A task button with an inline icon before its label (the icon is a fixed SVG of ICONS, the label is plain text).
+function taskButtonIcon(node, icon, text) {
+  node.replaceChildren();
+  node.insertAdjacentHTML("beforeend", icon);
+  node.append(text);
+  return node;
+}
+
+// Stopping ends the worker at once, so it asks first (a danger confirmation); Cancel does nothing and focus returns to Stop.
 async function taskStop(card, box) {
+  const confirmed = await confirmDialog({
+    title: tr("Stop the task?"), message: tr("The worker stops now and the unsaved progress of its current step may be lost."),
+    confirmLabel: tr("Stop"), cancelLabel: tr("Cancel"), danger: true,
+  });
+  if (!confirmed) return;
   box.hidden = true;
   try {
     await api(taskUrl(card._taskId, "/stop"), { method: "POST" });
@@ -8978,9 +9166,10 @@ function renderTaskTray() {
     const handle = { _taskId: row.id };
     const error = element("div", { className: "task-error", hidden: true });
     error.setAttribute("role", "alert");
-    const button = (text, className, handler) => {
+    const button = (text, className, handler, icon) => {
       const node = element("button", { type: "button", className, textContent: text });
       node.addEventListener("click", handler);
+      if (icon) taskButtonIcon(node, icon, text);
       return node;
     };
     const field = element("input", { type: "text", className: "task-steer-input", maxLength: 2000, placeholder: tr("Tell the worker what to change") });
@@ -8994,12 +9183,12 @@ function renderTaskTray() {
       }
     });
     form.append(field, send);
-    const stop = button(tr("Stop"), "secondary task-stop", () => taskStop(handle, error));
+    const stop = button(tr("Stop"), "secondary task-stop", () => taskStop(handle, error), ICONS.stop);
     const steer = button(tr("Steer"), "secondary task-steer-toggle", () => {
       form.hidden = !form.hidden;
       if (!form.hidden) field.focus();
-    });
-    const open = button(tr("Open chat"), "secondary task-open", () => openTaskChat(row.id));
+    }, ICONS.pencil);
+    const open = button(tr("Open chat"), "secondary task-open", () => openTaskChat(row.id), ICONS.chat);
     open.hidden = !row.canOpenChat;
     const time = element("span", { className: "process-time task-tray-time", textContent: taskTrayTime(row) });
     const item = element("li", { className: "task-tray-row" },
@@ -10361,6 +10550,15 @@ function addMessage(role, parent = state.view ?? $("messages"), author = null) {
     } else anchor.before(node);
   }
   // Attachments of a message: images, audio and video play right there; anything else shows its name.
+  function addStoredButtons(items, attachments, uploads) {
+    const seen = {};
+    items.forEach((item, i) => {
+      const modality = attachments[i].modality || "";
+      const stored = (uploads || []).filter((u) => u.modality === modality)[seen[modality] = (seen[modality] ?? -1) + 1];
+      const open = stored && !item.querySelector(":scope > .attachment-open") && globalThis.FilePanel?.attachmentButton({ name: stored.name, file: stored.file }, state.chatId);
+      if (open) item.append(open);  // opens the upload in the file panel
+    });
+  }
   function renderAttachmentNames(attachments, replace = false, uploads = null) {
     if (!attachments?.length) return;
     if (!attachmentBox) {
@@ -10369,15 +10567,11 @@ function addMessage(role, parent = state.view ?? $("messages"), author = null) {
       el.insertBefore(attachmentBox, body);
     }
     const items = attachments.map((attachment) => attachmentView(attachment));
+    items.forEach((item, i) => { item._order = (attachmentBox._count ?? 0) + i; });
+    attachmentBox._count = (attachmentBox._count ?? 0) + items.length;
     // The server stores each upload as `<timestamp>-<name>` and keeps that on the turn (`uploads`, in send order): the n-th
-    // file of a kind here is the n-th stored file of that kind. Without it (a message just sent) there is no button.
-    const seen = {};
-    items.forEach((item, i) => {
-      const modality = attachments[i].modality || "";
-      const stored = (uploads || []).filter((u) => u.modality === modality)[seen[modality] = (seen[modality] ?? -1) + 1];
-      const open = stored && globalThis.FilePanel?.attachmentButton({ name: stored.name, file: stored.file }, state.chatId);
-      if (open) item.append(open);  // opens the upload in the file panel
-    });
+    // file of a kind here is the n-th stored file of that kind. A message just sent gets them from the `uploads` event.
+    addStoredButtons(items, attachments, uploads);
     // shown by kind, then size (the stored order is untouched; the buttons above were matched to it first)
     const shown = globalThis.AttachmentCards.displayOrder(attachments).map((i) => items[i]);
     if (replace) attachmentBox.replaceChildren(...shown);
@@ -10443,6 +10637,13 @@ function addMessage(role, parent = state.view ?? $("messages"), author = null) {
       renderBody();
     },
     attachments: (items, uploads) => renderAttachmentNames(items, false, uploads),
+    // the stored copies of a message just sent: add the buttons to the items already drawn (players are not redrawn)
+    storedUploads(uploads) {
+      const items = attachmentBox ? [...attachmentBox.querySelectorAll(":scope > .attachment-name")] : [];
+      // the box is shown by kind and size: put the items back in send order before matching, as the server stored them
+      const sent = items.filter((item) => item._attachment).sort((a, b) => (a._order ?? 0) - (b._order ?? 0));
+      addStoredButtons(sent, sent.map((item) => item._attachment), uploads);
+    },
     // what speech-to-text heard, one text per recording of the message in order (the reply's first event)
     // A turn drawn from the queue ("send now") has no players (the queue never carries the audio data back), so its
     // recordings are the audio chips: the heard text is added to the message either way.
@@ -11735,7 +11936,7 @@ async function dispatchMessage(content, attachments, edit = null) {
   const request = {
     userId: state.user.id, agentId: state.agentId, chatId: state.chatId,
     session: state.session, controller: new AbortController(), reply,
-    generationId: null, done: false, userMessage,
+    generationId: null, done: false, userMessage, edited: !!edit,
   };
   state.requests.add(request);
   state.latest = request;
@@ -12281,7 +12482,7 @@ function handleEvent(raw, request) {
     }
   }
   const payload = data ? JSON.parse(data) : "";
-  if (event !== "delivered" && event !== "transcript" && event !== "done") reply.reveal?.();
+  if (event !== "delivered" && event !== "transcript" && event !== "uploads" && event !== "done") reply.reveal?.();
   if (event === "turn_metadata") reply.turnMetadata?.(payload);
   else if (event === "text") { reply.text(payload); noteReplyBelow(request, payload); }
   else if (event === "reasoning") reply.thinking(payload);
@@ -12295,6 +12496,7 @@ function handleEvent(raw, request) {
   else if (event === "speaker") reply.speaker(payload);
   else if (event === "delivered") reply.discard?.();  // a message to a person: the agent does not reply
   else if (event === "transcript") request.userMessage?.transcripts(payload.transcripts || []);
+  else if (event === "uploads" && !request.edited) request.userMessage?.storedUploads(payload.uploads || []);
   else if (event === "queue_injected") injectQueuedTurn(request, payload);
   else if (event === "working") reply.working(payload);
   else if (event === "chat_replaced") adoptReplacedChat(request, payload);

@@ -39,7 +39,7 @@ data/<user_id>/<agent_id>/
   dream/                                       dream state; tools cannot read it
   .index/                                      vector index (Chroma)
   terminal_audit.jsonl                         one JSON line per terminal action
-logs/<timestamp>_web|_telegram|_cli/recall.log
+logs/<web|telegram|cli>.jsonl
 ```
 
 Everything is scoped per user and per agent. Users never see each other's agents or data; agents do not share anything implicitly.

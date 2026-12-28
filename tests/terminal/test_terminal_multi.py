@@ -158,11 +158,11 @@ class AuditAndLogTests(MultiBackendFixture):
         self.assertEqual([(l["backend"], l["decision"]) for l in lines],
                          [("sandbox", "auto:rule"), ("pc", "denied:unattended")])
 
-    def test_log_line_names_the_backend(self) -> None:
+    def test_log_line_is_a_fixed_event_without_the_backend_name_or_command(self) -> None:
         self.build(sandbox=("off", "~"), pc=("off", "~"))
         with self.assertLogs("recall.terminal", "INFO") as logs:
             self.tools["terminal"]("ls", backend="pc")
-        self.assertTrue(any("[pc]" in line for line in logs.output))
+        self.assertEqual([r.getMessage() for r in logs.records], ["terminal.command.succeeded"])
 
 
 class NoticeTests(unittest.TestCase):

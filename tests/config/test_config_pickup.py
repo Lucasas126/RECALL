@@ -101,7 +101,7 @@ class InvalidEditResilienceTests(PickupFixture):
         self.assertEqual(len(notices), 1)
         self.assertIn("invalid", notices[0])
         self.assertIn("chat_config.stream", notices[0])
-        self.assertIn("bot", "".join(logs.output))
+        self.assertIn("service.config.invalid_on_disk", "".join(logs.output))
         self.assertEqual(self.service.list_agents("user-a"), [{"id": "bot", "name": "Bot", "avatar": None, "hidden": False}])
         self.assertEqual(self.service.list_agent_configs("user-a")[0]["name"], "Bot")
         self.assertEqual(self.built, ["Bot"])
@@ -129,7 +129,7 @@ class InvalidEditResilienceTests(PickupFixture):
         with self.assertLogs("recall.service", level="ERROR") as logs:
             for _ in range(3):
                 self.say()
-        self.assertEqual(len([line for line in logs.output if "invalid configuration" in line]), 1)
+        self.assertEqual(len([line for line in logs.output if "service.config.invalid_on_disk" in line]), 1)
 
     def test_a_service_without_a_good_config_reports_the_error_instead_of_crashing(self) -> None:
         self.write_agent("bot", "id: bot\nname: [unclosed\n")

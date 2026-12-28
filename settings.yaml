@@ -3,7 +3,21 @@
 paths:
   config_dir: .config   # user & agent yaml configs
   data_dir: data        # per-agent data plane (sources + index)
-  logs_dir: logs        # per-run log folders
+  logs_dir: logs        # <run>.jsonl log files
+
+logging:
+  level: INFO            # DEBUG, INFO, WARNING, ERROR or CRITICAL; the RECALL_LOG_LEVEL environment variable overrides it
+  retention_days: 14     # rotated log files older than this are deleted
+  max_total_mb: 500      # above this total the oldest rotated files are deleted first
+  max_file_mb: 50        # a log file rotates early when it grows past this size
+
+observability:
+  enabled: true          # local network and run metrics; the RECALL_OBSERVABILITY environment variable (0 or 1) overrides it
+  db_path: null          # null: <data_dir>/.observability/obs.sqlite3
+  detail_days: 90        # per-request samples older than this are deleted in small batches
+  writer_capacity: 2048  # samples queued in memory; further ones are dropped and counted
+  writer_batch_size: 100 # samples stored per transaction
+  process_sample_s: 60   # seconds between samples of this process (memory, CPU, threads, open files); at least 10
 
 folders:
   allowed_roots: []         # user folders must live inside one of these paths; empty = any path outside the reserved ones (config, data, logs, program, /proc, /sys, /dev, ~/.ssh, ~/.gnupg)

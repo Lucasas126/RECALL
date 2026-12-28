@@ -63,6 +63,9 @@ class RunContext:
     # a subagent task's run asks its PARENT chat (agent id, chat id) for approvals, so the cards appear where the user is
     approval_target: tuple[str, str] | None = None
     task: dict | None = None  # attribution of that run's approvals: {"id", "title", "kind" (ephemeral|agent), "worker"}
+    # called with (backend name, folder relative to the backend's working folder) for each action a task's worker is
+    # allowed to run; None outside tasks
+    observe: Callable[[str, str], None] | None = None
     # where the approval/approval_resolved events go instead of `emit` (the task manager's events for the parent chat)
     approval_emit: Callable[[str, dict], None] | None = None
     # the chat's approval mode when the run started; `approval_mode_now` (when set) re-reads it at decision time, so a
@@ -100,6 +103,9 @@ class RunContext:
     # how the tool call in progress was approved when it ran without a card (see TerminalSession.note_auto_approval);
     # the agent reads and clears it around each tool call and puts it on the action it emits
     auto_approval: dict | None = None
+    # seconds the tool call in progress has spent waiting for an approval (a card or the smart reviewer); the broker and
+    # the session add to it and the agent resets it before each call, so a tool's time can exclude the wait
+    approval_wait_s: float = 0.0
 
     def mode(self) -> ApprovalMode:
         """The approval mode in force now."""

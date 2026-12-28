@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import fnmatch
 import glob as globlib
+import logging
 import os
 import re
 import shlex
@@ -44,6 +45,7 @@ from src.terminal.policy import (
     _KEYWORDS, _SHELLS, _WRAPPERS_NOARG, _flags, _operands, _redirect_targets, _tokens, split_command,
 )
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 
 logger = get_logger("terminal")
 
@@ -494,10 +496,10 @@ def _ssh_entries(config_dir: Path) -> list[tuple[str, str, str, str]]:
             try:
                 text = yaml_file.read_bytes().decode("utf-8", errors="replace")
             except OSError:
-                logger.error("protected paths: %s cannot be read; the SSH keys it names cannot be protected", yaml_file)
+                log_event(logger, logging.ERROR, "terminal.protected.config_unreadable", user_id=user_dir.name)
                 continue
         if broken:
-            logger.error("protected paths: %s cannot be parsed (%s); protecting every key_file it names", yaml_file, broken)
+            log_event(logger, logging.ERROR, "terminal.protected.config_unparsed", user_id=user_dir.name, error_type=broken)
             for index, match in enumerate(_KEY_FILE_TEXT.finditer(text)):
                 entries.append((user_dir.name, f"unparsed-{index + 1}", match.group(1).strip(), ""))
             continue
