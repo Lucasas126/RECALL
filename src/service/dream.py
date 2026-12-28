@@ -6,6 +6,7 @@ import threading
 from urllib.parse import quote
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from time import monotonic
 from typing import Callable, Iterable, Literal, Optional
 
 from croniter import croniter
@@ -19,6 +20,8 @@ from src.core.review import ReviewQueue
 from src.core.sources.registry import SourceRegistry
 from src.providers.provider import LLMProvider
 from src.providers.tavily import TavilyClient
+from src.observability.records import TurnChannel, TurnOutcome
+from src.observability.turns import record_turn
 from src.utils.i18n import message
 from src.utils.logger import get_logger
 from src.utils.logjson import log_event
@@ -196,9 +199,18 @@ class DreamManager:
 
     def _run(self, key: tuple[str, str], config: ResolvedAgent, runner: DreamRunner, lock) -> None:
         summary: dict | None = None
+        began = monotonic()
         try:
             summary = runner.run()
         finally:
+            status = (summary or {}).get("status")
+            record_turn(
+                config.user_id, TurnChannel.DREAM,
+                TurnOutcome.OK if status in ("completed", "budget_exhausted")
+                else TurnOutcome.CANCELLED if status == "cancelled"
+                else TurnOutcome.INTERRUPTED if status == "timed_out" else TurnOutcome.ERROR,
+                (monotonic() - began) * 1000,
+            )
             try:
                 finished = self._deps.clock().astimezone().isoformat(timespec="seconds")
                 runner.sources.dream_state().update_state(lambda data: data.update(last_finished_at=finished))
