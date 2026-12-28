@@ -325,7 +325,10 @@ class JsonFormatter(logging.Formatter):
             })
 
 
-def log_event(logger: logging.Logger, level: int, event: str, **fields: Any) -> None:
-    """Log a registered fixed event plus allowlisted fields; other fields are dropped (and counted) by the formatter."""
+def log_event(logger: logging.Logger, level: int, event: str, *, exc_info: Any = None, **fields: Any) -> None:
+    """Log a registered fixed event plus allowlisted fields; other fields are dropped (and counted) by the formatter.
+
+    `exc_info=True` (or an exception) attaches the traceback; the formatter keeps only the type and the frames.
+    """
     if logger.isEnabledFor(level):
-        logger.log(level, event, extra=fields, stacklevel=2)
+        logger.log(level, event, extra=fields, exc_info=exc_info, stacklevel=2)

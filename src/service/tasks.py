@@ -17,6 +17,7 @@ size and a cooldown after a provider rate limit. A rate limit fails the task and
 
 from __future__ import annotations
 
+import logging
 import copy
 import json
 import os
@@ -44,6 +45,7 @@ from src.providers.cancellation import GenerationCancelled
 from src.terminal.context import RunContext
 from src.utils.files import NonBlockingFileLock, atomic_write_text, exclusive_file_lock
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 
 MEMORY_GROUPS = ("memory_read", "memory_edit", "self")  # a remember target keeps these only if the launching agent holds them
 
@@ -311,7 +313,7 @@ class TaskStore:
         except FileNotFoundError:
             return None
         except ValueError:  # JSONDecodeError and UnicodeDecodeError: a corrupt record is skipped, not fatal
-            logger.warning("skipping corrupt task record %s", path.name)
+            log_event(logger, logging.WARNING, "tasks.record.corrupt")
             return None
 
     def get(self, user_id: str, task_id: str) -> dict | None:
@@ -569,7 +571,7 @@ class TaskManager:
             try:
                 listener(event)
             except Exception:
-                logger.warning("a task event listener failed", exc_info=True)
+                log_event(logger, logging.WARNING, "tasks.listener.failed", exc_info=True)
 
     # ------------------------------------------------------------------ approvals of a worker
 
@@ -607,7 +609,7 @@ class TaskManager:
                 try:  # mirrored so the OTHER process can say "awaiting approval (answer it in <channel>)"; never relayed (decision 6)
                     self.store.update(user_id, task.task_id, mirror)
                 except Exception:
-                    logger.warning("could not mirror the approval state of task %s", task.task_id, exc_info=True)
+                    log_event(logger, logging.WARNING, "tasks.approval.mirror_failed", exc_info=True)
 
         channel = self.origin_of(user_id, agent_id, chat_id)
         context.approval_emit = emit
@@ -810,7 +812,7 @@ class TaskManager:
         try:  # into the parent's reply stream NOW: a `wait=true` task_start returns only when the worker ends
             parent.emit("task_started", {"task_id": task_id, "goal": goal[:300], "title": record["title"], "chat_id": chat_id})
         except Exception:
-            logger.warning("could not announce task %s in the parent stream", task_id, exc_info=True)
+            log_event(logger, logging.WARNING, "tasks.announce.failed", exc_info=True)
         brief = {"task_id": task_id, "from": (parent_name or parent.agent_id) if target is not None else "", "user": user_id,
                  "goal": goal, "context": context, "instructions_present": bool(instructions)}
         self._start_threads(live, text, {"task_brief": brief})
@@ -1141,7 +1143,7 @@ class TaskManager:
         try:
             self._complete(live, error)
         except Exception:
-            logger.exception("could not record the end of task %s", live.task_id)
+            log_event(logger, logging.ERROR, "tasks.end.record_failed", exc_info=True)
             self._finish(live, "failed", reason="internal_error", error="could not record the result")
 
     @staticmethod
@@ -1179,9 +1181,9 @@ class TaskManager:
         if error is not None:
             if is_rate_limit(error):
                 until = self.store.block_launches(live.user_id, live.limits.rate_limit_cooldown_seconds)
-                logger.warning("task %s hit a provider rate limit; launches blocked until %s", live.task_id, until)
+                log_event(logger, logging.WARNING, "tasks.task.rate_limited")
                 return self._finish(live, "failed", reason="rate_limit", error=str(error)[:300], text="".join(live.partial))
-            logger.warning("task %s failed: %s", live.task_id, error)
+            log_event(logger, logging.WARNING, "tasks.task.failed")
             return self._finish(live, "failed", reason="error", error=str(error)[:300], text="".join(live.partial))
         if not answer.strip():
             return self._finish(live, "failed", reason="empty_result", error="the worker ended without an answer")
@@ -1221,7 +1223,7 @@ class TaskManager:
                         live.closeout_text.append(event.text or "")
                         live.closeout_tail.append(event.text or "")
             except BaseException as exc:  # a failed attempt counts; the next one may still work
-                logger.warning("closeout attempt %s of task %s failed: %s", attempt, live.task_id, exc)
+                log_event(logger, logging.WARNING, "tasks.closeout.attempt_failed", attempt=attempt, error_type=type(exc).__name__)
                 if is_rate_limit(exc):
                     self.store.block_launches(live.user_id, live.limits.rate_limit_cooldown_seconds)
                     with live.guard:
@@ -1326,7 +1328,7 @@ class TaskManager:
         try:
             self._service.cancel_chat_run(live.user_id, live.agent_id, live.chat_id)
         except Exception:
-            logger.warning("could not cut the closeout of task %s", live.task_id, exc_info=True)
+            log_event(logger, logging.WARNING, "tasks.closeout.cut_failed", exc_info=True)
 
     def _final_answer(self, live: _LiveTask) -> str:
         """The worker's last completed assistant message, read from its hidden chat."""
@@ -1386,7 +1388,7 @@ class TaskManager:
         try:  # the worker's context (whole tool outputs) is not needed any more; a follow-up rebuilds it from the chat
             self._service.release_chat_agent(live.user_id, live.agent_id, live.chat_id)
         except Exception:
-            logger.debug("could not release the agent of task chat %s", live.chat_id, exc_info=True)
+            log_event(logger, logging.DEBUG, "tasks.agent.release_failed", exc_info=True)
         parent_agent = live.parent_agent or live.agent_id
         if won and won[0]["wake"].get("state") == "pending" and self.serves(live.user_id, parent_agent, live.parent_chat):
             self._schedule_wake(live.user_id, parent_agent, live.parent_chat)  # else the process of the chat's origin claims it
@@ -1435,7 +1437,7 @@ class TaskManager:
                     answer=report_text(record), task_id=task_id,
                 )
         except Exception:
-            logger.warning("could not write the report chat of task %s", task_id, exc_info=True)
+            log_event(logger, logging.WARNING, "tasks.report.write_failed", exc_info=True)
             attempts = int(record["report"].get("attempts") or 0) + 1
             state = "failed" if attempts >= REPORT_ATTEMPTS else "pending"
             self.store.update(
@@ -1523,7 +1525,7 @@ class TaskManager:
         try:
             self._service.cancel_chat_run(live.user_id, live.agent_id, live.chat_id)
         except Exception:
-            logger.warning("could not cancel the worker of task %s", live.task_id, exc_info=True)
+            log_event(logger, logging.WARNING, "tasks.worker.cancel_failed", exc_info=True)
 
     def stop(self, user_id: str, task_id: str, reason: str = "stopped") -> bool:
         """Stop a running task of this process (its partial result is kept); False when it is not running here."""
@@ -1594,7 +1596,7 @@ class TaskManager:
             except TaskError as exc:
                 status, note = "rejected", str(exc)
             except Exception as exc:
-                logger.exception("could not apply command %s to task %s", kind, task_id)
+                log_event(logger, logging.ERROR, "tasks.command.apply_failed", exc_info=True)
                 status, note = "failed", str(exc)[:200]
             entry = {"id": command.get("id"), "kind": kind, "status": status, "note": note, "at": _now()}
 
@@ -1659,11 +1661,11 @@ class TaskManager:
                         if self._service._conversations(user_id, child["agent_id"]).exists_chat(child["chat_id"]):
                             self._service._remove_task_chat(user_id, child["agent_id"], child["chat_id"])
                     except Exception:
-                        logger.warning("could not prune the worker chat of task %s", record["id"], exc_info=True)
+                        log_event(logger, logging.WARNING, "tasks.prune.worker_chat_failed", exc_info=True)
                 self.store.remove(user_id, record["id"])
                 removed += 1
         if removed:
-            logger.info("pruned %d old task record(s) of %s", removed, user_id)
+            log_event(logger, logging.INFO, "tasks.records.pruned", user_id=user_id, count=removed)
         return removed
 
     def poll_wakes(self) -> int:
@@ -1681,7 +1683,7 @@ class TaskManager:
             try:
                 self.prune(user_id)
             except Exception:
-                logger.warning("could not prune the task records of %s", user_id, exc_info=True)
+                log_event(logger, logging.WARNING, "tasks.prune.failed", user_id=user_id, exc_info=True)
             self._deliver_reports(user_id, records)
             if not self.origins:
                 continue
@@ -1701,7 +1703,7 @@ class TaskManager:
                     self._deliver(*key)
                     attempted += 1
                 except Exception:
-                    logger.exception("could not deliver task results to chat %s", key)
+                    log_event(logger, logging.ERROR, "tasks.results.deliver_failed", exc_info=True)
         return attempted
 
     def start_poller(self) -> None:
@@ -1720,7 +1722,7 @@ class TaskManager:
                     if tick % self.wake_poll_every == 0:
                         self.poll_wakes()
                 except Exception:
-                    logger.warning("the task poller failed", exc_info=True)
+                    log_event(logger, logging.WARNING, "tasks.poller.failed", exc_info=True)
 
         self._poller = threading.Thread(target=loop, daemon=True, name="task-poller")
         self._poller.start()
@@ -2074,7 +2076,7 @@ class TaskManager:
         try:
             self._deliver(*key)
         except Exception:
-            logger.exception("could not deliver task results to chat %s", key)
+            log_event(logger, logging.ERROR, "tasks.results.deliver_failed", exc_info=True)
 
     def _set_wake(self, user_id: str, agent_id: str, chat_id: str, states: tuple[str, ...], to: str, ids: list[str] | None = None) -> list[str]:
         """Move the wake state of the chat's finished tasks (those in `states`, or `ids`) to `to`; returns their ids."""
@@ -2145,7 +2147,7 @@ class TaskManager:
             self._emit("task_orphaned", user_id, agent_id=agent_id, chat_id=chat_id, task_ids=ids)
             return
         except Exception:
-            logger.exception("could not queue the wake turn for chat %s", chat_id)
+            log_event(logger, logging.ERROR, "tasks.wake.queue_failed", exc_info=True)
             self._set_wake(user_id, agent_id, chat_id, ("claimed",), "pending", ids)  # recovery retries at the next start
             return
         self._set_wake(user_id, agent_id, chat_id, ("claimed",), "delivered", ids)

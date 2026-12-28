@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import io
 import shutil
 from dataclasses import dataclass
@@ -13,6 +14,7 @@ from PIL import Image
 from src.config.models import PdfConfig
 from src.utils.i18n import InputError
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 
 logger = get_logger("pdf")
 
@@ -83,7 +85,7 @@ def extract_pdf_text(data: bytes, name: str, config: PdfConfig, ocr: OcrFunction
             pages.append(PdfPage(number, max(digital, recognized, key=len), ocr=True))
     if not any(page.text for page in pages):
         raise InputError("No text could be read from {name}.", name=name)
-    logger.info("pdf pages=%d ocr_pages=%d", len(pages), sum(page.ocr for page in pages))
+    log_event(logger, logging.INFO, "pdf.extracted", count=len(pages))
     return PdfText(pages)
 
 

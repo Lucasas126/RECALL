@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections import deque
@@ -10,6 +11,7 @@ from src.config.settings import CONFIG_DIR, TELEGRAM_ALLOWED_USERS_ENV
 from src.config.spaces import notification_targets
 from src.providers.telegram_notify import TelegramNotifier
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 
 if TYPE_CHECKING:
     from src.agent.agent import Agent
@@ -95,7 +97,7 @@ def build_notify_tools(
                 delivered += 1
             except Exception as exc:  # one member's failure never stops the others
                 _forget_slot(person, agent_id)
-                logger.warning("notify_telegram failed for %s/%s (member %s): %s", user_id, agent_id, person, exc)
+                log_event(logger, logging.WARNING, "notify.telegram_failed", user_id=user_id, error_type=type(exc).__name__)
                 errors.append(f"Telegram did not accept the message ({exc})")
         if not delivered:
             return f"error: {errors[0]}"

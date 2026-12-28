@@ -6,6 +6,7 @@ is live. Capping the arenas keeps the footprint close to what is in use.
 """
 from __future__ import annotations
 
+import logging
 import ctypes
 import os
 import sys
@@ -13,8 +14,9 @@ import threading
 import time
 
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 
-logger = get_logger(__name__)
+logger = get_logger("memory")
 
 ARENA_MAX = 2
 _M_ARENA_MAX = -8  # glibc mallopt parameter
@@ -31,7 +33,7 @@ def limit_malloc_arenas(count: int = ARENA_MAX) -> bool:
     try:
         return bool(ctypes.CDLL("libc.so.6").mallopt(_M_ARENA_MAX, count))
     except (OSError, AttributeError):  # musl or a libc without mallopt
-        logger.debug("could not cap malloc arenas", exc_info=True)
+        log_event(logger, logging.DEBUG, "memory.malloc_cap_failed", exc_info=True)
         return False
 
 
@@ -62,7 +64,7 @@ def start_reporter(interval: float = REPORT_SECONDS) -> threading.Thread:
     def run() -> None:
         while True:
             time.sleep(interval)
-            logger.debug("memory: %s", describe())
+            log_event(logger, logging.DEBUG, "memory.report", size_bytes=int(rss_mb() * 1048576), count=threading.active_count())
 
     thread = threading.Thread(target=run, name="memory-report", daemon=True)
     thread.start()

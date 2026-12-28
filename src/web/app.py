@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import hashlib
 import json
 import re
@@ -52,6 +53,7 @@ from src.utils.avatars import (
 )
 from src.utils.memory import start_reporter as start_memory_reporter
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 from src.terminal.approvals import ApprovalForbidden, ApprovalNotFound
 from src.utils.uploads import UploadTooLarge
 from src.utils.i18n import InputError, error_code, error_message, message, messages
@@ -318,7 +320,7 @@ def _compaction_stream(events, language: str) -> Iterator[str]:
     try:
         yield _sse("text", "".join(event.text or "" for event in events if event.kind == "text"), generation_id)
     except Exception as exc:
-        logger.warning("compaction stream failed: %s", exc)
+        log_event(logger, logging.WARNING, "web.compaction.stream_failed", error_type=type(exc).__name__)
         yield _sse("error", _error_payload(language, exc), generation_id)
     yield _sse("done", "", generation_id)
 
@@ -355,7 +357,7 @@ def _event_stream(events, language: str, user_id: str, agent_id: str, chat_id: s
             if event.kind == "usage" and event.data:  # the numbers of the report, for the context ring
                 yield _sse("usage_data", event.data, generation_id)
     except Exception as e:  # the response has started: report the failure in-band
-        logger.exception("reply failed for %s/%s/%s", user_id, agent_id, chat_id)
+        log_event(logger, logging.ERROR, "web.reply.failed", user_id=user_id, exc_info=True)
         yield _sse("error", _error_payload(language, e), generation_id)
     yield _sse("done", "", generation_id)
 
@@ -431,7 +433,7 @@ def create_app(
             try:
                 return service.language(user_id)
             except (PreferencesError, ServiceError, ValueError, OSError) as exc:
-                logger.warning("Could not resolve notification language: %s", exc)
+                log_event(logger, logging.WARNING, "web.language.resolve_failed", error_type=type(exc).__name__)
         return language
 
     def localized_error(request: Request, status: int, exc: Exception) -> JSONResponse:
@@ -483,7 +485,7 @@ def create_app(
 
     @app.exception_handler(AvatarStorageError)
     def _avatar_storage(request: Request, exc: AvatarStorageError):
-        logger.error("profile picture operation failed: %s", exc)
+        log_event(logger, logging.ERROR, "web.profile_picture.failed", error_type=type(exc).__name__)
         return localized_error(request, 500, exc)
 
     @app.exception_handler(ValueError)
@@ -492,7 +494,7 @@ def create_app(
 
     @app.exception_handler(CatalogUnavailable)
     def _catalog_unavailable(request: Request, exc: CatalogUnavailable):
-        logger.warning("model catalog unavailable: %s", exc)
+        log_event(logger, logging.WARNING, "web.models.catalog_unavailable", error_type=type(exc).__name__)
         return localized_error(request, 502, exc)
 
     @app.exception_handler(ModelProfilesError)
@@ -503,7 +505,7 @@ def create_app(
     def _preferences_error(
         request: Request, exc: FavoritesError | GitPinsError | ModelProfilesError | PreferencesError | ChatMetadataError,
     ):
-        logger.error("preferences operation failed: %s", exc)
+        log_event(logger, logging.ERROR, "web.preferences.failed", error_type=type(exc).__name__)
         return localized_error(request, 500, exc)
 
     @app.exception_handler(AgentBusy)
@@ -526,7 +528,7 @@ def create_app(
 
     @app.exception_handler(McpError)
     def _mcp_error(request: Request, exc: McpError):
-        logger.warning("MCP operation failed: %s", exc)
+        log_event(logger, logging.WARNING, "web.mcp.failed", error_type=type(exc).__name__)
         return localized_error(request, 502, exc)
 
     @app.middleware("http")
@@ -963,7 +965,7 @@ def create_app(
                 raise  # an edit needs its chat; an id RECALL never generates is a plain 404, not a chat to replace
             # an empty chat can be pruned before its first message (another tab, the phone, a listing):
             # answer in a fresh one and tell the page which chat it is now
-            logger.warning("web chat %s/%s/%s no longer exists; answering in a new chat", owner, agent_id, chat_id)
+            log_event(logger, logging.WARNING, "web.chat.missing_new_chat", user_id=owner)
             replaced, events = service.send_in_new_chat(
                 owner, agent_id, body.content, stream=True, attachments=attachments, channel="web", **author,
             )

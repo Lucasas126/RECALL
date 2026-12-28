@@ -6,6 +6,7 @@ Only the given state (the user's message) and the criteria are sent: no history,
 """
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass, field
 
@@ -13,6 +14,7 @@ import requests
 
 from src.providers.transport import http_session
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 
 logger = get_logger("provider-decisions")
 
@@ -82,7 +84,5 @@ def decide_choice(
     usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
     cost = usage.get("cost") if isinstance(usage.get("cost"), (int, float)) else None
     probabilities = {key: value for key, value in probabilities.items() if key in criteria}
-    logger.debug(
-        "decision model=%s latency=%.0fms cost=%s choice=%s confidence=%.2f", model, latency_ms, cost, choice, confidence,
-    )
+    log_event(logger, logging.DEBUG, "provider.decision.made", model=model, duration_ms=latency_ms)
     return Decision(choice, confidence, probabilities, latency_ms, cost)

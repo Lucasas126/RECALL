@@ -81,7 +81,7 @@ class ReservedRootTests(unittest.TestCase):
             folders = [FolderConfig(name="cfg", path=str(self.config)), FolderConfig(name="ok", path=ok)]
             with self.assertLogs("recall.sources", level="WARNING") as logs:
                 registry = SourceRegistry.for_agent("user-a", "agent", folders=folders, data_dir=self.data)
-        self.assertTrue(any("cfg" in line for line in logs.output))
+        self.assertTrue(any("sources.folder.skipped" in line for line in logs.output))
         self.assertFalse(registry.has("cfg"))
         self.assertTrue(registry.has("ok"))
 

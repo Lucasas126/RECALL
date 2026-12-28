@@ -113,7 +113,7 @@ def upstream_proxy(upstream: SplitResult) -> tuple[str, int, dict | None] | None
         port = None
     if proxy.scheme != "http" or not proxy.hostname or port is None:
         # never quote the URL: it may carry credentials
-        logger.warning("ignoring HTTPS_PROXY for the Claude relay: only an http://host[:port] CONNECT proxy is supported")
+        log_event(logger, logging.WARNING, "provider.claude.proxy_unsupported")
         return None
     headers = None
     if proxy.username is not None:

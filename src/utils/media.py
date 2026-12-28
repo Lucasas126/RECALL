@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import json
 import math
 import shutil
@@ -11,6 +12,7 @@ from pathlib import Path
 from src.config.models import VideoDecompositionConfig
 from src.utils.i18n import InputError
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 
 logger = get_logger("media")
 
@@ -76,10 +78,7 @@ def decompose_video(data: bytes, name: str, config: VideoDecompositionConfig) ->
             ], timeout=_EXTRACT_TIMEOUT_SECONDS)
             audio_wav = wav.read_bytes()
 
-    logger.debug(
-        "decomposed video=%s frames=%d duration=%.2fs audio=%s truncated=%s",
-        name, len(frames), duration, audio_wav is not None, truncated,
-    )
+    log_event(logger, logging.DEBUG, "media.video.decomposed", count=len(frames), duration_ms=duration * 1000)
     return VideoDecomposition(
         frames=frames,
         timestamps=timestamps,
@@ -120,6 +119,6 @@ def _run(name: str, command: list[str], *, timeout: int) -> subprocess.Completed
     except subprocess.TimeoutExpired as exc:
         raise InputError("video '{name}' took too long to process", name=name) from exc
     if result.returncode != 0:
-        logger.debug("%s failed for video=%s: %s", Path(command[0]).name, name, result.stderr.strip())
+        log_event(logger, logging.DEBUG, "media.video.command_failed")
         raise InputError("could not process video '{name}'", name=name)
     return result

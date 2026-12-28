@@ -254,9 +254,10 @@ class McpCatalogReloadTests(unittest.TestCase):
         good = self.catalog.current()
         for text in ("servers: [a]\n", "servers: {unclosed", "servers:\n  s:\n    name: S\n"):
             self._bump(text)
-            with patch("src.utils.logger.get_logger") as get_logger:
+            with self.assertLogs("recall.config", level="ERROR") as logs:
                 self.assertIs(self.catalog.current(), good, msg=text)
-            get_logger.return_value.error.assert_called_once()
+            self.assertEqual(len(logs.output), 1)
+            self.assertIn("config.mcp_catalog.invalid", logs.output[0])
 
     def test_manager_reads_a_callable_each_time(self) -> None:
         current = [McpSettings.model_validate({"servers": {"a": {"name": "A", "command": "x"}}})]
