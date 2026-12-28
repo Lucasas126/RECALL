@@ -14,8 +14,8 @@
     ["requests_per_min", "Requests per minute", "count", null],
     ["http_p95_ms", "HTTP latency p95", "ms", true],
   ];
-  const NET_TITLES = { net_bytes_request: "Download per request", net_requests: "Requests per minute", net_latency: "HTTP latency (streams excluded)", net_rss: "Process memory (RSS)" };
-  const NET_CHARTS = ["net_bytes_request", "net_requests", "net_latency", "net_rss"];
+  const NET_TITLES = { net_bytes_request: "Download per request", net_requests: "Requests per minute", net_latency: "HTTP latency (streams excluded)", net_rss: "Process memory (RSS)", net_cpu: "Process CPU" };
+  const NET_CHARTS = ["net_bytes_request", "net_requests", "net_latency", "net_rss", "net_cpu"];
   // window choices: "<kind>:<days>"; kinds last (ends now) and prev (the same length just before)
   const NET_WINDOWS = [["last:7", "Last 7 days"], ["prev:7", "Previous 7 days"], ["last:1", "Last 24 hours"], ["prev:1", "Previous 24 hours"], ["last:30", "Last 30 days"], ["prev:30", "Previous 30 days"]];
   const RANGES = [["7d", "7 days"], ["30d", "30 days"], ["90d", "90 days"], ["1y", "1 year"]];
@@ -295,7 +295,7 @@
       if (chart.spec.series.length) return chartCard(chart);
       const card = el("section", "dash-card dash-card-empty");
       card.setAttribute("aria-label", chart.spec.title);
-      const text = el("p", "dash-na dash-na-small", tr(chart.spec.id === "net_rss" ? "Not instrumented yet" : "Not available"));
+      const text = el("p", "dash-na dash-na-small", tr("Not available"));
       text.title = reasonText(chart.spec.empty_reason || "no data");
       card.append(el("h3", "dash-card-title", reasonText(chart.spec.title)), text);
       return card;

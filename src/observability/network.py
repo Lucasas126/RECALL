@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Any, Final
 
 from src.observability.charts import empty_chart, make_chart
+from src.observability.process_charts import STOP_COLUMNS, process_charts, unexpected_stops
 from src.observability.source import NO_DATA, MetricsFilter, NullSource
 from src.observability.store import ObservabilityStore
 
@@ -203,7 +204,27 @@ class StoreSource(NullSource):
                 groups[(row["b"], row["dep"])].add(row)
             pcts = _percentiles(conn, params, by_bucket=True)
             markers = self._markers(conn, start, end)
-        return stats, self._charts(groups, pcts, origin, size, start, end, markers, filters)
+            process = process_charts(conn, start, end, origin, size, markers, self._bucket_name(size))
+        return stats, self._charts(groups, pcts, origin, size, start, end, markers, filters, process)
+
+    @staticmethod
+    def _bucket_name(size: int) -> str | None:
+        return None if size < 3600 else "hour" if size < 86400 else "day" if size < 604800 else "week"
+
+    def system(self, filters: MetricsFilter) -> dict:
+        """Process memory and CPU per role over time, and the runs that stopped without a clean end."""
+        start, end = self._span(filters)
+        size = choose_bucket_seconds(end - start)
+        origin = math.floor(start / size) * size
+        with self._store.reader() as conn:
+            markers = self._markers(conn, start, end)
+            charts = process_charts(conn, start, end, origin, size, markers, self._bucket_name(size))
+            stops = unexpected_stops(conn, start, end)
+        charts = [{**c, "id": c["id"].replace("net_", "system_")} for c in charts]
+        kpi = {"id": "unexpected_stops", "label": "unexpected stops", "value": len(stops), "unit": "count", "samples": len(stops)}
+        table = {"id": "unexpected_stops", "title": "Runs without a clean end, followed by a newer run (cause unknown)",
+                 "columns": STOP_COLUMNS, "rows": stops}
+        return {"kpis": [kpi], "tables": [table] if stops else [], "charts": charts}
 
     @staticmethod
     def _with_bands(charts: list[dict], a: tuple[float, float], b: tuple[float, float]) -> list[dict]:
@@ -256,7 +277,7 @@ class StoreSource(NullSource):
             kpis.append({"id": key, "label": label, "value": None, "unit": unit, "samples": 0, "reason": NOT_INSTRUMENTED})
         return kpis
 
-    def _charts(self, groups, pcts, origin, size, start, end, markers, filters) -> list[dict]:
+    def _charts(self, groups, pcts, origin, size, start, end, markers, filters, process) -> list[dict]:
         keys = sorted(groups)
         # x of a point: the bucket start, or the first sample when a later build shares the bucket (never merged)
         xs: dict[tuple[int, int], float] = {}
@@ -292,7 +313,7 @@ class StoreSource(NullSource):
             return covered[k] / 60
 
         shape = "stacked_bar" if (end - start) / 86400 <= 14 else "stacked_area"
-        bucket = None if size < 3600 else "hour" if size < 86400 else "day" if size < 604800 else "week"
+        bucket = self._bucket_name(size)
         common = {"bucket": bucket, "markers": markers}
         routes = sorted({r for g in groups.values() for r in g.route_bytes},
                         key=lambda r: -sum(g.route_bytes.get(r, 0.0) for g in groups.values()))
@@ -320,7 +341,7 @@ class StoreSource(NullSource):
             ], subtitle="open streams are not recorded", **common),
             make_chart("net_stream_duration", "Stream duration", "line", "time", "ms",
                        [line("p50", "p50", pc(1, 50)), line("p95", "p95", pc(1, 95))], **common),
-            empty_chart("net_rss", "Process memory (RSS)", "not instrumented yet: process memory is not recorded", unit="bytes"),
+            *process,
             make_chart("net_samples", "Samples per point", "bar", "time", "count",
                        [series("samples", "Samples", lambda k, g: g.n)], **common),
         ]

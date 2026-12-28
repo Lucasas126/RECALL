@@ -236,7 +236,7 @@ class NetworkApiTests(UiApiFixture):
             self.assertIn(wanted, ids)
         rss = next(c for c in res.json()["charts"] if c["spec"]["id"] == "net_rss")
         self.assertEqual(rss["spec"]["series"], [])
-        self.assertIn("not instrumented yet", rss["spec"]["empty_reason"])
+        self.assertIn("no process samples", rss["spec"]["empty_reason"])
         again = self.admin.get(self.url, headers={"If-None-Match": res.headers["ETag"]})
         self.assertEqual(again.status_code, 304)
 
@@ -298,9 +298,9 @@ class NetworkChartPolishTests(StoreFixture):
         chart = self.chart(self.source.network(MetricsFilter.for_range("7d", now=NOW)), "net_requests")
         self.assertEqual((chart["y"]["unit"], chart["y"]["label"]), ("rate", "req/min"))
 
-    def test_rss_card_says_not_instrumented(self):
+    def test_rss_card_without_samples_says_so(self):
         self.make()
-        self.assertIn("not instrumented yet", self.chart(self.source.network(MetricsFilter.for_range("7d", now=NOW)), "net_rss")["empty_reason"])
+        self.assertIn("no process samples", self.chart(self.source.network(MetricsFilter.for_range("7d", now=NOW)), "net_rss")["empty_reason"])
 
     def windows(self):
         a = (NOW - timedelta(days=7), NOW - timedelta(days=4))
