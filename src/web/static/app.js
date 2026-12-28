@@ -1948,10 +1948,21 @@ function clearLastChat(storage, userId) {
 }
 // ---- end last open chat
 
+// The preferences request of the page load starts together with /api/me instead of after it. Only the first showApp
+// (the one /api/me confirms) may take it, and only while no login or logout ran since it started: otherwise the
+// preferences are read again, as for any later login.
+let bootPreferences = null;
+function takeBootPreferences() {
+  const boot = bootPreferences;
+  bootPreferences = null;
+  return boot && boot.session === state.session ? boot.request : null;
+}
+
 async function showApp(user) {
   // read before showTab("chats") below drops the hash of the agents page
   const route = pendingRoute || location.hash;
   pendingRoute = "";
+  const preloaded = takeBootPreferences();   // before resetStreams moves the session on
   resetStreams();
   state.user = user;
   const session = state.session;
@@ -1964,15 +1975,13 @@ async function showApp(user) {
   state.showHiddenChats = readShowHidden(localStorage, "showHiddenChats", false);
   state.showHiddenAgents = readShowHidden(localStorage, "showHiddenAgents", true);
   renderShowHiddenButton();
-  refreshSubscriptionUsage();
-  if (!IS_PANE) requestModelProfiles();   // a pane asks after its chat is drawn: the chat is what the owner is waiting for
   showTab("chats");
   try {
     if (IS_PANE) {
       // a pane knows its chat from the address: it needs neither the default agent nor the sidebar list, and it must not
       // write the agent preference (the page that owns the layout does)
       const target = parseChatHash(route);
-      await refreshPreferences({ models: false });
+      await refreshPreferences({ models: false, preloaded });
       if (session !== state.session) return;
       const agent = target && state.user.agents.some((a) => a.id === target.agentId) ? target.agentId : state.preferences.agent_id;
       await selectAgent(agent, { list: false });
@@ -1986,13 +1995,18 @@ async function showApp(user) {
       requestModelProfiles();
       return;
     }
-    await refreshPreferences();
+    await refreshPreferences({ preloaded });
     if (session !== state.session) return;
-    // the sidebar list loads in the background: a chat to restore never waits for it, and a failed request is left to the
-    // next poll
     await selectAgent(state.preferences.agent_id, { list: false });
-    if (session === state.session) refreshChats().catch(() => {});
-    if (!IS_PANE && session === state.session && state.agentId && !(await restoreChat(route))) {
+    // The chat request goes out first. What the owner is not waiting for (the sidebar list, whose failure is left to the
+    // next poll, the subscription usage and the model profiles) starts right after it, never before and never awaited.
+    const restoring = session === state.session && state.agentId ? restoreChat(route) : null;
+    if (session === state.session) {
+      refreshChats().catch(() => {});
+      refreshSubscriptionUsage();
+      requestModelProfiles();
+    }
+    if (restoring && !(await restoring)) {
       // no chat to reopen: a new chat opens with the default agent, not the last selected one
       const agentId = defaultAgentId(state.preferences, state.user.agents);
       if (agentId && agentId !== state.agentId) {
@@ -3922,11 +3936,12 @@ function preferencesFresh(preferences, at, now) {
   return Boolean(preferences) && at > 0 && now - at < PREFERENCES_FRESH_MS;
 }
 
-async function refreshPreferences({ models = true } = {}) {
+// `preloaded`: the request the page load already started (see takeBootPreferences); it replaces the read, never adds one.
+async function refreshPreferences({ models = true, preloaded = null } = {}) {
   if (state.settingsBusy && state.preferences) return state.preferences;
   const session = state.session;
   const request = ++state.preferencesRequest;
-  const preferences = await api("/api/preferences", { cache: "no-store" });
+  const preferences = await (preloaded ?? api("/api/preferences", { cache: "no-store" }));
   await applyServerPreferences(preferences, session, request, models);
   return preferences;
 }
@@ -14170,8 +14185,12 @@ registerRow("dream-schedule-row", {
 
 // ------------------------------------------------------------------ boot
 
-if (!IS_PANE) api("/api/version").then((info) => { state.versionInfo = info; renderVersion(); }, () => {});   // the update banner is the owner's
+// /api/me and the preferences go out together: the chat is requested as soon as both are back. The version check is the
+// owner's (update banner) and goes out after them.
+bootPreferences = { session: state.session, request: api("/api/preferences", { cache: "no-store" }) };
+bootPreferences.request.catch(() => {});   // a failure surfaces where showApp awaits it; a 401 already showed the login
 api("/api/me").then(showApp, showLogin);
+if (!IS_PANE) api("/api/version").then((info) => { state.versionInfo = info; renderVersion(); }, () => {});
 
 
 // ---- resizable side panel: drag the edge (or use the arrow keys); the width is remembered in this browser

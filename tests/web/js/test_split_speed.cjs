@@ -29,12 +29,12 @@ test("warm frames stay invisible and do not take events", () => {
 
 test("a pane starts from its own address and skips the owner's work", () => {
   const show = grab(app, "async function showApp(user)", "$(\"login-form\")");
-  const pane = grab(show, "if (IS_PANE) {", "await refreshPreferences();");
-  assert.match(pane, /refreshPreferences\(\{ models: false \}\)/, "the chat carries its own models");
+  const pane = grab(show, "if (IS_PANE) {", "await refreshPreferences({ preloaded });");
+  assert.match(pane, /refreshPreferences\(\{ models: false, preloaded \}\)/, "the chat carries its own models");
   assert.match(pane, /selectAgent\(agent, \{ list: false \}\)/, "the pane has no sidebar to fill");
   assert.ok(!/savePreferences/.test(pane), "a pane must not write the default agent");
-  assert.ok(show.indexOf("requestModelProfiles()") > show.indexOf("showTab"), "the model profiles come after the chat in a pane");
-  assert.match(app, /if \(!IS_PANE\) requestModelProfiles\(\)/);
+  assert.ok(pane.indexOf("requestModelProfiles()") > pane.indexOf("restoreChat(route)"), "the model profiles come after the chat in a pane");
+  assert.ok(!/refreshSubscriptionUsage|refreshChats/.test(pane), "a pane asks for no usage and no list");
   assert.match(app, /if \(!IS_PANE\) api\("\/api\/version"\)/);
 });
 
