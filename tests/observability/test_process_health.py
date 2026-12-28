@@ -298,15 +298,15 @@ class SectionTests(StoreCase):
         self.assertEqual([r[4] for r in rows], ["open (still reporting)"])
         self.assertEqual(next(k for k in data["kpis"] if k["id"] == "unexpected_stops")["value"], 0)
 
-    def test_sample_older_than_three_intervals_but_after_newer_start_is_still_open(self):
+    def test_overlapping_run_that_later_went_silent_is_an_unexpected_stop(self):
         base = NOW.timestamp() - 3600
         self.clock[0] = base
         old = self.run_for("web", "1.0.0", "aaaaaaa")
         self.clock[0] += 600
         self.run_for("web", "1.0.1", "bbbbbbb")
-        self.store.insert_process_samples([ProcessSample(old, base + 900, 5)])  # after the newer start, now stale
+        self.store.insert_process_samples([ProcessSample(old, base + 900, 5)])  # sampled after the newer start, then died
         rows = build_section(self.source(), "system", MetricsFilter.for_range("7d", now=NOW))["tables"][0]["rows"]
-        self.assertEqual(rows[0][4], "open (still reporting)")  # it reported after the newer run began: overlap, not a stop
+        self.assertEqual(rows[0][4], "unexpected stop")
 
     def test_run_without_samples_uses_its_start_time(self):
         base = NOW.timestamp() - 3600

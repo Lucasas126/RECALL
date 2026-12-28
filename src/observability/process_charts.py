@@ -56,8 +56,7 @@ def unexpected_stops(conn, start: float, end: float, now: float, sample_s: float
     """Runs with no clean end that a newer run of the same role followed, newest first.
 
     A run is an `unexpected stop` only when its last sign of life (last process sample, else its start) is older than
-    the newer run's start and older than `now - 3 * sample_s`; otherwise it is `open (still reporting)`, an overlap
-    such as a rolling restart. The cause of a stop is not known. The window selects by the newer run's start.
+    `now - 3 * sample_s`; otherwise it is `open (still reporting)`. Overlap with the newer run does not decide it. The cause of a stop is not known. The window selects by the newer run's start.
     """
     rows = conn.execute(
         "SELECT r.started_at, r.role, r.version, r.build,"
@@ -69,7 +68,7 @@ def unexpected_stops(conn, start: float, end: float, now: float, sample_s: float
     out = []
     for started, role, version, build, last, nxt in rows:
         alive = max(started, last) if last is not None else started
-        stale = alive < nxt and alive < now - 3 * sample_s
+        stale = alive < now - 3 * sample_s
         out.append([
             _iso(started), role, version, None if build is None else str(build)[:7], STOP_LABEL if stale else OPEN_LABEL,
             None if last is None else _iso(last), _iso(nxt),
