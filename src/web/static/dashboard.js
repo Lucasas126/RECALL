@@ -189,14 +189,24 @@
 
     const localTime = (iso) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
+    // One tooltip at a time over the whole view: Esc or a tap anywhere else closes it
+    let closeTip = null;
+    document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeTip?.(); });
+    document.addEventListener("pointerdown", (event) => { if (!event.target.closest?.(".dash-marker, .dash-marker-hit")) closeTip?.(); });
+    const HIT_SIZE = 32;   // chart units, about 26 CSS px at phone width: a finger can tap the dot (the dot itself is 8 units)
+
     // The server draws one dot per marker (aria-label "marker <at>"); here each becomes a focusable control with a tooltip
+    // and gets a larger transparent circle behind it as the pointer target.
     function markerTips(figure, markers) {
       const byAt = new Map((markers || []).map((marker) => [`marker ${marker.at}`, marker]));
       if (!byAt.size) return;
-      let tip = null;
-      const hide = () => { tip?.remove(); tip = null; };
+      let tip = null, owner = null;
+      const hide = () => { tip?.remove(); tip = null; owner = null; if (closeTip === hide) closeTip = null; };
       const show = (dot, marker) => {
-        hide();
+        if (owner === dot) return;
+        closeTip?.();
+        owner = dot;
+        closeTip = hide;
         tip = el("div", "dash-tip");
         tip.setAttribute("role", "tooltip");
         for (const [name, value] of markerRows(marker, tr, localTime)) {
@@ -218,12 +228,20 @@
         dot.setAttribute("tabindex", "0");
         dot.setAttribute("role", "button");
         dot.classList.add("dash-marker");
-        dot.addEventListener("mouseenter", () => show(dot, marker));
-        dot.addEventListener("focus", () => show(dot, marker));
-        dot.addEventListener("click", () => (tip ? hide() : show(dot, marker)));  // touch: tap toggles
-        dot.addEventListener("mouseleave", hide);
-        dot.addEventListener("blur", hide);
-        dot.addEventListener("keydown", (event) => { if (event.key === "Escape") hide(); });
+        const hit = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+        hit.setAttribute("class", "dash-marker-hit");   // the dots sit 6 units below the top edge: the target starts at the edge
+        for (const [name, value] of [["x", -HIT_SIZE / 2], ["y", -6], ["width", HIT_SIZE], ["height", HIT_SIZE]]) hit.setAttribute(name, String(value));
+        hit.setAttribute("transform", dot.getAttribute("transform") || "");
+        hit.setAttribute("aria-hidden", "true");
+        dot.before(hit);   // behind the dot, so the dot stays on top
+        for (const target of [dot, hit]) {
+          // hover is for a mouse or pen only: a touch tap also sends mouse events and would open and close the tip at once
+          target.addEventListener("pointerenter", (event) => { if (event.pointerType !== "touch") show(dot, marker); });
+          target.addEventListener("pointerleave", (event) => { if (event.pointerType !== "touch" && owner === dot && document.activeElement !== dot) hide(); });
+          target.addEventListener("click", () => (owner === dot ? hide() : show(dot, marker)));  // touch: tap toggles
+        }
+        dot.addEventListener("focus", () => { if (dot.matches(":focus-visible")) show(dot, marker); });   // keyboard focus, not the focus a tap gives
+        dot.addEventListener("blur", () => { if (owner === dot) hide(); });
       }
     }
 

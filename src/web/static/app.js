@@ -3524,7 +3524,7 @@ $("tab-chats").addEventListener("click", async () => {
   if (state.user && state.agentId && !state.chatId) await newChat();
 });
 $("tab-agents").addEventListener("click", () => showTab("agents"));
-$("tab-dashboard").addEventListener("click", () => showTab("dashboard"));
+$("tab-dashboard").addEventListener("click", () => { showTab("dashboard"); setNav(false); });  // the drawer has nothing more to offer here: show the charts
 $("agent-new").addEventListener("click", openNewAgent);
 for (const name of [...AGENT_PANELS, ...DREAM_PANELS]) $(`agent-tab-${name}`).addEventListener("click", async () => {
   // the Soul and Dream edits stay in their fields while moving between those two tabs; leaving them asks first

@@ -54,6 +54,15 @@ class DashboardStaticTests(unittest.TestCase):
         self.assertIn("If-None-Match", APP_JS)  # conditional GET lives where fetch does
         self.assertEqual(DASH_JS.count("loadNetwork("), 2)  # defined and called only from load(): nothing fetched before the tab opens
 
+    def test_phone_friendly_markers_and_drawer(self) -> None:
+        # the dashboard tab closes the sidebar drawer on a phone, or the charts stay hidden behind it
+        self.assertIn('$("tab-dashboard").addEventListener("click", () => { showTab("dashboard"); setNav(false); });', APP_JS)
+        # a marker has a pointer target well above 24px, touch does not open the tip through hover, Esc closes it
+        self.assertIn("HIT_SIZE = 32", DASH_JS)
+        self.assertIn('pointerType !== "touch"', DASH_JS)
+        self.assertIn('event.key === "Escape"', DASH_JS)
+        self.assertIn(".dash-marker-hit", STYLE_CSS)
+
 
 if __name__ == "__main__":
     unittest.main()
