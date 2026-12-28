@@ -233,10 +233,18 @@ class ObservabilityStore:
         return conn
 
     def _check_file(self, conn: sqlite3.Connection) -> int:
-        """The schema version of an empty or observability database; anything else raises. Reads only."""
-        version = conn.execute("PRAGMA user_version").fetchone()[0]
-        app_id = conn.execute("PRAGMA application_id").fetchone()[0]
-        tables = conn.execute("SELECT count(*) FROM sqlite_master").fetchone()[0]
+        """The schema version of an empty or observability database; anything else raises. Reads only.
+
+        The three reads need one snapshot: apart, another process could commit its first migration between them and
+        the file would look like tables without our application id."""
+        if getattr(conn, "in_transaction", False):  # the write lock already gives one snapshot
+            version, app_id, tables = self._read_identity(conn)
+        else:
+            conn.execute("BEGIN")
+            try:
+                version, app_id, tables = self._read_identity(conn)
+            finally:
+                conn.execute("ROLLBACK")
         if app_id != APPLICATION_ID and (version != 0 or tables != 0 or app_id != 0):
             raise StoreSchemaError("the file is not an observability database")
         if version > len(self._migrations):
@@ -244,6 +252,14 @@ class ObservabilityStore:
                 f"database schema version {version} is newer than this code supports ({len(self._migrations)})"
             )
         return version
+
+    @staticmethod
+    def _read_identity(conn: sqlite3.Connection) -> tuple[int, int, int]:
+        return (
+            conn.execute("PRAGMA user_version").fetchone()[0],
+            conn.execute("PRAGMA application_id").fetchone()[0],
+            conn.execute("SELECT count(*) FROM sqlite_master").fetchone()[0],
+        )
 
     @contextmanager
     def _write(self) -> Iterator[sqlite3.Connection]:

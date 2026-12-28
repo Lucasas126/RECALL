@@ -367,7 +367,55 @@ class DeploymentTests(StoreTestCase):
         self.assertEqual(second.last_seen_at, first.last_seen_at)
 
 
+class _InterleavingConnection:
+    """A connection that runs `hook` once, just before the statement that reads the table count."""
+
+    def __init__(self, conn: sqlite3.Connection, hook) -> None:
+        self._conn, self._hook = conn, hook
+
+    def execute(self, sql, *args):
+        if self._hook is not None and "sqlite_master" in sql:
+            hook, self._hook = self._hook, None
+            hook()
+        return self._conn.execute(sql, *args)
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
+
+    def close(self) -> None:
+        self._conn.close()
+
+
 class ConcurrencyTests(StoreTestCase):
+    def test_validation_reads_one_snapshot_while_another_store_initializes(self) -> None:
+        """Another process finishing its first migration between the validation reads must not look like a foreign file."""
+        self.path.parent.mkdir(mode=0o700, parents=True)
+        opened = []
+
+        def other_process_initializes() -> None:
+            try:
+                ObservabilityStore(self.path, busy_timeout_ms=50)
+            except StoreBusyError:
+                pass  # the validating connection holds its snapshot: the other writer has to wait
+            opened.append(True)
+
+        real = ObservabilityStore._connect
+        interleave = [True]
+
+        def connect(store):
+            conn = real(store)
+            if interleave:
+                interleave.clear()
+                return _InterleavingConnection(conn, other_process_initializes)
+            return conn
+
+        with mock.patch.object(ObservabilityStore, "_connect", connect):
+            store = self.open()
+        self.assertEqual(opened, [True])
+        self.assertEqual(store.schema_version, obs.SCHEMA_VERSION)
+        with closing(sqlite3.connect(self.path)) as conn:
+            self.assertEqual(conn.execute("PRAGMA application_id").fetchone()[0], obs.APPLICATION_ID)
+
     def test_web_and_telegram_start_concurrently(self) -> None:
         self.open()
         errors: list[BaseException] = []
