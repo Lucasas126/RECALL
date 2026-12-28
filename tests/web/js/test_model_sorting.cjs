@@ -71,6 +71,7 @@ function pickerHarness() {
     Intl, AbortSignal,
   });
   context.window = context;
+  context.TurnRail = { mount: () => ({ attach() {}, refresh() {} }) };   // the turn rail has its own test (test_turn_rail.cjs)
   context.SettingsSearch = { mount: () => ({ reset() {}, focus() {} }), collectDocuments: () => [], isTyping: () => false };   // the search box has its own test
   vm.runInContext(
     readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", "app.js"), "utf8"),
