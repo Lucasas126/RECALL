@@ -115,7 +115,8 @@ class RunRecord:
 
     @property
     def state(self) -> str:
-        return "running" if self.ended_at is None else "stopped"
+        """"open" until a stop is recorded: open means unconfirmed (still running, crashed or killed), not alive."""
+        return "open" if self.ended_at is None else "ended"
 
 
 @dataclass(frozen=True)
@@ -153,13 +154,37 @@ class ObservabilityStore:
 
     # -------------------------------------------------------------- setup
     def _prepare_file(self) -> None:
-        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        os.close(os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600))
+        """Create the private folder and file; a symlink as the folder or the file is refused."""
+        parent = self.path.parent
+        if parent.is_symlink():
+            raise StoreError("the observability folder must not be a symlink")
+        parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if parent.is_symlink() or not parent.is_dir():
+            raise StoreError("the observability folder must be a real directory")
+        try:
+            fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        except OSError as exc:
+            raise StoreError(f"cannot open the observability database file safely: {exc.strerror}") from exc
+        os.close(fd)
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=self._busy_ms / 1000, isolation_level=None)
         conn.execute(f"PRAGMA busy_timeout = {int(self._busy_ms)}")
+        conn.execute("PRAGMA synchronous = NORMAL")
         return conn
+
+    def _check_file(self, conn: sqlite3.Connection) -> int:
+        """The schema version of an empty or observability database; anything else raises. Reads only."""
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        app_id = conn.execute("PRAGMA application_id").fetchone()[0]
+        tables = conn.execute("SELECT count(*) FROM sqlite_master").fetchone()[0]
+        if app_id != APPLICATION_ID and (version != 0 or tables != 0 or app_id != 0):
+            raise StoreSchemaError("the file is not an observability database")
+        if version > len(self._migrations):
+            raise StoreSchemaError(
+                f"database schema version {version} is newer than this code supports ({len(self._migrations)})"
+            )
+        return version
 
     @contextmanager
     def _write(self) -> Iterator[sqlite3.Connection]:
@@ -188,22 +213,23 @@ class ObservabilityStore:
         return StoreError(f"observability database error: {exc}")
 
     def _setup(self) -> None:
-        try:
-            with closing(self._connect()) as conn:
-                conn.execute("PRAGMA journal_mode = WAL")
-                conn.execute("PRAGMA synchronous = NORMAL")
-        except sqlite3.OperationalError as exc:
-            raise self._translate(exc) from exc
+        # Validate first: a refused file must keep its journal mode and contents. Rechecked under the lock below.
+        deadline = time.monotonic() + self._busy_ms / 1000
+        while True:
+            try:
+                with closing(self._connect()) as conn:
+                    self._check_file(conn)
+                    mode = conn.execute("PRAGMA journal_mode = WAL").fetchone()[0]
+                break
+            except sqlite3.OperationalError as exc:
+                # the journal mode switch can fail at once with "locked" without waiting: retry within the same bound
+                if self._translate(exc).__class__ is not StoreBusyError or time.monotonic() >= deadline:
+                    raise self._translate(exc) from exc
+                time.sleep(0.01)
+        if str(mode).lower() != "wal":
+            raise StoreError(f"the observability database needs WAL but the filesystem gave journal mode {mode!r}")
         with self._write() as conn:
-            version = conn.execute("PRAGMA user_version").fetchone()[0]
-            app_id = conn.execute("PRAGMA application_id").fetchone()[0]
-            tables = conn.execute("SELECT count(*) FROM sqlite_master").fetchone()[0]
-            if app_id != APPLICATION_ID and (version != 0 or tables != 0 or app_id != 0):
-                raise StoreSchemaError("the file is not an observability database")
-            if version > len(self._migrations):
-                raise StoreSchemaError(
-                    f"database schema version {version} is newer than this code supports ({len(self._migrations)})"
-                )
+            version = self._check_file(conn)
             for number in range(version, len(self._migrations)):
                 for statement in self._migrations[number]:
                     conn.execute(statement)
@@ -262,7 +288,7 @@ class ObservabilityStore:
         return KIND_ROLLBACK if seen else KIND_DEPLOY
 
     def end_run(self, run_id: str, reason: str = "clean") -> RunRecord:
-        """Record a stop. Only a run that ends through this call has a stop reason; a missing one means it never said goodbye."""
+        """Record a stop. Only this call writes a stop; a run without one stays open (unconfirmed)."""
         if not reason or len(reason) > 32 or not _ROLE_RE.fullmatch(reason):
             raise ValueError("reason must be a short lowercase token such as 'clean'")
         now = self._clock()
@@ -298,8 +324,8 @@ class ObservabilityStore:
             rows = conn.execute(query + " ORDER BY started_at, rowid", args).fetchall()
         return [RunRecord(*row) for row in rows]
 
-    def active_runs(self) -> list[RunRecord]:
-        """Runs with no stop record: overlapping builds show up here side by side."""
+    def open_runs(self) -> list[RunRecord]:
+        """Runs with no stop record. Not proof they are alive; nothing closes them automatically, overlap included."""
         return [run for run in self.list_runs() if run.ended_at is None]
 
     def deployments(self) -> list[DeploymentRecord]:

@@ -1,3 +1,4 @@
+import multiprocessing
 import os
 import sqlite3
 import tempfile
@@ -30,6 +31,18 @@ class FakeClock:
     def advance(self, seconds: float) -> None:
         self.now += seconds
         self.mono += seconds
+
+
+def _process_worker(path: str, role: str, barrier, queue) -> None:
+    try:
+        barrier.wait(timeout=30)
+        store = ObservabilityStore(Path(path), busy_timeout_ms=10000)
+        for _ in range(5):
+            run = store.start_run(RunIdentity.create(role, "1.0.0", "abc1234"))
+            store.end_run(run.run_id)
+        queue.put((role, None))
+    except BaseException as exc:  # reported to the parent
+        queue.put((role, repr(exc)))
 
 
 class StoreTestCase(unittest.TestCase):
@@ -82,6 +95,87 @@ class SetupTests(StoreTestCase):
         with closing(sqlite3.connect(self.path)) as conn:
             names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master")}
         self.assertEqual(names, {"other"})
+
+    def _rejected_file_is_untouched(self, make) -> None:
+        self.path.parent.mkdir(parents=True)
+        with closing(sqlite3.connect(self.path)) as conn:
+            conn.execute("PRAGMA journal_mode = DELETE")
+            make(conn)
+            conn.commit()
+        before = self.path.read_bytes()
+        with self.assertRaises(StoreSchemaError):
+            self.open()
+        with closing(sqlite3.connect(self.path)) as conn:
+            self.assertEqual(conn.execute("PRAGMA journal_mode").fetchone()[0], "delete")
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertFalse(Path(f"{self.path}-wal").exists())
+
+    def test_foreign_database_keeps_journal_mode_and_bytes(self) -> None:
+        self._rejected_file_is_untouched(lambda c: c.execute("CREATE TABLE other (a)"))
+
+    def test_too_new_database_keeps_journal_mode_and_bytes(self) -> None:
+        def make(conn):
+            conn.execute(f"PRAGMA application_id = {obs.APPLICATION_ID}")
+            conn.execute(f"PRAGMA user_version = {obs.SCHEMA_VERSION + 1}")
+
+        self._rejected_file_is_untouched(make)
+
+    def test_file_turning_foreign_between_check_and_lock_is_refused(self) -> None:
+        real = ObservabilityStore._check_file
+        calls = []
+
+        def racing(this, conn):
+            calls.append(1)
+            if len(calls) == 2:  # the recheck under the write lock sees a file changed meanwhile
+                raise StoreSchemaError("changed")
+            return real(this, conn)
+
+        with mock.patch.object(ObservabilityStore, "_check_file", racing):
+            with self.assertRaises(StoreSchemaError):
+                self.open()
+        self.assertEqual(len(calls), 2)
+
+    def test_wal_unavailable_is_reported(self) -> None:
+        real = ObservabilityStore._connect
+
+        class Proxy:
+            def __init__(self, conn):
+                self.conn = conn
+
+            def execute(self, sql, *args):
+                if sql.startswith("PRAGMA journal_mode"):
+                    return self.conn.execute("PRAGMA journal_mode = DELETE")
+                return self.conn.execute(sql, *args)
+
+            def close(self):
+                self.conn.close()
+
+        with mock.patch.object(ObservabilityStore, "_connect", lambda this: Proxy(real(this))):
+            with self.assertRaisesRegex(StoreError, "needs WAL"):
+                self.open()
+
+    def test_every_operation_connection_is_synchronous_normal(self) -> None:
+        store = self.open()
+        with closing(store._connect()) as conn:
+            self.assertEqual(conn.execute("PRAGMA synchronous").fetchone()[0], 1)
+            self.assertEqual(conn.execute("PRAGMA busy_timeout").fetchone()[0], obs.DEFAULT_BUSY_TIMEOUT_MS)
+
+    def test_symlinked_database_file_is_refused(self) -> None:
+        self.path.parent.mkdir(parents=True)
+        target = self.path.parent / "elsewhere.sqlite3"
+        target.write_bytes(b"")
+        self.path.symlink_to(target)
+        with self.assertRaises(StoreError):
+            self.open()
+        self.assertEqual(target.read_bytes(), b"")
+
+    def test_symlinked_private_folder_is_refused(self) -> None:
+        real = self.path.parent.parent / "real"
+        real.mkdir(parents=True)
+        self.path.parent.symlink_to(real)
+        with self.assertRaises(StoreError):
+            self.open()
+        self.assertEqual(list(real.iterdir()), [])
 
     def test_future_schema_is_refused_and_not_modified(self) -> None:
         self.open()
@@ -152,7 +246,7 @@ class RunTests(StoreTestCase):
         run = store.start_run(self.ident())
         self.assertIsInstance(run.started_at, float)
         self.assertGreater(run.started_at, 1_800_000_000)
-        self.assertEqual((run.role, run.version, run.build, run.state), ("web", "1.0.0", "abc1234", "running"))
+        self.assertEqual((run.role, run.version, run.build, run.state), ("web", "1.0.0", "abc1234", "open"))
         self.assertTrue(obs.utc_iso(run.started_at).endswith("+00:00"))
 
     def test_clean_stop_records_time_duration_and_reason(self) -> None:
@@ -160,7 +254,7 @@ class RunTests(StoreTestCase):
         run = store.start_run(self.ident())
         self.clock.advance(90)
         stopped = store.end_run(run.run_id)
-        self.assertEqual(stopped.state, "stopped")
+        self.assertEqual(stopped.state, "ended")
         self.assertEqual(stopped.stop_reason, "clean")
         self.assertEqual(stopped.duration_s, 90)
         self.assertGreater(stopped.ended_at, stopped.started_at)
@@ -193,10 +287,10 @@ class RunTests(StoreTestCase):
         with self.assertRaisesRegex(StoreError, "already recorded"):
             store.start_run(identity)
 
-    def test_crashed_run_stays_without_stop_record(self) -> None:
+    def test_run_without_stop_stays_open_unconfirmed(self) -> None:
         run = self.open().start_run(self.ident())
         reopened = self.open()
-        self.assertEqual([r.run_id for r in reopened.active_runs()], [run.run_id])
+        self.assertEqual([r.run_id for r in reopened.open_runs()], [run.run_id])
         self.assertIsNone(reopened.get_run(run.run_id).stop_reason)
 
 
@@ -256,10 +350,10 @@ class DeploymentTests(StoreTestCase):
         store = self.open()
         old = store.start_run(self.ident(build="aaaaaaa"))
         new = store.start_run(self.ident(build="bbbbbbb"))
-        active = {r.run_id: r.build for r in store.active_runs()}
+        active = {r.run_id: r.build for r in store.open_runs()}
         self.assertEqual(active, {old.run_id: "aaaaaaa", new.run_id: "bbbbbbb"})
         store.end_run(old.run_id)
-        self.assertEqual([r.run_id for r in store.active_runs()], [new.run_id])
+        self.assertEqual([r.run_id for r in store.open_runs()], [new.run_id])
         self.assertEqual(store.get_run(old.run_id).build, "aaaaaaa")
 
     def test_deployment_last_seen_never_goes_back(self) -> None:
@@ -302,10 +396,33 @@ class ConcurrencyTests(StoreTestCase):
         runs = store.list_runs()
         self.assertEqual(len(runs), 40)
         self.assertEqual(len({r.run_id for r in runs}), 40)
-        self.assertEqual(store.active_runs(), [])
+        self.assertEqual(store.open_runs(), [])
         self.assertEqual(len(store.deployments()), 2)
         for role in ("web", "telegram"):
             self.assertEqual(sum(r.kind == "first" for r in runs if r.role == role), 1)
+
+    def test_two_processes_initialize_and_write_concurrently(self) -> None:
+        ctx = multiprocessing.get_context("spawn")
+        barrier, queue = ctx.Barrier(2), ctx.Queue()
+        procs = [ctx.Process(target=_process_worker, args=(str(self.path), role, barrier, queue)) for role in ("web", "telegram")]
+        for proc in procs:
+            proc.start()
+        try:
+            results = dict(queue.get(timeout=60) for _ in procs)
+            for proc in procs:
+                proc.join(timeout=30)
+        finally:
+            for proc in procs:
+                if proc.is_alive():
+                    proc.kill()
+        self.assertEqual(results, {"web": None, "telegram": None})
+        self.assertEqual([proc.exitcode for proc in procs], [0, 0])
+        store = self.open()
+        runs = store.list_runs()
+        self.assertEqual(len(runs), 10)
+        self.assertEqual(store.open_runs(), [])
+        self.assertEqual(store.schema_version, obs.SCHEMA_VERSION)
+        self.assertEqual(len(store.deployments()), 1)
 
     def test_busy_writer_fails_within_bound(self) -> None:
         store = self.open(busy_timeout_ms=50)
