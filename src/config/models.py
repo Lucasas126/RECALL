@@ -7,6 +7,7 @@ from typing import Annotated, Any, Literal, Optional, Union
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from src.agent.tool_groups import validate_tool_groups
+from src.observability.writer import MAX_CAPACITY as OBSERVABILITY_MAX_CAPACITY
 from src.config.levels import LevelField
 from src.utils.cron import normalize_cron
 from src.terminal.rules import ApprovalRuleList
@@ -203,6 +204,26 @@ class LoggingConfig(BaseModel):
     retention_days: int = Field(default=14, ge=1, strict=True)   # rotated files older than this are deleted
     max_total_mb: int = Field(default=500, ge=1, strict=True)    # oldest rotated files go first above this total
     max_file_mb: int = Field(default=50, ge=1, strict=True)      # a file rotates early above this size
+
+
+class ObservabilityConfig(BaseModel):
+    """Framework-wide local metrics store; the RECALL_OBSERVABILITY environment variable overrides `enabled`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = Field(default=True, strict=True)
+    db_path: Optional[str] = Field(default=None, strict=True, min_length=1)  # None: <data_dir>/.observability/obs.sqlite3
+    detail_days: int = Field(default=90, ge=1, strict=True)                  # HTTP samples older than this are deleted
+    writer_capacity: int = Field(default=2048, ge=1, strict=True)            # samples queued before new ones are dropped
+    writer_batch_size: int = Field(default=100, ge=1, strict=True)           # samples stored per transaction
+
+    @model_validator(mode="after")
+    def _batch_fits_queue(self) -> "ObservabilityConfig":
+        if self.writer_batch_size > self.writer_capacity:
+            raise ValueError("observability.writer_batch_size must not exceed writer_capacity")
+        if self.writer_capacity > OBSERVABILITY_MAX_CAPACITY:
+            raise ValueError(f"observability.writer_capacity must not exceed {OBSERVABILITY_MAX_CAPACITY}")
+        return self
 
 
 class ApprovalExplainConfig(BaseModel):

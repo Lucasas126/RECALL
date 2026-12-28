@@ -7,7 +7,7 @@ from pathlib import Path
 import yaml
 
 from src.config.models import (
-    ApprovalExplainConfig, ApprovalReviewConfig, AssociativeMemoryConfig, ChatNamingConfig, ClaudeLoginSettings, FilePanelSettings, IndexConfig, LoggingConfig, McpSettings, MemoryLimits, OrchestratorConfig, PdfConfig, PromptCacheConfig, SpeechToTextConfig, TavilyConfig, TerminalSettings, UploadsConfig,
+    ApprovalExplainConfig, ApprovalReviewConfig, AssociativeMemoryConfig, ChatNamingConfig, ClaudeLoginSettings, FilePanelSettings, IndexConfig, LoggingConfig, McpSettings, MemoryLimits, ObservabilityConfig, OrchestratorConfig, PdfConfig, PromptCacheConfig, SpeechToTextConfig, TavilyConfig, TerminalSettings, UploadsConfig,
     AgentMemoryLimits, SubagentSettings, VideoDecompositionConfig,
 )
 
@@ -46,6 +46,20 @@ def parse_log_level(yaml_value: str, env_value: str | None = None) -> int:
     if level is None:
         raise ValueError(f"RECALL_LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR or CRITICAL, got {env_value!r}")
     return level
+
+# ------------------------------------------------------------------ observability
+OBSERVABILITY = ObservabilityConfig.model_validate(_raw.get("observability") or {})
+
+
+def parse_observability_enabled(yaml_value: bool, env_value: str | None = None) -> bool:
+    """Whether local metrics run: `observability.enabled`, overridden by the RECALL_OBSERVABILITY environment variable (0 or 1)."""
+    if env_value is None or not env_value.strip():
+        return yaml_value
+    value = env_value.strip()
+    if value not in ("0", "1"):
+        raise ValueError(f"RECALL_OBSERVABILITY must be 0 or 1, got {env_value!r}")
+    return value == "1"
+
 
 # ------------------------------------------------------------------ user folders
 _folders = _raw.get("folders") or {}
