@@ -1227,8 +1227,10 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 .turn-tip[data-show] { opacity: 1; visibility: visible; }
 .turn-tip small { display: block; margin-bottom: 2px; color: var(--muted); font-size: 10.5px; }
 @media (pointer: coarse) { .turn-mark { width: 16px; } }
-#jump-latest { position: absolute; right: calc(var(--gutter) + 6px); bottom: 14px; z-index: 5; width: 44px; height: 44px; min-width: 44px; border: 1px solid var(--accent); background: var(--accent-soft); color: var(--text); box-shadow: 0 2px 8px rgba(0,0,0,.25); }
-#jump-latest:hover:not(:disabled) { background: var(--raised); color: var(--accent-strong); }
+#jump-latest { position: absolute; right: calc(var(--gutter) + 6px); bottom: 14px; z-index: 5; width: 44px; height: 44px; min-width: 44px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); box-shadow: 0 2px 8px rgba(0,0,0,.25); }
+#jump-latest:hover:not(:disabled) { background: var(--raised); color: var(--text); }
+#jump-latest.fresh { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+#jump-latest.fresh:hover:not(:disabled) { background: var(--raised); color: var(--accent-strong); }
 #jump-latest[hidden] { display: none; }
 .approval-badge { display: inline-block; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--raised); font-size: .85em; font-weight: 600; }
 .approval-badge.approved { color: var(--ok); border-color: var(--ok); }
