@@ -718,6 +718,12 @@ class ChatService:
             process_state=self._process_state,
         ))
         process_registry(DATA_DIR).subscribe_finish(self._fire_process_automations)
+        # who sees tasks and background processes change: the web's per-person stream (see `notify_owner`)
+        self._unsubscribe_notices = [
+            self._tasks.subscribe(self._notify_task_event),
+            process_registry(DATA_DIR).subscribe_start(self._notify_process),
+            process_registry(DATA_DIR).subscribe_finish(self._notify_process),
+        ]
 
     @staticmethod
     def _build_index(config: ResolvedAgent, sources: SourceRegistry) -> VectorIndex:
@@ -825,6 +831,12 @@ class ChatService:
         else:
             people = list(user.members) if user.kind == "space" else [owner]
         self.user_changes.publish(people, *kinds)
+
+    def _notify_task_event(self, event: dict) -> None:
+        self.notify_owner(event["user_id"], "tasks")
+
+    def _notify_process(self, record: dict) -> None:
+        self.notify_owner(record["user"], "processes")
 
     def agent_owner(self, person_id: str, agent_id: str) -> str:
         """The owner holding `agent_id` for a logged-in person: themself, or a space they belong to.
@@ -962,6 +974,9 @@ class ChatService:
         """Stop background resources such as MCP server processes and the dream scheduler."""
         self._cleanup_stop.set()
         self._mcp_refresh_stop.set()
+        for unsubscribe in self._unsubscribe_notices:
+            unsubscribe()
+        self._unsubscribe_notices = []
         self._tasks.stop_poller()
         self._tasks.shutdown()  # running subagent tasks end as cancelled (their partial work stays in the hidden chats)
         self._approvals.close()  # tools waiting for an approval are denied so their threads can end

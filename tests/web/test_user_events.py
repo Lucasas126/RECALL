@@ -122,6 +122,60 @@ class UserEventsRouteTests(SharedAgentFixture):
         self.service.invite("user-one", SHARED, "user-three")
         self.service.update_preferences("user-one", preferences(language="es"))
 
+    def _process_registry(self):
+        """A registry in the test folder wired to the service's hooks the way its own registry is."""
+        from src.terminal.processes import ProcessRegistry
+
+        registry = ProcessRegistry(self.root)
+        registry.subscribe_start(self.service._notify_process)
+        registry.subscribe_finish(self.service._notify_process)
+        return registry
+
+    def test_process_and_task_events_reach_the_owner_and_members_only(self) -> None:
+        import sys
+
+        from src.terminal.backends import scrubbed_env
+
+        registry = self._process_registry()
+
+        async def scenario() -> dict[str, list[str]]:
+            streams = {user: self.service.user_changes.subscribe(user) for user in ("user-one", "user-two", "user-three")}
+
+            def act() -> None:
+                record = registry.start_local(
+                    user_id=SPACE, agent_id=SHARED, chat_id="c1", backend="box", command="x",
+                    argv=[sys.executable, "-c", "print(1)"], cwd=str(self.root), env=scrubbed_env(),
+                )
+                registry.wait(SPACE, record["id"], 20)
+                self.service.tasks._emit("task_started", SPACE, task_id="t1", agent_id=SHARED, chat_id="c1")
+
+            await asyncio.get_running_loop().run_in_executor(None, act)
+            return {user: (await s.next(0.5))[0] for user, s in streams.items()}
+
+        seen = asyncio.run(scenario())
+        self.assertEqual(seen["user-one"], ["processes", "tasks"])
+        self.assertEqual(seen["user-two"], ["processes", "tasks"])
+        self.assertEqual(seen["user-three"], [])
+
+    def test_a_private_owner_notifies_only_themself_and_a_closed_service_stops_listening(self) -> None:
+        async def scenario() -> tuple[list[str], list[str]]:
+            one = self.service.user_changes.subscribe("user-one")
+            two = self.service.user_changes.subscribe("user-two")
+            self.service._notify_process({"user": "user-one"})
+            self.service._notify_task_event({"user_id": "user-one"})
+            return (await one.next(0.2))[0], (await two.next(0.1))[0]
+
+        self.assertEqual(asyncio.run(scenario()), (["processes", "tasks"], []))
+        from src.agent.toolsets.processes import process_registry
+        from src.service import chat as chat_module
+
+        registry = process_registry(chat_module.DATA_DIR)
+        before = (len(registry._on_start), len(registry._on_finish), len(self.service.tasks._listeners))
+        self.service.close()
+        self.service.close()  # closing twice is harmless
+        after = (len(registry._on_start), len(registry._on_finish), len(self.service.tasks._listeners))
+        self.assertEqual([b - a for b, a in zip(before, after)], [1, 1, 1])
+
     def test_real_server_delivers_and_frees_the_subscription_on_disconnect(self) -> None:
         import socket
         import time
