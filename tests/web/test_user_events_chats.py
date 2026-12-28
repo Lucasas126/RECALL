@@ -112,6 +112,18 @@ class WatchChatsServiceTests(SharedAgentFixture):
 
         asyncio.run(scenario())
 
+    def test_an_agent_the_person_does_not_own_is_refused_even_with_a_residual_transcript(self) -> None:
+        async def scenario():
+            self._add_agent("user-three", SHARED)  # leftover data under the person's own id; the agent is not in their config
+            residual = self.sources[("user-three", SHARED)].create()
+            stream = self._open("user-three")
+            from src.service.chat import UnknownAgent
+            with self.assertRaises(UnknownAgent):
+                self.service.watch_chats("user-three", stream.handle, 1, {0: (SHARED, residual)})
+            self.assertEqual(self.service.user_changes.watchers(("user-three", SHARED, residual)), [])
+
+        asyncio.run(scenario())
+
     def test_too_many_slots_are_refused(self) -> None:
         async def scenario():
             chat = self._chat()
