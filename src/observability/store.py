@@ -281,6 +281,15 @@ class ObservabilityStore:
                 conn.execute(f"PRAGMA user_version = {number + 1}")
             conn.execute(f"PRAGMA application_id = {APPLICATION_ID}")
 
+    @contextmanager
+    def reader(self) -> Iterator[sqlite3.Connection]:
+        """A read-only connection for aggregate queries: it cannot write, whatever SQL it is given."""
+        uri = self.path.resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=self._busy_ms / 1000, isolation_level=None)) as conn:
+            conn.execute(f"PRAGMA busy_timeout = {int(self._busy_ms)}")
+            conn.execute("PRAGMA query_only = ON")
+            yield conn
+
     @property
     def schema_version(self) -> int:
         with closing(self._connect()) as conn:

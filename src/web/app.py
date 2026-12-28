@@ -1200,9 +1200,22 @@ def create_app(
     def admin_list_users(user_id: str = Depends(current_user)):
         return service.list_users(user_id)
 
+    @app.get("/api/admin/dashboard/network/compare")
+    def admin_network_compare(a_start: str, a_end: str, b_start: str, b_end: str, user_id: str = Depends(current_user)):
+        return service.admin_network_compare(user_id, a_start, a_end, b_start, b_end)
+
     @app.get("/api/admin/dashboard/{section}")
-    def admin_dashboard(section: str, user: str = "", range: str = "30d", theme: str = "", user_id: str = Depends(current_user)):
-        return service.admin_dashboard(user_id, section, user=user or None, range_key=range, theme=theme)
+    def admin_dashboard(section: str, request: Request, user: str = "", range: str = "30d", theme: str = "", user_id: str = Depends(current_user)):
+        body = service.admin_dashboard(user_id, section, user=user or None, range_key=range, theme=theme)
+        if section != "network":
+            return body
+        # the filters carry the request instant; the data is cut to the minute, so the tag ignores them
+        payload = json.dumps({k: v for k, v in body.items() if k != "filters"}, sort_keys=True, separators=(",", ":")).encode()
+        etag = '"' + hashlib.sha256(payload).hexdigest()[:32] + '"'
+        headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+        if etag in [tag.strip() for tag in request.headers.get("if-none-match", "").split(",")]:
+            return Response(status_code=304, headers=headers)
+        return Response(json.dumps(body, sort_keys=True, separators=(",", ":")).encode(), media_type="application/json", headers=headers)
 
     @app.get("/api/admin/platform-models")
     def admin_platform_models(user_id: str = Depends(current_user)):

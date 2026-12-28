@@ -13,7 +13,7 @@ from collections.abc import Collection
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FutureTimeout
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from queue import SimpleQueue
 from time import monotonic, sleep
@@ -647,6 +647,12 @@ class _AgentSlot:
     def worker(self) -> threading.Thread | None:
         """Return one worker for lifecycle inspection."""
         return next(iter(self.workers.values()), None)
+
+
+def _utc_instant(text: str) -> datetime:
+    """An ISO datetime read as UTC when it carries no offset."""
+    value = datetime.fromisoformat(text)
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 
 class ChatService:
@@ -3981,6 +3987,19 @@ class ChatService:
         try:
             filters = MetricsFilter.for_range(range_key, user)
             return build_section(self.metrics_source, section, filters, theme)
+        except ValueError as exc:
+            raise InputError("Invalid dashboard request: {detail}", detail=str(exc)) from exc
+
+    def admin_network_compare(self, admin_id: str, a_start: str, a_end: str, b_start: str, b_end: str) -> dict:
+        """Two UTC windows of the network section side by side; administrators only."""
+        self._require_administrator(admin_id)
+        compare = getattr(self.metrics_source, "network_compare", None)
+        if compare is None:
+            raise InputError("Invalid dashboard request: {detail}", detail="no network metrics are recorded")
+        try:
+            return compare(*(
+                (_utc_instant(lo), _utc_instant(hi)) for lo, hi in ((a_start, a_end), (b_start, b_end))
+            ))
         except ValueError as exc:
             raise InputError("Invalid dashboard request: {detail}", detail=str(exc)) from exc
 

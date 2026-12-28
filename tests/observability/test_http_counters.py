@@ -261,6 +261,7 @@ class RouteGroupTests(unittest.TestCase):
 EXPECTED_GROUPS = {
     "/": RouteGroup.PAGE,
     "/api/admin/agent-templates": RouteGroup.ADMIN,
+    "/api/admin/dashboard/network/compare": RouteGroup.DASHBOARD,
     "/api/admin/dashboard/{section}": RouteGroup.DASHBOARD,
     "/api/admin/platform-models": RouteGroup.ADMIN,
     "/api/admin/users": RouteGroup.ADMIN,

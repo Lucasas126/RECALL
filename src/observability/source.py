@@ -8,7 +8,7 @@ from typing import Final, Protocol
 from src.observability.charts import empty_chart
 
 NO_DATA: Final = "no data recorded yet"
-SECTIONS: Final = ("overview", "tokens", "performance", "errors", "system", "deployments")
+SECTIONS: Final = ("overview", "tokens", "performance", "errors", "system", "deployments", "network")
 RANGES: Final = {"7d": (7, "day"), "30d": (30, "day"), "90d": (90, "week"), "1y": (365, "week")}
 
 
@@ -43,6 +43,7 @@ class MetricsSource(Protocol):
     def errors(self, filters: MetricsFilter) -> dict: ...
     def system(self, filters: MetricsFilter) -> dict: ...
     def deployments(self, filters: MetricsFilter) -> dict: ...
+    def network(self, filters: MetricsFilter) -> dict: ...
 
 
 class NullSource:
@@ -50,7 +51,7 @@ class NullSource:
 
     _TITLES = {
         "overview": ("Tokens per day", "tokens"), "tokens": ("Tokens by function", "tokens"),
-        "performance": ("Response time", "ms"), "errors": ("Errors", "count"), "system": ("Memory", "bytes"), "deployments": ("Deployments", "count"),
+        "performance": ("Response time", "ms"), "errors": ("Errors", "count"), "system": ("Memory", "bytes"), "deployments": ("Deployments", "count"), "network": ("Downloaded bytes", "bytes"),
     }
 
     def _empty(self, section: str) -> dict:
@@ -74,3 +75,6 @@ class NullSource:
 
     def deployments(self, filters: MetricsFilter) -> dict:
         return self._empty("deployments")
+
+    def network(self, filters: MetricsFilter) -> dict:
+        return self._empty("network")
