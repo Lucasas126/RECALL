@@ -100,12 +100,17 @@ TERMINAL_EVENTS = (
     "processes.seen_hook_failed",
 )
 
+OBSERVABILITY_EVENTS = (
+    "observability.stop_failed",
+    "observability.unavailable",
+)
+
 # add further groups here and include them in EVENTS
-EVENTS = frozenset(PROVIDER_EVENTS + MCP_EVENTS + AGENT_EVENTS + TERMINAL_EVENTS)
+EVENTS = frozenset(PROVIDER_EVENTS + MCP_EVENTS + AGENT_EVENTS + TERMINAL_EVENTS + OBSERVABILITY_EVENTS)
 
 # `recall.<component>` loggers; `get_logger("x")` needs "x" here
 COMPONENTS = frozenset({
-    "agent", "associative", "automations", "config", "dream", "files_send", "graph", "mcp", "media", "notify", "pdf",
+    "agent", "associative", "automations", "config", "dream", "files_send", "graph", "mcp", "media", "notify", "observability", "pdf",
     "processes", "provider-chatgpt-subscription", "provider-claude-subscription", "provider-decisions",
     "provider-ollama", "provider-openrouter", "provider-tavily", "service", "sources", "tasks", "telegram",
     "terminal", "vector-index", "web",

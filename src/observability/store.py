@@ -280,6 +280,16 @@ class ObservabilityStore:
             )
         return len(rows)
 
+    def delete_http_samples_before(self, cutoff: float, limit: int) -> int:
+        """Delete at most `limit` samples older than `cutoff` (oldest first) in one short transaction; runs are kept."""
+        if limit < 1:
+            raise ValueError("limit must be at least 1")
+        with self._write() as conn:
+            return conn.execute(
+                "DELETE FROM http_samples WHERE id IN (SELECT id FROM http_samples WHERE at < ? ORDER BY at, id LIMIT ?)",
+                (float(cutoff), int(limit)),
+            ).rowcount
+
     def count_http_samples(self, run_id: str | None = None) -> int:
         query, args = "SELECT count(*) FROM http_samples", ()
         if run_id is not None:
