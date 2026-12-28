@@ -5,11 +5,11 @@
 "use strict";
 
 const CACHE_PREFIX = "recall-shell-";
-const CACHE_NAME = CACHE_PREFIX + "__RECALL_VERSION__";
+const VERSION = "__RECALL_VERSION__";
+const CACHE_NAME = CACHE_PREFIX + VERSION;
 
 const SHELL = [
   "/",
-  "/static/index.html",
   "/static/style.css",
   "/static/filepanel.css",
   "/static/gitprojects.js",
@@ -70,9 +70,23 @@ function neverHandle(request, url) {
   return false;
 }
 
+// The page and the stylesheet name every asset as /static/...?v=<VERSION> (src/web/assets.py), so the HTTP cache keeps
+// them for a year and this worker answers them from its cache without asking the server.
+function versioned(path) {
+  return path === "/" ? path : `${path}?v=${VERSION}`;
+}
+
 function isShellRequest(request, url) {
   if (request.mode === "navigate") return url.pathname === "/";
   return SHELL.includes(url.pathname);
+}
+
+// Where a shell request goes: "page" (network first, so a new release is noticed), "asset" (cache first, current version),
+// "network" (a page of an older version still asking for its own URLs, or an unversioned URL: the browser handles it).
+function routeFor(request, url) {
+  if (neverHandle(request, url) || !isShellRequest(request, url)) return "network";
+  if (request.mode === "navigate" || url.pathname === "/") return "page";
+  return url.searchParams.get("v") === VERSION ? "asset" : "network";
 }
 
 // Only a plain, successful, same-origin answer without a cookie is worth keeping.
@@ -84,7 +98,8 @@ function cacheable(response) {
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(SHELL.map((path) => new Request(path, { cache: "reload" })))),
+      // Only the page itself is fetched fresh; the versioned assets come from the HTTP cache when the page just loaded them.
+      .then((cache) => cache.addAll(SHELL.map((path) => (path === "/" ? new Request(path, { cache: "reload" }) : versioned(path))))),
   );
   // A new version does not take over here: it waits until the page shows its "new version" banner and the user presses Reload,
   // which posts SKIP_WAITING. The very first install has no older worker, so it activates by itself.
@@ -137,8 +152,19 @@ async function networkFirst(request, url) {
   }
 }
 
+// A versioned asset never changes: answer from the cache, fetch and keep it once when missing.
+async function cacheFirst(request) {
+  const cache = await caches.open(CACHE_NAME);
+  const kept = await cache.match(request);
+  if (kept) return kept;
+  const response = await fetch(request);
+  if (cacheable(response)) await cache.put(request, response.clone());
+  return response;
+}
+
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
-  if (neverHandle(event.request, url) || !isShellRequest(event.request, url)) return; // the browser handles it
-  event.respondWith(networkFirst(event.request, url));
+  const route = routeFor(event.request, url);
+  if (route === "network") return; // the browser handles it
+  event.respondWith(route === "asset" ? cacheFirst(event.request) : networkFirst(event.request, url));
 });

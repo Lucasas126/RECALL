@@ -57,6 +57,7 @@ from src.terminal.approvals import ApprovalForbidden, ApprovalNotFound
 from src.utils.uploads import UploadTooLarge
 from src.utils.i18n import InputError, error_code, error_message, message, messages
 from src.utils.version import app_build, app_version, version_info
+from src.web.assets import static_stamp, version_css, version_html
 from src.config.settings import WEB_SESSION_SECRET_ENV
 from src.service.files import FileGrants
 from src.web.files_api import SID_KEY as FILES_SID_KEY, build_router as build_files_router
@@ -548,7 +549,10 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
     @app.middleware("http")
     async def no_cache(request: Request, call_next):
         response = await call_next(request)
-        if not request.url.path.startswith("/api/"):
+        path = request.url.path
+        if path.startswith("/static/") and request.query_params.get("v") == static_stamp(_STATIC):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"  # URL carries the current stamp
+        elif not path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-cache"  # always revalidate the frontend
         return response
 
@@ -1344,12 +1348,26 @@ def create_app(service: Optional[ChatService] = None, *, dream_scheduler: Option
 
     @app.get("/")
     def index():
-        return FileResponse(_STATIC / "index.html")
+        return _versioned_page()
+
+    @app.get("/static/index.html", include_in_schema=False)
+    def index_file():
+        return _versioned_page()
+
+    @app.get("/static/style.css", include_in_schema=False)
+    def stylesheet():
+        """The stylesheet with its font and art URLs versioned like the page's, so those stay cached as well."""
+        text = (_STATIC / "style.css").read_text(encoding="utf-8")
+        return Response(version_css(text, static_stamp(_STATIC)), media_type="text/css")
+
+    def _versioned_page() -> Response:
+        text = (_STATIC / "index.html").read_text(encoding="utf-8")
+        return Response(version_html(text, static_stamp(_STATIC)), media_type="text/html")
 
     @app.get("/sw.js", include_in_schema=False)
     def service_worker():
         """The service worker, from the root so its scope is the whole app; the cache name carries the version."""
-        stamp = re.sub(r"[^A-Za-z0-9._-]", "-", "-".join(filter(None, (app_version(), app_build()))))
+        stamp = static_stamp(_STATIC)
         source = (_STATIC.parent / "sw.js").read_text(encoding="utf-8").replace("__RECALL_VERSION__", stamp)
         return Response(source, media_type="application/javascript", headers={"Cache-Control": "no-cache"})
 
