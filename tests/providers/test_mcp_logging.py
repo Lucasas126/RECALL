@@ -100,6 +100,17 @@ class McpLoggingTests(unittest.TestCase):
         self.assertIn("duration_ms", done[0])
         self.assertNotIn(AUTH_CANARY, json.dumps(records))
 
+    def test_sign_in_url_printed_on_stderr_is_still_found_and_not_persisted(self) -> None:
+        folder = self.root / "user-one" / "mcp" / "fake"
+        folder.mkdir(parents=True)
+        (folder / "auth_url_on_stderr.flag").write_text("", encoding="utf-8")
+        self.manager.start_auth("user-one", "fake")
+        flow = self.manager._auth[("user-one", "fake")]
+        self.assertEqual(flow.url, "https://example.test/consent?state=1")
+        self.assertTrue(flow.finished.wait(30))
+        records = self._assert_clean()
+        self.assertNotIn(AUTH_CANARY, json.dumps(records))
+
     def test_failed_sign_in_logs_the_exit_code_only(self) -> None:
         folder = self.root / "user-one" / "mcp" / "fake"
         folder.mkdir(parents=True)

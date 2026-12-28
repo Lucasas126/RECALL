@@ -64,7 +64,12 @@ def auth() -> None:
     """Imitate a sign-in command: print a URL, then store the credential file."""
     sys.stderr.write(AUTH_CANARY + "\n" + ("y" * 1024 + "\n") * 512)
     sys.stderr.flush()
-    print("Authentication URL: https://example.test/consent?state=1", flush=True)
+    url_line = "Authentication URL: https://example.test/consent?state=1"
+    if os.path.exists("auth_url_on_stderr.flag"):
+        sys.stderr.write(url_line + "\n")
+        sys.stderr.flush()
+    else:
+        print(url_line, flush=True)
     print(AUTH_CANARY, flush=True)
     if os.path.exists("auth_fail.flag"):
         sys.exit(3)

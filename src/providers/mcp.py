@@ -489,7 +489,7 @@ class McpManager:
             cwd=self._prepared_state_dir(user_id, server_id),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.STDOUT,  # the sign-in URL may come on either stream; read in memory only
             text=True,
             encoding="utf-8",
             errors="replace",
