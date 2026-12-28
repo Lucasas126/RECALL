@@ -9033,7 +9033,7 @@ async function taskGitOpen(card, box) {
     const git = data?.git;
     const record = taskRecords.get(id);
     if (!git || git.state !== "ok" || !record || card._taskId !== id) return;
-    const opened = await globalThis.FilePanel?.openGitProject?.(record.parent?.agent_id, `backend:${git.backend}`, git.project);
+    const opened = await globalThis.FilePanel?.openGitProject?.(record.parent?.agent_id, `backend:${git.backend}`, git.project, { section: "changes" });
     if (opened === false) showTaskError(box, new Error(tr("The Git viewer cannot show this project here.")));
   } catch (err) {
     showTaskError(box, err);

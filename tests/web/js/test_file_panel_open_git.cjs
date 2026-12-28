@@ -22,7 +22,7 @@ function fakeElement() {
   });
 }
 
-function load(agentId) {
+function load(agentId, { fail = false, hold = null } = {}) {
   const elements = new Map();
   const document = {
     readyState: "complete", documentElement: fakeElement(),
@@ -39,11 +39,19 @@ function load(agentId) {
         : { root: "backend:atlas", path: "proj", entries: [], truncated: false };
     return Promise.resolve({ ok: true, status: 200, headers: { get: () => null }, json: () => Promise.resolve(body) });
   };
-  const fetch = (url) => { urls.push(String(url)); return answer(String(url)); };
+  const fetch = (url) => {
+    urls.push(String(url));
+    if (fail && String(url).startsWith("/api/files/git/project")) return Promise.resolve({ ok: false, status: 403, headers: { get: () => null }, json: () => Promise.resolve({ detail: "no" }) });
+    if (hold && String(url).startsWith("/api/files/git/project") && decodeURIComponent(url).includes(hold.path)) return hold.gate.then(() => answer(String(url)));
+    return answer(String(url));
+  };
   const context = vm.createContext({ document, window, console, fetch, getComputedStyle: () => ({ getPropertyValue: () => "400" }), module: { exports: {} }, state: { agentId }, URLSearchParams, encodeURIComponent });
   context.globalThis = context;
   const projects = readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", "gitprojects.js"), "utf8");
-  vm.runInContext(projects, vm.createContext(Object.assign(context, { module: undefined })));
+  const lib = (name) => readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", name), "utf8");
+  context.module = undefined;
+  vm.runInContext(projects, vm.createContext(context));
+  for (const name of ["gitchanges.js", "gitchangesview.js"]) vm.runInContext(lib(name), context);
   context.module = { exports: {} };
   vm.runInContext(source, context);
   return { api: context.module.exports, urls };
@@ -66,4 +74,45 @@ test("another agent, an unknown root or missing arguments open nothing", async (
   assert.equal(await page.api.openGitProject("example_agent", "backend:other", "proj"), false);
   assert.equal(await page.api.openGitProject("", "backend:atlas", "proj"), false);
   assert.equal(page.urls.some((u) => u.includes("/git/project")), false);
+});
+
+const decoded = (page) => page.urls.map((u) => decodeURIComponent(u));
+
+test("the task Git button lands on the local Changes of the project: one status read after the discovery", async () => {
+  const page = load("example_agent");
+  assert.equal(await page.api.openGitProject("example_agent", "backend:atlas", "proj", { section: "changes" }), true);
+  const calls = decoded(page);
+  const status = calls.filter((u) => u.startsWith("/api/files/git/status"));
+  assert.equal(status.length, 1);
+  assert.ok(status[0].includes("path=proj") && status[0].includes("agent=example_agent"));
+  assert.ok(calls.findIndex((u) => u.startsWith("/api/files/git/project")) < calls.findIndex((u) => u.startsWith("/api/files/git/status")));
+  assert.equal(calls.some((u) => u.includes("git/compare") || u.includes("git/log")), false);
+});
+
+test("an ordinary open of a project stays on Files and reads no status", async () => {
+  const page = load("example_agent");
+  assert.equal(await page.api.openGitProject("example_agent", "backend:atlas", "proj"), true);
+  assert.equal(decoded(page).some((u) => u.startsWith("/api/files/git/status")), false);
+});
+
+test("a failed discovery returns false, shows no folder and reads no status", async () => {
+  const page = load("example_agent", { fail: true });
+  assert.equal(await page.api.openGitProject("example_agent", "backend:atlas", "proj", { section: "changes" }), false);
+  const calls = decoded(page);
+  assert.equal(calls.some((u) => u.startsWith("/api/files/list") && u.includes("path=proj")), false);
+  assert.equal(calls.some((u) => u.startsWith("/api/files/git/status")), false);
+});
+
+test("a stale discovery does not switch to Changes after another project was opened", async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const page = load("example_agent", { hold: { path: "old", gate } });
+  const first = page.api.openGitProject("example_agent", "backend:atlas", "old", { section: "changes" });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(await page.api.openGitProject("example_agent", "backend:atlas", "proj", { section: "changes" }), true);
+  release();
+  assert.equal(await first, false);
+  const status = decoded(page).filter((u) => u.startsWith("/api/files/git/status"));
+  assert.equal(status.length, 1);
+  assert.ok(status[0].includes("path=proj"));
 });
