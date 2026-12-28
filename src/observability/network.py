@@ -17,8 +17,7 @@ _TARGET_BUCKETS: Final = 400  # leaves room for the extra points of deployment s
 _MAX_MARKERS: Final = 100
 NOT_INSTRUMENTED: Final = "denominator not instrumented yet"
 _FEW_SAMPLES: Final = f"fewer than {MIN_PERCENTILE_SAMPLES} samples"
-_MARKER_KINDS: Final = {"first": "release", "deploy": "release", "rollback": "release", "restart": "restart"}
-_CHART_MARKERS: Final = ("release",)  # restarts stay in the compare payload; the charts show deployments only
+_MARKER_KINDS: Final = {"first": "release", "deploy": "release", "rollback": "rollback", "restart": "restart"}
 
 _FROM = (
     " FROM http_samples s LEFT JOIN runs r ON r.run_id = s.run_id"
@@ -148,23 +147,25 @@ class StoreSource(NullSource):
         }
 
     def _markers(self, conn, start: float, end: float) -> list[dict]:
+        """One marker per deployment event (the roles that start together are merged and listed in `info.roles`)."""
         rows = conn.execute(
-            "SELECT r.started_at, r.kind, d.version, d.build FROM runs r JOIN deployments d ON d.id = r.deployment_id"
+            "SELECT r.started_at, r.kind, d.version, d.build, r.role FROM runs r JOIN deployments d ON d.id = r.deployment_id"
             " WHERE r.started_at >= ? AND r.started_at < ? ORDER BY r.started_at", (start, end),
         ).fetchall()
-        seen: set[tuple] = set()
-        out = []
-        for at, kind, version, build in rows:
+        merged: dict[tuple, dict] = {}
+        for at, kind, version, build, role in rows:
             if kind not in _MARKER_KINDS:
                 continue
-            key = (kind, version, build, int(at // 300))  # one marker for the roles that start together
-            if key in seen:
+            key = (kind, version, build, int(at // 300))
+            if key in merged:
+                if role not in merged[key]["info"]["roles"]:
+                    merged[key]["info"]["roles"].append(role)
                 continue
-            seen.add(key)
             word = {"restart": "Restart", "rollback": "Rollback"}.get(kind, "Deploy")
-            out.append({"at": _iso(at), "label": f"{word} {version} {str(build)[:7]}", "kind": _MARKER_KINDS[kind],
-                        "version": version, "build": build})
-        return out[-_MAX_MARKERS:]
+            merged[key] = {"at": _iso(at), "label": f"{word} {version} {str(build)[:7]}", "kind": _MARKER_KINDS[kind],
+                           "version": version, "build": build,
+                           "info": {"run_kind": kind, "version": version, "build": build, "roles": [role]}}
+        return list(merged.values())[-_MAX_MARKERS:]
 
     # ------------------------------------------------------------------ section
     def _span(self, filters: MetricsFilter) -> tuple[float, float]:
@@ -183,7 +184,7 @@ class StoreSource(NullSource):
             built = [self._built(lo, hi, filters) for lo, hi in spans]
             if any(isinstance(item, dict) for item in built):
                 return next(item for item in built if isinstance(item, dict))
-            return {"kpis": self._kpis(built[1][0]), "tables": [], "charts": self._overlay(built[0][1], built[1][1], spans[0][0], spans[1][0])}
+            return {"kpis": self._kpis(built[1][0]), "tables": [], "charts": self._overlay(built[0][1], built[1][1], spans[0][1], spans[1][1])}
         built = self._built(start, end, filters)
         if isinstance(built, dict):
             return built
@@ -201,7 +202,7 @@ class StoreSource(NullSource):
             for row in _aggregate(conn, params):
                 groups[(row["b"], row["dep"])].add(row)
             pcts = _percentiles(conn, params, by_bucket=True)
-            markers = [m for m in self._markers(conn, start, end) if m["kind"] in _CHART_MARKERS]
+            markers = self._markers(conn, start, end)
         return stats, self._charts(groups, pcts, origin, size, start, end, markers, filters)
 
     @staticmethod
@@ -210,23 +211,30 @@ class StoreSource(NullSource):
         return [{**c, "bands": bands} if c["series"] else c for c in charts]
 
     @staticmethod
-    def _overlay(a_charts: list[dict], b_charts: list[dict], a_start: float, b_start: float) -> list[dict]:
-        """B drawn on A's time axis: every point of B moves by the distance between the two window starts."""
-        shift = a_start - b_start
+    def _overlay(a_charts: list[dict], b_charts: list[dict], a_end: float, b_end: float) -> list[dict]:
+        """A and B on one relative axis: every point sits at its distance from the end of its own window (day -7 .. 0)."""
         by_id = {c["id"]: c for c in a_charts}
+
+        def rel(items: list[list], end: float) -> list[list]:
+            return [[_iso(datetime.fromisoformat(x).timestamp() - end), y] for x, y in items]
+
+        def marks(chart: dict, end: float, tag: str) -> list[dict]:
+            return [{**m, "at": _iso(datetime.fromisoformat(m["at"]).timestamp() - end), "label": f"{tag}: {m['label']}",
+                     "info": {**m.get("info", {}), "effective_at": m["at"], "window": tag}} for m in chart["markers"]]
+
         out = []
         for chart in b_charts:
             a = by_id.get(chart["id"])
             if not chart["series"] or a is None or not a["series"]:
                 out.append(chart)
                 continue
-            series = [{**s, "key": f"a_{s['key']}", "label": f"{s['label']} A"} for s in a["series"]]
-            for s in chart["series"]:
-                points = [[_iso(datetime.fromisoformat(x).timestamp() + shift), y] for x, y in s["points"]]
-                series.append({**s, "key": f"b_{s['key']}", "label": f"{s['label']} B", "points": points})
-            markers = list(a["markers"])  # deployments are shown on A's timeline only: B's would sit at shifted, misleading dates
-            out.append({**chart, "series": series, "markers": markers, "subtitle": "B shifted onto the dates of A",
-                        "bands": []})
+            keep = (lambda s: s["key"] == "p95") if chart["id"] == "net_latency" else (lambda s: True)  # four latency lines are noise
+            series = [{**s, "key": f"a_{s['key']}", "label": f"{s['label']} A", "points": rel(s["points"], a_end)} for s in a["series"] if keep(s)]
+            series += [{**s, "key": f"b_{s['key']}", "label": f"{s['label']} B", "points": rel(s["points"], b_end)} for s in chart["series"] if keep(s)]
+            longest = max(b_end - datetime.fromisoformat(min(x for s in chart["series"] for x, _ in s["points"])).timestamp(), 0)
+            out.append({**chart, "series": series, "markers": marks(a, a_end, "A") + marks(chart, b_end, "B"),
+                        "subtitle": "windows aligned at their end", "bands": [],
+                        "x": {**chart["x"], "relative": "day" if longest > 2 * 86400 else "hour"}})
         return out
 
     @staticmethod
@@ -258,9 +266,21 @@ class StoreSource(NullSource):
             xs[(b, dep)] = taken[b] = at
         order = sorted(keys, key=lambda k: xs[k])
 
-        def series(key: str, label: str, fn) -> dict:
-            points = [[_iso(xs[k]), fn(k, groups[k])] for k in order]
+        def series(key: str, label: str, fn, gaps: bool = False) -> dict:
+            points: list[list] = []
+            for i, k in enumerate(order):
+                if gaps and i and order[i - 1][0] == k[0]:  # a build change inside a bucket: do not join the two sides
+                    points.append([_iso(xs[k] - 0.5), None])
+                points.append([_iso(xs[k]), fn(k, groups[k])])
             return {"key": key, "label": label, "points": points[-MAX_POINTS:]}
+
+        def line(key: str, label: str, fn) -> dict:
+            return series(key, label, fn, gaps=True)
+
+        covered: dict[tuple[int, int], float] = {}  # seconds each point stands for: up to the next build in the bucket or its end
+        for i, k in enumerate(order):
+            nxt = xs[order[i + 1]] if i + 1 < len(order) and order[i + 1][0] == k[0] else min(origin + (k[0] + 1) * size, end)
+            covered[k] = max(nxt - xs[k], 1.0)
 
         def pc(st: int, pct: int, scale: float = 1000.0):
             def fn(k, g):
@@ -269,8 +289,7 @@ class StoreSource(NullSource):
             return fn
 
         def span_min(k) -> float:
-            lo, hi = max(origin + k[0] * size, start), min(origin + (k[0] + 1) * size, end)
-            return max(hi - lo, 1.0) / 60
+            return covered[k] / 60
 
         shape = "stacked_bar" if (end - start) / 86400 <= 14 else "stacked_area"
         bucket = None if size < 3600 else "hour" if size < 86400 else "day" if size < 604800 else "week"
@@ -284,23 +303,23 @@ class StoreSource(NullSource):
             make_chart("net_bytes_route", "Response bytes by route group", shape, "time", "bytes", route_series, stack="absolute",
                        subtitle=note, **common),
             make_chart("net_bytes_request", "Download per request", "line", "time", "bytes",
-                       [series("bytes_per_request", "Bytes per request", lambda k, g: _ratio(g.bytes, g.nb))], **common),
+                       [line("bytes_per_request", "Bytes per request", lambda k, g: _ratio(g.bytes, g.nb))], **common),
             make_chart("net_requests", "Requests per minute", "line", "time", "rate",
-                       [series("requests", "Requests", lambda k, g: g.n / span_min(k))], y_label="req/min", **common),
+                       [line("requests", "Requests", lambda k, g: g.n / span_min(k))], y_label="req/min", **common),
             make_chart("net_latency", "HTTP latency (streams excluded)", "line", "time", "ms",
-                       [series("p50", "p50", pc(0, 50)), series("p95", "p95", pc(0, 95))], **common),
+                       [line("p50", "p50", pc(0, 50)), line("p95", "p95", pc(0, 95))], **common),
             make_chart("net_rates", "Errors, incomplete and 304 share", "line", "time", "percent", [
-                series("errors_5xx", "Server errors (5xx)", lambda k, g: _ratio(g.n5, g.ns, 100)),
-                series("errors_4xx", "Client errors (4xx)", lambda k, g: _ratio(g.n4, g.ns, 100)),
-                series("incomplete", "Incomplete", lambda k, g: _ratio(g.inc, g.n, 100)),
-                series("not_modified", "304 share", lambda k, g: _ratio(g.n304, g.ns, 100)),
+                line("errors_5xx", "Server errors (5xx)", lambda k, g: _ratio(g.n5, g.ns, 100)),
+                line("errors_4xx", "Client errors (4xx)", lambda k, g: _ratio(g.n4, g.ns, 100)),
+                line("incomplete", "Incomplete", lambda k, g: _ratio(g.inc, g.n, 100)),
+                line("not_modified", "304 share", lambda k, g: _ratio(g.n304, g.ns, 100)),
             ], **common),
             make_chart("net_streams", "Finished streams", "bar", "time", "count", [
                 series("finished", "Finished", lambda k, g: g.streams),
                 series("incomplete", "Ended early", lambda k, g: g.stream_inc),
             ], subtitle="open streams are not recorded", **common),
             make_chart("net_stream_duration", "Stream duration", "line", "time", "ms",
-                       [series("p50", "p50", pc(1, 50)), series("p95", "p95", pc(1, 95))], **common),
+                       [line("p50", "p50", pc(1, 50)), line("p95", "p95", pc(1, 95))], **common),
             empty_chart("net_rss", "Process memory (RSS)", "not instrumented yet: process memory is not recorded", unit="bytes"),
             make_chart("net_samples", "Samples per point", "bar", "time", "count",
                        [series("samples", "Samples", lambda k, g: g.n)], **common),

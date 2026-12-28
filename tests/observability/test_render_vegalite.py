@@ -19,11 +19,12 @@ def spec(kind="stacked_area", points_b=None):
 
 
 class RenderVegaLiteTests(unittest.TestCase):
-    def test_svg_has_series_and_marker_labels(self):
+    def test_svg_has_series_labels_and_a_marker_dot(self):
         svg = render_svg(spec(), "dark")
         self.assertTrue(svg.lstrip().startswith("<svg"))
-        for text in ("Alpha chat", "Beta tools", "Release 1.2", "Tokens per day"):
+        for text in ("Alpha chat", "Beta tools", "Tokens per day"):
             self.assertIn(text, svg)
+        self.assertIn("marker 2026-03-03T00:00:00", svg)
 
     def test_themes_differ(self):
         self.assertNotEqual(render_svg(spec(), "dark"), render_svg(spec(), "light"))
@@ -94,18 +95,23 @@ class TypographyTests(unittest.TestCase):
         self.assertEqual(final_cfg["anchor"], "middle")
         self.assertEqual(final_cfg["fontWeight"], 600)
 
-    def test_late_marker_label_flips_left_of_rule(self):
+    def test_markers_are_dots_without_text_and_keep_their_moment_in_the_label(self):
         days = [f"2026-03-{d:02d}T00:00:00" for d in range(1, 11)]
+        kinds = ("release", "rollback", "restart")
         chart = make_chart(
             "t", "T", "line", "time", "count",
             [{"key": "a", "label": "A", "points": [[d, i] for i, d in enumerate(days)]}],
-            markers=[{"at": days[1], "label": "Early", "kind": "release"}, {"at": days[9], "label": "Release 1.5.0", "kind": "release"}],
+            markers=[{"at": days[i + 1], "label": f"Event {i}", "kind": k, "info": {"version": "1.0.0"}} for i, k in enumerate(kinds)],
             bucket="day",
         )
-        texts = {l["data"]["values"][0]["label"]: l["mark"] for l in to_vegalite(chart)["layer"] if l["mark"]["type"] == "text"}
-        self.assertEqual(texts["Early"]["align"], "left")
-        self.assertEqual(texts["Release 1.5.0"]["align"], "right")
-        self.assertLess(texts["Release 1.5.0"]["dx"], 0)
+        layers = to_vegalite(chart)["layer"]
+        self.assertFalse([l for l in layers if l["mark"]["type"] == "text"])
+        points = [l for l in layers if l["mark"]["type"] == "point"]
+        self.assertEqual(sorted((l["mark"]["shape"], l["mark"]["filled"]) for l in points),
+                         [("circle", False), ("circle", True), ("diamond", True)])
+        svg = render_svg(chart, "dark")
+        self.assertEqual(len(re.findall(r'aria-label="marker 2026-03-0[234]T00:00:00"', svg)), 3)
+        self.assertNotIn("Event 0", svg)
 
 
 class PolishTests(unittest.TestCase):
@@ -117,15 +123,10 @@ class PolishTests(unittest.TestCase):
         self.assertNotIn("point", to_vegalite(self.line(120, []))["layer"][0]["mark"])
         self.assertIn("point", to_vegalite(self.line(10, []))["layer"][0]["mark"])
 
-    def test_duplicate_markers_draw_one_label_each(self):
+    def test_duplicate_markers_draw_one_dot_each(self):
         m = {"at": "2026-03-02T00:00:00", "label": "Deploy 1.1.0 bbbbbbb", "kind": "release"}
-        texts = [l["data"]["values"] for l in to_vegalite(self.line(60, [m, dict(m), dict(m)]))["layer"] if l["mark"]["type"] == "text"]
-        self.assertEqual(sum(len(v) for v in texts), 1)
-
-    def test_neighbouring_labels_use_different_rows(self):
-        ms = [{"at": f"2026-03-0{d}T00:00:00", "label": f"Deploy {d}", "kind": "release"} for d in (2, 3)]
-        dys = {l["mark"]["dy"] for l in to_vegalite(self.line(60, ms))["layer"] if l["mark"]["type"] == "text"}
-        self.assertEqual(len(dys), 2)
+        dots = [l["data"]["values"] for l in to_vegalite(self.line(60, [m, dict(m), dict(m)]))["layer"] if l["mark"]["type"] == "point"]
+        self.assertEqual(sum(len(v) for v in dots), 1)
 
     def test_rate_axis_is_a_plain_decimal(self):
         axis = to_vegalite(self.line(10, [], unit="rate", y_label="req/min"))["layer"][0]["encoding"]["y"]["axis"]
@@ -138,3 +139,10 @@ class PolishTests(unittest.TestCase):
         self.assertIn("rect", marks)
         with self.assertRaises(ValueError):
             validate_chart({**spec, "bands": [{"start": "x", "end": "y", "label": "A"}]})
+
+    def test_relative_axis_counts_back_from_the_end(self):
+        spec = self.line(10, [], x_relative="day")
+        axis = to_vegalite(spec)["layer"][0]["encoding"]["x"]["axis"]
+        self.assertIn("labelExpr", axis)
+        with self.assertRaises(ValueError):
+            validate_chart({**spec, "x": {"type": "time", "relative": "week"}})

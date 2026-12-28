@@ -79,3 +79,13 @@ test("the overlay url carries both windows", () => {
   assert.match(url, /a_start=a1&a_end=a2&b_start=b1&b_end=b2&overlay=true/);
   assert.doesNotMatch(D.dashboardUrl("network", { ...f, overlay: false }, "dark"), /overlay/);
 });
+
+test("a marker tooltip lists kind, version, build, local time and process", () => {
+  const tr = (text) => text;
+  const rows = D.markerRows({ at: "2026-12-20T10:00:00+00:00", kind: "release", info: { run_kind: "deploy", version: "1.1.0", build: "bbbbbbbcccccccdddd", roles: ["web"] } }, tr, (iso) => `local(${iso})`);
+  assert.deepEqual(rows, [["Event", "Deployment"], ["Version", "1.1.0"], ["Build", "bbbbbbbccccc"], ["Effective", "local(2026-12-20T10:00:00+00:00)"], ["Process", "web"]]);
+  const restart = D.markerRows({ at: "x", kind: "restart", info: { run_kind: "restart" } }, tr, (iso) => iso);
+  assert.equal(restart[0][1], "Restart");
+  const shifted = D.markerRows({ at: "-3600", kind: "release", info: { run_kind: "deploy", effective_at: "real", window: "A" } }, tr, (iso) => iso);
+  assert.deepEqual(shifted.slice(-2), [["Effective", "real"], ["Window", "A"]]);
+});

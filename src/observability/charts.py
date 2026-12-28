@@ -9,7 +9,7 @@ KINDS: Final = ("line", "stacked_area", "stacked_bar", "bar", "kpi")
 X_TYPES: Final = ("time", "category")
 UNITS: Final = ("tokens", "count", "percent", "ms", "bytes", "rate")  # rate: a per-minute (or per-second) rate shown as a plain decimal
 STACKS: Final = ("none", "absolute", "normalized")
-MARKER_KINDS: Final = ("release", "restart", "config", "note", "reset")
+MARKER_KINDS: Final = ("release", "rollback", "restart", "config", "note", "reset")
 BUCKETS: Final = ("hour", "day", "week")
 
 
@@ -51,6 +51,8 @@ def validate_chart(spec: Any) -> dict:
     if not isinstance(x, dict) or x.get("type") not in X_TYPES:
         _fail(".x.type", f"must be one of {', '.join(X_TYPES)}")
     _check_text(x, "label", ".x", optional=True)
+    if x.get("relative") not in (None, "day", "hour"):
+        _fail(".x.relative", "must be null, 'day' or 'hour'")
     if not isinstance(y, dict) or y.get("unit") not in UNITS:
         _fail(".y.unit", f"must be one of {', '.join(UNITS)}")
     _check_text(y, "label", ".y", optional=True)
@@ -107,16 +109,19 @@ def validate_chart(spec: Any) -> dict:
         _check_text(marker, "label", where)
         if marker.get("kind") not in MARKER_KINDS:
             _fail(f"{where}.kind", f"must be one of {', '.join(MARKER_KINDS)}")
+        if not isinstance(marker.get("info", {}), dict):
+            _fail(f"{where}.info", "must be a dict of details shown in the marker tooltip")
     return spec
 
 
 def make_chart(id: str, title: str, kind: str, x_type: str, unit: str, series: list[dict], *, subtitle: str | None = None,
                x_label: str | None = None, y_label: str | None = None, stack: str = "none", markers: list[dict] | None = None,
-               bucket: str | None = None, empty_reason: str | None = None, bands: list[dict] | None = None) -> dict:
+               bucket: str | None = None, empty_reason: str | None = None, bands: list[dict] | None = None,
+               x_relative: str | None = None) -> dict:
     """Build and validate a ChartSpec."""
     return validate_chart({
         "id": id, "title": title, "subtitle": subtitle, "kind": kind,
-        "x": {"type": x_type, "label": x_label},
+        "x": {"type": x_type, "label": x_label, **({"relative": x_relative} if x_relative else {})},
         "y": {"unit": unit, "label": y_label, "stack": stack},
         "series": series, "markers": markers or [], "bucket": bucket, "empty_reason": empty_reason,
         **({"bands": bands} if bands else {}),

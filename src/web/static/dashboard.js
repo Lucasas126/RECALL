@@ -102,7 +102,21 @@
     return res.body;
   }
 
-  const api = { SECTIONS, RANGES, NET_TITLES, NET_WINDOWS, NET_KPIS, NET_CHARTS, dashboardUrl, formatCell, resolveWindow, compareUrl, spanOf, formatValue, kpiView, cachedJson };
+  const KIND_WORDS = { first: "First run", deploy: "Deployment", rollback: "Rollback", restart: "Restart", unproven: "Unproven build" };
+
+  // Tooltip rows of a chart marker: [label, value] pairs; `tr` translates the labels, `local` formats the instant in local time.
+  function markerRows(marker, tr, local) {
+    const info = marker.info || {};
+    const rows = [[tr("Event"), tr(KIND_WORDS[info.run_kind] || (marker.kind === "release" ? "Deployment" : marker.kind))]];
+    if (info.version) rows.push([tr("Version"), String(info.version)]);
+    if (info.build) rows.push([tr("Build"), String(info.build).slice(0, 12)]);
+    rows.push([tr("Effective"), local(info.effective_at || marker.at)]);
+    if (info.window) rows.push([tr("Window"), info.window]);
+    if (info.roles && info.roles.length) rows.push([tr("Process"), info.roles.join(", ")]);
+    return rows;
+  }
+
+  const api = { SECTIONS, KIND_WORDS, markerRows, RANGES, NET_TITLES, NET_WINDOWS, NET_KPIS, NET_CHARTS, dashboardUrl, formatCell, resolveWindow, compareUrl, spanOf, formatValue, kpiView, cachedJson };
 
   api.mount = function mount({ $, tr, api: request, conditional, sanitizeSvg, theme, users }) {
     const view = $("dashboard-view");
@@ -173,6 +187,46 @@
       return wrap;
     }
 
+    const localTime = (iso) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+    // The server draws one dot per marker (aria-label "marker <at>"); here each becomes a focusable control with a tooltip
+    function markerTips(figure, markers) {
+      const byAt = new Map((markers || []).map((marker) => [`marker ${marker.at}`, marker]));
+      if (!byAt.size) return;
+      let tip = null;
+      const hide = () => { tip?.remove(); tip = null; };
+      const show = (dot, marker) => {
+        hide();
+        tip = el("div", "dash-tip");
+        tip.setAttribute("role", "tooltip");
+        for (const [name, value] of markerRows(marker, tr, localTime)) {
+          const row = el("div", "dash-tip-row");
+          row.append(el("span", "dash-tip-name", name), el("span", "", value));
+          tip.append(row);
+        }
+        figure.append(tip);
+        const box = figure.getBoundingClientRect(), at = dot.getBoundingClientRect();
+        const left = Math.min(Math.max(at.left - box.left + at.width / 2 - tip.offsetWidth / 2, 0), Math.max(box.width - tip.offsetWidth, 0));
+        tip.style.left = `${left}px`;
+        tip.style.top = `${at.bottom - box.top + 6}px`;
+      };
+      for (const dot of figure.querySelectorAll("[aria-label^='marker ']")) {
+        const marker = byAt.get(dot.getAttribute("aria-label"));
+        if (!marker) continue;
+        const text = markerRows(marker, tr, localTime).map(([name, value]) => `${name}: ${value}`).join(", ");
+        dot.setAttribute("aria-label", text);
+        dot.setAttribute("tabindex", "0");
+        dot.setAttribute("role", "button");
+        dot.classList.add("dash-marker");
+        dot.addEventListener("mouseenter", () => show(dot, marker));
+        dot.addEventListener("focus", () => show(dot, marker));
+        dot.addEventListener("click", () => (tip ? hide() : show(dot, marker)));  // touch: tap toggles
+        dot.addEventListener("mouseleave", hide);
+        dot.addEventListener("blur", hide);
+        dot.addEventListener("keydown", (event) => { if (event.key === "Escape") hide(); });
+      }
+    }
+
     function chartCard({ spec, svg }) {
       const card = el("section", "dash-card");
       card.setAttribute("aria-label", spec.title);
@@ -180,6 +234,7 @@
       figure.innerHTML = sanitizeSvg(svg);
       const image = figure.querySelector("svg");
       if (image) { image.setAttribute("role", "img"); image.setAttribute("aria-label", spec.title); }
+      markerTips(figure, spec.markers);
       card.append(figure);
       return card;
     }

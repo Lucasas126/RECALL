@@ -2236,8 +2236,16 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 .dash-kpi { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
 .dash-kpi-label { font-size: var(--s-1); color: var(--muted); }
 .dash-kpi-value { font-size: var(--s2); font-weight: 600; }
-.dash-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 12px; align-items: stretch; }
+.dash-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 0; align-items: stretch; padding: 8px 6px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
 .dash-card { display: flex; flex-direction: column; justify-content: center; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); min-width: 0; margin-top: 0; }
+.dash-grid > .dash-card { padding: 6px 2px; border: 0; border-radius: 0; background: none; }  /* one solid panel: charts are not separate blocks */
+.dash-grid .dash-card-title { text-align: center; }
+.dash-chart { position: relative; }
+.dash-marker { cursor: pointer; outline: none; }
+.dash-marker:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.dash-tip { position: absolute; z-index: 5; min-width: 150px; max-width: 260px; padding: 8px 10px; border: 1px solid var(--line-strong, var(--line)); border-radius: 8px; background: var(--panel); color: var(--text); box-shadow: var(--shadow); font-size: var(--s-2); pointer-events: none; }
+.dash-tip-row { display: flex; justify-content: space-between; gap: 12px; }
+.dash-tip-name { color: var(--muted); }
 .dash-card-title { margin: 0 0 8px; font-size: var(--s0); }
 .dash-chart svg { display: block; width: 100%; height: auto; max-width: 100%; }
 .dash-table-wrap { overflow-x: auto; max-height: 320px; overflow-y: auto; }

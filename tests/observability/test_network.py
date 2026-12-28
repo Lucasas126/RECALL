@@ -291,7 +291,7 @@ class NetworkChartPolishTests(StoreFixture):
         for chart in data["charts"]:
             keys = [(m["at"], m["label"]) for m in chart["markers"]]
             self.assertEqual(len(keys), len(set(keys)), chart["id"])
-            self.assertTrue(all(m["kind"] == "release" for m in chart["markers"]))
+            self.assertTrue(all(m["kind"] in ("release", "restart", "rollback") for m in chart["markers"]))
 
     def test_requests_chart_is_a_rate_in_req_per_minute(self):
         self.make()
@@ -317,6 +317,46 @@ class NetworkChartPolishTests(StoreFixture):
         over = self.source.network(MetricsFilter(None, a[0], b[1], "day", windows=(a, b), overlay=True))
         req = self.chart(over, "net_requests")
         self.assertEqual([s["label"] for s in req["series"]], ["Requests A", "Requests B"])
-        first = [min(x for x, _ in s["points"]) for s in req["series"]]
-        self.assertLess(abs(datetime.fromisoformat(first[0]) - datetime.fromisoformat(first[1])).total_seconds(), 3600)
+        self.assertEqual(req["x"]["relative"], "day")
+        for s in req["series"]:  # offsets from each window's end: all in [-3d, 0]
+            xs = [datetime.fromisoformat(x).timestamp() for x, _ in s["points"]]
+            self.assertTrue(-3 * 86400 - 600 <= min(xs) and max(xs) <= 0, s["label"])
+        lat = self.chart(over, "net_latency")
+        self.assertEqual([s["label"] for s in lat["series"]], ["p95 A", "p95 B"])
+        self.assertTrue(all(m["label"][:3] in ("A: ", "B: ") for m in req["markers"]))
         self.assertFalse(req.get("bands"))
+
+
+class SplitBucketTests(StoreFixture):
+    def test_mid_bucket_deployment_keeps_the_rate_constant_and_breaks_the_line(self):
+        old = self.run_for("1.0.0", "aaaaaaa")
+        self.clock[0] += 3600
+        new = self.run_for("1.1.0", "bbbbbbb")
+        hour = (NOW.timestamp() - 86400) // 3600 * 3600
+        # one request every 10 s (6 per minute) over two hours; the new build takes over 15 minutes into the second half hour
+        rows = [sample(old if t < hour + 2700 else new, t) for t in range(int(hour), int(hour) + 7200, 10)]
+        self.store.insert_http_samples(rows)
+        chart = self.chart(self.source.network(MetricsFilter.for_range("7d", now=NOW)), "net_requests")
+        points = chart["series"][0]["points"]
+        values = [y for _, y in points if y is not None]
+        self.assertTrue(values)
+        for value in values:
+            self.assertAlmostEqual(value, 6.0, delta=0.2)
+        self.assertIn(None, [y for _, y in points])  # the segment across the split is not drawn
+
+
+class MarkerPayloadTests(StoreFixture):
+    def test_markers_carry_kind_version_build_and_merged_roles(self):
+        first = self.run_for("1.0.0", "aaaaaaa")
+        self.clock[0] += 3600
+        self.store.start_run(RunIdentity.create("web", "1.1.0", "bbbbbbb"))
+        self.clock[0] += 3600
+        self.store.start_run(RunIdentity.create("web", "1.1.0", "bbbbbbb"))  # same build again: a restart
+        self.store.insert_http_samples([sample(first, self.clock[0] - 7000 + i) for i in range(10)])
+        data = self.source.network(MetricsFilter.for_range("7d", now=datetime.fromtimestamp(self.clock[0] + 600, timezone.utc)))
+        marks = self.chart(data, "net_requests")["markers"]
+        self.assertEqual([m["info"]["run_kind"] for m in marks], ["first", "deploy", "restart"])
+        deploy = marks[1]
+        self.assertEqual((deploy["kind"], deploy["info"]["version"], deploy["info"]["build"]), ("release", "1.1.0", "bbbbbbb"))
+        self.assertEqual(deploy["info"]["roles"], ["web"])  # the roles that start together are listed on one marker
+        self.assertEqual(marks[2]["kind"], "restart")

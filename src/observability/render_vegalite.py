@@ -21,6 +21,7 @@ CACHE_SIZE = 64
 FONT = "Inter"  # the app UI font, bundled as TTF in utils/chart_fonts (vl-convert cannot read WOFF2)
 _MARK = {"line": "line", "stacked_area": "area", "stacked_bar": "bar", "bar": "bar"}
 _AXIS_FORMAT = {"percent": ".0f", "tokens": "~s", "bytes": "~s", "count": "~s", "ms": "~s", "rate": ",.2~f"}
+MARKER_COLOR = "#E76F51"
 POINTS_MAX = 40  # lines show a dot per point only below this many points; denser lines are plain
 
 
@@ -42,21 +43,14 @@ def _y_axis(spec: dict) -> dict:
 
 def _x_axis(spec: dict, time: bool) -> dict:
     axis = {"title": spec["x"].get("label"), "labelAngle": 0 if time else -35, "labelOverlap": True}
-    if time:
+    if time and spec["x"].get("relative"):
+        # points sit at (epoch + offset from the window end): the axis counts days or hours back from that end
+        unit, step = (86400000, "day") if spec["x"]["relative"] == "day" else (3600000, "h")
+        axis.update({"labelExpr": f"datum.value == 0 ? 'end' : format(datum.value / {unit}, '.0f') + '{step[0] if step == 'h' else 'd'}'",
+                     "tickCount": 7, "labelFlush": True})
+    elif time:
         axis.update({"format": "%b %d", "tickCount": 4, "labelFlush": True})
     return axis
-
-
-def _flip_labels(markers: list[dict], spec: dict) -> set[str]:
-    """Marker `at` values in the last quarter of the x range: their label goes left of the rule so it is not cut."""
-    xs = [datetime.fromisoformat(x) for s in spec["series"] for x, _ in s["points"]]
-    if not xs:
-        return set()
-    lo, hi = min(xs), max(xs)
-    span = (hi - lo).total_seconds()
-    if span <= 0:
-        return set()
-    return {m["at"] for m in markers if (datetime.fromisoformat(m["at"]) - lo).total_seconds() / span > 0.75}
 
 
 def _unique_markers(markers: list[dict]) -> list[dict]:
@@ -88,6 +82,8 @@ def to_vegalite(spec: dict) -> dict:
         return _empty_vl(spec)
     time = spec["x"]["type"] == "time"
     x_enc = {"field": "x", "type": "temporal" if time else "nominal", "axis": _x_axis(spec, time)}
+    if time and spec["x"].get("relative"):
+        x_enc["scale"] = {"type": "utc"}
     stack = spec["y"].get("stack", "none")
     y_enc = {"field": "y", "type": "quantitative", "axis": _y_axis(spec)}
     if spec["kind"] in ("stacked_area", "stacked_bar") and stack != "none":
@@ -120,26 +116,23 @@ def to_vegalite(spec: dict) -> dict:
         })
     markers = _unique_markers(spec.get("markers") or [])
     if markers and time:
-        flip = _flip_labels(markers, spec)
-        # labels alternate between two rows so neighbouring markers never print over each other
-        data = [{"at": m["at"], "label": m["label"], "kind": m["kind"], "side": "right" if m["at"] in flip else "left", "row": i % 2}
-                for i, m in enumerate(markers)]
-        rule_enc = {"x": {"field": "at", "type": "temporal"}, "strokeDash": {"field": "kind", "type": "nominal", "legend": None}}
+        # a thin rule and a small dot on the top edge; no text, so nothing overlaps. The browser attaches the tooltip to the dots
+        # (their aria-label is `marker <at>`); filled circle = release, diamond = rollback, hollow circle = restart.
+        data = [{"at": m["at"], "kind": m["kind"], "tag": f"marker {m['at']}"} for m in markers]
         layers.append({
             "data": {"values": data},
-            "mark": {"type": "rule", "strokeWidth": 1.5, "opacity": 0.8},
-            "encoding": {**rule_enc, "color": {"value": "#E76F51"}},
+            "mark": {"type": "rule", "strokeWidth": 1, "opacity": 0.45},
+            "encoding": {"x": {"field": "at", "type": "temporal"}, "color": {"value": MARKER_COLOR}},
         })
-        for side, align, dx in (("left", "left", 3), ("right", "right", -3)):
-            for row in (0, 1):
-                rows = [d for d in data if d["side"] == side and d["row"] == row]
-                if rows:
-                    layers.append({
-                        "data": {"values": rows},
-                        "mark": {"type": "text", "align": align, "baseline": "top", "dx": dx, "dy": 2 + row * (LABEL_SIZE + 2), "fontSize": LABEL_SIZE - 1, "angle": 0},
-                        "encoding": {"x": {"field": "at", "type": "temporal"}, "y": {"value": 0}, "text": {"field": "label"},
-                                     "color": {"value": "#E76F51"}},
-                    })
+        for kinds, shape, filled in ((("release", "config", "note", "reset"), "circle", True), (("rollback",), "diamond", True), (("restart",), "circle", False)):
+            rows = [d for d in data if d["kind"] in kinds]
+            if rows:
+                layers.append({
+                    "data": {"values": rows},
+                    "mark": {"type": "point", "shape": shape, "filled": filled, "size": 70, "strokeWidth": 1.8, "opacity": 1, "tooltip": False},
+                    "encoding": {"x": {"field": "at", "type": "temporal"}, "y": {"value": 6}, "color": {"value": MARKER_COLOR},
+                                 "description": {"field": "tag"}},
+                })
     title = {"text": spec["title"], "fontSize": TITLE_SIZE}
     if spec.get("subtitle"):
         title["subtitle"] = spec["subtitle"]
@@ -148,6 +141,7 @@ def to_vegalite(spec: dict) -> dict:
         # fixed outer size: every card gets the same SVG box whatever the subtitle or legend rows, so the
         # dashboard grid scales all charts alike (the plot area gives up the room instead)
         "width": WIDTH, "height": HEIGHT, "autosize": {"type": "fit", "contains": "padding"},
+        "padding": {"left": 2, "right": 10, "top": 6, "bottom": 4},
         "title": title, "data": {"values": _rows(spec)}, "layer": layers,
     }
 
@@ -184,7 +178,7 @@ def render_svg(spec: dict, theme: str = "") -> str:
     config = final["config"]
     config["background"] = "transparent"  # transparent: the card behind it shows the app theme
     config["font"] = FONT
-    config["axis"].update({"labelFont": FONT, "titleFont": FONT, "labelFontSize": LABEL_SIZE, "titleFontSize": LABEL_SIZE, "labelColor": palette["muted"], "titleColor": palette["muted"]})
+    config["axis"].update({"labelPadding": 3, "titlePadding": 4, "labelFont": FONT, "titleFont": FONT, "labelFontSize": LABEL_SIZE, "titleFontSize": LABEL_SIZE, "labelColor": palette["muted"], "titleColor": palette["muted"]})
     config["legend"].update({"labelFont": FONT, "titleFont": FONT, "labelFontSize": LABEL_SIZE, "labelLimit": 180})
     config["title"].update({"anchor": "middle", "fontWeight": 600, "subtitleFontWeight": 400, "font": FONT, "subtitleFont": FONT, "fontSize": TITLE_SIZE, "subtitleFontSize": LABEL_SIZE, "subtitleColor": palette["muted"]})
     svg = render_vegalite_svg(final)
