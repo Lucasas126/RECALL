@@ -1320,7 +1320,7 @@ def create_app(
 
     @app.get("/api/tasks/{task_id}/git")
     def get_task_git(task_id: str, request: Request, refresh: bool = False, user_id: str = Depends(current_user)):
-        """The task with the Git projects of its observed folders resolved now (the list and detail only show cached ones)."""
+        """The task with the Git projects of its observed folders resolved now (the list and detail only carry a hint that folders were observed, no cached metadata)."""
         from src.web.files_api import load_panel, session_id
 
         def panel_for(agent: str, owner: str):
