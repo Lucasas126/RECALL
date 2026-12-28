@@ -6,7 +6,7 @@ from pathlib import Path
 
 from src.observability.charts import validate_chart
 from src.observability.dashboard import build_section
-from src.observability.network import MAX_POINTS, NOT_INSTRUMENTED, StoreSource, choose_bucket_seconds
+from src.observability.network import MAX_POINTS, StoreSource, choose_bucket_seconds
 from src.observability.records import HttpMeasurement, HttpMethod, RouteGroup
 from src.observability.source import NO_DATA, SECTIONS, MetricsFilter
 from src.observability.store import ObservabilityStore, RunIdentity
@@ -66,9 +66,8 @@ class NetworkSectionTests(StoreFixture):
         self.assertAlmostEqual(self.kpi(data, "not_modified_share")["value"], 100 / 15)
         self.assertAlmostEqual(self.kpi(data, "error_rate")["value"], 100 / 15)
         self.assertEqual(self.kpi(data, "streams_finished")["value"], 3)
-        for kid in ("bytes_per_message", "bytes_per_idle_hour"):
-            self.assertIsNone(self.kpi(data, kid)["value"])
-            self.assertEqual(self.kpi(data, kid)["reason"], NOT_INSTRUMENTED)
+        ids = {k["id"] for k in data["kpis"]}
+        self.assertFalse(ids & {"bytes_per_message", "bytes_per_idle_hour", "streams_open"})
         routes = {s["key"] for s in self.chart(data, "net_bytes_route")["series"]}
         self.assertNotIn("dashboard", routes)
         for spec in data["charts"]:
@@ -138,8 +137,7 @@ class CompareTests(StoreFixture):
         self.assertEqual(out["windows"]["b"]["builds"][0]["build"], "bbbbbbb")
         self.assertEqual(out["windows"]["a"]["coverage"]["hours"], 1)
         self.assertEqual(out["windows"]["a"]["coverage"]["share"], 1.0)
-        self.assertIsNone(rows["bytes_per_message"]["percent"])
-        self.assertEqual(rows["bytes_per_message"]["reason"], NOT_INSTRUMENTED)
+        self.assertFalse(set(rows) & {"bytes_per_message", "bytes_per_idle_hour"})
         # error rate zero in A: percent is null, delta stays
         self.store.insert_http_samples([sample(new, b0.timestamp() + 50, status=500)])
         out = self.source.network_compare((a0, a0 + timedelta(hours=1)), (b0, b0 + timedelta(hours=1)))

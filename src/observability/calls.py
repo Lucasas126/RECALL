@@ -19,7 +19,6 @@ from src.observability.kpis import FEW_SAMPLES, kpi as _kpi, percentile_kpi as _
 from src.observability.source import NO_DATA, MetricsFilter
 from src.observability.step_charts import step_sections
 
-NOT_CHAT_DATA: Final = "chats are not recorded with model calls"
 MAX_TABLE_ROWS: Final = 50
 PROVIDER_LABELS: Final = {
     "openrouter": "OpenRouter", "claude_subscription": "Claude subscription", "chatgpt_subscription": "ChatGPT subscription",
@@ -350,7 +349,6 @@ class CallsSections:
                 _kpi("errors", "Errors", t.error, "count", t.n),
                 _kpi("calls", "Model calls", t.n, "count", t.n),
                 _percentile_kpi("latency", "Median reply time", all_resp, 50, "finished chat reply"),
-                _kpi("chats", "Active chats", None, "count", 0, NOT_CHAT_DATA),
             ], "tables": [], "charts": [
                 self._tokens_by_function(win, "tokens_by_function"),
                 make_chart("errors_by_type", "Errors by type", win.stacked, "time", "count", by_type, stack="absolute",

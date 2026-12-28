@@ -114,7 +114,6 @@ class SyntheticSource:
             "kpis": [
                 {"id": "tokens", "label": "Tokens", "value": total, "unit": "tokens"},
                 {"id": "errors", "label": "Errors", "value": failed, "unit": "count"},
-                {"id": "chats", "label": "Active chats", "value": 41 if not filters.user else 17, "unit": "count"},
                 {"id": "latency", "label": "Median reply time", "value": 2400, "unit": "ms"},
             ],
             "charts": [

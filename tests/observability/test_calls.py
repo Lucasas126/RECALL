@@ -360,11 +360,9 @@ class DeploymentSplitAndBucketTests(CallsFixture):
         nobody = MetricsFilter.for_range("7d", "user-c", now=NOW)
         self.assertEqual(self.section("tokens", nobody)["charts"][0]["empty_reason"], NO_DATA)
 
-    def test_overview_marks_chats_unavailable(self):
+    def test_overview_has_no_placeholder_for_chats(self):
         self.insert(call(self.run_for(), T0))
-        chats = self.kpi(self.section("overview"), "chats")
-        self.assertIsNone(chats["value"])
-        self.assertIn("not recorded", chats["reason"])
+        self.assertNotIn("chats", {k["id"] for k in self.section("overview")["kpis"]})
 
     def test_reader_cannot_write(self):
         self.insert(call(self.run_for(), T0))

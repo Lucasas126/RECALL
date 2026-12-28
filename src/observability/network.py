@@ -13,12 +13,12 @@ from src.observability.buckets import (  # noqa: F401  (re-exported for callers 
 )
 from src.observability.calls import CallsSections
 from src.observability.charts import empty_chart, make_chart
+from src.observability.deployments import deployments_section
 from src.observability.process_charts import STOP_COLUMNS, STOP_LABEL, process_charts, unexpected_stops
 from src.observability.process_sampler import DEFAULT_INTERVAL_S
 from src.observability.source import NO_DATA, MetricsFilter, NullSource
 from src.observability.store import ObservabilityStore
 
-NOT_INSTRUMENTED: Final = "denominator not instrumented yet"
 _FEW_SAMPLES: Final = f"fewer than {MIN_PERCENTILE_SAMPLES} samples"
 _FROM = (
     " FROM http_samples s LEFT JOIN runs r ON r.run_id = s.run_id"
@@ -194,6 +194,15 @@ class StoreSource(CallsSections, NullSource):
                  "columns": STOP_COLUMNS, "rows": rows}
         return {"kpis": [kpi], "tables": [table] if rows else [], "charts": charts}
 
+    def deployments(self, filters: MetricsFilter) -> dict:
+        """Builds seen in the window with their runs per role and unexpected stops, and the runs that started in it."""
+        start, end = self._span(filters)
+        with self._store.reader() as conn:
+            data = deployments_section(conn, start, end, self._clock(), self._sample_s)
+        if not data["tables"]:
+            return {"kpis": [], "tables": [], "charts": [empty_chart("deployments_empty", "Deployments", NO_DATA, unit="count")]}
+        return data
+
     @staticmethod
     def _with_bands(charts: list[dict], a: tuple[float, float], b: tuple[float, float]) -> list[dict]:
         bands = [{"start": _iso(lo), "end": _iso(hi), "label": label} for label, (lo, hi) in (("A", a), ("B", b))]
@@ -237,12 +246,8 @@ class StoreSource(CallsSections, NullSource):
         for key, (value, samples, unit, label) in stats["metrics"].items():
             kpi: dict[str, Any] = {"id": key, "label": label, "value": value, "unit": unit, "samples": samples}
             if value is None:
-                kpi["reason"] = NO_DATA if not samples else _FEW_SAMPLES if key.endswith("p95_ms") else "no denominator"
+                kpi["reason"] = NO_DATA if not samples else _FEW_SAMPLES if key.endswith("p95_ms") else "no sample with a usable value"
             kpis.append(kpi)
-        kpis.append({"id": "streams_open", "label": "open streams", "value": None, "unit": "count", "samples": 0,
-                     "reason": "samples are written when an exchange finishes; open streams are not recorded"})
-        for key, label, unit in (("bytes_per_message", "bytes per message", "bytes"), ("bytes_per_idle_hour", "bytes per idle hour", "bytes")):
-            kpis.append({"id": key, "label": label, "value": None, "unit": unit, "samples": 0, "reason": NOT_INSTRUMENTED})
         return kpis
 
     def _charts(self, groups, pcts, origin, size, start, end, markers, filters, process) -> list[dict]:
@@ -306,7 +311,7 @@ class StoreSource(CallsSections, NullSource):
             make_chart("net_streams", "Finished streams", "bar", "time", "count", [
                 series("finished", "Finished", lambda k, g: g.streams),
                 series("incomplete", "Ended early", lambda k, g: g.stream_inc),
-            ], subtitle="open streams are not recorded", **common),
+            ], **common),
             make_chart("net_stream_duration", "Stream duration", "line", "time", "ms",
                        [line("p50", "p50", pc(1, 50)), line("p95", "p95", pc(1, 95))], **common),
             *process,
@@ -338,10 +343,6 @@ class StoreSource(CallsSections, NullSource):
                              "share": _ratio(st["covered_hours"], st["hours"])},
             }
         metrics = [self._compare_row(key, stats[0]["metrics"][key], stats[1]["metrics"][key]) for key in stats[0]["metrics"]]
-        for key, label in (("bytes_per_message", "bytes per message"), ("bytes_per_idle_hour", "bytes per idle hour")):
-            empty = {"value": None, "samples": 0}
-            metrics.append({"id": key, "label": label, "unit": "bytes", "a": empty, "b": empty, "delta": None, "percent": None,
-                            "reason": NOT_INSTRUMENTED})
         return {"windows": windows, "metrics": metrics}
 
     @staticmethod
