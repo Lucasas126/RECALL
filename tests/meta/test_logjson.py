@@ -26,8 +26,48 @@ class SafeArgsTest(unittest.TestCase):
     def test_kinds(self):
         self.assertEqual(
             logjson.safe_args((1, 2.5, True, None, "abc", b"xy", {"a": 1}, [1, 2, 3], ValueError("x"), object())),
-            [1, 2.5, True, None, "<str len=3>", "<bytes len=2>", "<dict n=1>", "<list n=3>", "<ValueError>", "<object>"],
+            ["<int>", "<float>", "<bool>", "<none>", "<str len=3>", "<bytes len=2>", "<dict n=1>", "<list n=3>",
+             "<other>", "<other>"],
         )
+
+    def test_no_value_passes_through(self):
+        out = logjson.safe_args((123456789, -42, 3.14159, True, False, float("nan"), SECRET, USER_TEXT))
+        self.assertEqual(out, ["<int>", "<int>", "<float>", "<bool>", "<bool>", "<float>", "<str len=%d>" % len(SECRET),
+                               "<str len=%d>" % len(USER_TEXT)])
+        text = json.dumps(out)
+        for needle in ("123456789", "42", "3.14", "true", "NaN", SECRET, USER_TEXT):
+            self.assertNotIn(needle, text)
+
+    def test_numeric_telegram_id_is_not_logged(self):
+        text = _line(_record("Ignoring unauthorized Telegram user_id=%s", (987654321,)))
+        self.assertNotIn("987654321", text)
+        self.assertEqual(json.loads(text)["args"], ["<int>"])
+
+    def test_dynamic_type_names_are_not_copied(self):
+        class SecretNamedType:
+            pass
+
+        SecretNamedType.__name__ = SECRET
+        self.assertEqual(logjson.safe_args((SecretNamedType(), ValueError(SECRET))), ["<other>", "<other>"])
+
+    def test_number_of_args_is_bounded(self):
+        out = logjson.safe_args(tuple(range(1000)))
+        self.assertEqual(len(out), logjson.MAX_ARGS + 1)
+        self.assertEqual(out[-1], "<more n=%d>" % (1000 - logjson.MAX_ARGS))
+
+    def test_containers_are_not_iterated_or_copied(self):
+        class Boom(list):
+            def __iter__(self):
+                raise AssertionError("iterated")
+
+            def __len__(self):
+                raise AssertionError("len called")
+
+        class BoomBytes(bytes):
+            def __len__(self):
+                raise AssertionError("len called")
+
+        self.assertEqual(logjson.safe_args((Boom([1, 2]), BoomBytes(b"abc"))), ["<list n=2>", "<bytes len=3>"])
 
     def test_mapping_args(self):
         self.assertEqual(logjson.safe_args({"k": USER_TEXT}), ["<dict n=1>"])
@@ -257,7 +297,7 @@ class BoundaryTest(unittest.TestCase):
                 return SECRET
 
         data = json.loads(_line(_record("llm request", (Sneaky(3),), extra={"count": Sneaky(4)})))
-        self.assertEqual((data["count"], data["args"]), (4, [3]))
+        self.assertEqual((data["count"], data["args"]), (4, ["<int>"]))
 
     def test_hostile_str_subclass_in_extra(self):
         class Sneaky(str):
