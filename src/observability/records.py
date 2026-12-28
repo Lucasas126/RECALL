@@ -207,3 +207,33 @@ class ModelCallRecord:
                 raise ValueError("an error outcome needs a short error_type token (class name)")
         elif self.error_type is not None:
             raise ValueError("error_type is only for the error outcome")
+
+
+@dataclass(frozen=True, slots=True)
+class ProcessSample:
+    """Health of this process at one moment, read from the process itself (never the host, a cgroup or a container).
+
+    `cpu_percent` is the CPU time used since the previous sample of the run divided by the elapsed time, so 100 is one
+    full core and a multi-threaded process can exceed it; None for the first sample. Any field the platform or the
+    permissions do not give is None (unknown, never 0). `open_files` is the file descriptor count (handle count on Windows).
+    """
+
+    run_id: str
+    at: float
+    rss_bytes: int | None = None
+    cpu_percent: float | None = None
+    threads: int | None = None
+    open_files: int | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.run_id, str) or not _RUN_ID_RE.fullmatch(self.run_id):
+            raise ValueError("run_id must be a 32-character lowercase hex run id")
+        if isinstance(self.at, bool) or not isinstance(self.at, (int, float)) or not math.isfinite(self.at) or self.at < 0:
+            raise ValueError("at must be a finite UTC epoch >= 0")
+        for name in ("rss_bytes", "threads", "open_files"):
+            _check_count(name, getattr(self, name))
+        if self.cpu_percent is not None and (
+            isinstance(self.cpu_percent, bool) or not isinstance(self.cpu_percent, (int, float))
+            or not math.isfinite(self.cpu_percent) or self.cpu_percent < 0
+        ):
+            raise ValueError("cpu_percent must be None (unknown) or a finite number >= 0")

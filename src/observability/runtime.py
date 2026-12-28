@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Final
 
 from src.observability.model_calls import CallRecorder, install_recorder, uninstall_recorder
+from src.observability.process_sampler import DEFAULT_INTERVAL_S, ProcessSampler
 from src.observability.records import HttpMeasurement
 from src.observability.store import ObservabilityStore, RunIdentity, StoreError
 from src.observability.writer import MetricsWriter, WriterHealth
@@ -45,7 +46,7 @@ class RetentionHealth:
 
 
 class SampleRetention:
-    """Deletes HTTP samples and model call records older than `detail_days` in small batches; runs are never touched."""
+    """Deletes HTTP samples, model call records and process samples older than `detail_days` in small batches; runs are never touched."""
 
     def __init__(
         self, store: ObservabilityStore, detail_days: int, *, clock: Callable[[], float] = time.time,
@@ -73,7 +74,10 @@ class SampleRetention:
         cutoff = self._clock() - self._days * _DAY_S
         total = 0
         try:
-            for delete in (self._store.delete_http_samples_before, self._store.delete_model_calls_before):
+            for delete in (
+                self._store.delete_http_samples_before, self._store.delete_model_calls_before,
+                self._store.delete_process_samples_before,
+            ):
                 for _ in range(self._max_batches):
                     removed = delete(cutoff, self._batch)
                     total += removed
@@ -115,12 +119,14 @@ class ObservabilityRuntime:
 
     def __init__(
         self, store: ObservabilityStore, identity: RunIdentity, writer: MetricsWriter, retention: SampleRetention,
+        process_sample_s: float = DEFAULT_INTERVAL_S,
     ) -> None:
         self.store = store
         self.identity = identity
         self.writer = writer
         self.retention = retention
         self.calls = CallRecorder(identity.run_id, writer.record)  # records every provider call made while active
+        self.process = ProcessSampler(identity.run_id, writer.record, interval_s=process_sample_s)
         self._lock = threading.Lock()
         self._active = False
         self._ended = False
@@ -145,6 +151,7 @@ class ObservabilityRuntime:
                 return False
             self.writer.start()
             self.retention.start()
+            self.process.start()
             install_recorder(self.calls)
             self._active = True
             return True
@@ -164,6 +171,7 @@ class ObservabilityRuntime:
             return
         uninstall_recorder(self.calls)
         self.retention.stop()
+        self.process.stop()  # its last sample goes through the writer, so it stops before the writer
         self.writer.stop()
         try:
             self.store.end_run(self.identity.run_id, "clean")
@@ -201,4 +209,7 @@ def open_runtime(
         return None
     identity = RunIdentity.current(role)
     writer = MetricsWriter(store, capacity=config.writer_capacity, batch_size=config.writer_batch_size)
-    return ObservabilityRuntime(store, identity, writer, SampleRetention(store, config.detail_days, clock=clock))
+    return ObservabilityRuntime(
+        store, identity, writer, SampleRetention(store, config.detail_days, clock=clock),
+        process_sample_s=config.process_sample_s,
+    )

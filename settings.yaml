@@ -17,6 +17,7 @@ observability:
   detail_days: 90        # per-request samples older than this are deleted in small batches
   writer_capacity: 2048  # samples queued in memory; further ones are dropped and counted
   writer_batch_size: 100 # samples stored per transaction
+  process_sample_s: 60   # seconds between samples of this process (memory, CPU, threads, open files); at least 10
 
 folders:
   allowed_roots: []         # user folders must live inside one of these paths; empty = any path outside the reserved ones (config, data, logs, program, /proc, /sys, /dev, ~/.ssh, ~/.gnupg)

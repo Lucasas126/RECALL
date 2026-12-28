@@ -343,7 +343,7 @@ class RealStoreTests(unittest.TestCase):
         self.assertEqual(old.schema_version, 1)
         new = ObservabilityStore(self.path)
         self.assertEqual(new.schema_version, obs.SCHEMA_VERSION)
-        self.assertEqual(obs.SCHEMA_VERSION, 3)
+        self.assertEqual(obs.SCHEMA_VERSION, 4)
         self.assertEqual(new.get_run(run.run_id).run_id, run.run_id)
         self.assertEqual(new.deployments()[0].build, "abc1234")
         self.assertEqual(new.insert_http_samples([sample()]), 1)

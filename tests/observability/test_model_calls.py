@@ -114,11 +114,11 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(old.schema_version, 2)
         old.insert_http_samples([])
         new = ObservabilityStore(path)
-        self.assertEqual(new.schema_version, 3)
+        self.assertEqual(new.schema_version, obs.SCHEMA_VERSION)
         new.insert_model_calls([record()])
         self.assertEqual(new.count_model_calls(), 1)
         with closing(sqlite3.connect(path)) as conn:
-            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 3)
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], obs.SCHEMA_VERSION)
 
 
 class WriterTests(unittest.TestCase):

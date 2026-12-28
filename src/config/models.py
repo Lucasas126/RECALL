@@ -217,6 +217,7 @@ class ObservabilityConfig(BaseModel):
     detail_days: int = Field(default=90, ge=1, strict=True)                  # HTTP samples older than this are deleted
     writer_capacity: int = Field(default=2048, ge=1, strict=True)            # samples queued before new ones are dropped
     writer_batch_size: int = Field(default=100, ge=1, strict=True)           # samples stored per transaction
+    process_sample_s: int = Field(default=60, ge=10, strict=True)            # seconds between process memory and CPU samples
 
     @model_validator(mode="after")
     def _batch_fits_queue(self) -> "ObservabilityConfig":

@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Final, Iterator
 
 from src.observability.records import (
-    CallFunction, CallOutcome, HttpMeasurement, HttpMethod, ModelCallRecord, ModelProvider, RouteGroup,
+    CallFunction, CallOutcome, HttpMeasurement, HttpMethod, ModelCallRecord, ModelProvider, ProcessSample, RouteGroup,
 )
 from src.utils.version import UNKNOWN, version_info
 
@@ -99,6 +99,20 @@ MIGRATIONS: Final[tuple[tuple[str, ...], ...]] = (
         "CREATE INDEX model_calls_at ON model_calls (at)",
         "CREATE INDEX model_calls_user_at ON model_calls (user_id, at)",
         "CREATE INDEX model_calls_run_at ON model_calls (run_id, at)",
+    ),
+    (
+        # NULL means the platform did not give the value (or no previous sample for cpu_percent), never zero.
+        """CREATE TABLE process_samples (
+            id INTEGER PRIMARY KEY,
+            run_id TEXT NOT NULL,
+            at REAL NOT NULL,
+            rss_bytes INTEGER,
+            cpu_percent REAL,
+            threads INTEGER,
+            open_files INTEGER
+        )""",
+        "CREATE INDEX process_samples_at ON process_samples (at)",
+        "CREATE INDEX process_samples_run_at ON process_samples (run_id, at)",
     ),
 )
 SCHEMA_VERSION: Final = len(MIGRATIONS)
@@ -335,6 +349,17 @@ class ObservabilityStore:
                 (float(cutoff), int(limit)),
             ).rowcount
 
+    def delete_process_samples_before(self, cutoff: float, limit: int) -> int:
+        """Delete at most `limit` process samples older than `cutoff` (oldest first) in one short transaction."""
+        if limit < 1:
+            raise ValueError("limit must be at least 1")
+        with self._write() as conn:
+            return conn.execute(
+                "DELETE FROM process_samples WHERE id IN"
+                " (SELECT id FROM process_samples WHERE at < ? ORDER BY at, id LIMIT ?)",
+                (float(cutoff), int(limit)),
+            ).rowcount
+
     def count_http_samples(self, run_id: str | None = None) -> int:
         query, args = "SELECT count(*) FROM http_samples", ()
         if run_id is not None:
@@ -399,6 +424,42 @@ class ObservabilityStore:
             )
             for r in rows
         ]
+
+    # -------------------------------------------------------------- process samples
+    _PROCESS_COLUMNS = "run_id, at, rss_bytes, cpu_percent, threads, open_files"
+
+    def insert_process_samples(self, samples: Sequence[ProcessSample]) -> int:
+        """Insert a batch in one transaction (all or nothing) and return its size."""
+        rows = [
+            (
+                p.run_id, float(p.at), p.rss_bytes, None if p.cpu_percent is None else float(p.cpu_percent),
+                p.threads, p.open_files,
+            )
+            for p in samples
+        ]
+        if not rows:
+            return 0
+        with self._write() as conn:
+            conn.executemany(
+                f"INSERT INTO process_samples ({self._PROCESS_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?)", rows
+            )
+        return len(rows)
+
+    def count_process_samples(self, run_id: str | None = None) -> int:
+        query, args = "SELECT count(*) FROM process_samples", ()
+        if run_id is not None:
+            query, args = query + " WHERE run_id = ?", (run_id,)
+        with closing(self._connect()) as conn:
+            return conn.execute(query, args).fetchone()[0]
+
+    def list_process_samples(self, run_id: str | None = None) -> list[ProcessSample]:
+        """Stored samples in insertion order (for checks and later readers; no unbounded use in request paths)."""
+        query, args = f"SELECT {self._PROCESS_COLUMNS} FROM process_samples", ()
+        if run_id is not None:
+            query, args = query + " WHERE run_id = ?", (run_id,)
+        with closing(self._connect()) as conn:
+            rows = conn.execute(query + " ORDER BY id", args).fetchall()
+        return [ProcessSample(*row) for row in rows]
 
     # -------------------------------------------------------------- runs
     def start_run(self, identity: RunIdentity) -> RunRecord:

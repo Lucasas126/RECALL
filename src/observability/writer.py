@@ -11,9 +11,16 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Final, Protocol
 
-from src.observability.records import HttpMeasurement, ModelCallRecord
+from src.observability.records import HttpMeasurement, ModelCallRecord, ProcessSample
 
-Sample = HttpMeasurement | ModelCallRecord
+Sample = HttpMeasurement | ModelCallRecord | ProcessSample
+
+# Each sample type and the sink method that stores a batch of it; the batches of one type share a transaction.
+_KINDS: Final = (
+    (HttpMeasurement, "insert_http_samples"),
+    (ModelCallRecord, "insert_model_calls"),
+    (ProcessSample, "insert_process_samples"),
+)
 
 DEFAULT_CAPACITY: Final = 2048
 DEFAULT_BATCH_SIZE: Final = 100
@@ -31,6 +38,10 @@ class SampleSink(Protocol):
 
     def insert_model_calls(self, calls: Sequence[ModelCallRecord]) -> int:
         """Needed only when model call records are queued; a sink without it makes `record` refuse them."""
+        ...
+
+    def insert_process_samples(self, samples: Sequence[ProcessSample]) -> int:
+        """Needed only when process samples are queued; a sink without it makes `record` refuse them."""
         ...
 
 
@@ -105,15 +116,15 @@ class MetricsWriter:
     def record(self, sample: Sample) -> bool:
         """Queue a sample without blocking. False when it was dropped (queue full or writer stopping); counted.
 
-        One queue, one thread and one set of counters serve both kinds; each batch is split by kind and every kind
-        is stored in its own all-or-nothing transaction. A sample of another type, or a model call record for a sink
-        that cannot store them, is a programming error and raises.
+        One queue, one thread and one set of counters serve every kind; each batch is split by kind and every kind
+        is stored in its own all-or-nothing transaction. A sample of another type, or one for a sink that cannot
+        store its kind, is a programming error and raises.
         """
-        if isinstance(sample, ModelCallRecord):
-            if not hasattr(self._sink, "insert_model_calls"):
-                raise TypeError("this sink cannot store model call records")
-        elif not isinstance(sample, HttpMeasurement):
-            raise TypeError("sample must be an HttpMeasurement or a ModelCallRecord")
+        method = next((name for kind, name in _KINDS if isinstance(sample, kind)), None)
+        if method is None:
+            raise TypeError("sample must be an HttpMeasurement, a ModelCallRecord or a ProcessSample")
+        if not hasattr(self._sink, method):
+            raise TypeError(f"this sink cannot store {type(sample).__name__} records ({method} is missing)")
         with self._cond:
             if self._stopping:
                 self._shutdown += 1
@@ -212,16 +223,11 @@ class MetricsWriter:
             if batch is None:
                 return
             samples = [sample for _, sample in batch]
-            http = [s for s in samples if isinstance(s, HttpMeasurement)]
-            calls = [s for s in samples if isinstance(s, ModelCallRecord)]
-            results = [
-                (len(group), self._store(insert, group))
-                for insert, group in (
-                    (getattr(self._sink, "insert_http_samples", None), http),
-                    (getattr(self._sink, "insert_model_calls", None), calls),
-                )
-                if group
-            ]
+            results = []
+            for kind, method in _KINDS:
+                group = [s for s in samples if isinstance(s, kind)]
+                if group:
+                    results.append((len(group), self._store(getattr(self._sink, method), group)))
             with self._cond:
                 if self._abandoned:
                     return
