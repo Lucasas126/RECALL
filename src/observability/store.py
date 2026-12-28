@@ -1,0 +1,311 @@
+"""Local SQLite store for observability: run identity, clean-stop records and deployment history.
+
+The caller injects the database path; nothing here knows where RECALL keeps its data. Timestamps are UTC epoch seconds.
+"""
+from __future__ import annotations
+
+import os
+import re
+import sqlite3
+import time
+import uuid
+from collections.abc import Callable, Sequence
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Final, Iterator
+
+from src.utils.version import UNKNOWN, version_info
+
+APPLICATION_ID: Final = 0x52434F42  # "RCOB": refuses to adopt a foreign SQLite file
+DEFAULT_BUSY_TIMEOUT_MS: Final = 2000
+MAX_BUSY_TIMEOUT_MS: Final = 30000
+_ROLE_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+
+# Run kinds, decided when the run starts by comparing it with earlier runs of the same role.
+KIND_FIRST: Final = "first"          # no earlier run of this role
+KIND_RESTART: Final = "restart"      # same proven deployment as the previous run
+KIND_DEPLOY: Final = "deploy"        # a proven deployment never seen before, or after another one
+KIND_ROLLBACK: Final = "rollback"    # a proven deployment seen earlier, not the previous run's
+KIND_UNPROVEN: Final = "unproven"    # unknown build or version: no deployment claim is made
+
+MIGRATIONS: Final[tuple[tuple[str, ...], ...]] = (
+    (
+        """CREATE TABLE deployments (
+            id INTEGER PRIMARY KEY,
+            version TEXT NOT NULL,
+            build TEXT NOT NULL,
+            first_seen_at REAL NOT NULL,
+            last_seen_at REAL NOT NULL,
+            UNIQUE (version, build)
+        )""",
+        """CREATE TABLE runs (
+            run_id TEXT PRIMARY KEY,
+            role TEXT NOT NULL,
+            version TEXT NOT NULL,
+            build TEXT,
+            deployment_id INTEGER REFERENCES deployments(id),
+            kind TEXT NOT NULL,
+            started_at REAL NOT NULL,
+            ended_at REAL,
+            duration_s REAL,
+            stop_reason TEXT
+        )""",
+        "CREATE INDEX runs_role_started ON runs (role, started_at)",
+        "CREATE INDEX runs_deployment ON runs (deployment_id)",
+    ),
+)
+SCHEMA_VERSION: Final = len(MIGRATIONS)
+
+
+class StoreError(RuntimeError):
+    """The observability store cannot be used."""
+
+
+class StoreBusyError(StoreError):
+    """Another connection held the write lock longer than the bounded wait."""
+
+
+class StoreSchemaError(StoreError):
+    """The file is not an observability database this code understands (foreign file or newer schema)."""
+
+
+@dataclass(frozen=True)
+class RunIdentity:
+    """Who a process is: a unique run id plus role, running version and build (None when unavailable)."""
+
+    run_id: str
+    role: str
+    version: str
+    build: str | None
+
+    @classmethod
+    def current(cls, role: str) -> "RunIdentity":
+        """A fresh identity for this process, with version and build as `/api/version` reports them."""
+        info = version_info()
+        return cls.create(role, str(info["version"]), info["build"])
+
+    @classmethod
+    def create(cls, role: str, version: str, build: str | None) -> "RunIdentity":
+        if not _ROLE_RE.fullmatch(role):
+            raise ValueError("role must be lowercase letters, digits or underscore, starting with a letter (max 32)")
+        if not version:
+            raise ValueError("version must not be empty")
+        return cls(uuid.uuid4().hex, role, version, build or None)
+
+    @property
+    def proven(self) -> bool:
+        """True only when both version and build are known: the only case that identifies a deployment."""
+        return self.build is not None and self.version != UNKNOWN
+
+
+@dataclass(frozen=True)
+class RunRecord:
+    run_id: str
+    role: str
+    version: str
+    build: str | None
+    deployment_id: int | None
+    kind: str
+    started_at: float
+    ended_at: float | None
+    duration_s: float | None
+    stop_reason: str | None
+
+    @property
+    def state(self) -> str:
+        return "running" if self.ended_at is None else "stopped"
+
+
+@dataclass(frozen=True)
+class DeploymentRecord:
+    id: int
+    version: str
+    build: str
+    first_seen_at: float
+    last_seen_at: float
+
+
+def utc_iso(epoch: float) -> str:
+    return datetime.fromtimestamp(epoch, tz=timezone.utc).isoformat(timespec="seconds")
+
+
+class ObservabilityStore:
+    """SQLite file with WAL. Every operation opens a short connection, so threads and processes can share the file."""
+
+    def __init__(
+        self, path: Path, *, clock: Callable[[], float] = time.time, monotonic: Callable[[], float] = time.monotonic,
+        busy_timeout_ms: int = DEFAULT_BUSY_TIMEOUT_MS, migrations: Sequence[Sequence[str]] = MIGRATIONS,
+    ) -> None:
+        if not isinstance(path, Path) or str(path) in ("", ".") or str(path) == ":memory:":
+            raise ValueError("path must be an explicit file Path")
+        if not 0 < busy_timeout_ms <= MAX_BUSY_TIMEOUT_MS:
+            raise ValueError(f"busy_timeout_ms must be between 1 and {MAX_BUSY_TIMEOUT_MS}")
+        self.path = path
+        self._clock = clock
+        self._monotonic = monotonic
+        self._busy_ms = busy_timeout_ms
+        self._migrations = tuple(tuple(step) for step in migrations)
+        self._started_mono: dict[str, float] = {}
+        self._prepare_file()
+        self._setup()
+
+    # -------------------------------------------------------------- setup
+    def _prepare_file(self) -> None:
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        os.close(os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600))
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.path, timeout=self._busy_ms / 1000, isolation_level=None)
+        conn.execute(f"PRAGMA busy_timeout = {int(self._busy_ms)}")
+        return conn
+
+    @contextmanager
+    def _write(self) -> Iterator[sqlite3.Connection]:
+        """One immediate transaction: committed on success, rolled back on any error."""
+        with closing(self._connect()) as conn:
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+            except sqlite3.OperationalError as exc:
+                raise self._translate(exc) from exc
+            try:
+                yield conn
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+            try:
+                conn.execute("COMMIT")
+            except sqlite3.OperationalError as exc:
+                conn.execute("ROLLBACK")
+                raise self._translate(exc) from exc
+
+    @staticmethod
+    def _translate(exc: sqlite3.OperationalError) -> StoreError:
+        text = str(exc).lower()
+        if "locked" in text or "busy" in text:
+            return StoreBusyError("the observability database stayed locked past the bounded wait")
+        return StoreError(f"observability database error: {exc}")
+
+    def _setup(self) -> None:
+        try:
+            with closing(self._connect()) as conn:
+                conn.execute("PRAGMA journal_mode = WAL")
+                conn.execute("PRAGMA synchronous = NORMAL")
+        except sqlite3.OperationalError as exc:
+            raise self._translate(exc) from exc
+        with self._write() as conn:
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+            app_id = conn.execute("PRAGMA application_id").fetchone()[0]
+            tables = conn.execute("SELECT count(*) FROM sqlite_master").fetchone()[0]
+            if app_id != APPLICATION_ID and (version != 0 or tables != 0 or app_id != 0):
+                raise StoreSchemaError("the file is not an observability database")
+            if version > len(self._migrations):
+                raise StoreSchemaError(
+                    f"database schema version {version} is newer than this code supports ({len(self._migrations)})"
+                )
+            for number in range(version, len(self._migrations)):
+                for statement in self._migrations[number]:
+                    conn.execute(statement)
+                conn.execute(f"PRAGMA user_version = {number + 1}")
+            conn.execute(f"PRAGMA application_id = {APPLICATION_ID}")
+
+    @property
+    def schema_version(self) -> int:
+        with closing(self._connect()) as conn:
+            return conn.execute("PRAGMA user_version").fetchone()[0]
+
+    # -------------------------------------------------------------- runs
+    def start_run(self, identity: RunIdentity) -> RunRecord:
+        """Record a process start. Earlier runs, including still-running ones of another build, are kept."""
+        now = self._clock()
+        try:
+            with self._write() as conn:
+                deployment_id = self._touch_deployment(conn, identity, now) if identity.proven else None
+                kind = self._classify(conn, identity, deployment_id)
+                conn.execute(
+                    "INSERT INTO runs (run_id, role, version, build, deployment_id, kind, started_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (identity.run_id, identity.role, identity.version, identity.build, deployment_id, kind, now),
+                )
+        except sqlite3.IntegrityError as exc:
+            raise StoreError(f"run {identity.run_id} is already recorded") from exc
+        self._started_mono[identity.run_id] = self._monotonic()
+        return self.get_run(identity.run_id)
+
+    @staticmethod
+    def _touch_deployment(conn: sqlite3.Connection, identity: RunIdentity, now: float) -> int:
+        conn.execute(
+            "INSERT INTO deployments (version, build, first_seen_at, last_seen_at) VALUES (?, ?, ?, ?)"
+            " ON CONFLICT (version, build) DO UPDATE SET last_seen_at = max(last_seen_at, excluded.last_seen_at)",
+            (identity.version, identity.build, now, now),
+        )
+        return conn.execute(
+            "SELECT id FROM deployments WHERE version = ? AND build = ?", (identity.version, identity.build)
+        ).fetchone()[0]
+
+    @staticmethod
+    def _classify(conn: sqlite3.Connection, identity: RunIdentity, deployment_id: int | None) -> str:
+        previous = conn.execute(
+            "SELECT deployment_id FROM runs WHERE role = ? ORDER BY started_at DESC, rowid DESC LIMIT 1",
+            (identity.role,),
+        ).fetchone()
+        if deployment_id is None:
+            return KIND_UNPROVEN
+        if previous is None:
+            return KIND_FIRST
+        if previous[0] == deployment_id:
+            return KIND_RESTART
+        seen = conn.execute(
+            "SELECT 1 FROM runs WHERE role = ? AND deployment_id = ? LIMIT 1", (identity.role, deployment_id)
+        ).fetchone()
+        return KIND_ROLLBACK if seen else KIND_DEPLOY
+
+    def end_run(self, run_id: str, reason: str = "clean") -> RunRecord:
+        """Record a stop. Only a run that ends through this call has a stop reason; a missing one means it never said goodbye."""
+        if not reason or len(reason) > 32 or not _ROLE_RE.fullmatch(reason):
+            raise ValueError("reason must be a short lowercase token such as 'clean'")
+        now = self._clock()
+        started_mono = self._started_mono.pop(run_id, None)
+        duration = None if started_mono is None else max(0.0, self._monotonic() - started_mono)
+        with self._write() as conn:
+            row = conn.execute("SELECT ended_at FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+            if row is None:
+                raise StoreError(f"unknown run {run_id}")
+            if row[0] is not None:
+                raise StoreError(f"run {run_id} already ended")
+            conn.execute(
+                "UPDATE runs SET ended_at = ?, duration_s = ?, stop_reason = ? WHERE run_id = ?",
+                (now, duration, reason, run_id),
+            )
+        return self.get_run(run_id)
+
+    _RUN_COLUMNS = "run_id, role, version, build, deployment_id, kind, started_at, ended_at, duration_s, stop_reason"
+
+    def get_run(self, run_id: str) -> RunRecord:
+        with closing(self._connect()) as conn:
+            row = conn.execute(f"SELECT {self._RUN_COLUMNS} FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+        if row is None:
+            raise StoreError(f"unknown run {run_id}")
+        return RunRecord(*row)
+
+    def list_runs(self, role: str | None = None) -> list[RunRecord]:
+        """Every run, oldest first, with their original kind."""
+        query, args = f"SELECT {self._RUN_COLUMNS} FROM runs", ()
+        if role is not None:
+            query, args = query + " WHERE role = ?", (role,)
+        with closing(self._connect()) as conn:
+            rows = conn.execute(query + " ORDER BY started_at, rowid", args).fetchall()
+        return [RunRecord(*row) for row in rows]
+
+    def active_runs(self) -> list[RunRecord]:
+        """Runs with no stop record: overlapping builds show up here side by side."""
+        return [run for run in self.list_runs() if run.ended_at is None]
+
+    def deployments(self) -> list[DeploymentRecord]:
+        """Proven deployments (known version and build), first seen first. Unproven runs never appear."""
+        with closing(self._connect()) as conn:
+            rows = conn.execute(
+                "SELECT id, version, build, first_seen_at, last_seen_at FROM deployments ORDER BY first_seen_at, id"
+            ).fetchall()
+        return [DeploymentRecord(*row) for row in rows]
