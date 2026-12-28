@@ -155,3 +155,11 @@ test("a chart is translated by its drawn texts and a KPI label without a transla
   assert.match(source, /dash-kpi-label", reasonText\(kpi\.label\)/);
   assert.match(source, /\(no route template: \{route\}\)/);
 });
+
+test("network KPI values wrap between the two values instead of clipping", () => {
+  const css = require("node:fs").readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", "style.css"), "utf8");
+  const rule = css.split("\n").find((line) => line.startsWith(".dash-net-kpi .dash-kpi-value {"));
+  assert.match(rule, /flex-wrap: wrap/);
+  assert.doesNotMatch(rule, /nowrap/);
+  assert.match(css, /\.dash-kpis:has\(\.dash-net-kpi\) \{ grid-template-columns: repeat\(auto-fit, minmax\(210px/);
+});
