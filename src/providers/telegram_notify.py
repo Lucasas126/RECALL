@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import re
 import time
@@ -9,6 +10,7 @@ import telegramify_markdown
 
 from src.config.secrets import get_secret
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 
 logger = get_logger("telegram")
 
@@ -107,7 +109,7 @@ class TelegramNotifier:
             plain, converted = telegramify_markdown.convert(text)
             entities = [entity.to_dict() for entity in converted]
         except Exception:
-            logger.warning("Could not format the Telegram notification; sending plain text")
+            log_event(logger, logging.WARNING, "telegram.notify.markdown_failed")
             return self.send(user_id, text)
         sent = 0
         for chat_id in self._chats.get(user_id, []):
