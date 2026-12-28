@@ -256,6 +256,197 @@ class RouteGroupTests(unittest.TestCase):
         self.assertEqual(self.group(None, "/staticfoo"), RouteGroup.OTHER)
 
 
+# Closed table: every route of the real app and its intended group. A new route fails the test until it is added
+# here, so the group is a decision. OTHER is only for framework routes that are deliberately not measured by group.
+EXPECTED_GROUPS = {
+    "/": RouteGroup.PAGE,
+    "/api/admin/agent-templates": RouteGroup.ADMIN,
+    "/api/admin/dashboard/{section}": RouteGroup.DASHBOARD,
+    "/api/admin/platform-models": RouteGroup.ADMIN,
+    "/api/admin/users": RouteGroup.ADMIN,
+    "/api/admin/users/{target_id}": RouteGroup.ADMIN,
+    "/api/admin/users/{target_id}/agents": RouteGroup.ADMIN,
+    "/api/admin/users/{target_id}/claude/login/code": RouteGroup.ADMIN,
+    "/api/admin/users/{target_id}/claude/login/start": RouteGroup.ADMIN,
+    "/api/admin/users/{target_id}/max-level": RouteGroup.ADMIN,
+    "/api/admin/users/{target_id}/models": RouteGroup.ADMIN,
+    "/api/admin/users/{target_id}/provider-key": RouteGroup.ADMIN,
+    "/api/agents": RouteGroup.AGENTS,
+    "/api/agents/defaults": RouteGroup.AGENTS,
+    "/api/agents/{agent_id}": RouteGroup.AGENTS,
+    "/api/agents/{agent_id}/approval-rules": RouteGroup.AGENTS,
+    "/api/agents/{agent_id}/approval-rules/effective": RouteGroup.AGENTS,
+    "/api/agents/{agent_id}/approval-rules/reset": RouteGroup.AGENTS,
+    "/api/agents/{agent_id}/approval-rules/{index}": RouteGroup.AGENTS,
+    "/api/agents/{agent_id}/avatar": RouteGroup.AGENTS,
+    "/api/agents/{agent_id}/chats": RouteGroup.CHATS,
+    "/api/agents/{agent_id}/chats/{chat_id}": RouteGroup.CHATS,
+    "/api/agents/{agent_id}/chats/{chat_id}/approval-mode": RouteGroup.CHATS,
+    "/api/agents/{agent_id}/chats/{chat_id}/approvals": RouteGroup.CHATS,
+    "/api/agents/{agent_id}/chats/{chat_id}/approvals/{approval_id}": RouteGroup.CHATS,
+    "/api/agents/{agent_id}/chats/{chat_id}/compaction": RouteGroup.CHATS,
+    "/api/agents/{agent_id}/chats/{chat_id}/disposable": RouteGroup.CHATS,
+    "/api/agents/{agent_id}/chats/{chat_id}/events": RouteGroup.CHATS,
+    "/api/agents/{agent_id}/chats/{chat_id}/hidden": RouteGroup.CHATS,
+    "/api/agents/{agent_id}/chats/{chat_id}/media/{ref}": RouteGroup.CHATS,
+    "/api/agents/{agent_id}/chats/{chat_id}/messages": RouteGroup.CHATS,
+    "/api/agents/{agent_id}/chats/{chat_id}/model": RouteGroup.CHATS,
+    "/api/agents/{agent_id}/chats/{chat_id}/models": RouteGroup.CHATS,
+    "/api/agents/{agent_id}/chats/{chat_id}/processes": RouteGroup.CHATS,
+    "/api/agents/{agent_id}/chats/{chat_id}/processes/{process_id}/stop": RouteGroup.CHATS,
+    "/api/agents/{agent_id}/chats/{chat_id}/queue": RouteGroup.CHATS,
+    "/api/agents/{agent_id}/chats/{chat_id}/queue/hold": RouteGroup.CHATS,
+    "/api/agents/{agent_id}/chats/{chat_id}/queue/send": RouteGroup.CHATS,
+    "/api/agents/{agent_id}/chats/{chat_id}/queue/{item_id}": RouteGroup.CHATS,
+    "/api/agents/{agent_id}/chats/{chat_id}/read": RouteGroup.CHATS,
+    "/api/agents/{agent_id}/chats/{chat_id}/reasoning-effort": RouteGroup.CHATS,
+    "/api/agents/{agent_id}/chats/{chat_id}/stop": RouteGroup.CHATS,
+    "/api/agents/{agent_id}/chats/{chat_id}/stream": RouteGroup.CHATS,
+    "/api/agents/{agent_id}/chats/{chat_id}/title": RouteGroup.CHATS,
+    "/api/agents/{agent_id}/chats/{chat_id}/uploads": RouteGroup.CHATS,
+    "/api/agents/{agent_id}/dream/cancel": RouteGroup.DREAMS,
+    "/api/agents/{agent_id}/dream/schedule-preview": RouteGroup.DREAMS,
+    "/api/agents/{agent_id}/dream/sessions": RouteGroup.DREAMS,
+    "/api/agents/{agent_id}/dream/sessions/{session_id}": RouteGroup.DREAMS,
+    "/api/agents/{agent_id}/dream/settings": RouteGroup.DREAMS,
+    "/api/agents/{agent_id}/dream/start": RouteGroup.DREAMS,
+    "/api/agents/{agent_id}/dream/status": RouteGroup.DREAMS,
+    "/api/agents/{agent_id}/index": RouteGroup.AGENTS,
+    "/api/agents/{agent_id}/index/reindex": RouteGroup.AGENTS,
+    "/api/agents/{agent_id}/invitations": RouteGroup.AGENTS,
+    "/api/agents/{agent_id}/leave": RouteGroup.AGENTS,
+    "/api/agents/{agent_id}/memories/{target}": RouteGroup.AGENTS,
+    "/api/agents/{agent_id}/soul": RouteGroup.AGENTS,
+    "/api/agents/{agent_id}/soul/history": RouteGroup.AGENTS,
+    "/api/agents/{agent_id}/soul/history/{version}": RouteGroup.AGENTS,
+    "/api/agents/{agent_id}/soul/history/{version}/restore": RouteGroup.AGENTS,
+    "/api/agents/{agent_id}/unshare": RouteGroup.AGENTS,
+    "/api/agents/{agent_id}/voice/transcriptions": RouteGroup.AGENTS,
+    "/api/agents/{agent_id}/voice/transcriptions/{transcription_id}": RouteGroup.AGENTS,
+    "/api/automations": RouteGroup.AUTOMATIONS,
+    "/api/automations/events": RouteGroup.AUTOMATIONS,
+    "/api/automations/{automation_id}": RouteGroup.AUTOMATIONS,
+    "/api/automations/{automation_id}/pause": RouteGroup.AUTOMATIONS,
+    "/api/automations/{automation_id}/resume": RouteGroup.AUTOMATIONS,
+    "/api/chatgpt/login": RouteGroup.PROVIDERS,
+    "/api/chatgpt/login/poll": RouteGroup.PROVIDERS,
+    "/api/chatgpt/login/start": RouteGroup.PROVIDERS,
+    "/api/chatgpt/usage": RouteGroup.PROVIDERS,
+    "/api/chats": RouteGroup.CHATS,
+    "/api/claude/login": RouteGroup.PROVIDERS,
+    "/api/claude/login/code": RouteGroup.PROVIDERS,
+    "/api/claude/login/start": RouteGroup.PROVIDERS,
+    "/api/claude/usage": RouteGroup.PROVIDERS,
+    "/api/dreams": RouteGroup.DREAMS,
+    "/api/files/content": RouteGroup.FILES,
+    "/api/files/git/commit": RouteGroup.FILES,
+    "/api/files/git/compare": RouteGroup.FILES,
+    "/api/files/git/diff": RouteGroup.FILES,
+    "/api/files/git/history": RouteGroup.FILES,
+    "/api/files/git/pins": RouteGroup.FILES,
+    "/api/files/git/project": RouteGroup.FILES,
+    "/api/files/git/status": RouteGroup.FILES,
+    "/api/files/grant": RouteGroup.FILES,
+    "/api/files/info": RouteGroup.FILES,
+    "/api/files/list": RouteGroup.FILES,
+    "/api/files/pdf-page": RouteGroup.FILES,
+    "/api/files/roots": RouteGroup.FILES,
+    "/api/invitations": RouteGroup.ACCOUNT,
+    "/api/invitations/{invitation_id}/accept": RouteGroup.ACCOUNT,
+    "/api/invitations/{invitation_id}/decline": RouteGroup.ACCOUNT,
+    "/api/invitations/{invitation_id}/revoke": RouteGroup.ACCOUNT,
+    "/api/levels": RouteGroup.ACCOUNT,
+    "/api/localization": RouteGroup.ACCOUNT,
+    "/api/login": RouteGroup.AUTH,
+    "/api/logout": RouteGroup.AUTH,
+    "/api/mcp": RouteGroup.MCP,
+    "/api/mcp/{server_id}/connect": RouteGroup.MCP,
+    "/api/mcp/{server_id}/connection": RouteGroup.MCP,
+    "/api/mcp/{server_id}/refresh": RouteGroup.MCP,
+    "/api/mcp/{server_id}/token": RouteGroup.MCP,
+    "/api/mcp/{server_id}/tools": RouteGroup.MCP,
+    "/api/me": RouteGroup.ACCOUNT,
+    "/api/me/avatar": RouteGroup.ACCOUNT,
+    "/api/model-profiles": RouteGroup.MODELS,
+    "/api/model-profiles/active": RouteGroup.MODELS,
+    "/api/models": RouteGroup.MODELS,
+    "/api/models/catalog": RouteGroup.MODELS,
+    "/api/models/favorites": RouteGroup.MODELS,
+    "/api/models/favorites/{model_id:path}": RouteGroup.MODELS,
+    "/api/openrouter/key": RouteGroup.PROVIDERS,
+    "/api/openrouter/usage": RouteGroup.PROVIDERS,
+    "/api/preferences": RouteGroup.ACCOUNT,
+    "/api/providers/status": RouteGroup.PROVIDERS,
+    "/api/speech-to-text/models": RouteGroup.PROVIDERS,
+    "/api/tasks": RouteGroup.TASKS,
+    "/api/tasks/{task_id}": RouteGroup.TASKS,
+    "/api/tasks/{task_id}/chat": RouteGroup.TASKS,
+    "/api/tasks/{task_id}/steer": RouteGroup.TASKS,
+    "/api/tasks/{task_id}/stop": RouteGroup.TASKS,
+    "/api/tasks/{task_id}/stream": RouteGroup.TASKS,
+    "/api/tool-groups": RouteGroup.AGENTS,
+    "/api/version": RouteGroup.VERSION,
+    "/apple-touch-icon.png": RouteGroup.PAGE,
+    "/docs": RouteGroup.OTHER,
+    "/docs/oauth2-redirect": RouteGroup.OTHER,
+    "/favicon.ico": RouteGroup.PAGE,
+    "/openapi.json": RouteGroup.OTHER,
+    "/redoc": RouteGroup.OTHER,
+    "/static": RouteGroup.STATIC,
+    "/sw.js": RouteGroup.PAGE,
+}
+
+
+def real_routes(routes):
+    for route in routes:
+        if hasattr(route, "original_router"):  # routers included into the app
+            yield from real_routes(route.original_router.routes)
+        else:
+            yield route
+
+
+class RealAppRouteTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from unittest.mock import MagicMock
+
+        from src.web.app import create_app
+
+        cls.app = create_app(MagicMock(), dream_scheduler=False)
+
+    def test_every_real_route_has_an_intended_group(self):
+        actual = {r.path: route_group({"route": r, "path": r.path}) for r in real_routes(self.app.routes)}
+        self.assertEqual(sorted(set(actual) - set(EXPECTED_GROUPS)), [], "new route: decide its group")
+        self.assertEqual(sorted(set(EXPECTED_GROUPS) - set(actual)), [], "stale entry in the table")
+        wrong = {p: (g.name, EXPECTED_GROUPS[p].name) for p, g in actual.items() if g != EXPECTED_GROUPS[p]}
+        self.assertEqual(wrong, {})
+
+    def test_other_is_only_framework_routes(self):
+        others = sorted(p for p, g in EXPECTED_GROUPS.items() if g is RouteGroup.OTHER)
+        self.assertEqual(others, ["/docs", "/docs/oauth2-redirect", "/openapi.json", "/redoc"])
+
+    def test_real_requests_resolve_the_matched_template(self):
+        seen = []
+
+        class Probe:
+            def __init__(self, app):
+                self.app = app
+
+            async def __call__(self, scope, receive, send):
+                await self.app(scope, receive, send)
+                seen.append(route_group(scope))
+
+        self.app.add_middleware(Probe)
+        try:
+            client = TestClient(self.app)
+            for path in ("/api/version", "/api/files/roots", "/api/me", "/api/nope"):
+                client.get(path)
+        finally:
+            self.app.user_middleware.pop(0)
+            self.app.middleware_stack = None
+        self.assertEqual(seen, [RouteGroup.VERSION, RouteGroup.FILES, RouteGroup.ACCOUNT, RouteGroup.OTHER])
+
+
 class FastApiTests(unittest.TestCase):
     def setUp(self):
         self.rec = Recorder()
