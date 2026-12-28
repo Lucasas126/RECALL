@@ -504,6 +504,17 @@ details.action pre { margin: 0; padding: 10px 12px; background: var(--code-bg); 
 .task-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .task-actions button, .task-steer-form button { padding: 3px 12px; border-radius: 999px; font: inherit; font-size: .9em; }
 .task-steer-form { display: flex; gap: 6px; margin-top: 6px; }
+.task-git { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 8px; font-size: .9em; }
+.task-git[hidden], .task-git-note[hidden], .task-git-extra[hidden], .task-git-sha[hidden], .task-git-badge[hidden] { display: none; }
+.task-git-icon { display: inline-flex; color: var(--muted); }
+.task-git-text { min-width: 0; overflow-wrap: anywhere; }
+.task-git-sha { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--muted); }
+.task-git-badge { font-size: .85em; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); }
+.task-git-extra { font-size: .85em; padding: 0 8px; border: 1px solid var(--warn-line); border-radius: 999px; color: var(--warn); background: var(--warn-bg); }
+.task-git-note { margin-top: 4px; font-size: .85em; color: var(--muted); }
+.task-actions .task-git-open { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.task-actions .task-git-open[hidden] { display: none; }
+.task-actions .task-git-open:disabled { cursor: not-allowed; opacity: .65; }
 .task-steer-form[hidden], .task-actions button[hidden], .task-result-block[hidden], .task-error[hidden] { display: none; }
 .task-steer-input { flex: 1 1 auto; min-width: 0; padding: 4px 8px; font: inherit; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); }
 .task-error { margin-top: 6px; color: var(--danger); }

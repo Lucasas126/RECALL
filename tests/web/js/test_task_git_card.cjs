@@ -1,0 +1,146 @@
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const path = require("node:path");
+const { test } = require("node:test");
+const vm = require("node:vm");
+
+// The Git line of a task card: the pure state (taskGitState) and the drawing and wiring (paintTaskGit, taskGitLoad, taskGitOpen)
+// run against fake nodes and a fake api.
+const source = readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", "app.js"), "utf8");
+const pure = source.slice(source.indexOf("// ---- task cards: pure helpers"), source.indexOf("// ---- end task cards"));
+const dom = source.slice(source.indexOf("function paintTaskGit"), source.indexOf("function refreshTaskCards"));
+const plain = (value) => JSON.parse(JSON.stringify(value));
+
+function node() {
+  return { hidden: false, textContent: "", title: "", disabled: false, html: "", innerHTML: "", replaceChildren() { this.html = ""; this.text = ""; }, insertAdjacentHTML(_, h) { this.html += h; }, append(t) { this.text = (this.text || "") + t; } };
+}
+
+function load({ answer } = {}) {
+  const calls = [];
+  const opened = [];
+  const errors = [];
+  const taskRecords = new Map();
+  const ICONS = { gitBranch: "<svg id=branch></svg>", lock: "<svg id=lock></svg>" };
+  const context = vm.createContext({
+    ICONS, taskRecords, console,
+    tr: (template, values = {}) => template.replace(/\{(\w+)\}/g, (_, k) => values[k]),
+    taskUrl: (id, suffix = "") => `/api/tasks/${id}${suffix}`,
+    api: async (url) => { calls.push(url); return answer(url); },
+    refreshTaskCard: (card) => context.paintTaskGit(card, { running: card._running }),
+    showTaskError: (_, err) => errors.push(err.message),
+    FilePanel: { openGitProject: async (...args) => { opened.push(args); return true; } },
+  });
+  context.globalThis = context;
+  vm.runInContext(`${pure}\n${dom}\nObject.assign(this, { taskGitState, paintTaskGit, taskGitLoad, taskGitOpen });`, context);
+  const parts = Object.fromEntries(["gitLine", "gitIcon", "gitText", "gitSha", "gitBadge", "gitExtra", "gitNote", "gitOpen"].map((k) => [k, node()]));
+  const card = { _parts: parts, _taskId: "t1", isConnected: true, _running: false };
+  return { context, card, parts, calls, opened, errors, taskRecords };
+}
+
+const ok = { state: "ok", origin: "observed", backend: "atlas", project: "proj", branch: "main", worktree: null, commit_short: "0123abcd", extra_folders: [] };
+
+test("states of the pure view", () => {
+  const { context } = load();
+  assert.equal(context.taskGitState(null, true), null);
+  assert.equal(plain(context.taskGitState({ state: "pending" }, false)).canOpen, false);
+  assert.equal(plain(context.taskGitState({ state: "protected" }, false)).refused, "Protected folder");
+  assert.equal(plain(context.taskGitState({ state: "no_access" }, false)).refused, "No access to this folder");
+  assert.equal(plain(context.taskGitState({ state: "not_git" }, false)).refused, "Not a Git project");
+  const view = plain(context.taskGitState(ok, true));
+  assert.deepEqual([view.canOpen, view.project, view.branch, view.sha, view.note], [true, "proj", "main", "0123abcd", true]);
+});
+
+test("an ok project: line, mono SHA, neutral badge, no chip, note only while running", () => {
+  const { context, card, parts, taskRecords } = load();
+  taskRecords.set("t1", { id: "t1", git: ok });
+  context.paintTaskGit(card, { running: true });
+  assert.equal(parts.gitLine.hidden, false);
+  assert.equal(parts.gitText.textContent, "proj on main");
+  assert.deepEqual([parts.gitSha.textContent, parts.gitBadge.hidden, parts.gitExtra.hidden], ["0123abcd", false, true]);
+  assert.equal(parts.gitNote.hidden, false);
+  assert.equal(parts.gitOpen.disabled, false);
+  assert.ok(parts.gitOpen.html.includes("branch"));
+  context.paintTaskGit(card, { running: false });
+  assert.equal(parts.gitNote.hidden, true);
+  assert.equal(parts.gitOpen.title, "Uncommitted changes in the folder may include other work.");
+});
+
+test("a worktree and the chip of the other folders, listed in its title", () => {
+  const { context, card, parts, taskRecords } = load();
+  const extra = [{ backend: "atlas", project: "other" }, { backend: "atlas", project: "third" }];
+  taskRecords.set("t1", { id: "t1", git: { ...ok, branch: "feat/example", worktree: "wt", extra_folders: extra } });
+  context.paintTaskGit(card, { running: false });
+  assert.equal(parts.gitText.textContent, "proj, worktree wt");
+  assert.equal(parts.gitExtra.hidden, false);
+  assert.equal(parts.gitExtra.textContent, "Also used: 2 folders");
+  assert.equal(parts.gitExtra.title, "atlas: other\natlas: third");
+  taskRecords.set("t1", { id: "t1", git: { ...ok, extra_folders: extra.slice(0, 1) } });
+  context.paintTaskGit(card, { running: false });
+  assert.equal(parts.gitExtra.textContent, "Also used: 1 folder");
+});
+
+test("refused folders: lock, short reason, button disabled, no badge or sha", () => {
+  for (const [state, reason] of [["no_access", "No access to this folder"], ["protected", "Protected folder"], ["not_git", "Not a Git project"]]) {
+    const { context, card, parts, taskRecords, calls } = load();
+    taskRecords.set("t1", { id: "t1", git: { state, origin: "observed", backend: "atlas", extra_folders: [] } });
+    context.paintTaskGit(card, { running: true });
+    assert.equal(parts.gitText.textContent, reason);
+    assert.equal(parts.gitOpen.disabled, true);
+    assert.ok(parts.gitOpen.html.includes("lock"));
+    assert.deepEqual([parts.gitBadge.hidden, parts.gitSha.hidden, parts.gitNote.hidden], [true, true, true]);
+    assert.equal(calls.length, 0);
+  }
+});
+
+test("no Git data hides everything and asks nothing", () => {
+  const { context, card, parts, taskRecords, calls } = load();
+  taskRecords.set("t1", { id: "t1", git: null });
+  context.paintTaskGit(card, { running: true });
+  assert.deepEqual([parts.gitLine.hidden, parts.gitOpen.hidden, calls.length], [true, true, 0]);
+});
+
+test("pending reads the project once, and a repaint or poll does not read again", async () => {
+  const resolved = { id: "t1", git: ok, parent: { agent_id: "example_agent" } };
+  const { context, card, parts, taskRecords, calls } = load({ answer: async () => resolved });
+  taskRecords.set("t1", { id: "t1", git: { state: "pending", origin: "observed", backend: "atlas", extra_folders: [] } });
+  context.paintTaskGit(card, { running: true });
+  assert.equal(parts.gitText.textContent, "Looking for the project…");
+  assert.equal(parts.gitOpen.disabled, true);
+  context.paintTaskGit(card, { running: true });
+  context.paintTaskGit(card, { running: true });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(calls, ["/api/tasks/t1/git"]);
+  assert.equal(parts.gitText.textContent, "proj on main");
+});
+
+test("a late answer for another task is dropped", async () => {
+  let release;
+  const { context, card, parts, taskRecords } = load({ answer: () => new Promise((r) => { release = r; }) });
+  taskRecords.set("t1", { id: "t1", git: { state: "pending", origin: "observed", backend: "atlas", extra_folders: [] } });
+  context.paintTaskGit(card, { running: false });
+  card._taskId = "t2";
+  release({ id: "t1", git: ok });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(parts.gitText.textContent, "Looking for the project…");
+});
+
+test("the button refreshes once and opens the project for the parent agent", async () => {
+  const resolved = { id: "t1", git: ok };
+  const { context, card, taskRecords, calls, opened } = load({ answer: async () => resolved });
+  taskRecords.set("t1", { id: "t1", git: ok, parent: { agent_id: "example_agent", chat_id: "c" } });
+  await context.taskGitOpen(card, {});
+  assert.deepEqual(calls, ["/api/tasks/t1/git?refresh=true"]);
+  assert.deepEqual(plain(opened), [["example_agent", "backend:atlas", "proj"]]);
+});
+
+test("the button opens nothing when the refreshed answer is refused, and says so when the viewer cannot show it", async () => {
+  const first = load({ answer: async () => ({ id: "t1", git: { state: "protected", backend: "atlas", extra_folders: [] } }) });
+  first.taskRecords.set("t1", { id: "t1", git: ok, parent: { agent_id: "example_agent" } });
+  await first.context.taskGitOpen(first.card, {});
+  assert.equal(first.opened.length, 0);
+  const second = load({ answer: async () => ({ id: "t1", git: ok }) });
+  second.taskRecords.set("t1", { id: "t1", git: ok, parent: { agent_id: "example_agent" } });
+  second.context.FilePanel.openGitProject = async () => false;
+  await second.context.taskGitOpen(second.card, {});
+  assert.deepEqual(second.errors, ["The Git viewer cannot show this project here."]);
+});
