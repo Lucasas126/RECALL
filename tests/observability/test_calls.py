@@ -174,7 +174,7 @@ class TokenSubtitleTests(CallsFixture):
                 buckets.MAX_POINTS = buckets_max
         finally:
             calls.MAX_POINTS = original
-        self.assertIn("calls without usage are not counted", subtitle)
+        self.assertIn("calls without usage not counted", subtitle)
         self.assertIn("showing the latest 3 points", subtitle)
 
     def test_subtitle_without_unknown_usage_has_no_warning(self):

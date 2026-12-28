@@ -4,6 +4,8 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import math
+import textwrap
 from datetime import datetime
 from collections import OrderedDict
 from typing import Callable
@@ -22,6 +24,9 @@ FONT = "Inter"  # the app UI font, bundled as TTF in utils/chart_fonts (vl-conve
 _MARK = {"line": "line", "stacked_area": "area", "stacked_bar": "bar", "bar": "bar"}
 _AXIS_FORMAT = {"percent": ".0f", "tokens": "~s", "bytes": "~s", "count": "~s", "ms": "~s", "rate": ",.2~f"}
 MARKER_COLOR = "#E76F51"
+SUBTITLE_CHARS = 56  # characters of subtitle that fit the chart width at LABEL_SIZE
+SUBTITLE_LINES = 2
+TICK_TARGET = 4  # date labels on a time axis, few enough not to collide on a phone
 POINTS_MAX = 40  # lines show a dot per point only below this many points; denser lines are plain
 
 
@@ -63,7 +68,30 @@ def _y_axis(spec: dict) -> dict:
     name = _byte_scale(spec)[1]
     if name:
         return {"title": name, "format": ",.2~f"}
-    return {"title": title, "format": _AXIS_FORMAT[unit]}
+    axis = {"title": title, "format": _AXIS_FORMAT[unit]}
+    if axis["format"] == "~s":
+        axis["labelExpr"] = "datum.value == 0 ? '0' : format(datum.value, '~s')"  # SI format would draw "0k" at zero
+    return axis
+
+
+def _tick_interval(spec: dict):
+    """A tick setting that gives about TICK_TARGET labels: a whole-day step over days, plain tick count under two days."""
+    times = [datetime.fromisoformat(x).timestamp() for s in spec["series"] for x, _ in s["points"]]
+    span_days = ((max(times) - min(times)) / 86400) if times else 0
+    if span_days <= 2:
+        return TICK_TARGET
+    if span_days <= 180:
+        return {"interval": "day", "step": math.ceil(span_days / TICK_TARGET)}
+    return {"interval": "month", "step": math.ceil(span_days / 30 / TICK_TARGET)}
+
+
+def _wrap_subtitle(text: str) -> list[str]:
+    """The subtitle as at most SUBTITLE_LINES lines that fit the chart width (the last line ends with an ellipsis if cut)."""
+    lines = textwrap.wrap(text, SUBTITLE_CHARS) or [text]
+    if len(lines) > SUBTITLE_LINES:
+        lines = lines[:SUBTITLE_LINES]
+        lines[-1] = lines[-1][: SUBTITLE_CHARS - 1].rstrip() + "\u2026"
+    return lines
 
 
 def _x_axis(spec: dict, time: bool) -> dict:
@@ -74,7 +102,8 @@ def _x_axis(spec: dict, time: bool) -> dict:
         axis.update({"labelExpr": f"datum.value == 0 ? 'end' : format(datum.value / {unit}, '.0f') + '{step[0] if step == 'h' else 'd'}'",
                      "tickCount": 7, "labelFlush": True})
     elif time:
-        axis.update({"format": "%b %d", "tickCount": 4, "labelFlush": True})
+        tick = _tick_interval(spec)
+        axis.update({"format": "%b %d", "tickCount": tick, "labelFlush": True})
     return axis
 
 
@@ -160,7 +189,7 @@ def to_vegalite(spec: dict) -> dict:
                 })
     title = {"text": spec["title"], "fontSize": TITLE_SIZE}
     if spec.get("subtitle"):
-        title["subtitle"] = spec["subtitle"]
+        title["subtitle"] = _wrap_subtitle(spec["subtitle"])
     return {
         "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
         # fixed outer size: every card gets the same SVG box whatever the subtitle or legend rows, so the

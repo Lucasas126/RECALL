@@ -218,8 +218,8 @@ class CallsSections:
     def _token_subtitle(win: _Window) -> str:
         """The usage caveat (with the count when some calls reported none) and, when cut, the truncation note."""
         unknown = win.total.unknown
-        text = (f"Input plus output as reported; {unknown} calls without usage are not counted" if unknown
-                else "Input plus output as reported")
+        text = (f"Input plus output; {unknown} calls without usage not counted" if unknown
+                else "Input plus output")
         return f"{text}; {win.note}" if win.note else text
 
     @staticmethod
@@ -256,9 +256,9 @@ class CallsSections:
             return {"kpis": self._tokens_kpis(win), "tables": [], "charts": [
                 self._tokens_by_function(win, "tokens_area"),
                 make_chart("tokens_provider", "Tokens by provider", "line", "time", "tokens", self._token_series(win, win.by_prov, provs),
-                           subtitle="Input plus output as reported", **win.common),
+                           subtitle="Input plus output", **win.common),
                 make_chart("tokens_io", "Input, output, cache and reasoning", "line", "time", "tokens", io,
-                           subtitle="Cached is part of input and reasoning part of output: drawn apart, not stacked", **win.common),
+                           subtitle="Cached is part of input, reasoning of output: not stacked", **win.common),
                 make_chart("tokens_share", "Share by function", "stacked_area", "time", "percent",
                            self._token_series(win, win.by_fn, fns), stack="normalized", subtitle="Normalized to 100%", **win.common),
                 make_chart("tokens_unknown", "Calls without reported usage", win.stacked, "time", "count", unknown, stack="absolute",

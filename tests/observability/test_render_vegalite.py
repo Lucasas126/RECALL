@@ -156,3 +156,40 @@ class PolishTests(unittest.TestCase):
         self.assertIn("labelExpr", axis)
         with self.assertRaises(ValueError):
             validate_chart({**spec, "x": {"type": "time", "relative": "week"}})
+
+
+class AxisAndSubtitleTests(unittest.TestCase):
+    def spec(self, unit="tokens", days=14, subtitle=None):
+        from datetime import datetime, timedelta
+        start = datetime(2026, 12, 1)
+        points = [[(start + timedelta(days=i)).isoformat(), 1000 * i] for i in range(days)]
+        return make_chart("c", "T", "line", "time", unit, [{"key": "a", "label": "A", "points": points}], subtitle=subtitle)
+
+    def test_long_subtitle_wraps_to_two_lines_that_fit(self):
+        from src.observability.render_vegalite import SUBTITLE_CHARS, SUBTITLE_LINES, to_vegalite
+        text = "Input plus output; 1162 calls without usage not counted; showing the latest 500 points and more words " * 2
+        lines = to_vegalite(self.spec(subtitle=text))["title"]["subtitle"]
+        self.assertLessEqual(len(lines), SUBTITLE_LINES)
+        self.assertTrue(all(len(line) <= SUBTITLE_CHARS for line in lines))
+        self.assertTrue(lines[-1].endswith("\u2026"))
+        short = to_vegalite(self.spec(subtitle="Median"))["title"]["subtitle"]
+        self.assertEqual(short, ["Median"])
+
+    def test_time_axis_has_a_bounded_tick_step(self):
+        from src.observability.render_vegalite import TICK_TARGET, to_vegalite
+        self.assertEqual(to_vegalite(self.spec(days=2))["layer"][0]["encoding"]["x"]["axis"]["tickCount"], TICK_TARGET)
+        for days in (5, 14, 60):
+            tick = to_vegalite(self.spec(days=days))["layer"][0]["encoding"]["x"]["axis"]["tickCount"]
+            self.assertEqual(tick["interval"], "day")
+            self.assertLessEqual(days / tick["step"], TICK_TARGET + 1)
+
+    def test_si_axes_draw_zero_as_plain_zero(self):
+        from src.observability.render_vegalite import to_vegalite
+        axis = to_vegalite(self.spec("tokens"))["layer"][0]["encoding"]["y"]["axis"]
+        self.assertIn("datum.value == 0 ? '0'", axis["labelExpr"])
+        self.assertNotIn("labelExpr", to_vegalite(self.spec("rate"))["layer"][0]["encoding"]["y"]["axis"])
+
+    def test_it_still_renders(self):
+        from src.observability.render_vegalite import render
+        svg = render(self.spec(subtitle="x " * 60), "dark")
+        self.assertIn("<svg", svg)
