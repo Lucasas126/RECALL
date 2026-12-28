@@ -1366,7 +1366,7 @@ def create_app(
     app.mount("/static", StaticFiles(directory=_STATIC), name="static")
     if observability is not None:
         # added after every other middleware, so it is the outermost layer and sees every exchange
-        app.add_middleware(HttpCounterMiddleware, recorder=observability, run_id=observability.run_id)
+        app.add_middleware(HttpCounterMiddleware, recorder=observability, run_id=observability.run_id, sessions=observability.sessions)
     return app
 
 

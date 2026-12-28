@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 from typing import Callable, Protocol
 
+from src.observability.sessions import SessionTracker
 from src.observability.records import (
     ContentEncoding, HttpMeasurement, HttpMethod, MAX_TEMPLATE_LENGTH, RouteGroup, TrafficKind,
 )
@@ -119,8 +120,10 @@ class HttpCounterMiddleware:
         *,
         monotonic: Callable[[], float] = time.monotonic,
         wall: Callable[[], float] = time.time,
+        sessions: SessionTracker | None = None,
     ) -> None:
         self.app = app
+        self.sessions = sessions  # per-hour session aggregates and reads after a reply; None = not tracked
         self.recorder = recorder
         self.run_id = run_id
         self._monotonic = monotonic
@@ -133,6 +136,8 @@ class HttpCounterMiddleware:
             await self.app(scope, receive, send)
             return
         started = self._monotonic()
+        started_wall = self.sessions.now() if self.sessions is not None else 0.0
+        key = self.sessions.session_key(scope.get("headers")) if self.sessions is not None else None
         headers = scope.get("headers") or ()
         declared = any(
             (k == b"content-length" and v.strip() not in (b"0", b"")) or k == b"transfer-encoding" for k, v in headers
@@ -162,6 +167,9 @@ class HttpCounterMiddleware:
                     if name == b"content-type":
                         lowered = v.lower()
                         st["sse"] = lowered.startswith(b"text/event-stream")
+                        if st["sse"] and self.sessions is not None and key is not None and route_group(scope) is not RouteGroup.DASHBOARD:
+                            self.sessions.stream_opened(key)
+                            st["stream_key"] = key
                         st["media"] = lowered.startswith(_MEDIA_TYPES)
                     elif name == b"content-length":
                         st["has_length"] = True
@@ -183,6 +191,22 @@ class HttpCounterMiddleware:
             raise
         finally:
             self._finish(scope, st, declared, failed, started)
+            self._track(scope, st, key, started_wall)
+
+    def _track(self, scope, st, key, started_wall: float) -> None:
+        """Session-hour and reply-window accounting for one finished exchange; never raises."""
+        if self.sessions is None:
+            return
+        try:
+            if st.get("stream_key") is not None:
+                self.sessions.stream_closed(st["stream_key"])
+            self.sessions.request_finished(
+                key, dashboard=route_group(scope) is RouteGroup.DASHBOARD,
+                response_bytes=None if st["status"] is None else st["res"], template=route_template(scope),
+                method=scope.get("method", ""), status=st["status"], started=started_wall,
+            )
+        except Exception:
+            self.record_errors += 1
 
     def _finish(self, scope, st, declared: bool, failed: bool, started: float) -> None:
         try:
