@@ -53,9 +53,9 @@ class ProtectedFailClosedTests(ProtectedCase):
         self.assertIsNotNone(build_protected().reason(str(key)))
 
     def test_parse_failure_is_logged(self) -> None:
-        with mock.patch.object(protected_module.logger, "error") as error:
+        with self.assertLogs("recall.terminal", "ERROR") as logs:
             build_protected()  # the fixture holds a plainly broken user.yaml
-        self.assertTrue(any("cannot be parsed" in call.args[0] for call in error.call_args_list))
+        self.assertIn("terminal.protected.config_unparsed", [r.getMessage() for r in logs.records])
 
 
 class WriteProtectionTests(ProtectedCase):

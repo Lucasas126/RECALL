@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,9 +19,19 @@ from src.terminal.protected import ProtectedPaths, build_protected
 from src.terminal.approvals import Learn
 from src.terminal.rules import Action, ApprovalRule, Decision, RuleSet, action_signature, evaluate, offered_scopes, rule_key, rules_for_action
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 
 logger = get_logger("terminal")
 MAX_COMMAND_CHARS = 20_000
+
+
+def _finished_event(result: Result) -> str:
+    """The fixed log event for a command that ran: only how it ended, never what it printed."""
+    if result.cancelled:
+        return "terminal.command.cancelled"
+    if result.timed_out:
+        return "terminal.command.timed_out"
+    return "terminal.command.succeeded" if result.exit_code == 0 else "terminal.command.failed"
 
 # file tools that change files (kind `file_write`); `off` never lets them run unattended
 WRITE_TOOLS = frozenset({"sandbox_write", "sandbox_patch"})
@@ -262,11 +273,13 @@ class TerminalSession:
         except GenerationCancelled:
             raise
         except Exception:
-            logger.exception("approval reviewer failed; escalating")
+            logger.error("terminal.review.broken", exc_info=True)
             return None
         if run.cancellation is not None:
             run.cancellation.raise_if_cancelled()
-        logger.info("approval review: %s (%s)", getattr(result, "verdict", "?"), getattr(result, "reason", "") or getattr(result, "explanation", ""))
+        verdict = getattr(result, "verdict", None)
+        event = {"approve": "terminal.review.approve", "escalate": "terminal.review.escalate"}.get(verdict, "terminal.review.unknown")
+        log_event(logger, logging.INFO, event, attempt=getattr(result, "attempts", None))
         return result
 
     def _offer(self, run, action: Action, decision: Decision, signature: str, mode: str = "normal") -> tuple[tuple[str, ...], Learn | None]:
@@ -374,10 +387,10 @@ class TerminalSession:
         decision = ruling.label
         if not ruling.allowed:
             self._audit(tool, display, cwd, decision, None, 0.0, verdict=verdict.level, ruling=ruling, shell=shell)
-            logger.info("terminal %s/%s not run (%s): %s", self.agent_id, self.name, decision, display[:200])
+            log_event(logger, logging.INFO, "terminal.command.not_run", user_id=self.user_id)
             return None, ruling.text
         if not audit_writable(self.audit_file):  # fail closed: nothing runs that cannot be recorded
-            logger.error("terminal %s/%s not run: the audit file is not writable", self.agent_id, self.name)
+            log_event(logger, logging.ERROR, "terminal.audit.refused_run", user_id=self.user_id)
             return None, AUDIT_FAILED
         info = self.approval_info(decision, ruling)
         if info is not None and (run := current_run()) is not None and run.auto_approval is None:
@@ -414,10 +427,7 @@ class TerminalSession:
         result.approval = self.approval_note(decision, ruling)
         self._audit(tool, display, cwd, decision, result.exit_code, elapsed, timed_out=result.timed_out, verdict=verdict.level,
                     ruling=ruling, cancelled=result.cancelled, shell=shell)
-        logger.info(
-            "terminal %s/%s [%s] %s exit=%s decision=%s %.1fs: %s",
-            self.user_id, self.agent_id, self.name, tool, result.exit_code, decision, elapsed, display[:200],
-        )
+        log_event(logger, logging.INFO, _finished_event(result), user_id=self.user_id, duration_ms=int(elapsed * 1000))
         if result.cancelled:  # the user pressed Stop: the command was killed; end the turn, not just this tool
             current = current_run()
             token = current.cancellation if current is not None else None
@@ -460,4 +470,4 @@ class TerminalSession:
     def audit_refusal(self, tool: str, display: str, reason: str) -> None:
         """Record an action refused before it reached `run` (an invalid path, for instance)."""
         self._audit(tool, display, self.workdir, "denied:invalid", None, 0.0)
-        logger.info("terminal %s/%s refused (%s): %s", self.agent_id, self.name, reason, display[:200])
+        log_event(logger, logging.INFO, "terminal.command.refused", user_id=self.user_id)

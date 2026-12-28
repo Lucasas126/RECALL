@@ -7,6 +7,7 @@ service shuts down (deny). Only the chat's owner may resolve. Resolving twice is
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections import deque
@@ -16,6 +17,7 @@ from uuid import uuid4
 
 from src.utils.i18n import InputError, UserMessageError
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 
 logger = get_logger("terminal")
 
@@ -154,7 +156,7 @@ class ApprovalBroker:
             try:
                 _emitter(run)("approval", dict(payload))
             except Exception:  # an unreachable client is the same as nobody answering
-                logger.exception("could not deliver approval %s", approval_id)
+                logger.error("terminal.approval.deliver_failed", exc_info=True)
             if not explanation:
                 self._explain_async(item)
             deadline = (time.monotonic() + timeout) if expires else None
@@ -178,7 +180,7 @@ class ApprovalBroker:
             try:
                 chosen = self.user_timeout(user_id)
             except Exception:  # an unreadable preference must not block or widen anything: the default applies
-                logger.warning("could not read the approval timeout of %s", user_id, exc_info=True)
+                logger.warning("terminal.approval.timeout_unreadable", exc_info=True)
                 chosen = None
             if chosen is not None:
                 return max(0.0, float(chosen))
@@ -196,7 +198,7 @@ class ApprovalBroker:
             try:
                 text = explain(snapshot)
             except Exception:
-                logger.warning("could not explain approval %s", item.id, exc_info=True)
+                logger.warning("terminal.approval.explain_failed", exc_info=True)
                 return
             text = " ".join(str(text or "").split())
             if not text:
@@ -208,7 +210,7 @@ class ApprovalBroker:
             try:
                 _emitter(item.run)("approval_explanation", {"id": item.id, "text": text})
             except Exception:
-                logger.exception("could not deliver the explanation of approval %s", item.id)
+                logger.error("terminal.approval.explanation_deliver_failed", exc_info=True)
 
         threading.Thread(target=work, name=f"approval-explain-{item.id}", daemon=True).start()
 
@@ -262,7 +264,7 @@ class ApprovalBroker:
                         raise RuntimeError("the agent's rules cannot be changed from here")
                     learn.persist(list(learn.rules))
                 except Exception as exc:  # the approval stays a one-time one
-                    logger.warning("could not remember approval %s for the agent: %s", approval_id, exc)
+                    log_event(logger, logging.WARNING, "terminal.approval.remember_failed", error_type=type(exc).__name__)
                     error, granted = exc, "once"
                 else:
                     if learn.apply is not None:
@@ -315,7 +317,7 @@ class ApprovalBroker:
                 "id": item.id, "decision": outcome.status, "reason": outcome.reason, "scope": outcome.scope,
             })
         except Exception:
-            logger.exception("could not deliver the resolution of approval %s", item.id)
+            logger.error("terminal.approval.resolution_deliver_failed", exc_info=True)
         item.event.set()
         return True
 

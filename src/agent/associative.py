@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import threading
@@ -19,6 +20,7 @@ from src.providers.cancellation import CancellationToken, GenerationCancelled
 from src.providers.openrouter import OpenRouterProvider
 from src.providers.provider import LLMProvider
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 
 if TYPE_CHECKING:
     from src.agent.agent import Agent
@@ -211,24 +213,21 @@ def recall(
     if cancellation is not None:
         cancellation.raise_if_cancelled()
     if not query:
-        logger.info("no lookup needed (query proposal %.0f ms)", (proposed_at - started_at) * 1000)
+        log_event(logger, logging.INFO, "associative.lookup.skipped", duration_ms=round((proposed_at - started_at) * 1000))
         no_lookup = RecallResult(None, 0)
         no_lookup.searched = False
         return no_lookup
     limit = max_matches(agent)
     extra = {} if cancellation is None else {"cancellation": cancellation}
     found = agent.query_memory(query, max(limit, _CANDIDATES), exclude_chat=chat_id, **extra)
-    logger.info(
-        "query=%r proposed in %.0f ms, memory search took %.0f ms",
-        query, (proposed_at - started_at) * 1000, (perf_counter() - proposed_at) * 1000,
-    )
+    log_event(logger, logging.INFO, "associative.search.finished", duration_ms=round((perf_counter() - proposed_at) * 1000))
     hits = select_hits(found, limit, palace_slots(agent))
     if cancellation is not None:
         cancellation.raise_if_cancelled()
     if not hits:
-        logger.debug("query=%r -> no hits above threshold %.2f", query, ASSOC.score_threshold)
+        log_event(logger, logging.DEBUG, "associative.search.no_hits")
         return RecallResult(None, 0, query=proposed)
-    logger.info("query=%r -> %d hit(s)", query, len(hits))
+    log_event(logger, logging.INFO, "associative.search.hits", count=len(hits))
     lines = "\n".join(f"- [{_label(h)}] {_fragment(h.get('body', h['document']))}" for h in hits)
     suggestion = (
         "[associative memory] possibly-relevant fragments from your own memory "
@@ -311,10 +310,10 @@ class RecallJob:
                 self._agent, self._user_input, self._token, history=self._history, chat_id=self._chat_id,
             )
         except GenerationCancelled:
-            logger.debug("associative recall cancelled")
+            log_event(logger, logging.DEBUG, "associative.recall.cancelled")
         except Exception:  # a failed lookup must never break the turn
             self.failed = True
-            logger.exception("associative recall failed")
+            logger.error("associative.recall.failed", exc_info=True)
         finally:
             with self._lock:
                 self.finished_at = perf_counter()
@@ -376,7 +375,7 @@ def _clean_query(text: str) -> Optional[str]:
         return None
     line = text.splitlines()[0].strip().strip('"').strip()
     if not line or len(line.split()) > _QUERY_MAX_WORDS or _NOT_A_QUERY.search(line):
-        logger.info("query proposal discarded (not a keyword query): %r", line[:120])
+        log_event(logger, logging.INFO, "associative.query.discarded")
         return None
     return line
 
