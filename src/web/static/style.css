@@ -2257,7 +2257,7 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 .dash-net-bar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; }
 .dash-net-bar label { display: flex; flex-direction: column; gap: 2px; font-size: var(--s-2); color: var(--muted); }
 .dash-net-note { margin: 0 0 0 auto; font-size: var(--s-2); color: var(--muted); }
-.dash-net-kpi .dash-kpi-value { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.dash-net-kpi .dash-kpi-value { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; white-space: nowrap; }
 .dash-net-kpi .icon { width: 16px; height: 16px; color: var(--muted); }
 .dash-delta { font-size: var(--s-1); color: var(--muted); }
 .dash-delta.better { color: var(--ok); }
@@ -2277,5 +2277,7 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
   .dash-filters select { width: 100%; }
   .dash-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dash-kpi { padding: 10px 12px; }
-  .dash-kpi-value { font-size: var(--s1); }   /* "9.9 KB -> 7.6 KB" stays on one line in a half-width card */
+  .dash-kpi-value { font-size: var(--s1); }
+  .dash-net-kpi .dash-kpi-value { font-size: var(--s0); gap: 4px; }   /* "381.7 KB -> 361.2 KB" stays on one line in a half-width card */
+  .dash-net-kpi .icon { width: 12px; height: 12px; flex: none; }
 }

@@ -85,9 +85,12 @@
     const sign = (n) => (n > 0 ? "+" : n < 0 ? "\u2212" : "");
     // a change that rounds to zero in the shown unit reads "0.0" or "0 B", never "-0.0"
     const shown = formatValue(Math.abs(delta), unit);
-    const deltaText = delta === 0 ? "0" : /^0(\.0+)?(\s|$)/.test(shown) ? shown : `${sign(delta)}${shown}`;
-    const percentText = percent === null || percent === undefined ? "" : `${sign(percent)}${Math.abs(percent).toFixed(1)}%`;
-    const verdict = lowerIsBetter === null || delta === 0 ? "" : (delta < 0) === lowerIsBetter ? "better" : "worse";
+    const flat = delta === 0 || /^0(\.0+)?(\s|$)/.test(shown);
+    const deltaText = delta === 0 ? "0" : flat ? shown : `${sign(delta)}${shown}`;
+    const pct = percent === null || percent === undefined ? null : Math.abs(percent).toFixed(1);
+    const percentText = pct === null ? "" : `${pct === "0.0" ? "" : sign(percent)}${pct}%`;
+    // a change that rounds to zero is neutral: no sign and no better or worse colour
+    const verdict = lowerIsBetter === null || flat ? "" : (delta < 0) === lowerIsBetter ? "better" : "worse";
     return { available: true, from: formatValue(a, unit), to: formatValue(b, unit), deltaText, percentText, verdict };
   }
 

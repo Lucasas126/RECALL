@@ -113,3 +113,15 @@ test("the generic KPI card exposes the reason by keyboard and touch", () => {
     assert.ok(card.includes(part), part);
   }
 });
+
+test("a change that rounds to zero has no sign and no better or worse verdict", () => {
+  const flat = D.kpiView({ a: { value: 385.2 }, b: { value: 385.0 }, delta: -0.2, percent: -0.04 }, "ms", true);
+  assert.equal(flat.deltaText, "0 ms");
+  assert.equal(flat.percentText, "0.0%");
+  assert.equal(flat.verdict, "");
+  const up = D.kpiView({ a: { value: 100 }, b: { value: 100.02 }, delta: 0.02, percent: 0.02 }, "count", true);
+  assert.equal(up.percentText, "0.0%");
+  assert.equal(up.verdict, "");
+  assert.equal(D.kpiView({ a: { value: 100 }, b: { value: 90 }, delta: -10, percent: -10 }, "ms", true).verdict, "better");
+  assert.equal(D.kpiView({ a: { value: 100 }, b: { value: 90 }, delta: -10, percent: -10 }, "ms", true).percentText, "\u221210.0%");
+});
