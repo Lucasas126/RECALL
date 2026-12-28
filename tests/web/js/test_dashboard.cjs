@@ -148,3 +148,10 @@ test("ratio unit, samples of both windows and the reasons of an unknown comparis
   assert.deepEqual(D.NET_KPIS.map(([id]) => id).slice(4), ["encoded_ratio", "bytes_per_web_turn", "web_turns", "reads_p50", "reads_p95"]);
   assert.deepEqual(D.NET_CHARTS.filter((id) => ["net_encoding", "net_bytes_turn", "net_reads"].includes(id)).length, 3);
 });
+
+test("a chart is translated by its drawn texts and a KPI label without a translation never blanks the page", () => {
+  const source = require("node:fs").readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", "dashboard.js"), "utf8");
+  assert.match(source, /function localizeLabels\(image\)/);
+  assert.match(source, /dash-kpi-label", reasonText\(kpi\.label\)/);
+  assert.match(source, /\(no route template: \{route\}\)/);
+});

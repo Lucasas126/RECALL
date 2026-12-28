@@ -8,6 +8,7 @@ from src.observability.records import (
     ContentEncoding, HttpMeasurement, HttpMethod, ReplyRecord, RouteGroup, TrafficKind, TurnChannel, TurnOutcome, TurnRecord,
 )
 from src.observability.source import MetricsFilter
+from src.utils.i18n import messages
 from tests.observability.test_calls import call
 from tests.observability.test_network import NOW, StoreFixture
 
@@ -229,3 +230,35 @@ class BoundsTests(TrafficFixture):
             for chart in data["charts"]:
                 validate_chart(chart["spec"])
                 self.assertLessEqual(max((len(s["points"]) for s in chart["spec"]["series"]), default=0), 500)
+
+
+class SpanishLabelTests(TrafficFixture):
+    """Every fixed label the Overview and Network sections draw has a Spanish text (data names such as routes, roles and providers do not)."""
+
+    def missing(self, section):
+        es = messages("es")
+        data = build_section(self.source, section, self.filters)
+        found = [] if section == "network" else [k["label"] for k in data["kpis"]]  # the network page draws its own KPI cards
+        for chart in data["charts"]:
+            spec = chart["spec"]
+            found += [spec["title"], spec.get("subtitle"), spec["y"].get("label") or spec["y"]["unit"]]
+        for table in data["tables"]:
+            found += [table["title"], *table["columns"]]
+        return sorted({t for t in found if t and t not in es})
+
+    def test_overview_and_network_labels_are_translated(self):
+        rows = [http(self.run, self.t0 + i * 300, kind=kind) for i in range(20) for kind in TrafficKind]
+        rows.append(http(self.run, self.t0 + 5, template=None, route=RouteGroup.OTHER, kind=None, pre=None, enc=None))
+        self.store.insert_http_samples(rows)
+        self.store.insert_turns([turn(self.run, self.t0 + i * 60) for i in range(30)])
+        self.store.insert_model_calls([call(self.run, self.t0 + i * 600) for i in range(10)])
+        for section in ("overview", "network"):
+            with self.subTest(section):
+                self.assertEqual(self.missing(section), [])
+
+    def test_traffic_kinds_and_the_untemplated_route_are_translated(self):
+        es = messages("es")
+        for kind in (*(k.value for k in TrafficKind), "unclassified"):
+            self.assertIn(kind, es)
+        self.assertIn("(no route template: {route})", es)
+        self.assertEqual(es["(no route template: {route})"].count("{route}"), 1)

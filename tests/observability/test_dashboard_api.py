@@ -98,3 +98,14 @@ class DashboardApiTests(UiApiFixture):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SpanishKpiLabelTests(unittest.TestCase):
+    def test_every_kpi_label_of_every_section_has_a_spanish_text(self):
+        from src.utils.i18n import messages
+        es = messages("es")
+        filters = MetricsFilter.for_range("30d")
+        for section in SECTIONS:
+            with self.subTest(section):
+                missing = [k["label"] for k in getattr(SyntheticSource(1), section)(filters)["kpis"] if k["label"] not in es]
+                self.assertEqual(missing, [])

@@ -198,7 +198,7 @@
     function kpiCard(kpi) {
       const card = el("div", "dash-kpi");
       const shown = kpiDisplay(kpi);
-      card.append(el("span", "dash-kpi-label", tr(kpi.label)));
+      card.append(el("span", "dash-kpi-label", reasonText(kpi.label)));   // a label without a translation shows in English, never a blank page
       if (shown.available) {
         card.append(el("strong", "dash-kpi-value", shown.text));
         return card;
@@ -232,7 +232,7 @@
       const body = el("tbody");
       for (const row of rows) {
         const line = el("tr");
-        row.forEach((cell, index) => line.append(el(index === 0 ? "th" : "td", "", index === 0 && typeof cell === "string" ? reasonText(cell) : formatCell(cell))));
+        row.forEach((cell, index) => line.append(el(index === 0 ? "th" : "td", "", index === 0 && typeof cell === "string" ? labelText(cell) : formatCell(cell))));
         body.append(line);
       }
       table.append(body);
@@ -314,6 +314,34 @@
       }));
     }
 
+    // Titles, axis titles, legends and subtitles are drawn by the server in English: each text that has a translation is replaced
+    // (a wrapped subtitle is joined, translated and wrapped again); anything else, numbers and data names included, stays as drawn.
+    function localizeLabels(image) {
+      for (const text of image.querySelectorAll("text")) {
+        const spans = [...text.querySelectorAll("tspan")];
+        const whole = (spans.length ? spans.map((span) => span.textContent).join(" ") : text.textContent).trim();
+        if (!whole) continue;
+        let shown;
+        try { shown = tr(whole); } catch { continue; }
+        if (shown === whole) continue;
+        if (!spans.length) { text.textContent = shown; continue; }
+        const x = spans[0].getAttribute("x") || "0", dy = spans[1]?.getAttribute("dy") || "15";
+        text.replaceChildren(...api.wrapReason(shown).map((line, i) => {
+          const row = document.createElementNS("http://www.w3.org/2000/svg", "tspan");
+          row.setAttribute("x", x);
+          if (i) row.setAttribute("dy", dy);
+          row.textContent = line;
+          return row;
+        }));
+      }
+    }
+
+    // "(no route template: chats)" is built from a fixed word and a route group: the sentence is translated, the group is kept
+    function labelText(text) {
+      const match = /^\(no route template: (\w+)\)$/.exec(text);
+      return match ? tr("(no route template: {route})", { route: match[1] }) : reasonText(text);
+    }
+
     function chartCard({ spec, svg }) {
       const card = el("section", "dash-card");
       card.setAttribute("aria-label", spec.title);
@@ -322,6 +350,7 @@
       const image = figure.querySelector("svg");
       if (image) { image.setAttribute("role", "img"); image.setAttribute("aria-label", spec.title); }
       if (image && !spec.series.length && spec.empty_reason) localizeEmpty(image, spec);
+      else if (image) localizeLabels(image);
       markerTips(figure, spec.markers);
       card.append(figure);
       return card;
