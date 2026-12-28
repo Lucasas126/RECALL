@@ -210,3 +210,66 @@ class NetworkApiTests(UiApiFixture):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NetworkApiTests(UiApiFixture):
+    """The network section through the web API: explicit windows, ETag and the admin gate."""
+
+    def setUp(self):
+        super().setUp()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = ObservabilityStore(Path(tmp.name) / "o.db")
+        ident = RunIdentity.create("web", "1.0.0", "aaaaaaa")
+        self.store.start_run(ident)
+        self.t0 = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(days=1)
+        self.store.insert_http_samples([sample(ident.run_id, self.t0.timestamp() + i, resp=100 * (i + 1)) for i in range(20)])
+        self.service.metrics_source = StoreSource(self.store)
+        self.url = "/api/admin/dashboard/network?start={}&end={}".format(
+            (self.t0 - timedelta(days=1)).isoformat().replace("+00:00", "Z"), (self.t0 + timedelta(days=1)).isoformat().replace("+00:00", "Z"))
+
+    def test_window_returns_the_four_ui_charts_and_etag_gives_304(self):
+        res = self.admin.get(self.url)
+        self.assertEqual(res.status_code, 200)
+        ids = [c["spec"]["id"] for c in res.json()["charts"]]
+        for wanted in ("net_bytes_request", "net_requests", "net_latency", "net_rss"):
+            self.assertIn(wanted, ids)
+        rss = next(c for c in res.json()["charts"] if c["spec"]["id"] == "net_rss")
+        self.assertEqual(rss["spec"]["series"], [])
+        self.assertIn("not available", rss["spec"]["empty_reason"])
+        again = self.admin.get(self.url, headers={"If-None-Match": res.headers["ETag"]})
+        self.assertEqual(again.status_code, 304)
+
+    def test_compare_has_etag_too(self):
+        lo, mid, hi = (self.t0 + timedelta(days=d) for d in (-2, 0, 1))
+        url = "/api/admin/dashboard/network/compare?" + "&".join(f"{k}={v.isoformat().replace('+00:00', 'Z')}" for k, v in
+              (("a_start", lo), ("a_end", mid), ("b_start", mid), ("b_end", hi)))
+        res = self.admin.get(url)
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(self.admin.get(url, headers={"If-None-Match": res.headers["ETag"]}).status_code, 304)
+
+    def test_half_or_reversed_windows_are_client_errors(self):
+        for query in ("start=2026-12-01T00:00:00Z", "start=2026-12-02T00:00:00Z&end=2026-12-01T00:00:00Z"):
+            self.assertEqual(self.admin.get(f"/api/admin/dashboard/network?{query}").status_code, 400, query)
+
+    def test_only_administrators_read_it(self):
+        for url in (self.url, "/api/admin/dashboard/network/compare?a_start=2026-12-01&a_end=2026-12-02&b_start=2026-12-02&b_end=2026-12-03"):
+            self.assertEqual(self.operator.get(url).status_code, 403)
+            self.assertEqual(self.anonymous.get(url).status_code, 401)
+
+    def test_runtime_wires_the_store_source_for_the_network_section_only(self):
+        from src.observability.source import NullSource
+        from src.web.app import create_app
+
+        class Runtime:
+            store = self.store
+            run_id = "r"
+
+            def start(self): return False
+            def stop(self): pass
+            def record(self, sample): return False
+
+        self.service.metrics_source = NullSource()
+        create_app(self.service, observability=Runtime())
+        self.assertIsInstance(self.service.metrics_source, StoreSource)
+        self.assertEqual(self.admin.get("/api/admin/dashboard/tokens?range=7d").json()["charts"][0]["spec"]["empty_reason"], NO_DATA)

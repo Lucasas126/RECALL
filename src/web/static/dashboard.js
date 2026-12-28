@@ -4,12 +4,24 @@
   "use strict";
 
   const SECTIONS = [
-    ["overview", "Overview"], ["tokens", "Tokens"], ["performance", "Performance"], ["errors", "Errors"], ["system", "System"], ["deployments", "Deployments"],
+    ["overview", "Overview"], ["tokens", "Tokens"], ["performance", "Performance"], ["errors", "Errors"], ["system", "System"], ["deployments", "Deployments"], ["network", "Network"],
   ];
+  const DAY = 86400000;
+  // KPI cards of the network section: metric id, label, unit, whether lower is better (null: no judgement)
+  const NET_KPIS = [
+    ["bytes_per_message", "Download per message", "bytes", true],
+    ["bytes_per_request", "Download per request", "bytes", true],
+    ["requests_per_min", "Requests per minute", "count", null],
+    ["http_p95_ms", "HTTP latency p95", "ms", true],
+  ];
+  const NET_TITLES = { net_bytes_request: "Download per request", net_requests: "Requests per minute", net_latency: "HTTP latency (streams excluded)", net_rss: "Process memory (RSS)" };
+  const NET_CHARTS = ["net_bytes_request", "net_requests", "net_latency", "net_rss"];
+  // window choices: "<kind>:<days>"; kinds last (ends now) and prev (the same length just before)
+  const NET_WINDOWS = [["last:7", "Last 7 days"], ["prev:7", "Previous 7 days"], ["last:1", "Last 24 hours"], ["prev:1", "Previous 24 hours"], ["last:30", "Last 30 days"], ["prev:30", "Previous 30 days"]];
   const RANGES = [["7d", "7 days"], ["30d", "30 days"], ["90d", "90 days"], ["1y", "1 year"]];
 
   function dashboardUrl(section, filters, theme) {
-    const query = new URLSearchParams({ range: filters.range, theme });
+    const query = new URLSearchParams(filters.start ? { start: filters.start, end: filters.end, theme } : { range: filters.range, theme });
     if (filters.user) query.set("user", filters.user);
     return `/api/admin/dashboard/${encodeURIComponent(section)}?${query}`;
   }
@@ -19,13 +31,82 @@
     return typeof value === "number" ? value.toLocaleString("en") : String(value);
   }
 
-  const api = { SECTIONS, RANGES, dashboardUrl, formatCell };
+  const minute = (ms) => Math.floor(ms / 60000) * 60000;
+  const iso = (ms) => new Date(ms).toISOString();
 
-  api.mount = function mount({ $, tr, api: request, sanitizeSvg, theme, users }) {
+  // One window as [start, end) ISO strings, cut to the minute so a repeated request is byte-identical (the ETag can match).
+  // "last:7" ends now, "prev:7" is the 7 days before that, "before:<iso>" / "after:<iso>" are 7 days around a deployment.
+  function resolveWindow(value, now) {
+    const [kind, ...rest] = value.split(":");
+    const arg = rest.join(":");
+    const end = minute(now);
+    if (kind === "last") return [iso(end - Number(arg) * DAY), iso(end)];
+    if (kind === "prev") return [iso(end - 2 * Number(arg) * DAY), iso(end - Number(arg) * DAY)];
+    const at = minute(Date.parse(arg));
+    if (kind === "before") return [iso(at - 7 * DAY), iso(at)];
+    if (kind === "after") return [iso(at), iso(Math.min(at + 7 * DAY, Math.max(end, at + 60000)))];
+    throw new Error(`unknown window ${value}`);
+  }
+
+  function compareUrl(a, b) {
+    return `/api/admin/dashboard/network/compare?${new URLSearchParams({ a_start: a[0], a_end: a[1], b_start: b[0], b_end: b[1] })}`;
+  }
+
+  // The visible range of the charts: from the earliest start to the latest end of the two windows.
+  function spanOf(a, b) {
+    return [a[0] < b[0] ? a[0] : b[0], a[1] > b[1] ? a[1] : b[1]];
+  }
+
+  function formatValue(value, unit) {
+    if (value === null || value === undefined) return "\u2013";
+    if (unit === "percent") return `${value.toFixed(1)}%`;
+    if (unit === "bytes") {
+      for (const [limit, suffix] of [[2 ** 30, "GB"], [2 ** 20, "MB"], [2 ** 10, "KB"]]) if (Math.abs(value) >= limit) return `${(value / limit).toFixed(1)} ${suffix}`;
+      return `${value.toFixed(0)} B`;
+    }
+    if (unit === "ms") return Math.abs(value) >= 1000 ? `${(value / 1000).toFixed(1)} s` : `${value.toFixed(0)} ms`;
+    if (Math.abs(value) >= 1000) return `${(value / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+    return Number.isInteger(value) ? String(value) : value.toFixed(1);
+  }
+
+  // Delta of one compared metric: text, percent text and the verdict ("better", "worse" or "" when neutral or unknown).
+  // A null value is never turned into 0: the card says it is not available and why.
+  function kpiView(row, unit, lowerIsBetter) {
+    const a = row?.a?.value ?? null, b = row?.b?.value ?? null;
+    if (a === null || b === null) {
+      const reason = row?.reason || (a === null && b === null ? "no data in both windows" : a === null ? "no data in window A" : "no data in window B");
+      return { available: false, reason };
+    }
+    const delta = row.delta, percent = row.percent;
+    const sign = (n) => (n > 0 ? "+" : n < 0 ? "\u2212" : "");
+    const deltaText = delta === 0 ? "0" : `${sign(delta)}${formatValue(Math.abs(delta), unit)}`;
+    const percentText = percent === null || percent === undefined ? "" : `${sign(percent)}${Math.abs(percent).toFixed(1)}%`;
+    const verdict = lowerIsBetter === null || delta === 0 ? "" : (delta < 0) === lowerIsBetter ? "better" : "worse";
+    return { available: true, from: formatValue(a, unit), to: formatValue(b, unit), deltaText, percentText, verdict };
+  }
+
+  // GET with If-None-Match: a 304 returns the JSON kept for that URL. `conditional(url, etag)` resolves
+  // {status, etag, body}; the cache is a Map url -> {etag, body}.
+  async function cachedJson(cache, url, conditional) {
+    const held = cache.get(url);
+    const res = await conditional(url, held?.etag);
+    if (res.status === 304) {
+      if (!held) throw new Error("304 without a cached copy");
+      return held.body;
+    }
+    if (res.etag) cache.set(url, { etag: res.etag, body: res.body });
+    return res.body;
+  }
+
+  const api = { SECTIONS, RANGES, NET_TITLES, NET_WINDOWS, NET_KPIS, NET_CHARTS, dashboardUrl, formatCell, resolveWindow, compareUrl, spanOf, formatValue, kpiView, cachedJson };
+
+  api.mount = function mount({ $, tr, api: request, conditional, sanitizeSvg, theme, users }) {
     const view = $("dashboard-view");
     const filters = { range: "30d", user: "" };
     let section = "overview";
     let ticket = 0;
+    const cache = new Map();                 // url -> {etag, body} for the conditional requests of the network section
+    const net = { a: "prev:7", b: "last:7", markers: new Map() };   // chosen windows and the deployments seen so far (at -> label)
 
     function el(tag, className, text) {
       const node = document.createElement(tag);
@@ -99,6 +180,112 @@
       return card;
     }
 
+    // reasons come from the server in English: translated when known, shown as they are otherwise
+    function reasonText(text) {
+      try { return tr(text); } catch { return text; }
+    }
+
+    function svgIcon(path) {
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("class", "icon");
+      svg.setAttribute("viewBox", "0 0 24 24");
+      svg.setAttribute("aria-hidden", "true");
+      svg.setAttribute("focusable", "false");
+      const shape = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      shape.setAttribute("d", path);
+      svg.append(shape);
+      return svg;
+    }
+
+    function windowOptions() {
+      const list = NET_WINDOWS.map(([id, label]) => [id, tr(label)]);
+      const marks = [...net.markers].sort((x, y) => (x[0] < y[0] ? 1 : -1)).slice(0, 8);
+      for (const [at, label] of marks) {
+        list.push([`before:${at}`, tr("Before {label}", { label })], [`after:${at}`, tr("After {label}", { label })]);
+      }
+      return list;
+    }
+
+    function windowSelect(key, labelText) {
+      const label = el("label");
+      const select = el("select");
+      for (const [id, text] of windowOptions()) select.append(option(id, text, id === net[key]));
+      select.addEventListener("change", () => { net[key] = select.value; load(); });
+      label.append(el("span", "", labelText), select);
+      return label;
+    }
+
+    function netKpiCard([id, label, unit, lowerIsBetter], rows) {
+      const view = kpiView(rows.get(id), unit, lowerIsBetter);
+      const card = el("div", "dash-kpi dash-net-kpi");
+      card.append(el("span", "dash-kpi-label", tr(label)));
+      if (!view.available) {
+        const value = el("strong", "dash-kpi-value dash-na", tr("Not available"));
+        value.title = reasonText(view.reason);
+        card.append(value);
+        return card;
+      }
+      const values = el("strong", "dash-kpi-value");
+      values.append(view.from, svgIcon("M5 12h14M13 6l6 6-6 6"), view.to);
+      const delta = el("span", `dash-delta ${view.verdict}`.trim(), [view.deltaText, view.percentText && `(${view.percentText})`].filter(Boolean).join(" "));
+      card.append(values, delta);
+      return card;
+    }
+
+    function netChartCard(chart) {
+      if (chart.spec.series.length) return chartCard(chart);
+      const card = el("section", "dash-card dash-card-empty");
+      card.setAttribute("aria-label", chart.spec.title);
+      const text = el("p", "dash-na", tr("Not available"));
+      text.title = reasonText(chart.spec.empty_reason || "no data");
+      card.append(el("h3", "dash-card-title", reasonText(chart.spec.title)), text);
+      return card;
+    }
+
+    function coverageText(label, win) {
+      const share = win.coverage.share;
+      const covered = share === null ? tr("coverage not available") : tr("coverage {share}%", { share: Math.round(share * 100) });
+      return tr("{label}: {samples} samples, {covered}", { label, samples: win.samples.toLocaleString("en"), covered });
+    }
+
+    function paintNetwork(compare, data) {
+      const body = $("dashboard-body");
+      body.replaceChildren();
+      for (const win of Object.values(compare.windows)) for (const marker of win.markers) net.markers.set(marker.at, marker.label);
+      for (const chart of data.charts) for (const marker of chart.spec.markers || []) net.markers.set(marker.at, marker.label);
+      const bar = el("div", "dash-net-bar");
+      bar.append(windowSelect("a", tr("Window A")), windowSelect("b", tr("Window B")), el("p", "dash-net-note", tr("Comparable activity, dashboard excluded")));
+      body.append(bar);
+      const rows = new Map(compare.metrics.map((row) => [row.id, row]));
+      const kpis = el("div", "dash-kpis");
+      kpis.append(...NET_KPIS.map((kpi) => netKpiCard(kpi, rows)));
+      body.append(kpis);
+      const grid = el("div", "dash-grid dash-net-grid");
+      const byId = new Map(data.charts.map((chart) => [chart.spec.id, chart]));
+      // no samples in the range: the server sends one empty chart; every card then says why it is not available
+      const why = data.charts[0]?.spec.empty_reason;
+      const absent = (id) => ({ spec: { id, title: NET_TITLES[id], series: [], empty_reason: why } });
+      grid.append(...NET_CHARTS.map((id) => netChartCard(byId.get(id) || absent(id))));
+      body.append(grid);
+      const foot = el("p", "dash-net-foot");
+      foot.append(coverageText(tr("Window A"), compare.windows.a), el("br"), coverageText(tr("Window B"), compare.windows.b), el("br"),
+        tr("HTTP bodies after compression, headers and TLS excluded"));
+      body.append(foot);
+    }
+
+    async function loadNetwork(mine) {
+      const now = Date.now();
+      const a = resolveWindow(net.a, now), b = resolveWindow(net.b, now);
+      const [start, end] = spanOf(a, b);
+      const get = (url) => cachedJson(cache, url, conditional);
+      const [compare, data] = await Promise.all([
+        get(compareUrl(a, b)), get(dashboardUrl("network", { start, end }, theme())),
+      ]);
+      if (mine !== ticket) return;
+      $("dashboard-status").textContent = "";
+      paintNetwork(compare, data);
+    }
+
     function paint(data) {
       const body = $("dashboard-body");
       body.replaceChildren();
@@ -117,11 +304,22 @@
       }
     }
 
+    // the network windows replace the period; its samples carry no user, so the user filter is off there
+    function syncFilters() {
+      const network = section === "network";
+      $("dashboard-range").closest("label").hidden = network;
+      const user = $("dashboard-user");
+      user.disabled = network;
+      user.title = network ? tr("Network samples are not recorded per user") : "";
+    }
+
     async function load() {
       const mine = ++ticket;
       $("dashboard-error").textContent = "";
       $("dashboard-status").textContent = tr("Loading…");
       try {
+        syncFilters();
+        if (section === "network") return await loadNetwork(mine);
         const data = await request(dashboardUrl(section, filters, theme()));
         if (mine !== ticket) return;
         $("dashboard-status").textContent = "";

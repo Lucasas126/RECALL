@@ -242,6 +242,8 @@ class StoreSource(NullSource):
         return [
             make_chart("net_bytes_route", "Response bytes by route group", shape, "time", "bytes", route_series, stack="absolute",
                        subtitle=note, **common),
+            make_chart("net_bytes_request", "Download per request", "line", "time", "bytes",
+                       [series("bytes_per_request", "Bytes per request", lambda k, g: _ratio(g.bytes, g.nb))], **common),
             make_chart("net_requests", "Requests per minute", "line", "time", "count",
                        [series("requests", "Requests", lambda k, g: g.n / span_min(k))], **common),
             make_chart("net_latency", "HTTP latency (streams excluded)", "line", "time", "ms",
@@ -258,6 +260,7 @@ class StoreSource(NullSource):
             ], subtitle="open streams are not recorded", **common),
             make_chart("net_stream_duration", "Stream duration", "line", "time", "ms",
                        [series("p50", "p50", pc(1, 50)), series("p95", "p95", pc(1, 95))], **common),
+            empty_chart("net_rss", "Process memory (RSS)", "not available: process memory is not recorded yet", unit="bytes"),
             make_chart("net_samples", "Samples per point", "bar", "time", "count",
                        [series("samples", "Samples", lambda k, g: g.n)], **common),
         ]

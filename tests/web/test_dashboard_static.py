@@ -40,8 +40,19 @@ class DashboardStaticTests(unittest.TestCase):
         catalog = messages("es")
         labels = [label for _id, label in re.findall(r'\["([a-z-]+)", "([^"]+)"\]', DASH_JS[:400])]
         labels += [lab for lab in re.findall(r'\["[a-z-]+", "([^"]+)"\]', DASH_JS[:600])]
-        for label in set(labels) | {"Dashboard", "Period", "All users", "Dashboard sections", "Loading…", "Refresh", "Performance"}:
+        for label in set(labels) | {"Dashboard", "Period", "All users", "Dashboard sections", "Loading…", "Refresh", "Performance", "Network"}:
             self.assertIn(label, catalog, label)
+
+    def test_network_strings_are_translated_and_lazy(self) -> None:
+        catalog = messages("es")
+        for text in re.findall(r'\btr\("((?:[^"\\]|\\.)*)"', DASH_JS):
+            self.assertIn(text, catalog, text)
+        for label in re.findall(r'\["[a-z_0-9]+", "([^"]+)", "[a-z]+", (?:true|false|null)\]', DASH_JS):
+            self.assertIn(label, catalog, label)
+        for label in re.findall(r'\["[a-z]+:\d+", "([^"]+)"\]', DASH_JS):
+            self.assertIn(label, catalog, label)
+        self.assertIn("If-None-Match", APP_JS)  # conditional GET lives where fetch does
+        self.assertEqual(DASH_JS.count("loadNetwork("), 2)  # defined and called only from load(): nothing fetched before the tab opens
 
 
 if __name__ == "__main__":

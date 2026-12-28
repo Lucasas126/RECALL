@@ -13,7 +13,7 @@ from collections.abc import Collection
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FutureTimeout
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from queue import SimpleQueue
 from time import monotonic, sleep
@@ -3989,11 +3989,25 @@ class ChatService:
             })
         return rows
 
-    def admin_dashboard(self, admin_id: str, section: str, *, user: str | None = None, range_key: str = "30d", theme: str = "") -> dict:
-        """One section of the admin dashboard (data and drawn charts); administrators only."""
+    def admin_dashboard(
+        self, admin_id: str, section: str, *, user: str | None = None, range_key: str = "30d", theme: str = "",
+        start: str = "", end: str = "",
+    ) -> dict:
+        """One section of the admin dashboard (data and drawn charts); administrators only.
+
+        `start` and `end` (ISO, UTC when no offset) replace the named range: both or none.
+        """
         self._require_administrator(admin_id)
         try:
-            filters = MetricsFilter.for_range(range_key, user)
+            if bool(start) != bool(end):
+                raise ValueError("start and end go together")
+            if start:
+                lo, hi = _utc_instant(start), _utc_instant(end)
+                if hi <= lo or hi - lo > timedelta(days=366):
+                    raise ValueError("the window must be between a moment and 366 days")
+                filters = MetricsFilter(user=user or None, start=lo, end=hi, bucket="day")
+            else:
+                filters = MetricsFilter.for_range(range_key, user)
             return build_section(self.metrics_source, section, filters, theme)
         except ValueError as exc:
             raise InputError("Invalid dashboard request: {detail}", detail=str(exc)) from exc

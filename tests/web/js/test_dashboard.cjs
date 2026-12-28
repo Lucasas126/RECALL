@@ -24,6 +24,51 @@ test("cells show a gap as an en dash and group thousands", () => {
 });
 
 test("every section and range is listed", () => {
-  assert.deepEqual(D.SECTIONS.map(([id]) => id), ["overview", "tokens", "performance", "errors", "system", "deployments"]);
+  assert.deepEqual(D.SECTIONS.map(([id]) => id), ["overview", "tokens", "performance", "errors", "system", "deployments", "network"]);
+  assert.equal(D.SECTIONS.length, 7);
   assert.deepEqual(D.RANGES.map(([id]) => id), ["7d", "30d", "90d", "1y"]);
+});
+
+test("windows are cut to the minute, A before B, and deployment windows frame the marker", () => {
+  const now = Date.parse("2026-12-20T12:00:45Z");
+  assert.deepEqual(D.resolveWindow("last:7", now), ["2026-12-13T12:00:00.000Z", "2026-12-20T12:00:00.000Z"]);
+  assert.deepEqual(D.resolveWindow("prev:7", now), ["2026-12-06T12:00:00.000Z", "2026-12-13T12:00:00.000Z"]);
+  assert.deepEqual(D.resolveWindow("before:2026-12-18T10:00:00Z", now), ["2026-12-11T10:00:00.000Z", "2026-12-18T10:00:00.000Z"]);
+  assert.deepEqual(D.resolveWindow("after:2026-12-18T10:00:00Z", now)[1], "2026-12-20T12:00:00.000Z");
+  assert.deepEqual(D.spanOf(D.resolveWindow("prev:7", now), D.resolveWindow("last:7", now)), ["2026-12-06T12:00:00.000Z", "2026-12-20T12:00:00.000Z"]);
+  assert.match(D.dashboardUrl("network", { start: "2026-12-06T12:00:00.000Z", end: "2026-12-20T12:00:00.000Z" }, "dark"), /start=.*&end=.*&theme=dark/);
+});
+
+test("a null KPI is never shown as zero and keeps its reason", () => {
+  const nullRow = { a: { value: null, samples: 0 }, b: { value: null, samples: 0 }, delta: null, percent: null, reason: "denominator not instrumented yet" };
+  assert.deepEqual(D.kpiView(nullRow, "bytes", true), { available: false, reason: "denominator not instrumented yet" });
+  assert.equal(D.kpiView(undefined, "bytes", true).available, false);
+  const half = { a: { value: 5 }, b: { value: null }, delta: null, percent: null };
+  assert.deepEqual(D.kpiView(half, "ms", true), { available: false, reason: "no data in window B" });
+});
+
+test("deltas are better when lower, worse when higher, neutral without judgement", () => {
+  const row = (a, b) => ({ a: { value: a }, b: { value: b }, delta: b - a, percent: a ? (b - a) / a * 100 : null });
+  const down = D.kpiView(row(2048, 1024), "bytes", true);
+  assert.equal(down.verdict, "better");
+  assert.equal(down.from, "2.0 KB");
+  assert.equal(down.deltaText, "\u22121.0 KB");
+  assert.equal(down.percentText, "\u221250.0%");
+  assert.equal(D.kpiView(row(100, 150), "ms", true).verdict, "worse");
+  assert.equal(D.kpiView(row(10, 12), "count", null).verdict, "");
+  assert.equal(D.kpiView(row(0, 4), "count", null).percentText, "");
+});
+
+test("the ETag is sent back and a 304 reuses the cached JSON", async () => {
+  const cache = new Map();
+  const seen = [];
+  const server = async (url, etag) => {
+    seen.push(etag);
+    return etag === '"v1"' ? { status: 304, etag } : { status: 200, etag: '"v1"', body: { n: 1 } };
+  };
+  assert.deepEqual(await D.cachedJson(cache, "/u", server), { n: 1 });
+  assert.deepEqual(await D.cachedJson(cache, "/u", server), { n: 1 });
+  assert.deepEqual(seen, [undefined, '"v1"']);
+  assert.equal((await D.cachedJson(cache, "/other", server)).n, 1);
+  await assert.rejects(D.cachedJson(new Map(), "/x", async () => ({ status: 304 })), /without a cached copy/);
 });
