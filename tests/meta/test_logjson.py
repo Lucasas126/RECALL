@@ -7,6 +7,7 @@ from pathlib import Path
 
 from src.utils import logevents, logjson
 
+GENERIC_ALLOWLIST = Path(__file__).with_name("generic_log_allowlist.txt")
 SECRET = "sk-test-CANARY123"
 USER_TEXT = "USER-CANARY-TEXT"
 
@@ -409,21 +410,35 @@ class BoundaryTest(unittest.TestCase):
         self.assertTrue(found)
         self.assertEqual(found - logevents.EVENTS, set(), "register these fixed events in src/utils/logevents.py")
 
-    def test_migrated_modules_log_only_registered_events(self):
-        """Every string-literal logger call of the migrated modules is a registered fixed event."""
+    def test_whole_src_logs_only_registered_events(self):
+        """Every logger call in src/ passes a registered fixed event literal, unless listed in the generic allowlist."""
         root = Path(logjson.__file__).resolve().parents[1]
-        files = [*sorted((root / "terminal").glob("*.py")), root / "agent" / "agent.py", root / "agent" / "associative.py",
-                 root / "agent" / "graph.py"]
+        allowed = {line.split("#")[0].strip() for line in GENERIC_ALLOWLIST.read_text(encoding="utf-8").splitlines()}
+        allowed.discard("")
         levels = {"debug", "info", "warning", "error", "exception", "critical"}
-        bad = []
-        for path in files:
+        names = {"logger", "log", "_logger", "_log", "LOGGER"}
+        bad, used = [], set()
+        for path in sorted(root.rglob("*.py")):
+            rel = path.relative_to(root.parent).as_posix()
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-                if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in levels
-                        and isinstance(node.func.value, ast.Name) and node.func.value.id == "logger" and node.args):
-                    arg = node.args[0]
-                    if not (isinstance(arg, ast.Constant) and arg.value in logevents.EVENTS):
-                        bad.append(f"{path.name}:{node.lineno}")
-        self.assertEqual(bad, [], "log a registered fixed event (src/utils/logevents.py)")
+                if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in levels):
+                    continue
+                owner = node.func.value
+                is_logger = (
+                    (isinstance(owner, ast.Name) and (owner.id in names or owner.id == "logging"))
+                    or (isinstance(owner, ast.Call) and getattr(owner.func, "attr", getattr(owner.func, "id", "")) in {"getLogger", "get_logger"})
+                )
+                if not is_logger:
+                    continue
+                arg = node.args[0] if node.args else None
+                if isinstance(arg, ast.Constant) and arg.value in logevents.EVENTS:
+                    continue
+                if rel in allowed:
+                    used.add(rel)
+                    continue
+                bad.append(f"{rel}:{node.lineno}")
+        self.assertEqual(bad, [], "log a registered fixed event with log_event (src/utils/logevents.py) or list the file in " + GENERIC_ALLOWLIST.name)
+        self.assertEqual(allowed - used, set(), "stale entries in " + GENERIC_ALLOWLIST.name)
 
     def test_numeric_fields_on_integrated_values(self):
         cases = {"attempt": [0, 1, 3], "count": [0, 5], "duration_ms": [0, 12, 3.5], "size_bytes": [0, 100]}

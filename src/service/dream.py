@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 import threading
 from urllib.parse import quote
@@ -20,6 +21,7 @@ from src.providers.provider import LLMProvider
 from src.providers.tavily import TavilyClient
 from src.utils.i18n import message
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 
 logger = get_logger("dream")
 
@@ -201,7 +203,7 @@ class DreamManager:
                 finished = self._deps.clock().astimezone().isoformat(timespec="seconds")
                 runner.sources.dream_state().update_state(lambda data: data.update(last_finished_at=finished))
             except (OSError, RuntimeError):
-                logger.exception("could not record the end of dream session %s", runner.session_id)
+                log_event(logger, logging.ERROR, "dream.session.end_record_failed", exc_info=True)
             lock.release()
             with self._guard:
                 self._running.pop(key, None)
@@ -210,7 +212,7 @@ class DreamManager:
 
     def _notify(self, config: ResolvedAgent, summary: dict) -> None:
         if self._deps.notifier is None:
-            logger.info("dream notification skipped for %s: no Telegram bot token is configured", config.user_id)
+            log_event(logger, logging.INFO, "dream.notification.skipped_no_token", user_id=config.user_id)
             return
         for person in notification_targets(config.user_id, CONFIG_DIR):  # a space's dream reaches every member
             try:
@@ -218,7 +220,7 @@ class DreamManager:
                 text = dream_notification(language, config.name, summary, session_link(self._deps.public_url, config.id, summary["id"]))
                 self._deps.notifier(person, text)
             except Exception:  # a notification never breaks the session, nor the other members' copies
-                logger.exception("could not send the dream notification to %s", person)
+                log_event(logger, logging.ERROR, "dream.notification.send_failed", exc_info=True)
 
     def wait(self, user_id: str, agent_id: str, timeout: float | None = None) -> bool:
         """Wait for the agent's running session (if any) to finish; False on timeout."""
@@ -423,7 +425,7 @@ class DreamManager:
                         continue
                 started.append((user_id, agent_id, self.start(user_id, agent_id, trigger="schedule")))
             except Exception:  # one broken agent must not stop the others' schedules
-                logger.exception("dream schedule check failed for %s/%s", user_id, agent_id)
+                log_event(logger, logging.ERROR, "dream.schedule.check_failed", user_id=user_id, exc_info=True)
         return started
 
     @staticmethod
