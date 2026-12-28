@@ -64,6 +64,23 @@ class VoiceMessageServiceTests(models_tests.ModelFixture):
         self.assertEqual([e.data for e in heard], [{"transcripts": ["Hello there"]}])
         self.assertEqual(events[0].kind, "transcript")
 
+    def test_uploads_event_names_the_stored_copy_of_each_file_in_send_order(self) -> None:
+        events = self._send_audio("Hello there")
+        stored = [e.data["uploads"] for e in events if e.kind == "uploads"]
+        self.assertEqual(len(stored), 1)
+        self.assertEqual(len(stored[0]), 1)
+        entry = stored[0][0]
+        self.assertEqual((entry["name"], entry["modality"]), ("voice.webm", "audio"))
+        self.assertTrue(entry["file"].endswith("voice.webm"))
+        turn = self.service.get_chat("user-one", "agent-one", self.chat)["messages"][0]
+        self.assertIn(f"uploads:{self.chat}/{entry['file']})", turn["content"])  # the same file the saved turn points at
+
+    def test_no_uploads_event_without_attachments(self) -> None:
+        resolved = Mock(provider_name="openrouter", api_key="test")
+        with patch("src.service.chat.load_agent", return_value=resolved):
+            events = list(self.service.send("user-one", "agent-one", self.chat, "hi"))
+        self.assertEqual([e for e in events if e.kind == "uploads"], [])
+
     def test_editing_a_voice_message_keeps_recording_and_transcript(self) -> None:
         self._send_audio("Hello there")
         resolved = Mock(provider_name="openrouter", api_key="test")
