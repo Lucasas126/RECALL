@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -371,15 +372,31 @@ class DeploymentSplitAndBucketTests(CallsFixture):
         self.assertEqual(self.store.count_model_calls(), 1)
 
 
+class _FrozenDatetime(datetime):
+    """`datetime` whose `now()` reads the instant of the running test case."""
+
+    current = None
+
+    @classmethod
+    def now(cls, tz=None):
+        return cls.current.instant.astimezone(tz) if tz else cls.current.instant.replace(tzinfo=None)
+
+
 class CallsApiTests(UiApiFixture):
     def setUp(self):
         super().setUp()
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        store = ObservabilityStore(Path(tmp.name) / "o.db")
+        self.store_clock = [NOW.timestamp() - 7200]
+        store = self.store = ObservabilityStore(Path(tmp.name) / "o.db", clock=lambda: self.store_clock[0])
         ident = RunIdentity.create("web", "1.0.0", "aaaaaaa")
         store.start_run(ident)
-        now = datetime.now(timezone.utc).timestamp()
+        now = NOW.timestamp()
+        self.instant = NOW  # what the dashboard reads as "now": frozen, so a request never straddles a minute boundary
+        patcher = mock.patch("src.observability.source.datetime", _FrozenDatetime)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        _FrozenDatetime.current = self
         store.insert_model_calls([call(ident.run_id, now - 3600 + i, user="user-a", ttft=100) for i in range(6)]
                                  + [call(ident.run_id, now - 3000, user="user-b", tin=7, tout=1)])
         self.service.metrics_source = StoreSource(store)
@@ -402,12 +419,30 @@ class CallsApiTests(UiApiFixture):
                 other = self.admin.get(f"/api/admin/dashboard/{name}?{window.replace('7d', '30d')}", headers={"If-None-Match": etag})
                 self.assertEqual(other.status_code, 200)
 
-    def test_etag_is_stable_for_a_range_inside_the_same_minute(self):
-        first = self.admin.get("/api/admin/dashboard/errors?range=7d")
-        again = self.admin.get("/api/admin/dashboard/errors?range=7d", headers={"If-None-Match": first.headers["ETag"]})
-        self.assertIn(again.status_code, (200, 304))
-        if again.status_code == 200:  # the minute rolled over between the two calls
-            self.assertNotEqual(again.headers["ETag"], first.headers["ETag"])
+    def test_etag_is_stable_across_seconds_and_changes_with_the_minute(self):
+        def etag(name, at):
+            self.instant = at
+            res = self.admin.get(f"/api/admin/dashboard/{name}?range=7d&theme=dark")
+            self.assertEqual(res.status_code, 200)
+            return res.headers["ETag"]
+
+        for name in ALL:
+            with self.subTest(name):
+                first = etag(name, NOW + timedelta(seconds=1, microseconds=300000))
+                self.assertEqual(etag(name, NOW + timedelta(seconds=2, microseconds=900000)), first)
+                self.assertEqual(etag(name, NOW + timedelta(seconds=59)), first)
+
+    def test_etag_changes_when_the_minute_rolls_over_a_new_deployment(self):
+        self.store_clock[0] = NOW.timestamp() + 90  # a run starts inside the minute after NOW
+        self.store.start_run(RunIdentity.create("web", "2.0.0", "bbbbbbb"))
+        for name in ALL:
+            with self.subTest(name):
+                self.instant = NOW + timedelta(seconds=61)
+                before = self.admin.get(f"/api/admin/dashboard/{name}?range=7d").headers["ETag"]
+                self.instant = NOW + timedelta(seconds=119)
+                self.assertEqual(self.admin.get(f"/api/admin/dashboard/{name}?range=7d").headers["ETag"], before)
+                self.instant = NOW + timedelta(seconds=121)
+                self.assertNotEqual(self.admin.get(f"/api/admin/dashboard/{name}?range=7d").headers["ETag"], before)
 
 
 if __name__ == "__main__":
