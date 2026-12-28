@@ -125,17 +125,15 @@ class VoiceMessageServiceTests(models_tests.ModelFixture):
             with self.assertRaises(InputError) as caught:
                 self._send_audio("")
         self.assertTrue(error_message("es", caught.exception).startswith("No se ha detectado voz en «voice.webm»."))
-        self.assertIn("returned no text", logs.output[0])
-        self.assertIn("webm", logs.output[0])
+        self.assertIn("service.transcription.no_text", logs.output[0])
+        self.assertNotIn("webm", logs.output[0])
         self.assertEqual(self.service.get_chat("user-one", "agent-one", self.chat)["messages"], [])
 
     def test_successful_transcription_is_logged_with_format_and_size(self) -> None:
         with self.assertLogs("recall.service", level="INFO") as logs:
             self._send_audio("Hello")
-        line = next(l for l in logs.output if "transcribed audio" in l)
-        self.assertIn("format=webm", line)
-        self.assertIn("36 bytes", line)
-        self.assertIn("5 characters", line)
+        record = next(r for r in logs.records if r.getMessage() == "service.transcription.done")
+        self.assertEqual((record.size_bytes, record.count), (36, 5))
 
 
 class SentPdfServiceTests(models_tests.ModelFixture):

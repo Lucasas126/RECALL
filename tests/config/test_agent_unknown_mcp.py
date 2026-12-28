@@ -30,8 +30,8 @@ class UnknownMcpLoadTests(AdminFixture):
         with self.assertLogs("recall.config", level="WARNING") as logs:
             resolved = load_agent("user-a", "bot")
         self.assertEqual(list(resolved.mcp), ["known"])
-        self.assertIn("bot", logs.output[0])
-        self.assertIn("gone", logs.output[0])
+        self.assertIn("config.agent.unknown_mcp_servers", logs.output[0])
+        self.assertNotIn("gone", logs.output[0])
         self.assertEqual(self.read("user-a/agents/bot.yaml"), before)
         self.assertEqual(list(load_agent_config("user-a", "bot").chat_config.mcp), ["known", "gone"])
 

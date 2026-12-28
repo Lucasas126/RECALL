@@ -153,7 +153,7 @@ class RouteMessageTests(unittest.TestCase):
         def check():
             with patch("src.service.chat.logger") as log:
                 yield
-            log.warning.assert_called()
+            log.log.assert_called()
         return check()
 
     def test_confident_decision_and_criteria_from_the_users_agents(self) -> None:

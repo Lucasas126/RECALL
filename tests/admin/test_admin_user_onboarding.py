@@ -60,7 +60,7 @@ class CreateUserTests(UiApiFixture):
     def test_the_action_is_logged_and_audited_without_the_password(self) -> None:
         with self.assertLogs("recall.service", level="INFO") as logs:
             body = self.create(password="a-typed-secret-1").json()
-        self.assertTrue(any("created user user-d" in line for line in logs.output))
+        self.assertTrue(any("service.admin.user_created" in line for line in logs.output))
         self.assertNotIn("a-typed-secret-1", "\n".join(logs.output))
         record = json.loads((self.data_dir / "user-d" / "admin_audit.jsonl").read_text().splitlines()[0])
         self.assertEqual((record["action"], record["actor"]), ("create_user", "user-a"))
