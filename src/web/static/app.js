@@ -15296,7 +15296,6 @@ const USER_EVENTS_DEBOUNCE_MS = 200;
 const USER_EVENTS_MIN_GAP_MS = 1000;       // between two flushes: a busy reply must not turn into a request storm
 const USER_EVENTS_BACKOFF_MS = [2000, 5000, 15000, 30000, 60000, 120000];
 const USER_EVENTS_STABLE_MS = 30000;       // a stream that lived this long was healthy: its end starts the backoff over
-const USER_EVENTS_AWAY_MS = 5000;          // hidden for less than this: coming back needs no catch-up
 const USER_EVENTS_PANE_FRESH_MS = 20000;   // a pane trusts the owner's "healthy" this long
 const USER_EVENTS_MAX_PANES = 2;           // more panes: their chat streams and this one would leave the browser few of its 6 connections to one server
 const CHAT_LIST_PUSH_POLL_MS = 30000;
@@ -15314,14 +15313,18 @@ function listPollDue({ pane, tick, healthy, now, last, healthyMs }) {
   return !pane || tick % PANE_LIST_EVERY === 0;
 }
 
-// What a batch of notices makes this page refresh (pure). A pane only keeps its chat's title and dot and its settings;
-// open settings are never overwritten (the refresh waits for them to close), nor are preferences this page just saved.
-function userEventActions(kinds, { pane, settingsOpen, preferencesAt, now }) {
+// What a batch of notices makes this page refresh (pure). A pane only keeps its chat's title and dot and its settings.
+// Nothing is dropped: what would disturb an edit (a rename in the list or the header, open or saving settings) goes to
+// `deferred` and runs when the edit ends.
+function userEventActions(kinds, { pane, settingsBusy, editingTitle }) {
   const wanted = new Set(kinds.filter((kind) => USER_EVENT_KINDS.includes(kind)));
-  const actions = { chats: wanted.has("chats"), agents: !pane && wanted.has("agents"), invitations: !pane && wanted.has("invitations"), preferences: false, deferPreferences: false };
+  const actions = { chats: false, agents: false, invitations: !pane && wanted.has("invitations"), preferences: false, deferred: [] };
+  const lists = [wanted.has("chats") && "chats", !pane && wanted.has("agents") && "agents"].filter(Boolean);
+  if (editingTitle) actions.deferred.push(...lists);
+  else for (const kind of lists) actions[kind] = true;
   if (wanted.has("preferences")) {
-    if (settingsOpen) actions.deferPreferences = true;
-    else actions.preferences = now - preferencesAt >= 3000;
+    if (settingsBusy) actions.deferred.push("preferences");
+    else actions.preferences = true;
   }
   return actions;
 }
@@ -15344,7 +15347,6 @@ function createUserEvents(env) {
   let openedAt = 0;
   let everOpened = false;
   let catchUp = false;
-  let hiddenAt = 0;
   let timer = null;
   let lastFlush = -Infinity;
   const pending = new Set();
@@ -15373,8 +15375,9 @@ function createUserEvents(env) {
     timer = null;
     const kinds = [...pending];
     pending.clear();
+    if (env.wanted() !== key) return;  // the session changed or the page went away since: these notices are not for now
     lastFlush = env.now();
-    if (kinds.length) env.onChange(kinds);
+    if (kinds.length) env.onChange(kinds, key);
   };
   const queue = (kinds) => {
     for (const kind of kinds) if (USER_EVENT_KINDS.includes(kind)) pending.add(kind);
@@ -15396,7 +15399,7 @@ function createUserEvents(env) {
       if (source !== opened) return;
       openedAt = env.now();
       setHealthy(true);
-      if (catchUp) { catchUp = false; queue(["chats", "invitations", "preferences"]); }
+      if (catchUp) { catchUp = false; queue(USER_EVENT_KINDS); }  // everything that could have changed while it was away
       everOpened = true;
     };
     opened.addEventListener("change", (event) => {
@@ -15413,13 +15416,11 @@ function createUserEvents(env) {
     sync() {
       const wanted = env.wanted();
       if (key !== null && wanted !== null && wanted !== key) reset();  // another session
-      if (source && wanted === null) {  // hidden, logged out or unsupported: no stream; coming back reads what was missed
+      if (source && wanted === null) {  // hidden, offline, logged out or unsupported: no stream; coming back reads what was missed
         close();
-        hiddenAt = env.now();
         catchUp = everOpened;
       }
       if (wanted === null) return;
-      if (catchUp && hiddenAt && env.now() - hiddenAt < USER_EVENTS_AWAY_MS) catchUp = false;
       if (source || env.now() < retryAt) return;
       key = wanted;
       open();
@@ -15436,17 +15437,17 @@ const PANE_LIST_EVERY = 5;
 let chatListTick = 0;
 let chatListAt = 0;
 let invitationsAt = 0;
-let deferredPreferences = false;
+let deferredEvents = null;   // { session, kinds }: notices held back while a title or the settings are being edited
 const paneEvents = { healthy: false, at: 0 };
 const userEvents = IS_PANE ? null : createUserEvents({
-  wanted: () => (state.user && !document.hidden && typeof EventSource !== "undefined"
+  wanted: () => (state.user && !document.hidden && navigator.onLine !== false && typeof EventSource !== "undefined"
     && (globalThis.SplitView?.state?.()?.panes?.length ?? 0) <= USER_EVENTS_MAX_PANES ? state.session : null),
   open: (url) => new EventSource(url),
   now: () => Date.now(),
   setTimeout: (fn, ms) => setTimeout(fn, ms),
   clearTimeout: (id) => clearTimeout(id),
   random: () => Math.random(),
-  onChange: (kinds) => { globalThis.SplitView?.broadcast?.({ action: "events", healthy: true, kinds }); runUserEvents(kinds); },
+  onChange: (kinds, session) => { globalThis.SplitView?.broadcast?.({ action: "events", healthy: true, kinds }); runUserEvents(kinds, session); },
   onHealth: (healthy) => { if (!healthy) globalThis.SplitView?.broadcast?.({ action: "events", healthy: false, kinds: [] }); },
 });
 
@@ -15455,14 +15456,17 @@ function userEventsHealthy() {
   return userEvents.healthy();
 }
 
-function runUserEvents(kinds) {
-  if (!state.user || document.hidden) return;
-  const actions = userEventActions(kinds, { pane: IS_PANE, settingsOpen: Boolean(state.settingsOriginal), preferencesAt: state.preferencesAt, now: Date.now() });
+const editingChatTitle = () => Boolean(document.querySelector("#chat-list .rename-input")) || !$("chat-title-input").hidden;
+
+// Runs a batch of notices for `session`: a batch that arrives after the session changed (logout, another login) is dropped.
+function runUserEvents(kinds, session = state.session) {
+  if (!state.user || document.hidden || session !== state.session) return;
+  const actions = userEventActions(kinds, { pane: IS_PANE, settingsBusy: Boolean(state.settingsOriginal) || state.settingsBusy, editingTitle: editingChatTitle() });
+  if (actions.deferred.length) deferredEvents = { session, kinds: [...new Set([...(deferredEvents?.session === session ? deferredEvents.kinds : []), ...actions.deferred])] };
   if (actions.chats) { chatListAt = Date.now(); refreshChats().catch(() => {}); }
   if (actions.invitations) { invitationsAt = Date.now(); refreshInvitations(); }
   if (actions.agents) void refreshAgentsAfterTool();
   if (actions.preferences) refreshPreferences({ models: false }).catch(() => {});
-  if (actions.deferPreferences) deferredPreferences = true;
 }
 
 if (IS_PANE) {
@@ -15471,11 +15475,13 @@ if (IS_PANE) {
     if (!message) return;
     paneEvents.healthy = message.healthy;
     paneEvents.at = Date.now();
-    if (message.kinds.length) setTimeout(() => runUserEvents(message.kinds), Math.random() * 300);  // panes do not all ask at once
+    const session = state.session;
+    if (message.kinds.length) setTimeout(() => runUserEvents(message.kinds, session), Math.random() * 300);  // panes do not all ask at once
   });
 }
 
 document.addEventListener("visibilitychange", () => userEvents?.sync());
+window.addEventListener("offline", () => userEvents?.sync());   // the stream is closed at once, not left to time out
 window.addEventListener("online", () => { userEvents?.online(); userEvents?.sync(); });
 
 setInterval(() => {
@@ -15485,7 +15491,11 @@ setInterval(() => {
   if (!IS_PANE && healthy) globalThis.SplitView?.broadcast?.({ action: "events", healthy: true, kinds: [] });  // keeps the panes' trust fresh
   if (document.hidden || !state.user || document.querySelector("#chat-list .rename-input") || !$("chat-title-input").hidden) return;
   const now = Date.now();
-  if (deferredPreferences && !state.settingsOriginal) { deferredPreferences = false; refreshPreferences({ models: false }).catch(() => {}); }
+  if (deferredEvents) {
+    const held = deferredEvents;
+    deferredEvents = null;
+    runUserEvents(held.kinds, held.session);   // held back again if the settings are still open
+  }
   if (listPollDue({ pane: IS_PANE, tick: chatListTick, healthy, now, last: chatListAt, healthyMs: CHAT_LIST_PUSH_POLL_MS })) {
     chatListAt = now;
     refreshChats().catch(() => {});

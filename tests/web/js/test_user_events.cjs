@@ -87,7 +87,7 @@ test("a failure marks it unhealthy, backs off with growth, and the reconnect cat
   assert.equal(FakeSource.all.length, 3);
   h.last().open();
   h.advance(200);
-  assert.deepEqual(plain(h.log.changes), [["chats", "invitations", "preferences"]]);
+  assert.deepEqual(plain(h.log.changes), [["chats", "agents", "invitations", "preferences"]]);
 });
 
 test("backoff is bounded and jittered", () => {
@@ -111,19 +111,48 @@ test("repeated cap evictions do not reconnect faster", () => {
   assert.ok(waits[3] > waits[0], `waits grow: ${waits}`);
 });
 
-test("hidden closes the stream; a long absence catches up when visible, a short one does not", () => {
+const ALL = ["chats", "agents", "invitations", "preferences"];
+
+test("hidden or offline closes the stream; coming back catches up on every kind, however short the absence", () => {
   const h = harness();
   h.events.sync(); h.last().open();
-  h.clock.wanted = null; h.events.sync();
+  h.clock.wanted = null; h.events.sync();      // hidden, or the browser went offline
   assert.equal(FakeSource.all[0].closed, true);
   assert.equal(h.events.healthy(), false);
-  h.advance(60000);
+  h.advance(1000);                              // a short absence
   h.clock.wanted = "s1"; h.events.sync(); h.last().open(); h.advance(200);
-  assert.deepEqual(plain(h.log.changes), [["chats", "invitations", "preferences"]]);
+  assert.deepEqual(plain(h.log.changes), [ALL]);
   h.clock.wanted = null; h.events.sync();
-  h.advance(1000);
   h.clock.wanted = "s1"; h.events.sync(); h.last().open(); h.advance(2000);
-  assert.equal(h.log.changes.length, 1, "a short absence needs no catch-up");
+  assert.deepEqual(plain(h.log.changes), [ALL, ALL], "each return catches up once");
+});
+
+test("offline then online: closed at once, one new stream and one catch-up, no wait for the backoff", () => {
+  const h = harness();
+  h.events.sync(); h.last().open();
+  h.clock.wanted = null; h.events.sync();       // the offline event
+  assert.equal(h.events.healthy(), false);
+  assert.equal(FakeSource.all.length, 1);
+  h.advance(5500);
+  assert.equal(h.log.changes.length, 0);
+  h.clock.wanted = "s1"; h.events.online(); h.events.sync(); h.events.sync();
+  assert.equal(FakeSource.all.length, 2);
+  h.last().open(); h.advance(300);
+  assert.deepEqual(plain(h.log.changes), [ALL]);
+});
+
+test("a debounced batch that fires after the session changed or the page left is dropped", () => {
+  const h = harness();
+  h.events.sync(); h.last().open();
+  h.last().send(["chats"]);
+  h.clock.wanted = "s2";
+  h.advance(300);
+  assert.deepEqual(h.log.changes, []);
+  const g = harness();
+  g.events.sync(); g.last().open(); g.last().send(["preferences"]);
+  g.clock.wanted = null;
+  g.advance(300);
+  assert.deepEqual(g.log.changes, []);
 });
 
 test("logout or another session drops the stream and pending notices; the new session starts clean", () => {
@@ -169,15 +198,18 @@ test("list polls: healthy slows them, otherwise the original rhythm (panes every
   assert.equal(due({ healthy: true, pane: true, tick: 5, now: 20000 }), false);
 });
 
-test("actions: a pane refreshes only its chat list; settings open defer preferences; own saves are not echoed", () => {
-  const ctx = { pane: false, settingsOpen: false, preferencesAt: 0, now: 100000 };
-  assert.deepEqual(plain(api.userEventActions(["chats", "invitations", "agents", "preferences"], ctx)),
-    { chats: true, agents: true, invitations: true, preferences: true, deferPreferences: false });
-  assert.deepEqual(plain(api.userEventActions(["chats", "invitations", "agents", "preferences", "tasks"], { ...ctx, pane: true })),
-    { chats: true, agents: false, invitations: false, preferences: true, deferPreferences: false });
-  assert.deepEqual(plain(api.userEventActions(["preferences"], { ...ctx, settingsOpen: true })),
-    { chats: false, agents: false, invitations: false, preferences: false, deferPreferences: true });
-  assert.equal(api.userEventActions(["preferences"], { ...ctx, preferencesAt: 99000 }).preferences, false);
+test("actions: nothing is dropped; a rename or saving settings defers instead", () => {
+  const ctx = { pane: false, settingsBusy: false, editingTitle: false };
+  const every = ["chats", "invitations", "agents", "preferences"];
+  assert.deepEqual(plain(api.userEventActions(every, ctx)),
+    { chats: true, agents: true, invitations: true, preferences: true, deferred: [] });
+  assert.deepEqual(plain(api.userEventActions([...every, "tasks"], { ...ctx, pane: true })),
+    { chats: true, agents: false, invitations: false, preferences: true, deferred: [] });
+  assert.deepEqual(plain(api.userEventActions(every, { ...ctx, editingTitle: true })),
+    { chats: false, agents: false, invitations: true, preferences: true, deferred: ["chats", "agents"] });
+  assert.deepEqual(plain(api.userEventActions(every, { ...ctx, settingsBusy: true })),
+    { chats: true, agents: true, invitations: true, preferences: false, deferred: ["preferences"] });
+  assert.deepEqual(plain(api.userEventActions(["preferences"], ctx)).preferences, true, "a read just before does not suppress it");
 });
 
 test("split relay: a pane accepts only its owner page, same origin, the events action", () => {
