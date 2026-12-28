@@ -8706,8 +8706,8 @@ function chatWorking(chat) {
 function taskGitState(git, running) {
   if (!git || typeof git !== "object") return null;
   const refused = { no_access: "No access to this folder", protected: "Protected folder", not_git: "Not a Git project" }[git.state];
-  const base = { state: git.state, pending: git.state === "pending", refused: refused ?? null, project: "", branch: "", worktree: "", sha: "", extra: [], note: running };
-  if (git.state === "pending") return { ...base, canOpen: false };
+  const base = { state: git.state, pending: git.state === "pending" || git.pending === true, folders: Number(git.folders) || 0, refused: refused ?? null, project: "", branch: "", worktree: "", sha: "", extra: [], note: running };
+  if (git.state === "pending") return { ...base, canOpen: false };   // a pending folder beside a resolved project keeps the project below
   if (refused) return { ...base, canOpen: false };
   const extra = Array.isArray(git.extra_folders) ? git.extra_folders.filter((item) => item && typeof item.project === "string") : [];
   return {
@@ -8939,7 +8939,9 @@ function paintTaskGit(card, view) {
   parts.gitSha.hidden = !git.sha;
   parts.gitSha.textContent = git.sha;
   parts.gitBadge.hidden = !git.canOpen;
-  if (git.pending) parts.gitText.textContent = tr("Looking for the project…");
+  const failed = card._gitFailed === card._taskId;
+  if (failed && !git.canOpen) parts.gitText.textContent = tr("Could not read the Git project");
+  else if (git.state === "pending") parts.gitText.textContent = tr("Looking for the project…");
   else if (git.refused) parts.gitText.textContent = tr(git.refused);
   else if (git.worktree) parts.gitText.textContent = tr("{project}, worktree {name}", { project: git.project, name: git.worktree });
   else if (git.branch) parts.gitText.textContent = tr("{project} on {branch}", { project: git.project, branch: git.branch });
@@ -8950,25 +8952,32 @@ function paintTaskGit(card, view) {
   parts.gitExtra.title = git.extra.map((item) => `${item.backend}: ${item.project || "."}`).join("\n");
   parts.gitOpen.replaceChildren();
   parts.gitOpen.insertAdjacentHTML("beforeend", git.refused ? ICONS.lock : ICONS.gitBranch);
-  parts.gitOpen.append(tr("Open in the Git viewer"));
-  parts.gitOpen.disabled = !git.canOpen;
-  parts.gitOpen.title = git.refused ? tr(git.refused) : git.pending ? tr("Looking for the project…") : tr("Uncommitted changes in the folder may include other work.");
-  if (git.pending && !card._gitAsked && card._taskId && card.isConnected) taskGitLoad(card, false);
+  parts.gitOpen.append(failed ? tr("Try again") : tr("Open in the Git viewer"));
+  parts.gitOpen.disabled = !git.canOpen && !failed;
+  parts.gitOpen.title = failed ? tr("Could not read the Git project") : git.refused ? tr(git.refused) : git.state === "pending" ? tr("Looking for the project…") : tr("Uncommitted changes in the folder may include other work.");
+  // one read per set of observed folders (`folders` counts them): a new folder asks again, a repaint or a poll does not
+  const key = `${card._taskId}:${git.folders}`;
+  if (git.pending && card._gitAsked !== key && card._taskId && card.isConnected) taskGitLoad(card, false, key).catch(() => {});
 }
 
-// Read the task's Git projects (`GET /api/tasks/<id>/git`); a late answer for another task is dropped. Never on a timer.
-async function taskGitLoad(card, refresh) {
+// Read the task's Git projects (`GET /api/tasks/<id>/git`); a late answer for another task is dropped, a failure is shown on
+// the card (`_gitFailed`) and never retried by itself. Never on a timer.
+async function taskGitLoad(card, refresh, key = null) {
   const id = card._taskId;
   if (!id) return null;
-  card._gitAsked = id;
+  card._gitAsked = key ?? `${id}:${taskRecords.get(id)?.git?.folders ?? 0}`;
   try {
     const data = await api(taskUrl(id, "/git") + (refresh ? "?refresh=true" : ""));
     if (card._taskId !== id) return null;
+    card._gitFailed = null;
     taskRecords.set(id, { ...taskRecords.get(id), ...data });
     refreshTaskCard(card);
     return data;
   } catch (err) {
-    if (card._taskId === id) card._gitAsked = null;
+    if (card._taskId === id) {
+      card._gitFailed = id;
+      refreshTaskCard(card);
+    }
     throw err;
   }
 }

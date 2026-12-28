@@ -144,3 +144,64 @@ test("the button opens nothing when the refreshed answer is refused, and says so
   await second.context.taskGitOpen(second.card, {});
   assert.deepEqual(second.errors, ["The Git viewer cannot show this project here."]);
 });
+
+const pendingGit = (folders, extra = {}) => ({ state: "pending", origin: "observed", backend: "atlas", extra_folders: [], pending: true, folders, ...extra });
+const settle = () => new Promise((r) => setTimeout(r, 5));
+
+test("a new folder after a refused one asks again once, with no repeat for the same set", async () => {
+  const answers = [{ id: "t1", git: { state: "not_git", origin: "observed", backend: "atlas", extra_folders: [], pending: false, folders: 2 } }];
+  const { context, card, parts, taskRecords, calls } = load({ answer: async () => answers[0] });
+  taskRecords.set("t1", { id: "t1", git: pendingGit(1) });
+  context.paintTaskGit(card, { running: true });
+  await settle();
+  assert.equal(calls.length, 1);
+  assert.equal(parts.gitText.textContent, "Not a Git project");
+  taskRecords.set("t1", { id: "t1", git: pendingGit(3, { state: "not_git" }) });   // a poll brings a changed set, still unresolved
+  context.paintTaskGit(card, { running: true });
+  context.paintTaskGit(card, { running: true });
+  await settle();
+  assert.equal(calls.length, 2, "once per changed observation set");
+});
+
+test("a pending folder beside a resolved project keeps the project and asks once", async () => {
+  const resolved = { id: "t1", git: { ...ok, pending: false, folders: 2 } };
+  const { context, card, parts, taskRecords, calls } = load({ answer: async () => resolved });
+  taskRecords.set("t1", { id: "t1", git: { ...ok, pending: true, folders: 2 } });
+  context.paintTaskGit(card, { running: true });
+  assert.equal(parts.gitText.textContent, "proj on main");
+  assert.equal(parts.gitOpen.disabled, false);
+  context.paintTaskGit(card, { running: true });
+  await settle();
+  assert.deepEqual(calls, ["/api/tasks/t1/git"]);
+});
+
+test("a failed read shows a visible error, does not retry by itself and the button retries", async () => {
+  let fail = true;
+  const { context, card, parts, taskRecords, calls, errors } = load({ answer: async () => { if (fail) throw new Error("timed out"); return { id: "t1", git: { ...ok, pending: false, folders: 1 } }; } });
+  taskRecords.set("t1", { id: "t1", git: pendingGit(1) });
+  const unhandled = [];
+  const onRejection = (e) => unhandled.push(e);
+  process.on("unhandledRejection", onRejection);
+  context.paintTaskGit(card, { running: false });
+  await settle();
+  for (let i = 0; i < 5; i += 1) context.paintTaskGit(card, { running: false });   // polls repaint the card
+  await settle();
+  process.off("unhandledRejection", onRejection);
+  assert.equal(unhandled.length, 0);
+  assert.equal(calls.length, 1, "no retry storm");
+  assert.equal(parts.gitText.textContent, "Could not read the Git project");
+  assert.equal(parts.gitOpen.disabled, false);
+  assert.ok(parts.gitOpen.text.includes("Try again"));
+  fail = false;
+  await context.taskGitOpen(card, {});
+  assert.equal(calls.length, 2);
+  assert.equal(parts.gitText.textContent, "proj on main");
+  assert.equal(errors.length, 0);
+});
+
+test("a refused project is not opened by the button and the answer names no folder", async () => {
+  const { context, card, taskRecords, opened } = load({ answer: async () => ({ id: "t1", git: { state: "protected", backend: "atlas", extra_folders: [], pending: false, folders: 1 } }) });
+  taskRecords.set("t1", { id: "t1", git: ok, parent: { agent_id: "example_agent" } });
+  await context.taskGitOpen(card, {});
+  assert.equal(opened.length, 0);
+});

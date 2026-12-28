@@ -1550,6 +1550,7 @@ _SPANISH = {
     "Send": "Enviar",
     "Open chat": "Abrir chat",
     "First observation": "Primera observación",
+    "Could not read the Git project": "No se pudo leer el proyecto Git",
     "Also used: {count} folder": "También usó: {count} carpeta",
     "Also used: {count} folders": "También usó: {count} carpetas",
     "Open in the Git viewer": "Abrir en el visor de Git",
