@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import sys
 import time
 from datetime import datetime
 from logging.handlers import TimedRotatingFileHandler
@@ -35,6 +36,13 @@ class _RunFileHandler(TimedRotatingFileHandler):
         self._retention_days = retention_days
         self._max_total_bytes = max_total_bytes
         super().__init__(directory / f"{run}.jsonl", when="midnight", utc=False, encoding="utf-8", delay=True)
+
+    def handleError(self, record: logging.LogRecord) -> None:
+        """Report a failed write on stderr with the error type only; the default report prints the message and arguments."""
+        if logging.raiseExceptions and sys.stderr:
+            error = sys.exc_info()[0]
+            kind = error.__name__ if error is not None and isinstance(error.__name__, str) and error.__name__.isidentifier() else "Error"
+            sys.stderr.write(f"logging error: {kind}\n")
 
     def shouldRollover(self, record: logging.LogRecord) -> bool:
         if super().shouldRollover(record):
