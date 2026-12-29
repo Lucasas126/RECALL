@@ -14,7 +14,7 @@ _STATIC = Path(__file__).parent.parent.parent / "src" / "web" / "static"
 
 class ChatListApprovalTests(models_tests.ModelFixture):
     def test_each_chat_reports_how_many_approvals_it_waits_on(self) -> None:
-        with patch.object(self.service._approvals, "pending_counts", return_value={self.chat: 2}):
+        with patch.object(self.service._approvals, "pending_counts_all", return_value={"agent-one": {self.chat: 2}}):
             listed = {c["id"]: c for c in self.service.list_chats("user-one", "agent-one", self.chat)}
         self.assertEqual(listed[self.chat]["pending_approvals"], 2)
 
