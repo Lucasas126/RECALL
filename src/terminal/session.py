@@ -11,7 +11,7 @@ from typing import Callable
 from src.config.models import AgentTerminalConfig, TerminalSettings
 from src.providers.cancellation import GenerationCancelled
 from src.terminal.audit import audit_writable, write_audit
-from src.terminal.backends import Backend, LocalBackend, Result
+from src.terminal.backends import Backend, LocalBackend, Result, SshBackend
 from src.terminal.context import current_run
 from src.terminal.observe import observed_folder
 from src.terminal import powershell
@@ -430,7 +430,7 @@ class TerminalSession:
         run = current_run()
         if run is None or run.task is None or run.observe is None:
             return
-        folder = observed_folder(self.workdir, tool, cwd, path)
+        folder = observed_folder(self.workdir, tool, cwd, path, ssh=isinstance(self.backend, SshBackend))
         if folder is not None:
             run.observe(self.name, folder)
 
