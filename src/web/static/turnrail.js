@@ -109,6 +109,17 @@
     return { turn, originY: origin };
   }
 
+  // What the person wrote in a turn, for the card and the label: only the message text (the `.body` blocks of the bubble). The
+  // attachment players and cards, the edit form, buttons and every other part of the bubble are not text of the message.
+  // A turn with no text at all (a recording or a file alone) gets `fallback(bubble)`, when the page gives one.
+  function turnText(bubble, fallback) {
+    const bodies = bubble?.querySelectorAll ? [...bubble.querySelectorAll(":scope > .body")] : [];
+    // the "[AUDIO] Audio transcription:" heading is a note for the model; a recording without text leaves only that line behind
+    const text = tipText(bodies.map((b) => b.textContent.replace(/^\[AUDIO\] Audio transcription:[ \t]*$/gm, "")).join(" "));
+    if (text || typeof fallback !== "function") return text;
+    return tipText(fallback(bubble));
+  }
+
   // The shortcut keys must not fire while the person types.
   function isTypingTarget(target) {
     if (!target) return false;
@@ -118,7 +129,7 @@
 
   // ------------------------------------------------------------------ DOM (runs only in the page)
   // The rail lives in #messages-wrap, so every pane of the split view (each one is its own page) gets its own, sized by the
-  // pane and not by the window. `labels.nav()` and `labels.mark(n, total, text)` give the translated texts.
+  // pane and not by the window. `labels.nav()` and `labels.mark(n, total, text)` give the translated texts; `labels.media(bubble)` names a turn with no text.
   function mount({ wrap, box, labels }) {
     const doc = wrap.ownerDocument;
     const nav = doc.createElement("nav");
@@ -192,7 +203,7 @@
         });
         nav.replaceChildren(...marks);
         nav.setAttribute("aria-label", labels.nav());
-        for (let i = 0; i < marks.length; i++) marks[i].setAttribute("aria-label", labels.mark(groups[i].from + 1, bubbles.length, tipText(bubbles[groups[i].from].textContent)));
+        for (let i = 0; i < marks.length; i++) marks[i].setAttribute("aria-label", labels.mark(groups[i].from + 1, bubbles.length, turnText(bubbles[groups[i].from], labels.media)));
       }
       paintCurrent();
     }
@@ -236,7 +247,8 @@
       tip.replaceChildren();
       const small = doc.createElement("small");
       small.textContent = `${turn + 1} / ${bubbles.length}`;
-      tip.append(small, doc.createTextNode(tipText(bubbles[turn].textContent)));
+      tip.append(small, doc.createTextNode(turnText(bubbles[turn], labels.media)));
+      mark.setAttribute("aria-label", labels.mark(turn + 1, bubbles.length, turnText(bubbles[turn], labels.media)));   // the text of a live turn can change after the marks were drawn
       tip.dataset.show = "1";
       const centre = markRect.top - wrapRect.top + markRect.height / 2;
       const h = tip.offsetHeight;
@@ -342,7 +354,7 @@
   const api = {
     MIN_TURNS, COLUMN_PX, MIN_MARK_PX, MAX_MARK_PX, MIN_PITCH_PX, MAX_PITCH_PX, TIP_CHARS, REFERENCE_OFFSET_PX,
     DRAG_MIN_STEP_PX, DRAG_MAX_STEP_PX, TAP_SLOP_PX, dragStarted, dragStep, dragTurn, dragAt,
-    shouldShow, markLength, turnSizes, layout, groupSizes, groupOfTurn, turnAtY, currentTurn, stepTurn, tipText, isTypingTarget, mount,
+    shouldShow, markLength, turnSizes, layout, groupSizes, groupOfTurn, turnAtY, currentTurn, stepTurn, tipText, turnText, isTypingTarget, mount,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.TurnRail = api;

@@ -177,3 +177,34 @@ test("a drag past either end moves its origin there, so reversing takes one step
   assert.equal(R.dragAt(5, 100, -2000, step, 20).turn, 0);
   assert.equal(R.dragAt(14, 100, 5000, step, 20).turn, 19);
 });
+
+// A tiny stand-in for a user bubble: a `.body` text and other children that are not message text.
+function fakeBubble(bodies, others = []) {
+  return { querySelectorAll: (selector) => { assert.equal(selector, ":scope > .body"); return bodies.map((textContent) => ({ textContent })); }, others };
+}
+
+test("the card reads only the message text, never players, durations, speeds or edit controls", () => {
+  const bubble = fakeBubble(["Please check the budget"], ["Voice note 0:05", "0:00 / 0:05", "1x", "Edit"]);
+  assert.equal(R.turnText(bubble), "Please check the budget");
+});
+
+test("typed numbers, times and mixed messages are kept", () => {
+  assert.equal(R.turnText(fakeBubble(["Meet at 10:30, 2x per day, 1.5x speed, 0:05"])), "Meet at 10:30, 2x per day, 1.5x speed, 0:05");
+  assert.equal(R.turnText(fakeBubble(["first part", "heard text of the recording"])), "first part heard text of the recording");
+  assert.equal(R.turnText(fakeBubble(["  multi\n\nline   text  "])), "multi line text");
+});
+
+test("the card keeps the 80 character cut", () => {
+  assert.equal(R.turnText(fakeBubble(["z".repeat(200)])), `${"z".repeat(80)}...`);
+});
+
+test("a turn without text uses the page fallback when there is one, otherwise stays empty", () => {
+  const bubble = fakeBubble([]);
+  assert.equal(R.turnText(bubble, () => "voice message"), "voice message");
+  assert.equal(R.turnText(bubble), "");
+  assert.equal(R.turnText(fakeBubble(["  "]), () => "voice message"), "voice message");
+  assert.equal(R.turnText(fakeBubble(["typed"]), () => "voice message"), "typed");
+  assert.equal(R.turnText(null), "");
+  assert.equal(R.turnText(fakeBubble(["[AUDIO] Audio transcription:\n"]), () => "Voice note"), "Voice note");
+  assert.equal(R.turnText(fakeBubble(["note\n[AUDIO] Audio transcription:\nheard"])), "note heard");
+});

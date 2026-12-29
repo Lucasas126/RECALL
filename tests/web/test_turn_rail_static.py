@@ -59,6 +59,12 @@ class TurnRailStaticTests(unittest.TestCase):
         down = re.search(r'"pointerdown", \(event\) => \{(.*?)\n    \}\);', js, re.S).group(1)
         self.assertNotIn("goTo(", down)
 
+    def test_card_text_does_not_read_the_whole_bubble(self) -> None:
+        js = (_STATIC / "turnrail.js").read_text(encoding="utf-8")
+        self.assertNotIn("bubbles[turn].textContent", js)
+        self.assertNotIn("].from].textContent", js)
+        self.assertIn("media: (bubble) =>", _APP)
+
     def test_labels_are_translated(self) -> None:
         from src.utils.i18n import _SPANISH
 
