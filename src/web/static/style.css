@@ -2317,9 +2317,14 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 .dash-cache { display: flex; flex-direction: column; gap: 12px; margin-top: 18px; }
 .dash-section-title { margin: 0; font-size: var(--s1); }
 .dash-cache-intro { margin: 0; }
-.dash-cache-kpis { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
-.dash-kpis-secondary .dash-kpi { padding: 8px 12px; background: none; }
-.dash-kpis-secondary .dash-kpi-value { font-size: var(--s0); }
+.dash-cache-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }   /* eight cards: 4x2 wide, 2x4 on a phone, never an orphan */
+.dash-cache-kpis .dash-kpi { padding: 10px 12px; gap: 2px; }
+.dash-cache-kpis .dash-kpi-label { overflow-wrap: anywhere; }
+.dash-cache-help { font-size: var(--s-1); }
+.dash-cache-help summary { cursor: pointer; }
+.dash-cache-help summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.dash-cache-help dl { margin-top: 8px; }
+.dash-cache-def { font-weight: 400 !important; color: var(--muted); font-size: var(--s-1); }
 .dash-cache-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .dash-cache-row { padding: 10px 0; border-top: 1px solid var(--line); }
 .dash-cache-name { display: block; margin-bottom: 6px; overflow-wrap: anywhere; }
@@ -2331,7 +2336,8 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 .dash-cache-details summary { cursor: pointer; font-size: var(--s-1); }
 .dash-cache-details summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .dash-cache-details .dash-card-title { margin-top: 12px; }
-@media (max-width: 640px) { .dash-cache-fig { grid-template-columns: repeat(2, minmax(0, 1fr)); } .dash-cache-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .dash-cache-fig { grid-template-columns: repeat(2, minmax(0, 1fr)); } .dash-cache-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .dash-cache-kpis .dash-kpi-value { font-size: var(--s0); } }
+@media (max-width: 900px) and (min-width: 641px) { .dash-cache-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 800px) { .dash-net-grid { grid-template-columns: minmax(0, 1fr); } .dash-net-note { margin-left: 0; } }
 @media (max-width: 640px) {
   #dashboard-view { padding: 10px 10px 24px; }

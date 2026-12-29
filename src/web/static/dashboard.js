@@ -159,11 +159,13 @@
 
   // A series or row label "Provider | model": the provider (and the words "model not recorded" or "Other models") are translated,
   // the model id is data and stays as recorded. The two sides are never merged, so the same model on two providers stays two labels.
-  api.isPairLabel = (text) => / \| /.test(text);
+  const PAIR_SEP = " \u00b7 ";
+  api.PAIR_SEP = PAIR_SEP;
+  api.isPairLabel = (text) => text.includes(PAIR_SEP);
   api.translatePair = function translatePair(text, tr) {
-    const at = text.indexOf(" | ");
+    const at = text.indexOf(PAIR_SEP);
     const part = (value) => { try { return tr(value); } catch { return value; } };
-    return `${part(text.slice(0, at))} | ${part(text.slice(at + 3))}`;
+    return `${part(text.slice(0, at))}${PAIR_SEP}${part(text.slice(at + PAIR_SEP.length))}`;
   };
 
   // A table cell that is text: translated when it is a fixed word of the dashboard ("Cache read + write", "First call of a turn"),
@@ -519,16 +521,27 @@
     let tokenMode = "provider";      // "provider" (default) or "model": which breakdown the token and cache charts show
     let lastTokens = null;
 
+    // one short line under each figure (the count it rests on); the full explanations are in the details below the cards
     const CACHE_NOTES = {
-      cache_reuse: (k) => tr("{count} calls with both figures", { count: k.samples }),
-      cache_retention: (k) => tr("Exact basis: previous cache read + write. {count} comparable calls", { count: k.samples }),
-      cache_retention_proxy: (k) => tr("Estimate: previous input as a proxy, no cache write reported. {count} comparable calls", { count: k.samples }),
-      cache_full_losses: (k) => tr("Read 0 of a comparable previous cache. {count} comparable calls", { count: k.samples }),
-      cache_partial_losses: (k) => tr("Less than 95% kept but not 0: provisional threshold. {count} comparable calls", { count: k.samples }),
-      cache_comparable: (k) => tr("Calls with a valid previous cache to compare"),
-      cache_coverage: (k) => tr("Share of calls that reported input and cache read ({count} calls)", { count: k.samples }),
-      cache_write_tokens: (k) => tr("{count} calls reported it", { count: k.samples }),
+      cache_reuse: (k) => tr("n = {count}", { count: k.samples }),
+      cache_retention: (k) => tr("n = {count}", { count: k.samples }),
+      cache_retention_proxy: (k) => tr("n = {count} \u00b7 approximation", { count: k.samples }),
+      cache_full_losses: (k) => tr("of {count}", { count: k.samples }),
+      cache_partial_losses: (k) => tr("of {count} \u00b7 provisional", { count: k.samples }),
+      cache_comparable: () => tr("calls"),
+      cache_coverage: (k) => tr("of {count} calls", { count: k.samples }),
+      cache_write_tokens: (k) => tr("n = {count}", { count: k.samples }),
     };
+    const CACHE_HELP = [
+      ["Reuse", "Cache read over input, weighted, for successful calls that reported both."],
+      ["Retention \u00b7 Claude", "Exact basis: the previous call's cache read + write; only comparable calls."],
+      ["Retention \u00b7 ChatGPT (est.)", "Estimate: the previous call's input as a proxy, because no cache write is reported."],
+      ["Partial losses", "Comparable calls that kept more than 0 but less than 95% of the previous cache; the 95% threshold is provisional."],
+      ["Full losses", "Comparable calls that read 0 from a previous cache that existed."],
+      ["Comparable calls", "Calls whose previous call has a valid cache figure to compare with."],
+      ["Cache coverage", "Share of calls that reported both input and cache read tokens."],
+      ["Cache writes", "Cache write tokens as reported; only some providers report them."],
+    ];
 
     function noteKpi(kpi) {
       const card = kpiCard(kpi);
@@ -566,7 +579,7 @@
         const item = el("li", "dash-cache-row");
         const provider = String(get("Provider"));
         const model = String(get("Model"));
-        item.append(el("strong", "dash-cache-name", api.translatePair(`${provider} | ${model}`, tr)));
+        item.append(el("strong", "dash-cache-name", api.translatePair(`${provider}${PAIR_SEP}${model}`, tr)));
         const grid = el("dl", "dash-cache-fig");
         const add = (name, value, extra) => {
           const box = el("div");
@@ -615,8 +628,14 @@
       title.id = "dash-cache-title";
       cacheBox.append(title, el("p", "dash-net-note dash-cache-intro",
         tr("Chat replies and task workers that finished. Each chat or task keeps its own previous cache, so contexts are never mixed. Retention is an estimate.")));
-      cacheBox.append(kpiRow(pick("cache_reuse", "cache_retention", "cache_retention_proxy", "cache_partial_losses", "cache_full_losses"), "dash-kpis dash-cache-kpis"));
-      cacheBox.append(kpiRow(pick("cache_comparable", "cache_coverage", "cache_write_tokens"), "dash-kpis dash-kpis-secondary"));
+      cacheBox.append(kpiRow(pick("cache_reuse", "cache_retention", "cache_retention_proxy", "cache_partial_losses", "cache_full_losses",
+        "cache_comparable", "cache_coverage", "cache_write_tokens"), "dash-kpis dash-cache-kpis"));
+      const help = el("details", "dash-cache-help");
+      help.append(el("summary", "", tr("How these figures are calculated")));
+      const defs = el("dl", "dash-cache-fig");
+      for (const [name, text] of CACHE_HELP) { const box = el("div"); box.append(el("dt", "", tr(name)), el("dd", "dash-cache-def", tr(text))); defs.append(box); }
+      help.append(defs);
+      cacheBox.append(help);
       cacheBox.append(grid(charts(modeId("cache_retention_provider", "cache_retention_model"), "cache_retention_histogram",
         modeId("cache_reuse_provider", "cache_reuse_model"))));
       const tables = new Map(data.tables.map((table) => [table.id, table]));

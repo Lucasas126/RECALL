@@ -32,6 +32,8 @@ PROVIDER_LABELS: Final = {
     "openrouter": "OpenRouter", "claude_subscription": "Claude subscription", "chatgpt_subscription": "ChatGPT subscription",
     "ollama": "Ollama", "other": "Other",
 }
+SHORT_PROVIDERS: Final = {"openrouter": "OpenRouter", "claude_subscription": "Claude", "chatgpt_subscription": "ChatGPT", "ollama": "Ollama", "other": "Other"}
+PAIR_SEP: Final = " \u00b7 "  # middle dot: neither a provider word nor a model id (ids use letters, digits and _.:@+-/) contains it
 BASIS_LABELS: Final = {"read_write": "Cache read + write", "input_proxy": "Previous input (proxy)"}
 STEP_LABELS: Final = {"new_turn": "First call of a turn", "tool_followup": "Tool follow-up call"}
 CLASS_LABELS: Final = {
@@ -128,8 +130,8 @@ def pair_key(provider: str, model: str | None) -> str:
 
 
 def pair_label(provider: str, model: str | None) -> str:
-    """Provider and model, unambiguous: no provider label contains " | " and a model id cannot contain a space."""
-    return f"{PROVIDER_LABELS.get(provider, provider)} | {model or NO_MODEL}"
+    """Short provider and the FULL model id, unambiguous: no provider word contains the separator and a model id cannot."""
+    return f"{SHORT_PROVIDERS.get(provider, provider.replace('_', ' ').capitalize())}{PAIR_SEP}{model or NO_MODEL}"
 
 
 def _prov_label(provider: str) -> str:
@@ -229,18 +231,18 @@ def cache_section(win, data: Pairs) -> dict:
     reuse_why = "no successful call reported both input and cache read tokens"
     ret_why = "no comparable call in this window"
     kpis = [
-        _kpi("cache_reuse", "Cache reuse (weighted)", t.reuse, "percent", int(t.match_n), reuse_why),
-        _kpi("cache_retention", "Estimated cache retention (cache read + write)", t.retention_rw, "percent", int(t.rw_n),
+        _kpi("cache_reuse", "Reuse", t.reuse, "percent", int(t.match_n), reuse_why),
+        _kpi("cache_retention", "Retention \u00b7 Claude", t.retention_rw, "percent", int(t.rw_n),
              "no comparable call with a cache read and write basis"),
-        _kpi("cache_retention_proxy", "Estimated cache retention (previous input, proxy)", t.retention_px, "percent", int(t.px_n),
+        _kpi("cache_retention_proxy", "Retention \u00b7 ChatGPT (est.)", t.retention_px, "percent", int(t.px_n),
              "no comparable call with a previous input basis"),
-        _kpi("cache_full_losses", "Full cache losses", int(t.full) if t.comparable else None, "count", t.comparable, ret_why),
-        _kpi("cache_partial_losses", "Partial cache losses (provisional)", int(t.partial) if t.comparable else None, "count",
+        _kpi("cache_full_losses", "Full losses", int(t.full) if t.comparable else None, "count", t.comparable, ret_why),
+        _kpi("cache_partial_losses", "Partial losses", int(t.partial) if t.comparable else None, "count",
              t.comparable, ret_why),
         _kpi("cache_comparable", "Comparable calls", t.comparable if t.comparable else None, "count", t.comparable, ret_why),
-        _kpi("cache_coverage", "Calls with cache figures", ratio(t.match_n, t.n, 100) if t.n else None, "percent", int(t.n),
+        _kpi("cache_coverage", "Cache coverage", ratio(t.match_n, t.n, 100) if t.n else None, "percent", int(t.n),
              "no successful call in this window"),
-        _kpi("cache_write_tokens", "Cache write tokens", t.write_sum if t.write_n else None, "tokens", int(t.write_n),
+        _kpi("cache_write_tokens", "Cache writes", t.write_sum if t.write_n else None, "tokens", int(t.write_n),
              "no provider reported cache write tokens"),
     ]
     pairs = data.order
