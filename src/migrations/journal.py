@@ -29,15 +29,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from src.migrations.durable import fsync_dir, fsync_tree, write_text
+from src.migrations.durable import fsync_dir, fsync_file, fsync_tree, write_text
 from src.migrations.errors import MigrationError
 
 JOURNAL_DIR = ".migration-journal"  # reserved name inside every run folder, and at the top of the config tree
 JOURNAL_FILE = "journal.json"
 DATA_DIR = "data"
-FORMAT = 1
+FORMAT = 2
 
-PREPARING, APPLYING, COMMITTED = "preparing", "applying", "committed"
+PREPARING, APPLYING, COMMITTED, ROLLED_BACK = "preparing", "applying", "committed", "rolled_back"
+FINISHED = (COMMITTED, ROLLED_BACK)
 
 
 def _now() -> str:
@@ -72,6 +73,23 @@ def _tree_entries(root: Path, skip: Callable[[str], bool]) -> dict[str, Path]:
     return found
 
 
+def plan_dirs(live: Path, staging: Path, skip: Callable[[str], bool]) -> list[str]:
+    """Folders the swap will create (the staging copy has them, the live tree does not), parents first."""
+    created = []
+    for current, dirs, _files in os.walk(staging, followlinks=False):
+        here = Path(current)
+        if here == staging:
+            dirs[:] = [d for d in dirs if not skip(d)]
+        for name in sorted(dirs):
+            path = here / name
+            if path.is_symlink():
+                continue
+            relative = path.relative_to(staging)
+            if not (live / relative).exists() and not (live / relative).is_symlink():
+                created.append(relative.as_posix())
+    return sorted(created)
+
+
 def plan_config(live: Path, staging: Path, skip: Callable[[str], bool]) -> dict[str, dict]:
     """The config files the swap will add, change or delete, with their before/after fingerprints."""
     live_files, staged = _tree_entries(live, skip), _tree_entries(staging, skip)
@@ -93,7 +111,7 @@ def read(run_dir: Path) -> dict:
     path = run_dir / JOURNAL_DIR / JOURNAL_FILE
     try:
         record = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(record, dict) or record.get("status") not in (PREPARING, APPLYING, COMMITTED):
+        if not isinstance(record, dict) or record.get("status") not in (PREPARING, APPLYING, COMMITTED, ROLLED_BACK):
             raise ValueError("unexpected content")
     except (OSError, ValueError, UnicodeError) as exc:
         raise MigrationError(f"The migration journal {path} is unreadable ({exc}).") from exc
@@ -120,7 +138,7 @@ def unfinished(config_dir: Path, backups_dir: str = ".backups") -> list[tuple[st
     found = []
     for folder in run_folders(config_dir, backups_dir):
         status = status_of(folder)
-        if status not in (COMMITTED, "legacy"):
+        if status not in (*FINISHED, "legacy"):
             found.append((folder.name, status))
     return found
 
@@ -136,8 +154,8 @@ def refuse_unfinished(config_dir: Path, backups_dir: str = ".backups") -> None:
         f"A previous migration run did not finish (backup {name}, journal status: {status}"
         + (f"; {len(runs) - 1} more unfinished" if len(runs) > 1 else "")
         + f"). The original configuration is in {folder} and the original data files in "
-        f"{folder / JOURNAL_DIR / DATA_DIR}. Automatic recovery is not available yet, so RECALL will not "
-        "migrate or start on top of it: restore from those copies, or keep the folders and ask for help. Nothing was changed."
+        f"{folder / JOURNAL_DIR / DATA_DIR}. A dry run never recovers; start RECALL or run `migrate run` to roll the run back "
+        "automatically. Nothing was changed."
     )
 
 
@@ -150,6 +168,11 @@ class Transaction:
         self.folder = backups / name
         self.dir = self.folder / JOURNAL_DIR
         self.record = record
+
+    @classmethod
+    def attach(cls, backups: Path, name: str, record: dict) -> "Transaction":
+        """The transaction of an existing run folder, to finish it (recovery)."""
+        return cls(backups, name, record)
 
     @property
     def data_originals(self) -> Path:
@@ -176,21 +199,48 @@ class Transaction:
             plan[relative] = {"before": before, "after": fingerprint_bytes(text.encode("utf-8")), "migration": migration_id}
             if before is not None:
                 bak = path.with_name(f"{path.name}.bak-m{migration_id.split('_', 1)[0]}")
-                plan[relative]["bak"] = {"path": bak.relative_to(data_dir).as_posix(), "before": fingerprint(bak)}
+                bak_before = fingerprint(bak)  # an existing `.bak` is kept; otherwise the run writes the original bytes
+                plan[relative]["bak"] = {
+                    "path": bak.relative_to(data_dir).as_posix(), "before": bak_before,
+                    "after": before if bak_before is None else bak_before,
+                }
         return plan
 
-    def arm(self, *, config: dict[str, dict], data: dict[str, dict], state_before: dict | None, to_version: int) -> None:
+    def arm(
+        self, *, config: dict[str, dict], data: dict[str, dict], dirs_created: list[str],
+        state_before: dict | None, state_after: dict, to_version: int,
+    ) -> None:
         """Make the copies and the complete plan durable, then mark the run `applying`: the first live change may follow."""
         fsync_tree(self.folder)
         fsync_dir(self.backups)
         self._save(
-            APPLYING, config=config, data=data,
-            state={"before": state_before, "after_version": to_version},
+            APPLYING, config=config, data=data, dirs_created=dirs_created,
+            state={"before": state_before, "after": state_after, "after_version": to_version},
         )
+
+    def sync_changes(self, config_dir: Path, data_dir: Path) -> None:
+        """Make every live file and folder the run changed durable; called before the commit marker."""
+        folders: set[Path] = {config_dir}
+        for root, plan in ((config_dir, self.record["config"]), (data_dir, self.record["data"])):
+            for relative, entry in plan.items():
+                for path in (root / relative, *([root / entry["bak"]["path"]] if entry.get("bak") else [])):
+                    if path.is_file() and not path.is_symlink():
+                        fsync_file(path)
+                    folders.add(path.parent)
+        for relative in self.record["dirs_created"]:
+            folders.add((config_dir / relative).parent)
+            folders.add(config_dir / relative)
+        for folder in sorted(folders):
+            if folder.is_dir():
+                fsync_dir(folder)
 
     def commit(self) -> None:
         """The state file was written: mark the run committed (the only marker that lets the backup rotate)."""
         self._save(COMMITTED, committed_at=_now())
+
+    def rolled_back(self) -> None:
+        """Recovery restored every original: the run is finished and its backup may rotate."""
+        self._save(ROLLED_BACK, rolled_back_at=_now())
 
     def abort(self) -> None:
         """Failed before the first live change: nothing was modified, so the partial run folder is removed."""

@@ -157,49 +157,35 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(read_state(self.config).version, 1)
         self.assert_originals_protected(original, task)
 
-    def test_unfinished_run_refuses_retry_and_dry_run_without_writing(self):
+    def test_unfinished_run_refuses_dry_run_without_writing(self):
         with self.crash_in_state_write(), self.assertRaises(MigrationError):
             self.run_it()
         before = (snapshot(self.config), snapshot(self.data))
-        for dry_run in (False, True):
-            with self.subTest(dry_run=dry_run), self.assertRaises(MigrationError) as caught:
-                self.run_it(dry_run=dry_run)
-            self.assertIn("did not finish", str(caught.exception))
-            self.assertIn(self.record()["backup"], str(caught.exception))
-            self.assertEqual((snapshot(self.config), snapshot(self.data)), before)
-
-    def test_startup_refuses_while_unfinished(self):
-        with self.crash_in_state_write(), self.assertRaises(MigrationError):
-            self.run_it()
-        with patch("src.config.settings.CONFIG_DIR", self.config), patch("src.config.settings.DATA_DIR", self.data), \
-                patch("src.migrations.runner.discover", lambda: self.migrations), \
-                patch("src.migrations.runner.validate_config", no_problems):
-            with self.assertRaises(SystemExit) as caught:
-                runner.migrate_at_startup()
+        with self.assertRaises(MigrationError) as caught:
+            self.run_it(dry_run=True)
         self.assertIn("did not finish", str(caught.exception))
+        self.assertIn(self.record()["backup"], str(caught.exception))
+        self.assertEqual((snapshot(self.config), snapshot(self.data)), before)
 
-    def test_unfinished_is_checked_before_fresh_stamping_and_the_current_version_return(self):
+    def test_dry_run_refuses_before_fresh_stamping_and_the_current_version_return(self):
         with self.crash_in_state_write(), self.assertRaises(MigrationError):
             self.run_it()
         (self.config / "user-a" / "user.yaml").unlink()  # no users left: would be stamped as a fresh install
         with self.assertRaises(MigrationError):
-            self.run_it()
+            self.run_it(dry_run=True)
         self.assertFalse((self.config / ".state-version.json").exists())
         (self.config / ".state-version.json").write_text('{"version": 1, "applied": []}')  # current version
         with self.assertRaises(MigrationError):
-            self.run_it()
-        with self.assertRaises(MigrationError):
             self.run_it(dry_run=True)
 
-    def test_a_retry_never_overwrites_the_original_backup(self):
+    def test_a_retry_after_recovery_never_overwrites_the_original_backup(self):
         with self.crash_in_state_write(), self.assertRaises(MigrationError):
             self.run_it()
         folder = self.journals()[-1]
-        fingerprints = {p: sha(p) for p in folder.rglob("*") if p.is_file()}
-        with self.assertRaises(MigrationError):
-            self.run_it()
-        self.assertEqual({p: sha(p) for p in folder.rglob("*") if p.is_file()}, fingerprints)
-        self.assertEqual(len(self.journals()), 1)
+        fingerprints = {p: sha(p) for p in folder.rglob("*") if p.is_file() and p.name != journal.JOURNAL_FILE}
+        self.run_it()  # recovers the unfinished run, then migrates for real
+        self.assertEqual({p: sha(p) for p in fingerprints}, fingerprints)
+        self.assertEqual([self.record(f)["status"] for f in self.journals()], [journal.ROLLED_BACK, journal.COMMITTED])
 
     def test_begin_refuses_an_existing_run(self):
         backups = self.config / runner.BACKUPS_DIR
@@ -227,13 +213,15 @@ class JournalTests(unittest.TestCase):
         self.assertEqual([self.record(f)["status"] for f in self.journals()], [journal.COMMITTED])
         self.assertEqual(len(self.journals()), 1)
 
-    def test_a_crash_while_preparing_is_unfinished(self):
+    def test_a_crash_while_preparing_is_unfinished_until_recovered(self):
         with patch.object(journal, "fsync_tree", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             self.run_it()
         self.assertEqual(self.record()["status"], journal.PREPARING)
         self.assertEqual(self.task.read_text(), TASK)
         with self.assertRaises(MigrationError):
-            self.run_it()
+            self.run_it(dry_run=True)
+        self.run_it()  # no live file was touched: the partial folder goes, the migration runs
+        self.assertEqual([self.record(f)["status"] for f in self.journals()], [journal.COMMITTED])
 
     def test_unreadable_or_missing_journal_counts_as_unfinished(self):
         self.run_it()

@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from src.migrations import isolation, journal
+from src.migrations import isolation, journal, recovery
 from src.migrations.context import MigrationContext
 from src.migrations.errors import MigrationError
 from src.migrations.registry import Migration, discover
@@ -124,11 +124,16 @@ def _swap_in(staging: Path, live: Path) -> None:
 
 
 def _rotate_backups(config_dir: Path) -> None:
-    """Keep the newest `KEEP_BACKUPS` finished backups; an unfinished run is never removed."""
-    finished = [d for d in journal.run_folders(config_dir, BACKUPS_DIR) if journal.status_of(d) in (journal.COMMITTED, "legacy")]
-    finished.sort(key=lambda d: d.name.rsplit("-", 1)[-1])
-    for old in finished[:-KEEP_BACKUPS]:
-        shutil.rmtree(old)
+    """Keep the newest `KEEP_BACKUPS` committed (or pre-journal) backups and the newest `KEEP_BACKUPS` rolled-back ones.
+
+    An unfinished run is never removed. Rolled-back runs are a separate, bounded pool, so a loop of failing and
+    recovered attempts can neither pile up copies nor push the last good backups out.
+    """
+    folders = journal.run_folders(config_dir, BACKUPS_DIR)
+    for kinds in ((journal.COMMITTED, "legacy"), (journal.ROLLED_BACK,)):
+        pool = sorted((d for d in folders if journal.status_of(d) in kinds), key=lambda d: d.name.rsplit("-", 1)[-1])
+        for old in pool[:-KEEP_BACKUPS]:
+            shutil.rmtree(old)
 
 
 def _remove_stale_staging(config_dir: Path) -> None:
@@ -173,8 +178,20 @@ def _run(
     validate: Callable[[Path, Path], list[str]], *, dry_run: bool,
 ) -> RunResult:
     latest = len(migrations)
+    if dry_run:
+        journal.refuse_unfinished(config_dir, BACKUPS_DIR)  # a dry run never recovers or writes
+    else:
+        done = recovery.recover(
+            config_dir, data_dir, migrations, backups_dir=BACKUPS_DIR, state_file=STATE_FILE,
+            reserved=(LOCK_FILE, BACKUPS_DIR, journal.JOURNAL_DIR, STATE_FILE),
+        )  # under the lock, before the state is read and before every shortcut
+        if done is not None:
+            logger.warning(
+                "Rolled back the unfinished migration run %s (journal status %s): %d file(s) restored, %d removed.",
+                done.run, done.status, len(done.restored), len(done.removed),
+            )
+            _rotate_backups(config_dir)  # keeps a loop of failing attempts bounded
     state = read_state(config_dir)
-    journal.refuse_unfinished(config_dir, BACKUPS_DIR)  # before the newer-version, current-version and fresh-install returns
     if state.version > latest:
         raise MigrationError(
             f"The state in {config_dir} is at version {state.version}, but this RECALL only knows migrations up to "
@@ -236,9 +253,12 @@ def _run(
             _copy_tree(config_dir, backup, exist_ok=True)
             data_plan = transaction.protect_data(data_dir, held)
             config_plan = journal.plan_config(config_dir, staging, lambda n: _skipped(n) or n == STATE_FILE)
+            new_state = State(latest, applied, True)
             transaction.arm(
                 config=config_plan, data=data_plan, to_version=latest,
+                dirs_created=journal.plan_dirs(config_dir, staging, _skipped),
                 state_before=journal.fingerprint(config_dir / STATE_FILE),
+                state_after=journal.fingerprint_bytes(new_state.to_json().encode("utf-8")),
             )
         except Exception as exc:
             transaction.abort()
@@ -249,7 +269,7 @@ def _run(
         try:
             _swap_in(staging, config_dir)
             MigrationContext(config_dir, data_dir, "", held).apply_data_writes()
-            write_state(config_dir, State(latest, applied, True))
+            write_state(config_dir, new_state)
         except Exception as exc:
             raise MigrationError(
                 f"Applying the migrations failed halfway ({type(exc).__name__}: {exc}). The original files are in "
@@ -257,6 +277,7 @@ def _run(
                 "and RECALL will not start until it is recovered."
             ) from exc
         try:
+            transaction.sync_changes(config_dir, data_dir)
             transaction.commit()
         except Exception as exc:
             raise MigrationError(
