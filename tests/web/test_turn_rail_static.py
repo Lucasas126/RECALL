@@ -27,14 +27,27 @@ class TurnRailStaticTests(unittest.TestCase):
         rail = re.search(r"\.turn-rail \{([^}]*)\}", _CSS).group(1)
         self.assertIn("width: 16px", rail)
 
-    def test_touch_hold_shadow_keeps_the_hitbox(self) -> None:
-        held = re.search(r"\.turn-rail\.held \{([^}]*)\}", _CSS).group(1)
-        self.assertIn("inset", held)
-        for forbidden in ("width", "height", "padding", "margin", "right", "top", "bottom"):
-            self.assertNotRegex(held, rf"(^|[\s;]){forbidden}\s*:")
+    def test_halo_is_a_separate_noninteractive_glow_and_the_rail_keeps_its_box(self) -> None:
+        halo = re.search(r"\.turn-halo \{([^}]*)\}", _CSS).group(1)
+        self.assertIn("pointer-events: none", halo)
+        self.assertIn("radial-gradient(ellipse 100% 50% at right center", halo)
+        self.assertIn("width: 30px", halo)
+        self.assertIn("height: 244px", halo)
+        self.assertRegex(_CSS, r'\.turn-halo\[data-state="hover"\] \{ opacity: \.\d+')
+        self.assertRegex(_CSS, r'\.turn-halo\[data-state="held"\] \{ opacity: 1')
+        for rule in re.findall(r"\.turn-rail(?:\.held|:hover)[^{]*\{([^}]*)\}", _CSS):
+            self.assertNotIn("box-shadow", rule)
+            self.assertNotRegex(rule, r"(^|[\s;])(width|height|padding|margin|right|top|bottom)\s*:")
 
-    def test_mouse_hover_is_fainter_than_press_and_click_jumps_once(self) -> None:
-        self.assertRegex(_CSS, r"@media \(hover: hover\) and \(pointer: fine\) \{ \.turn-rail:hover \{ box-shadow: inset")
+    def test_halo_is_cleared_on_release_leave_and_cancel(self) -> None:
+        js = (_STATIC / "turnrail.js").read_text(encoding="utf-8")
+        end = re.search(r"const endHold = \(\) => \{(.*?)\};", js).group(1)
+        self.assertIn('setHalo(hovering ? "hover" : "off")', end)
+        leave = re.search(r'"pointerleave", \(event\) => \{(.*?)\n    \}\);', js, re.S).group(1)
+        self.assertIn('setHalo("off")', leave)
+        self.assertNotIn("goTo(", re.search(r'"pointerdown", \(event\) => \{(.*?)\n    \}\);', js, re.S).group(1))
+
+    def test_mouse_hover_click_jumps_once(self) -> None:
         js = (_STATIC / "turnrail.js").read_text(encoding="utf-8")
         click = re.search(r'nav\.addEventListener\("click", \(event\) => \{(.*?)\n    \}\);', js, re.S).group(1)
         self.assertIn("event.detail !== 0", click)   # only a keyboard click jumps from the click event

@@ -127,7 +127,10 @@
     const tip = doc.createElement("div");
     tip.className = "turn-tip";
     tip.setAttribute("aria-hidden", "true");
-    wrap.append(nav, tip);
+    const halo = doc.createElement("div");   // a soft accent glow at the right edge that follows the pointer; it never takes a touch
+    halo.className = "turn-halo";
+    halo.setAttribute("aria-hidden", "true");
+    wrap.append(nav, tip, halo);
 
     let view = null;            // the chat view being followed
     let bubbles = [];           // user bubbles of the loaded turns
@@ -141,6 +144,18 @@
     let mutations = null;
     let resize = null;
     let shown = -1;             // the turn the card describes
+
+    let hovering = false;       // a mouse is over the rail
+    function moveHalo(y) {
+      const wrapRect = wrap.getBoundingClientRect();
+      const h = halo.offsetHeight;
+      halo.style.top = `${Math.max(0, Math.min(wrapRect.height - h, y - wrapRect.top - h / 2))}px`;
+    }
+    function setHalo(state, y) {
+      if (state === "off") { delete halo.dataset.state; return; }
+      if (y !== undefined) moveHalo(y);
+      halo.dataset.state = state;
+    }
 
     const fine = () => !(root.matchMedia && root.matchMedia("(pointer: coarse)").matches);
 
@@ -236,7 +251,12 @@
       const m = event.target.closest?.(".turn-mark");
       if (m) showTip(groups[Number(m.dataset.group)].from, m);
     });
-    nav.addEventListener("pointerleave", (event) => { if (event.pointerType !== "touch") hideTip(); });
+    nav.addEventListener("pointerleave", (event) => {
+      if (event.pointerType === "touch") return;
+      hovering = false;
+      hideTip();
+      if (!held) setHalo("off");
+    });
     nav.addEventListener("focusin", (event) => {
       const m = event.target.closest?.(".turn-mark");
       if (m && event.target.matches(":focus-visible")) showTip(groups[Number(m.dataset.group)].from, m);
@@ -253,7 +273,7 @@
     // touch and mouse: a press anywhere on the rail only shows the held shadow. A tap on a mark jumps on release; a drag moves the chat
     // turn by turn, relative to the turn that was current when the finger went down (up = earlier, down = later).
     let held = null;            // {id, y, from, turn, onMark, moved}
-    const endHold = () => { held = null; nav.classList.remove("held"); hideTip(); };
+    const endHold = () => { held = null; nav.classList.remove("held"); hideTip(); setHalo(hovering ? "hover" : "off"); };
     const holdTurn = (turn) => {
       const at = groupOfTurn(groups, turn);
       if (at < 0 || !marks[at]) return;
@@ -267,9 +287,12 @@
       held = { id: event.pointerId, y: event.clientY, originY: event.clientY, from: Math.max(0, current), turn: -1, mark: m ? Number(m.dataset.group) : -1, moved: false };
       nav.setPointerCapture?.(event.pointerId);
       nav.classList.add("held");
+      setHalo("held", event.clientY);
     });
     nav.addEventListener("pointermove", (event) => {
+      if (event.pointerType === "mouse" && fine() && !held) { hovering = true; setHalo("hover", event.clientY); }
       if (!held || event.pointerId !== held.id) return;
+      moveHalo(event.clientY);
       if (!held.moved && !dragStarted(event.clientY - held.y)) return;
       held.moved = true;
       const { turn, originY } = dragAt(held.from, held.originY, event.clientY, dragStep(tops.length, track), tops.length);

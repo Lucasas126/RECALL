@@ -1229,8 +1229,11 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 #messages-wrap.has-rail > #messages { padding-right: max(var(--gutter), 20px); }
 .turn-rail { position: absolute; z-index: 5; top: 24px; bottom: 70px; right: var(--rail-right, 0px); width: 16px; display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch; overflow: hidden; touch-action: none; }
 .turn-rail[hidden] { display: none; }
-.turn-rail.held { box-shadow: inset 0 0 10px color-mix(in srgb, var(--accent) 40%, transparent); }   /* a finger or the mouse button is down on the rail: an inward accent, no change of size */
-@media (hover: hover) and (pointer: fine) { .turn-rail:hover { box-shadow: inset 0 0 8px color-mix(in srgb, var(--accent) 16%, transparent); } .turn-rail.held:hover { box-shadow: inset 0 0 10px color-mix(in srgb, var(--accent) 40%, transparent); } }   /* mouse over the rail: a faint one */
+/* The halo: a glow at the right edge of the pane that follows the pointer along the rail. It is not part of the rail (the rail keeps its 16px hitbox) and never takes a pointer. Faint for a mouse over the rail, strong while pressed. */
+.turn-halo { position: absolute; z-index: 4; top: 0; right: var(--rail-right, 0px); width: 30px; height: 244px; pointer-events: none; opacity: 0; transition: opacity var(--ease); background: radial-gradient(ellipse 100% 50% at right center, color-mix(in srgb, var(--accent) 77%, transparent) 0%, color-mix(in srgb, var(--accent) 40%, transparent) 38%, color-mix(in srgb, var(--accent) 12%, transparent) 72%, transparent 100%); }
+.turn-halo[data-state="hover"] { opacity: .45; }
+.turn-halo[data-state="held"] { opacity: 1; }
+#messages-wrap:not(.has-rail) > .turn-halo { display: none; }
 #messages-wrap > .turn-rail > .turn-mark { box-sizing: border-box; flex: none; display: flex; align-items: center; justify-content: flex-end; width: 16px; min-height: 0; margin: 0; padding: 0 3px 0 0; border: 0; border-radius: 0; background: none; cursor: pointer; }
 #messages-wrap > .turn-rail > .turn-mark:hover:not(:disabled) { background: none; border: 0; }
 .turn-mark > span { display: block; flex: none; height: 2px; max-width: 8px; border-radius: 1px; background: var(--line-strong); transition: background var(--ease); }
