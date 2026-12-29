@@ -130,7 +130,7 @@ class GitFieldTests(base.AsyncFixture):
         answers = {"state": "ok", "project": "proj", "branch": "main", "worktree": None, "commit": "a" * 40, "resolved_at": "t"}
         with patch("src.service.task_git.resolve_folder", return_value=answers):
             self.manager.resolve_git(USER, live.task_id, Mock())
-        hint = {"state": "pending", "origin": "observed", "extra_folders": [], "pending": True, "folders": 1}
+        hint = {"state": "pending", "origin": "observed", "extra_folders": [], "pending": True, "folders": 1, "rev": 0}
         self.assertEqual(self.service.get_task(USER, live.task_id)["git"], hint)
         self.assertEqual(self.service.list_tasks(USER, None)["tasks"][0]["git"], hint)
 
@@ -206,3 +206,40 @@ class GitRouteTests(base.AsyncFixture):
             first = self.manager.resolve_git(USER, live.task_id, Mock())
         self.assertEqual([c.args[2] for c in resolve.call_args_list], ["old", "new"])
         self.assertEqual((first["git"]["state"], first["git"]["pending"]), ("not_git", False))
+
+
+class SignalObservedTests(ObservedFolderTests):
+    def sig(self, folder: str, kind: str) -> None:
+        self.manager._observe(USER, self.live.task_id, "box", folder, kind)
+
+    def rev(self) -> int:
+        return int(self.record(self.live.task_id).get("observed_rev") or 0)
+
+    def test_a_signal_is_written_at_once_when_it_moves_folder_and_bumps_the_revision(self) -> None:
+        self.see("a")
+        base = self.rev()
+        self.sig("a", "edit")
+        first = self.rev()
+        self.sig("a", "edit")  # same folder: held for the next flush, no write
+        self.assertEqual(self.rev(), first)
+        self.sig("b", "edit")  # another folder: written now
+        entries = {e["folder"]: e for e in self.observed()}
+        self.assertIn("edit_ts", entries["b"])
+        self.assertGreater(self.rev(), first)
+        self.assertGreater(first, base)
+
+    def test_a_signal_does_not_count_as_a_call_and_old_records_stay_valid(self) -> None:
+        self.see("a", times=2)
+        self.sig("a", "cwd")
+        self.assertEqual(self.observed()[0]["count"], 2)
+        record = self.record(self.live.task_id)
+        record.pop("observed_rev", None)
+        self.assertEqual(self.manager.view(record)["git"]["rev"], 0)
+
+    def test_the_same_folder_signal_after_the_interval_is_flushed_without_a_revision_change(self) -> None:
+        self.sig("a", "edit")
+        before = self.rev()
+        self.sig("a", "edit")
+        with patch("src.service.tasks.monotonic", lambda: self.live_seen_time() + OBSERVE_FLUSH_SECONDS + 1):
+            self.sig("a", "edit")
+        self.assertEqual(self.rev(), before)

@@ -649,7 +649,7 @@ class TaskManager:
             if kind is None:
                 entry[2] += 1
             else:
-                entry[3][kind] = now
+                entry[3][kind] = datetime.now().astimezone().isoformat(timespec="microseconds")  # finer than `now`: order within a second
             moved = kind is not None and live.leaders.get(kind) != (backend, folder)
             if moved:
                 live.leaders[kind] = (backend, folder)

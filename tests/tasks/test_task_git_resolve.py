@@ -158,7 +158,7 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(task_git.resolved_view([raw])["state"], "pending")
         self.assertEqual(task_git.resolved_view([raw])["pending"], True)
         self.assertEqual(task_git.resolved_view([{**raw, "git": {"state": "protected"}}]), {
-            "state": "protected", "origin": "observed", "backend": "atlas", "extra_folders": [], "pending": False, "folders": 1})
+            "state": "protected", "origin": "observed", "backend": "atlas", "extra_folders": [], "pending": False, "folders": 1, "rev": 0})
         self.assertNotIn("folder", task_git.resolved_view([{**raw, "git": {"state": "protected"}}]))
 
     def raw(self, folder="new"):
