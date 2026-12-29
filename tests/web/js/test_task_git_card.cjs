@@ -289,3 +289,21 @@ test("a denied or failed read and a lost grant clear the detail", async () => {
   context.taskGitInvalidateAll();   // grant lost: cards forget, then ask once as listed again
   assert.equal(card._gitDetail, null);
 });
+
+test("a moved deciding signal (rev) asks again for the same folder count, once", async () => {
+  const { context, card, parts, taskRecords, calls } = load({ answer: async () => ({ id: "t1", git: { ...ok, pending: false, folders: 2, rev: 1 } }) });
+  taskRecords.set("t1", { id: "t1", git: pendingGit(2, { rev: 1 }) });
+  context.paintTaskGit(card, { running: true });
+  context.paintTaskGit(card, { running: true });
+  await settle();
+  assert.equal(calls.length, 1);
+  taskRecords.set("t1", { id: "t1", git: pendingGit(2, { rev: 1 }) });   // same folders, same revision: no new read
+  context.paintTaskGit(card, { running: true });
+  await settle();
+  assert.equal(calls.length, 1);
+  taskRecords.set("t1", { id: "t1", git: pendingGit(2, { rev: 2 }) });   // the edit moved to another project
+  context.paintTaskGit(card, { running: true });
+  await settle();
+  assert.equal(calls.length, 2);
+  assert.equal(parts.gitText.textContent, "proj on main");
+});

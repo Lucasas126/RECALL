@@ -9016,7 +9016,7 @@ function paintTaskGit(card, view) {
   }
   const listed = taskRecords.get(card._taskId)?.git;
   if (!listed || !card.open) taskGitClear(card);   // collapsed or no observation: no private detail kept
-  const key = `${card._taskId}:${Number(listed?.folders) || 0}`;
+  const key = `${card._taskId}:${Number(listed?.folders) || 0}:${Number(listed?.rev) || 0}`;
   const wanted = Boolean(listed?.pending || listed?.state === "pending") && card.open && Boolean(card._taskId) && card.isConnected;
   const ask = wanted && card._gitAsked !== key;
   if (ask && card._gitAsked) { card._gitDetail = null; card._gitSeq = (card._gitSeq || 0) + 1; }   // the observed set changed
@@ -9046,7 +9046,7 @@ function paintTaskGit(card, view) {
   parts.gitOpen.append(failed ? tr("Try again") : tr("Open in the Git viewer"));
   parts.gitOpen.disabled = !git.canOpen && !failed;
   parts.gitOpen.title = failed ? tr("Could not read the Git project") : git.refused ? tr(git.refused) : git.state === "pending" ? tr("Looking for the project…") : tr("Uncommitted changes in the folder may include other work.");
-  // one read per expansion and per observed count (`folders`): a changed count asks again and drops the old detail
+  // one read per expansion, per observed count (`folders`) and per move of the deciding signal (`rev`): a change asks again and drops the old detail
   if (ask) taskGitLoad(card, false, key).catch(() => {});
 }
 
@@ -9056,7 +9056,7 @@ function paintTaskGit(card, view) {
 async function taskGitLoad(card, refresh, key = null) {
   const id = card._taskId;
   if (!id) return null;
-  card._gitAsked = key ?? `${id}:${Number(taskRecords.get(id)?.git?.folders) || 0}`;
+  card._gitAsked = key ?? `${id}:${Number(taskRecords.get(id)?.git?.folders) || 0}:${Number(taskRecords.get(id)?.git?.rev) || 0}`;
   const seq = card._gitSeq = (card._gitSeq || 0) + 1;
   const scope = taskGitScope(card);
   const current = () => card._gitSeq === seq && taskGitScope(card) === scope;

@@ -6,6 +6,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 ## Unreleased
 
 - Claude subscription: the account reminder is also removed when Claude Code appends system messages after the user turn. The reminder diagnostics (log events `account reminder removed/leaked/diagnostics failed`) were removed.
+- Tasks: the Git project on a task card now follows what the worker actually does, with no declaration from the model. Per validated Git project the last successful file write or patch wins (and switches when a later one lands in another project), then the explicit working folder of an executed call, then a literal leading `cd <folder> &&` or `git -C <folder>` of a Bash command that succeeded (ignored when ambiguous, dynamic or pointing elsewhere; the command text is never stored), then the most used folder as before. Failed or denied actions never count. On SSH backends a relative working folder is not compared (the remote shell does not start in the working folder) and is skipped. Older task records keep working; the card reads again when the deciding signal moves.
 - Web: the turn rail can be dragged. Press anywhere on the rail (finger or mouse) and drag up or down: the chat moves turn by turn, relative to the turn you started from, with the card following. A tap or click on a mark still jumps on release. A soft accent halo follows the pointer along the right edge, faint on mouse hover and stronger while pressed.
 
 ## 0.14.0 (29 December 2026)
