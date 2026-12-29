@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from src.migrations import delta, isolation, journal, recovery
+from src.migrations import delta, isolation, journal, recovery, restore
 from src.migrations.context import MigrationContext
 from src.migrations.errors import MigrationError
 from src.migrations.registry import Migration, discover
@@ -76,13 +76,13 @@ def _copy_tree(source: Path, target: Path, *, exist_ok: bool = False) -> None:
 
 
 def _rotate_backups(config_dir: Path) -> None:
-    """Keep the newest `KEEP_BACKUPS` committed (or pre-journal) backups and the newest `KEEP_BACKUPS` rolled-back ones.
+    """Keep the newest `KEEP_BACKUPS` committed (or pre-journal) backups and the newest `KEEP_BACKUPS` rolled-back or restored ones.
 
     An unfinished run is never removed. Rolled-back runs are a separate, bounded pool, so a loop of failing and
     recovered attempts can neither pile up copies nor push the last good backups out.
     """
     folders = journal.run_folders(config_dir, BACKUPS_DIR)
-    for kinds in ((journal.COMMITTED, "legacy"), (journal.ROLLED_BACK,)):
+    for kinds in ((journal.COMMITTED, "legacy"), (journal.ROLLED_BACK, journal.RESTORED)):
         pool = sorted((d for d in folders if journal.status_of(d) in kinds), key=lambda d: d.name.rsplit("-", 1)[-1])
         for old in pool[:-KEEP_BACKUPS]:
             shutil.rmtree(old)
@@ -259,6 +259,32 @@ def _run(
             holder.cleanup()
         else:
             shutil.rmtree(staging, ignore_errors=True)
+
+
+_RESERVED = (LOCK_FILE, BACKUPS_DIR, journal.JOURNAL_DIR, STATE_FILE)
+
+
+def list_backups(config_dir: Path) -> tuple[list[restore.BackupInfo], int]:
+    """The backups of `config_dir` with their journal status (read only)."""
+    return restore.list_backups(config_dir, BACKUPS_DIR)
+
+
+def preview_restore(config_dir: Path, data_dir: Path, backup_id: str, migrations: list[Migration] | None = None) -> restore.Preview:
+    """What `restore_backup` would change; writes nothing."""
+    return restore.preview(
+        config_dir, data_dir, backup_id, backups_dir=BACKUPS_DIR, state_file=STATE_FILE, reserved=_RESERVED,
+        check_links=_check_links, migrations=migrations,
+    )
+
+
+def restore_backup(
+    config_dir: Path, data_dir: Path, backup_id: str, *, writers_stopped: bool, migrations: list[Migration] | None = None,
+) -> recovery.Recovery:
+    """Put the originals of one committed run back (offline); see `restore`. Never migrates again."""
+    return restore.restore(
+        config_dir, data_dir, backup_id, writers_stopped=writers_stopped, backups_dir=BACKUPS_DIR, lock_file=LOCK_FILE,
+        state_file=STATE_FILE, reserved=_RESERVED, check_links=_check_links, migrations=migrations,
+    )
 
 
 def migrate_at_startup() -> None:

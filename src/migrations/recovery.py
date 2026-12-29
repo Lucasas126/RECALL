@@ -22,6 +22,7 @@ import re
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable
 
 from src.migrations import delta, journal
 from src.migrations.durable import fsync_dir, write_bytes
@@ -44,7 +45,7 @@ class Recovery:
 def _fail(run: str, why: str, *, changed: bool = False) -> MigrationError:
     tail = "" if changed else f" {_NOTHING}"
     return MigrationError(
-        f"Cannot recover the unfinished migration run {run}: {why}.{tail} The protected originals stay in the run folder; "
+        f"Cannot roll back the migration run {run}: {why}.{tail} The protected originals stay in the run folder; "
         "restore them by hand or ask for help."
     )
 
@@ -274,6 +275,8 @@ def recover(
         )
     run, status = runs[0]
     run_dir = config_dir / backups_dir / run
+    if status == journal.RESTORING:
+        journal.refuse_unfinished(config_dir, backups_dir)  # an interrupted restore is finished by `migrate restore`, never here
     if status == "unreadable":
         entries = list((run_dir / journal.JOURNAL_DIR).iterdir()) if (run_dir / journal.JOURNAL_DIR).is_dir() else None
         if entries == [] and [p.name for p in run_dir.iterdir()] == [journal.JOURNAL_DIR]:
@@ -288,10 +291,36 @@ def recover(
         fsync_dir(run_dir.parent)
         return Recovery(run, status)
 
+    prepared = prepare(run_dir, record, config_dir, data_dir, migrations, backups_dir=backups_dir, state_file=state_file, reserved=reserved)
+    return execute(prepared, config_dir, data_dir, backups_dir, status, journal.Transaction.rolled_back)
+
+
+@dataclass
+class Prepared:
+    run: str
+    run_dir: Path
+    record: dict
+    plan: _Plan
+    items: list[_Item]
+
+
+def prepare(
+    run_dir: Path, record: dict, config_dir: Path, data_dir: Path, migrations: list[Migration], *,
+    backups_dir: str, state_file: str, reserved: tuple[str, ...],
+) -> Prepared:
+    """Validate the journal and verify originals and live files for one run; raises before anything is written."""
+    run = run_dir.name
     plan = _validate(run, record, migrations, reserved, state_file)
     _check_folder_tree(run_dir, run)
-    items = _collect(run_dir, plan, config_dir, data_dir, run, state_file)  # verifies everything, writes nothing
+    return Prepared(run, run_dir, record, plan, _collect(run_dir, plan, config_dir, data_dir, run, state_file))
 
+
+def execute(
+    prepared: Prepared, config_dir: Path, data_dir: Path, backups_dir: str, status: str,
+    finish: Callable[[journal.Transaction], None],
+) -> Recovery:
+    """Put every file of a prepared run back (idempotent, resumable), then call `finish` on its transaction."""
+    plan, items, run = prepared.plan, prepared.items, prepared.run
     result = Recovery(run, status)
     roots = {"config": config_dir, "data": data_dir, "state": config_dir}
     for item in sorted(items, key=lambda i: i.kind == "state"):  # the state file last
@@ -308,5 +337,5 @@ def recover(
     for item in items:
         if item.live.parent.is_dir():
             fsync_dir(item.live.parent)
-    journal.Transaction.attach(config_dir / backups_dir, run, record).rolled_back()
+    finish(journal.Transaction.attach(config_dir / backups_dir, run, prepared.record))
     return result

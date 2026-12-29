@@ -38,7 +38,8 @@ DATA_DIR = "data"
 FORMAT = 2
 
 PREPARING, APPLYING, COMMITTED, ROLLED_BACK = "preparing", "applying", "committed", "rolled_back"
-FINISHED = (COMMITTED, ROLLED_BACK)
+RESTORING, RESTORED = "restoring", "restored"  # an admin restore of a committed run: under way, finished
+FINISHED = (COMMITTED, ROLLED_BACK, RESTORED)
 
 
 def _now() -> str:
@@ -82,7 +83,7 @@ def read(run_dir: Path) -> dict:
     path = run_dir / JOURNAL_DIR / JOURNAL_FILE
     try:
         record = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(record, dict) or record.get("status") not in (PREPARING, APPLYING, COMMITTED, ROLLED_BACK):
+        if not isinstance(record, dict) or record.get("status") not in (PREPARING, APPLYING, COMMITTED, ROLLED_BACK, RESTORING, RESTORED):
             raise ValueError("unexpected content")
     except (OSError, ValueError, UnicodeError) as exc:
         raise MigrationError(f"The migration journal {path} is unreadable ({exc}).") from exc
@@ -121,6 +122,11 @@ def refuse_unfinished(config_dir: Path, backups_dir: str = ".backups") -> None:
         return
     name, status = runs[0]
     folder = config_dir / backups_dir / name
+    if status == RESTORING:
+        raise MigrationError(
+            f"An admin restore of backup {name} did not finish. Finish it with `migrate restore {name}` (offline, with the "
+            "previous RECALL version pinned); nothing starts and nothing is migrated until then. Nothing was changed."
+        )
     raise MigrationError(
         f"A previous migration run did not finish (backup {name}, journal status: {status}"
         + (f"; {len(runs) - 1} more unfinished" if len(runs) > 1 else "")
@@ -221,6 +227,14 @@ class Transaction:
     def rolled_back(self) -> None:
         """Recovery restored every original: the run is finished and its backup may rotate."""
         self._save(ROLLED_BACK, rolled_back_at=_now())
+
+    def restoring(self) -> None:
+        """An admin restore verified everything and is about to put the originals back (resumable from here)."""
+        self._save(RESTORING, restoring_at=_now())
+
+    def restored(self) -> None:
+        """The restore put every original back and made it durable; the backup itself is kept."""
+        self._save(RESTORED, restored_at=_now())
 
     def abort(self) -> None:
         """Failed before the first live change: nothing was modified, so the partial run folder is removed."""

@@ -11,7 +11,7 @@
     python -m src.admin set-secret NAME [--stdin]  /  secret list            (src/admin/credentials.py)
     python -m src.admin task run --user U --agent A --goal "..." [--wait]    (src/admin/tasks.py)
     python -m src.admin name-stale-chats [--user U] [--agent A] [--dry-run]  (src/admin/chat_naming.py)
-    python -m src.admin migrate status|run [--dry-run] [--config-dir D] [--data-dir D]  (src/admin/migrate.py)
+    python -m src.admin migrate status|run|backups|restore ... [--config-dir D] [--data-dir D]  (src/admin/migrate.py)
 
 Passwords are never accepted as arguments (shell history): they are typed twice with
 hidden input, or generated with --generate and printed once. Provider API keys are never
