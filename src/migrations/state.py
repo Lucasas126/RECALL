@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from src.migrations.errors import MigrationError
-from src.utils.files import atomic_write_text
+from src.migrations.durable import write_text
 
 STATE_FILE = ".state-version.json"
 
@@ -51,4 +51,4 @@ def read_state(config_dir: Path) -> State:
 
 
 def write_state(config_dir: Path, state: State) -> None:
-    atomic_write_text(config_dir / STATE_FILE, state.to_json())
+    write_text(config_dir / STATE_FILE, state.to_json())
