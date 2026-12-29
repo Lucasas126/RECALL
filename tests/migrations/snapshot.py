@@ -26,6 +26,10 @@ SNAPSHOT = Path(__file__).with_name("schema_snapshot.json")
 BASELINE = Path(__file__).with_name("schema_baseline.json")  # the schema of the last release; see test_schema_guard
 REVIEWS = Path(__file__).with_name("schema_reviews.json")
 COMMAND = "uv run python -m tests.migrations.snapshot --update"
+TASK_FILE = "<data>/<user>/.tasks/<task id>.json"
+# Schemas that are not derived from the code of a release: the baseline keeps what a reviewer wrote (for the task record,
+# the wake state `held` that versions up to 0.13 left on disk) and `--rebaseline` never overwrites them.
+HAND_MODELLED = {TASK_FILE: "task records are plain dicts in the code; the model is hand-kept and keeps the historical wake state `held`"}
 
 
 class TaskWake(BaseModel):
@@ -78,8 +82,11 @@ def main(argv: list[str]) -> int:
         print(f"wrote {SNAPSHOT}")
         return 0
     if len(argv) == 2 and argv[0] == "--rebaseline":
-        # only on a release: run it from a checkout of that release tag, never to make a failing guard pass
-        text = json.dumps({"release": argv[1], "schemas": current()}, indent=2, sort_keys=True, ensure_ascii=False)
+        # only on a release: run it from an archive of that release tag (docs/architecture/migrations.md), never to make a failing guard pass
+        schemas = current()
+        if BASELINE.exists():  # hand-modelled entries are kept as the reviewers left them
+            schemas.update({name: json.loads(BASELINE.read_text(encoding="utf-8"))["schemas"][name] for name in HAND_MODELLED})
+        text = json.dumps({"release": argv[1], "hand_modelled": HAND_MODELLED, "schemas": schemas}, indent=2, sort_keys=True, ensure_ascii=False)
         BASELINE.write_text(text + "\n", encoding="utf-8")
         print(f"wrote {BASELINE} for release {argv[1]}")
         return 0

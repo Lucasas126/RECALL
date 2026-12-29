@@ -1,5 +1,8 @@
 {
-  "release": "0.13.2",
+  "hand_modelled": {
+    "<data>/<user>/.tasks/<task id>.json": "task records are plain dicts in the code; the model is hand-kept and keeps the historical wake state `held`"
+  },
+  "release": "0.14.0",
   "schemas": {
     "<chat>.approval.json": {
       "additionalProperties": false,

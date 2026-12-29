@@ -99,7 +99,8 @@ class BaselineGuardTests(unittest.TestCase):
 
     def test_baseline_is_a_release(self):
         self.assertRegex(self.baseline["release"], r"^\d+\.\d+\.\d+$")
-        self.assertEqual(set(self.baseline), {"release", "schemas"})
+        self.assertEqual(set(self.baseline), {"release", "hand_modelled", "schemas"})
+        self.assertEqual(self.baseline["hand_modelled"], snapshot.HAND_MODELLED)
 
     def test_every_incompatibility_is_reviewed(self):
         keys = {(r["file"], r["field"], r["kind"]) for r in self.reviews["reviews"]}
