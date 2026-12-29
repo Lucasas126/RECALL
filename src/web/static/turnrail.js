@@ -141,6 +141,8 @@
     const halo = doc.createElement("div");   // a soft accent glow at the right edge that follows the pointer; it never takes a touch
     halo.className = "turn-halo";
     halo.setAttribute("aria-hidden", "true");
+    const glow = doc.createElement("i");     // the gradient: centred on the pointer, never moved to stay inside; `halo` clips what falls outside the pane
+    halo.append(glow);
     wrap.append(nav, tip, halo);
 
     let view = null;            // the chat view being followed
@@ -159,8 +161,7 @@
     let hovering = false;       // a mouse is over the rail
     function moveHalo(y) {
       const wrapRect = wrap.getBoundingClientRect();
-      const h = halo.offsetHeight;
-      halo.style.top = `${Math.max(0, Math.min(wrapRect.height - h, y - wrapRect.top - h / 2))}px`;
+      glow.style.top = `${y - wrapRect.top - glow.offsetHeight / 2}px`;
     }
     function setHalo(state, y) {
       if (state === "off") { delete halo.dataset.state; return; }
