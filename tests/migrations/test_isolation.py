@@ -21,10 +21,13 @@ HELD_TASK = json.dumps({"id": "task-0001", "wake": {"state": "held"}}) + "\n"
 def snapshot(root: Path) -> dict:
     """Every path under `root` (links not followed) with a content hash, or the link target."""
     result = {}
+    skip = {".migrate.lock"}  # the runner may create its own lock file before it refuses
     for current, dirs, files in os.walk(root, followlinks=False):
         for name in dirs + files:
             path = Path(current) / name
             key = str(path.relative_to(root))
+            if key in skip:
+                continue
             if path.is_symlink():
                 result[key] = "-> " + os.readlink(path)
             elif path.is_file():
@@ -47,6 +50,7 @@ class IsolationTests(unittest.TestCase):
         (self.data / "user-a" / ".tasks" / "task-0001.json").write_text(HELD_TASK)
         (self.data / "user-a" / "nova").mkdir()
         self._user(self.outside / "user-x")
+        self.outside_before = snapshot(self.outside)
 
     @staticmethod
     def _user(folder: Path) -> None:
@@ -79,11 +83,6 @@ class IsolationTests(unittest.TestCase):
         self.assertNotIn("gold", (self.config / "user-a" / "preferences.json").read_text())
         self.assertIn("pending", (self.data / "user-a" / ".tasks" / "task-0001.json").read_text())
 
-    def test_relative_link_inside_the_tree_is_allowed(self):
-        (self.config / "user-a" / "prefs-link.json").symlink_to("preferences.json")
-        self.assertEqual(len(self.run_it().applied), 3)
-        self.assertTrue((self.config / "user-a" / "prefs-link.json").is_symlink())
-
     def test_root_folders_may_be_links(self):
         real = self.base / "real-config"
         self.config.rename(real)
@@ -110,6 +109,41 @@ class IsolationTests(unittest.TestCase):
         agents.rmdir()
         agents.symlink_to(self.outside / "user-x" / "agents")
         self.assert_refused(mention="agents")
+
+    def test_relative_alias_of_a_user_folder_is_refused(self):
+        (self.config / "user-b").symlink_to("user-a")
+        self.assert_refused(mention="user-b")
+
+    def test_relative_alias_of_agents_folder_is_refused(self):
+        (self.config / "user-a" / "agents-old").symlink_to("agents")
+        self.assert_refused(mention="agents-old")
+
+    def test_relative_link_to_a_migrated_file_is_refused(self):
+        (self.config / "user-a" / "agents" / "sage.yaml").symlink_to("nova.yaml")
+        self.assert_refused(mention="sage.yaml")
+
+    def test_link_through_a_folder_link_is_refused(self):
+        (self.config / "user-a" / "docs").mkdir()
+        (self.config / "user-a" / "docs" / "note.txt").write_text("x")
+        (self.config / "user-a" / "d2").symlink_to("docs")
+        (self.config / "user-a" / "note-link.txt").symlink_to("d2/note.txt")
+        self.assert_refused(mention="d2")
+
+    def test_link_to_the_state_file_is_refused(self):
+        (self.config / "user-a" / "note.txt").symlink_to("../" + STATE_FILE)
+        (self.config / STATE_FILE).write_text('{"version": 0, "applied": []}\n')
+        self.assert_refused(mention="note.txt")
+
+    def test_link_into_backups_is_refused(self):
+        (self.config / runner.BACKUPS_DIR).mkdir()
+        (self.config / runner.BACKUPS_DIR / "x.txt").write_text("x")
+        (self.config / "user-a" / "note.txt").symlink_to("../" + runner.BACKUPS_DIR + "/x.txt")
+        self.assert_refused(mention="note.txt")
+
+    def test_relative_link_to_a_plain_unmigrated_file_is_allowed(self):
+        (self.config / "user-a" / "notes.txt").write_text("x")
+        (self.config / "user-a" / "notes-link.txt").symlink_to("notes.txt")
+        self.assertEqual(len(self.run_it().applied), 3)
 
     def test_link_to_a_file_is_refused(self):
         prefs = self.config / "user-a" / "preferences.json"
@@ -196,6 +230,30 @@ class IsolationTests(unittest.TestCase):
         agent.rmdir()
         agent.symlink_to(self.outside)
         self.assert_refused(mention="nova")
+
+    def test_non_user_data_entries_are_skipped_like_the_migration_does(self):
+        (self.data / "not a user").mkdir()
+        (self.data / "not a user" / ".tasks").symlink_to(self.outside)
+        (self.data / "user-a" / ".tasks" / "notes.txt").symlink_to(self.outside)
+        self.assertEqual(len(self.run_it().applied), 3)
+        self.assertEqual(snapshot(self.outside), self.outside_before)
+
+    def test_task_traversal_is_the_guarded_one(self):
+        from src.migrations.isolation import task_files
+        (self.data / "not a user" / ".tasks").mkdir(parents=True)
+        (self.data / "not a user" / ".tasks" / "t.json").write_text("{}")
+        self.assertEqual([p.name for p in task_files(self.data)], ["task-0001.json"])
+
+    def test_link_is_refused_again_after_the_migrations_ran(self):
+        # a link created while the staging copy was being migrated must still stop the real swap
+        def validate(config_dir, data_dir):
+            (self.config / "user-a" / "late.json").symlink_to(self.outside / "user-x" / "preferences.json")
+            return []
+        before = snapshot(self.outside)
+        with self.assertRaises(MigrationError):
+            run_pending(self.config, self.data, migrations=discover(), validate=validate)
+        self.assertEqual(snapshot(self.outside), before)
+        self.assertFalse((self.config / runner.BACKUPS_DIR).exists())
 
     def test_media_inside_agent_data_is_not_inspected(self):
         (self.data / "user-a" / "nova" / "media").mkdir()

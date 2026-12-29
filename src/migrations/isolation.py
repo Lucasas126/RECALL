@@ -4,11 +4,14 @@ A symbolic link that leaves a tree (an absolute link to another user's folder, a
 the staging copy, the backups or a migration write into someone else's files, even in a dry run, because the copy
 keeps links as links. Such a tree is refused before anything is written.
 
-- Config tree: it is small and copied anyway, so every entry is checked. Only relative links that stay inside the
-  tree are allowed; the bookkeeping names (lock, state file, `.backups/` and its folders, staging leftovers) must be
-  real files and folders.
-- Data tree: it can be huge, so only what the migrations touch is checked: the user folders, their `.tasks` folder
-  and the task files, and the agent folders. Nothing below an agent folder is inspected.
+- Config tree: it is small and copied anyway, so every entry is checked, fail closed. Links are refused where the
+  migrations work (user folders, `agents/` and everything in it, `user.yaml`, `preferences.json`) and as aliases of
+  those. Any other link must be relative and, resolved for real (every intermediate link followed), end at a regular
+  file inside the tree that is not bookkeeping (lock, state file, `.backups/`, staging) nor a migrated path; a link
+  that cannot be resolved is refused. The bookkeeping names must be real files and folders.
+- Data tree: it can be huge, so only what the migrations touch is checked, with the same traversal the migrations
+  use (`task_files`): user folders, their `.tasks` folder and its `*.json` files, plus the agent folders. Nothing
+  below an agent folder is inspected.
 - The roots themselves may be links (a mounted volume, a shared folder): they are resolved once and trusted.
 """
 
@@ -51,27 +54,53 @@ def _inside(target: Path, root: Path) -> bool:
     return target == root or root in target.parents
 
 
-def check_config_tree(config_dir: Path, skip: tuple[str, ...]) -> None:
-    """Every entry of the config tree (top-level names in `skip` apart) is a real file or folder, or a relative link
-    that resolves inside the tree."""
+def _migrated(parts: tuple[str, ...]) -> bool:
+    """Is this path, relative to the config folder, one the migrations read or write?"""
+    # a top-level name (a user folder; a link to a top-level file is refused too), or inside a user folder the
+    # files and the folder the migrations touch
+    return len(parts) == 1 or parts[1] in ("user.yaml", "preferences.json", "agents")
+
+
+def check_config_tree(config_dir: Path, skip: tuple[str, ...], staging_prefix: str = ".migrating-") -> None:
+    """Fail closed on every link of the config tree that is not a plainly harmless relative file link."""
     root = config_dir.resolve()
     for current, dirs, files in os.walk(config_dir, followlinks=False):
         here = Path(current)
         if here == config_dir:
-            dirs[:] = [d for d in dirs if d not in skip and not d.startswith(".migrating-")]
+            dirs[:] = [d for d in dirs if d not in skip and not d.startswith(staging_prefix)]
+            files[:] = [f for f in files if f not in skip]
         for name in dirs + files:
             path = here / name
-            if here == config_dir and name in skip:
-                continue
             if not _link(path):
                 continue
-            target = os.readlink(path)
-            if os.path.isabs(target):
+            relative = path.relative_to(config_dir).parts
+            if _migrated(relative):
+                raise _refuse(path, "is a symbolic link where migrations work")
+            if os.path.isabs(os.readlink(path)):
                 raise _refuse(path, "is an absolute symbolic link")
-            if not _inside(Path(os.path.normpath(here.resolve() / target)), root):
+            try:
+                target = path.resolve(strict=True)
+            except (OSError, RuntimeError):
+                raise _refuse(path, "is a symbolic link that cannot be resolved") from None
+            if not _inside(target, root) or target == root:
                 raise _refuse(path, "is a symbolic link that leaves the configuration folder")
-            if not path.exists():
-                raise _refuse(path, "is a symbolic link to nothing")
+            inner = target.relative_to(root).parts
+            if not target.is_file():
+                raise _refuse(path, "is a symbolic link to something that is not a regular file")
+            if inner[0] in skip or inner[0].startswith(staging_prefix) or _migrated(inner):
+                raise _refuse(path, "is a symbolic link into bookkeeping or into files migrations change")
+
+
+def task_files(data_dir: Path):
+    """`<data_dir>/<user>/.tasks/*.json`, sorted: the one traversal shared by migrations and the guard."""
+    if not data_dir.is_dir():
+        return
+    for user in sorted(data_dir.iterdir()):
+        if not _ID_RE.match(user.name):
+            continue
+        folder = user / ".tasks"
+        if folder.is_dir():
+            yield from sorted(folder.glob("*.json"))
 
 
 def check_data_tree(data_dir: Path) -> None:
@@ -85,13 +114,11 @@ def check_data_tree(data_dir: Path) -> None:
             raise _refuse(user, "is a symbolic link")
         if not user.is_dir():
             continue
-        tasks = user / ".tasks"
-        if _link(tasks):
-            raise _refuse(tasks, "is a symbolic link")
-        if tasks.is_dir():
-            for record in tasks.glob("*.json"):
-                if _link(record):
-                    raise _refuse(record, "is a symbolic link")
+        if _link(user / ".tasks"):
+            raise _refuse(user / ".tasks", "is a symbolic link")
         for agent in user.iterdir():
             if _ID_RE.match(agent.name) and _link(agent):
                 raise _refuse(agent, "is a symbolic link")
+    for record in task_files(data_dir):
+        if _link(record):
+            raise _refuse(record, "is a symbolic link")

@@ -137,6 +137,12 @@ def _remove_stale_staging(config_dir: Path) -> None:
         shutil.rmtree(entry, ignore_errors=True)
 
 
+def _check_links(config_dir: Path, data_dir: Path) -> None:
+    isolation.check_bookkeeping(config_dir, LOCK_FILE, STATE_FILE, BACKUPS_DIR, STAGING_PREFIX)
+    isolation.check_config_tree(config_dir, _SKIP, STAGING_PREFIX)
+    isolation.check_data_tree(data_dir)
+
+
 def run_pending(
     config_dir: Path, data_dir: Path, *,
     migrations: list[Migration] | None = None,
@@ -153,9 +159,6 @@ def run_pending(
     latest = len(migrations)
     # links that leave a tree are refused before anything is written: no lock file, staging, backup or swap
     isolation.check_bookkeeping(config_dir, LOCK_FILE, STATE_FILE, BACKUPS_DIR, STAGING_PREFIX)
-    if config_dir.is_dir() and read_state(config_dir).version < latest:
-        isolation.check_config_tree(config_dir, _SKIP)
-        isolation.check_data_tree(data_dir)
     if not config_dir.is_dir():
         if dry_run:
             return RunResult(0, latest, fresh=True, dry_run=True)
@@ -186,6 +189,7 @@ def _run(
             logger.info("Fresh install: state stamped at version %d.", latest)
         return RunResult(0, latest, fresh=True, dry_run=dry_run)
 
+    _check_links(config_dir, data_dir)  # under the lock, before any staging, backup or swap
     pending = migrations[state.version:]
     result = RunResult(state.version, latest, dry_run=dry_run)
     if dry_run:
@@ -221,6 +225,7 @@ def _run(
         result.data_files = len(held)
         if dry_run:
             return result
+        _check_links(config_dir, data_dir)  # again: the trees may have changed while the migrations ran
         backup = config_dir / BACKUPS_DIR / f"pre-v{state.version}-{stamp}"
         _copy_tree(config_dir, backup)
         result.backup = backup
