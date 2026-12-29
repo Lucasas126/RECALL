@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -232,6 +233,51 @@ class JournalTests(unittest.TestCase):
         (folder / journal.JOURNAL_DIR / journal.JOURNAL_FILE).unlink()
         with self.assertRaises(MigrationError):
             self.run_it()
+
+    def lose_the_journal(self):
+        folder = self.journals()[-1]
+        shutil.rmtree(folder / journal.JOURNAL_DIR)
+        return folder
+
+    def test_losing_the_whole_journal_folder_is_not_a_finished_legacy_backup(self):
+        for crash, version in (("state", 0), ("commit", 1)):  # the task is written; the state is old, then current
+            with self.subTest(crash=crash):
+                self.setUp()
+                patcher = self.crash_in_state_write() if crash == "state" else patch.object(journal.Transaction, "commit", side_effect=KeyboardInterrupt)
+                with patcher, self.assertRaises((MigrationError, KeyboardInterrupt)):
+                    self.run_it()
+                folder = self.lose_the_journal()
+                self.assertIn("pending", self.task.read_text())  # the migrated task is already on disk
+                self.assertEqual(read_state(self.config).version, version)
+                self.assertEqual(journal.status_of(folder), "unreadable")
+                self.assertEqual(journal.unfinished(self.config), [(folder.name, "unreadable")])
+                before = (snapshot(self.config), snapshot(self.data))
+                for kwargs in ({"dry_run": True}, {}):
+                    with self.assertRaises(MigrationError) as caught:
+                        self.run_it(**kwargs)
+                    self.assertIn(folder.name, str(caught.exception))
+                    self.assertEqual((snapshot(self.config), snapshot(self.data)), before)
+                self.assertTrue(folder.is_dir())
+
+    def test_a_run_folder_that_lost_its_journal_is_never_rotated_or_restored(self):
+        for number in range(1, 5):
+            self.run_it([make(n) for n in range(1, number + 1)])
+        lost = self.lose_the_journal()  # the newest committed run
+        runner._rotate_backups(self.config)
+        self.assertTrue(lost.is_dir())
+        with self.assertRaises(MigrationError) as caught:
+            runner.restore_backup(self.config, self.data, lost.name, writers_stopped=True, migrations=[make(n) for n in range(1, 5)])
+        self.assertIn("unreadable", str(caught.exception))
+        self.assertEqual(runner.list_backups(self.config)[0][-1].status, "unreadable")
+
+    def test_a_folder_with_neither_marker_nor_journal_is_still_a_legacy_backup(self):
+        legacy = self.config / runner.BACKUPS_DIR / "pre-v0-20200101T000000000000"
+        legacy.mkdir(parents=True)
+        self.assertEqual(journal.status_of(legacy), "legacy")
+        self.assertEqual(journal.unfinished(self.config), [])
+        self.assertTrue((self.journals()[0] / journal.RUN_MARKER).exists() is False)
+        self.run_it()
+        self.assertTrue((self.journals()[-1] / journal.RUN_MARKER).is_file())
 
     def test_unfinished_lists_the_runs(self):
         self.assertEqual(journal.unfinished(self.config), [])

@@ -17,7 +17,10 @@ migrated" and "changed by someone else" apart without reading the copies. Status
 
 A run left in `preparing` or `applying`, or with an unreadable journal, is unfinished: the runner refuses to start
 and to dry-run until it is recovered, and the rotation never removes it. The copies and the journal are written once,
-under the migration lock, and never overwritten. A backup folder without a journal is a legacy (already finished) one.
+under the migration lock, and never overwritten. Every run folder this RECALL creates starts with a small marker file
+(`.migration-run`, next to the journal folder, durable before anything else) so that a run folder which lost its whole
+journal folder is still recognised as one of these runs: it reads as `unreadable` (unfinished, refused, never rotated),
+not as finished. Only a backup folder with neither marker nor journal is a legacy (made before journals, finished) one.
 """
 
 from __future__ import annotations
@@ -34,6 +37,7 @@ from src.migrations.durable import fsync_dir, fsync_file, fsync_tree, write_text
 from src.migrations.errors import MigrationError
 
 JOURNAL_DIR = ".migration-journal"  # reserved name inside every run folder, and at the top of the config tree
+RUN_MARKER = ".migration-run"  # written first in every run folder: tells a run of this format from a legacy backup
 JOURNAL_FILE = "journal.json"
 DATA_DIR = "data"
 FORMAT = 2
@@ -91,9 +95,13 @@ def read(run_dir: Path) -> dict:
     return record
 
 
+def _exists(path: Path) -> bool:
+    return path.exists() or path.is_symlink()
+
+
 def status_of(run_dir: Path) -> str | None:
     """`committed`, `applying`, `preparing`; `legacy` for a backup made before journals; `unreadable` when damaged."""
-    if not (run_dir / JOURNAL_DIR).exists() and not (run_dir / JOURNAL_DIR).is_symlink():
+    if not _exists(run_dir / JOURNAL_DIR) and not _exists(run_dir / RUN_MARKER):
         return "legacy"
     try:
         return read(run_dir)["status"]
@@ -251,6 +259,7 @@ def begin(
         raise MigrationError(f"Backup {name} already exists in {backups}; it is never overwritten.")
     backups.mkdir(exist_ok=True)
     folder.mkdir()
+    write_text(folder / RUN_MARKER, f"{FORMAT}\n")  # before the journal folder: losing the journal must not read as legacy
     (folder / JOURNAL_DIR).mkdir()
     record = {
         "format": FORMAT, "backup": name, "from_version": from_version, "to_version": to_version,
