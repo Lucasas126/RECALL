@@ -58,7 +58,7 @@ def build(root: Path) -> tuple[Path, Path, list]:
         for index in range(count):
             chat_id = f"20260101-{index // 3600:02d}{index // 60 % 60:02d}{index % 60:02d}-{index:06x}"
             lines = [{"role": "user", "content": f"question {index}", "ts": "2026-01-01T10:00:00+00:00"},
-                     {"role": "assistant", "content": f"answer {index}", "ts": "2026-01-01T10:00:05+00:00"}]
+                     {"role": "assistant", "content": f"answer {index} " + "x" * 6000, "ts": "2026-01-01T10:00:05+00:00"}]
             (folder / f"{chat_id}.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
             if index % 40 == 0:
                 (folder / f"{chat_id}.unread.json").write_text('{"since": "2026-01-01T10:00:05+00:00"}\n', encoding="utf-8")
