@@ -191,7 +191,7 @@ class ViewTests(unittest.TestCase):
     def test_the_ordinary_view_is_a_hint_without_names_or_metadata(self) -> None:
         raw = [self.entry("secret-a", 3), self.entry("secret-b", 1, state="protected")]
         self.assertEqual(task_git.view(raw), {"state": "pending", "origin": "observed", "extra_folders": [],
-                                              "pending": True, "folders": 2})
+                                              "pending": True, "folders": 2, "rev": 0})
         for word in ("secret", "atlas", "main", "0123"):
             self.assertNotIn(word, repr(task_git.view(raw)))
 
