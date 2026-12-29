@@ -9,6 +9,7 @@ from pathlib import Path
 import yaml
 
 from src.migrations.context import MigrationContext
+from src.migrations.errors import MigrationError
 
 
 def _migration(name: str):
@@ -50,7 +51,7 @@ class FirstMigrationsTests(unittest.TestCase):
     def test_dream_off_clears_the_trigger_and_keeps_comments(self):
         path = self.agent("id: nova\nname: Nova\ndream:\n  # nightly\n  enabled: false\n  every_hours: 6\n  max_minutes: 8\n")
         summary = self.run_twice("0002_dream_schedule_enabled")
-        self.assertEqual(summary["agent_files_rewritten_without_comments"], 0)
+        self.assertEqual(summary, {"agent_files_changed": 1})
         self.assertEqual(path.read_text(), "id: nova\nname: Nova\ndream:\n  # nightly\n  max_minutes: 8\n")
 
     def test_dream_on_only_drops_the_key(self):
@@ -59,11 +60,75 @@ class FirstMigrationsTests(unittest.TestCase):
         self.assertEqual(yaml.safe_load(path.read_text())["dream"], {"daily_at": "22:30"})
         self.assertIn("terminal: {}", path.read_text())
 
-    def test_dream_flow_style_falls_back_to_a_rewrite(self):
-        path = self.agent("id: nova\nname: Nova\ndream: {enabled: false, cron: '0 22 * * *', tools: [web]}\n")
+    def dream_case(self, before: str, after: str) -> None:
+        path = self.agent(before)
         summary = self.run_twice("0002_dream_schedule_enabled")
-        self.assertEqual(summary["agent_files_rewritten_without_comments"], 1)
-        self.assertEqual(yaml.safe_load(path.read_text())["dream"], {"tools": ["web"]})
+        self.assertEqual(summary, {"agent_files_changed": 1})
+        self.assertEqual(path.read_bytes().decode(), after)
+
+    def test_dream_flow_style_keeps_everything_else(self):
+        self.dream_case(
+            "# top\nid: nova  # who\ndream: {enabled: false, cron: '0 22 * * *', tools: [web]}  # end\nname: 'Nova'\n",
+            "# top\nid: nova  # who\ndream: {tools: [web]}  # end\nname: 'Nova'\n",
+        )
+
+    def test_dream_flow_style_last_and_only_pair(self):
+        self.dream_case("dream: {tools: [web], enabled: true}\n", "dream: {tools: [web]}\n")
+        self.setUp()
+        self.dream_case("dream: { enabled: true }\nname: Nova\n", "dream: {  }\nname: Nova\n")
+
+    def test_dream_empty_remaining_block_becomes_empty_mapping_and_keeps_comments(self):
+        self.dream_case(
+            "id: nova\ndream:  # schedule\n  # why\n  enabled: false\n  every_hours: 6  # six\nname: Nova\n",
+            "id: nova\ndream: {}  # schedule\n  # why\nname: Nova\n",
+        )
+
+    def test_dream_quoted_keys(self):
+        self.dream_case(
+            "'dream':\n  \"enabled\": false\n  'cron': '0 22 * * *'\n  \"max_minutes\": 8\n",
+            "'dream':\n  \"max_minutes\": 8\n",
+        )
+
+    def test_dream_comments_outside_and_inside(self):
+        self.dream_case(
+            "# header\nid: nova\n\n# before dream\ndream:\n  # first\n  enabled: true  # drop me\n"
+            "  # second\n  daily_at: '22:30'\n\n# after\nterminal: {}\n",
+            "# header\nid: nova\n\n# before dream\ndream:\n  # first\n  # second\n  daily_at: '22:30'\n\n# after\nterminal: {}\n",
+        )
+
+    def test_dream_crlf_is_preserved(self):
+        self.dream_case(
+            "id: nova\r\ndream:\r\n  enabled: false\r\n  cron: '0 1 * * *'\r\n  tools: [web]\r\nname: Nova\r\n",
+            "id: nova\r\ndream:\r\n  tools: [web]\r\nname: Nova\r\n",
+        )
+
+    def test_dream_multiline_value_of_a_dropped_key(self):
+        self.dream_case(
+            "dream:\n  enabled: false\n  cron: >-\n    0 22\n    * * *\n  tools:\n    - web\nafter: 1\n",
+            "dream:\n  tools:\n    - web\nafter: 1\n",
+        )
+
+    def test_anchors_elsewhere_are_kept(self):
+        self.dream_case(
+            "base: &b {tools: [web]}\nother: *b\ndream:\n  enabled: false\n  every_hours: 6\n  tools: [web]\n",
+            "base: &b {tools: [web]}\nother: *b\ndream:\n  tools: [web]\n",
+        )
+
+    def test_unsafe_files_stop_before_any_write(self):
+        good = self.agent("id: nova\ndream:\n  enabled: true\n  every_hours: 6\n")
+        other = self.config / "user-a" / "agents" / "sage.yaml"
+        for name, text in {
+            "anchor": "x: &d {enabled: false, every_hours: 6}\ndream: *d\n",
+            "anchor in block": "dream:\n  enabled: &e false\n  every_hours: 6\n",
+            "merge": "base: &b {enabled: false, cron: x}\ndream:\n  <<: *b\n  enabled: false\n",
+        }.items():
+            with self.subTest(name):
+                other.write_text(text, encoding="utf-8")
+                before = good.read_bytes()
+                with self.assertRaises(MigrationError):
+                    _migration("0002_dream_schedule_enabled").apply(self.ctx)
+                self.assertEqual(good.read_bytes(), before)
+                self.assertEqual(other.read_text(), text)
 
     def test_agent_without_enabled_is_untouched(self):
         text = "id: nova\nname: Nova\n# keep\ndream:\n  every_hours: 6\n"

@@ -98,7 +98,7 @@ class MigrationContext:
             return data.decode("utf-8")
         if path.is_relative_to(self.config_dir):
             self.reads.add(path.relative_to(self.config_dir).as_posix())
-        return path.read_text(encoding="utf-8")
+        return path.read_bytes().decode("utf-8")  # exact: no newline translation, so a CRLF file stays CRLF
 
     def read_yaml(self, path: Path) -> object:
         try:
