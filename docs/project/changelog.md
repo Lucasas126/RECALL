@@ -5,6 +5,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Admin dashboard, Tokens: prompt-cache figures by provider and by provider plus model (the same model id on two providers stays two lines; a call without a recorded model is its own entry per provider). Cache reuse is weighted (read over input, successful chat calls that reported both); estimated retention is sum(min(read, previous)) over sum(previous) for comparable calls only, with the Claude (read + write) and ChatGPT (previous input, proxy) bases never pooled; full losses (read 0) and partial losses (under 95%, provisional) are counted, with a histogram, a breakdown table, a call-position table and a table of calls left out by reason. Unreported figures are Not available, never 0; charts keep the top 10 pairs and fold the rest into Other.
 - Web: the turn rail can be dragged. Press anywhere on the rail (finger or mouse) and drag up or down: the chat moves turn by turn, relative to the turn you started from, with the card following. A tap or click on a mark still jumps on release. A soft accent halo follows the pointer along the right edge, faint on mouse hover and stronger while pressed.
 
 ## 0.14.0 (29 December 2026)

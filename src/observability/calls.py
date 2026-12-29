@@ -14,6 +14,7 @@ from typing import Any, Final
 from src.observability.buckets import (
     MAX_POINTS, MIN_PERCENTILE_SAMPLES, Layout, bucket_name, choose_bucket_seconds, cut_span, deployment_markers, rank, ratio,
 )
+from src.observability.cache_charts import Pairs, cache_section, tokens_by_pair_chart
 from src.observability.charts import empty_chart, make_chart
 from src.observability.kpis import FEW_SAMPLES, kpi as _kpi, percentile_kpi as _percentile_kpi, percentile_of as _p
 from src.observability.source import NO_DATA, MetricsFilter
@@ -229,16 +230,20 @@ class CallsSections:
             fns, provs = self._ranked(win.by_fn), self._ranked(win.by_prov)
             unknown = [lay.series(n, _label(n), lambda k, n=n: win.by_fn[k][n].unknown if n in win.by_fn[k] else 0)
                        for n in sorted({f for per in win.by_fn.values() for f in per})]
-            return {"kpis": self._tokens_kpis(win), "tables": [], "charts": [
+            pairs = Pairs(win)
+            cache = cache_section(win, pairs)
+            return {"kpis": self._tokens_kpis(win) + cache["kpis"], "tables": cache["tables"], "charts": [
                 self._tokens_by_function(win, "tokens_area"),
                 make_chart("tokens_provider", "Tokens by provider", "line", "time", "tokens", self._token_series(win, win.by_prov, provs),
                            subtitle="Input plus output", **win.common),
+                tokens_by_pair_chart(win, pairs),
                 make_chart("tokens_io", "Input, output, cache and reasoning", "line", "time", "tokens", io,
                            subtitle="Cached is part of input, reasoning of output: not stacked", **win.common),
                 make_chart("tokens_share", "Share by function", "stacked_area", "time", "percent",
                            self._token_series(win, win.by_fn, fns), stack="normalized", subtitle="Normalized to 100%", **win.common),
                 make_chart("tokens_unknown", "Calls without reported usage", win.stacked, "time", "count", unknown, stack="absolute",
                            subtitle="Counted apart, never as 0 tokens", **win.common),
+                *cache["charts"],
             ]}
         return self._calls("tokens", filters, build)
 
