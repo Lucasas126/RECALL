@@ -12,6 +12,7 @@ a before/after fingerprint for each file the run changes, so a later recovery ca
 migrated" and "changed by someone else" apart without reading the copies. Status flow:
 
     preparing -> applying -> committed       the marker is written only after the state file was written
+    committed -> restoring -> restored       an admin `migrate restore`; `restoring` is unfinished until it is run again
     preparing -> (run folder removed)        failed before the first live change; nothing to recover
 
 A run left in `preparing` or `applying`, or with an unreadable journal, is unfinished: the runner refuses to start
