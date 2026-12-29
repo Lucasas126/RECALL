@@ -23,7 +23,7 @@ import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from src.migrations import journal
+from src.migrations import delta, journal
 from src.migrations.durable import fsync_dir, write_bytes
 from src.migrations.errors import MigrationError
 from src.migrations.isolation import _link
@@ -91,6 +91,20 @@ def _entries(record: dict, key: str, reserved: tuple[str, ...], run: str) -> dic
     return plan
 
 
+_PREPARING_KEYS = {"format", "backup", "from_version", "to_version", "migrations", "app_version", "started_at", "status"}
+
+
+def _check_preparing(run: str, record: dict, migrations: list[Migration]) -> None:
+    """A `preparing` journal is deleted with its folder: be sure it is what this RECALL wrote, nothing more."""
+    start, end, ids = record.get("from_version"), record.get("to_version"), record.get("migrations")
+    if record.get("format") != journal.FORMAT or record.get("backup") != run or set(record) != _PREPARING_KEYS:
+        raise _fail(run, "its preparing journal is not one this RECALL wrote, so its folder is kept")
+    if type(start) is not int or type(end) is not int or not 0 <= start < end or not isinstance(ids, list) \
+            or end > len(migrations) or [m.id for m in migrations[start:end]] != ids \
+            or not isinstance(record.get("app_version"), str) or not isinstance(record.get("started_at"), str):
+        raise _fail(run, "its preparing journal does not match the migrations this RECALL knows, so its folder is kept")
+
+
 @dataclass
 class _Plan:
     record: dict
@@ -129,16 +143,6 @@ def _validate(run: str, record: dict, migrations: list[Migration], reserved: tup
 # ---------------------------------------------------------------------------------------------- filesystem checks
 
 
-def _parents_real(root: Path, relative: str) -> bool:
-    """No folder between `root` and the file is a link."""
-    current = root
-    for part in relative.split("/")[:-1]:
-        current = current / part
-        if _link(current):
-            return False
-    return True
-
-
 def _live_fingerprint(root: Path, relative: str) -> dict | None:
     return journal.fingerprint(root / relative)
 
@@ -170,7 +174,7 @@ def _collect(run_dir: Path, plan: _Plan, config_dir: Path, data_dir: Path, run: 
     ]
     for kind, root, entries, originals in sources:
         for relative, entry in entries.items():
-            if not _parents_real(root, relative) or not _parents_real(originals, relative):
+            if not delta.parents_real(root, relative) or not delta.parents_real(originals, relative):
                 raise _fail(run, f"a folder on the path of {relative} is a symbolic link")
             original = originals / relative
             if entry["before"] is not None and journal.fingerprint(original) != entry["before"]:
@@ -217,23 +221,41 @@ def _ensure_parent(path: Path, root: Path) -> None:
         fsync_dir(folder.parent)
 
 
+def _still_ours(item: _Item, root: Path) -> None:
+    """Raise unless the live path is still the original or what the run wrote (the check just before a write)."""
+    if not delta.parents_real(root, item.relative):
+        raise delta.drift(f"A folder on the path of {item.relative}")
+    if journal.fingerprint(item.live) not in (item.before, item.after):
+        raise delta.drift(item.relative)
+
+
 def _put_back(item: _Item, root: Path) -> bool:
-    """Make `item.live` its original again; True when it had to change."""
+    """Make `item.live` its original again; True when it had to change.
+
+    The live path is verified again immediately before the write (the verification of all files happened earlier, and
+    something may have changed since): a third value is never overwritten, the recovery stops and stays resumable.
+    """
     if journal.fingerprint(item.live) == item.before:
         return False
+    _still_ours(item, root)
     if item.original is None:
         item.live.unlink()
         fsync_dir(item.live.parent)
         return True
     _ensure_parent(item.live, root)
+    guard = lambda: _still_ours(item, root)  # noqa: E731
     if item.before is not None and "link" in item.before:
         temporary = item.live.with_name(f".{item.live.name}-recover.tmp")
         temporary.unlink(missing_ok=True)
         os.symlink(item.before["link"], temporary)
-        os.replace(temporary, item.live)
+        try:
+            guard()
+            os.replace(temporary, item.live)
+        finally:
+            temporary.unlink(missing_ok=True)
         fsync_dir(item.live.parent)
     else:
-        write_bytes(item.live, item.original.read_bytes(), item.original.stat().st_mode)
+        write_bytes(item.live, item.original.read_bytes(), item.original.stat().st_mode, guard=guard)
     return True
 
 
@@ -260,6 +282,8 @@ def recover(
         raise _fail(run, "its journal is missing or damaged")
     record = journal.read(run_dir)
     if status == journal.PREPARING:
+        _check_preparing(run, record, migrations)
+        _check_folder_tree(run_dir, run)
         shutil.rmtree(run_dir)  # no live file was touched before the plan was armed
         fsync_dir(run_dir.parent)
         return Recovery(run, status)
@@ -279,7 +303,8 @@ def recover(
             folder.rmdir()
             fsync_dir(folder.parent)
     for root in (config_dir, data_dir):
-        fsync_dir(root)
+        if root.is_dir():  # the data folder may not exist (a run that changed no data)
+            fsync_dir(root)
     for item in items:
         if item.live.parent.is_dir():
             fsync_dir(item.live.parent)

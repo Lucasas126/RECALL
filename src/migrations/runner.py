@@ -7,8 +7,6 @@ and a crash never leaves a half-written file). The previous tree is copied to `.
 
 from __future__ import annotations
 
-import filecmp
-import os
 import shutil
 import tempfile
 from dataclasses import dataclass, field
@@ -16,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from src.migrations import isolation, journal, recovery
+from src.migrations import delta, isolation, journal, recovery
 from src.migrations.context import MigrationContext
 from src.migrations.errors import MigrationError
 from src.migrations.registry import Migration, discover
@@ -75,52 +73,6 @@ def _copy_tree(source: Path, target: Path, *, exist_ok: bool = False) -> None:
             shutil.copytree(entry, target / entry.name, symlinks=True)
         else:
             shutil.copy2(entry, target / entry.name, follow_symlinks=False)
-
-
-def _same(a: Path, b: Path) -> bool:
-    if a.is_symlink() or b.is_symlink():
-        return a.is_symlink() and b.is_symlink() and os.readlink(a) == os.readlink(b)
-    return filecmp.cmp(a, b, shallow=False)
-
-
-def _exists(path: Path) -> bool:
-    return path.exists() or path.is_symlink()
-
-
-def _swap_in(staging: Path, live: Path) -> None:
-    """Make `live` hold what `staging` holds, file by file (one atomic rename each); the state file is left alone.
-
-    Only the contents are touched, never `live` itself, so it can be a mounted volume.
-    """
-    wanted = {Path(root).relative_to(staging) / name for root, dirs, files in os.walk(staging) for name in dirs + files}
-    for root, dirs, files in os.walk(staging):
-        relative = Path(root).relative_to(staging)
-        for name in dirs:
-            if not (Path(root) / name).is_symlink():
-                (live / relative / name).mkdir(parents=True, exist_ok=True)
-        for name in files + [d for d in dirs if (Path(root) / d).is_symlink()]:
-            if relative == Path(".") and name == STATE_FILE:
-                continue
-            source, target = Path(root) / name, live / relative / name
-            if _exists(target) and not target.is_dir() and _same(source, target):
-                continue
-            os.replace(source, target)
-    for root, dirs, files in os.walk(live, topdown=False):
-        relative = Path(root).relative_to(live)
-        top = relative.parts[0] if relative.parts else None
-        if top is not None and _skipped(top):
-            continue
-        for name in files + [d for d in dirs if (Path(root) / d).is_symlink()]:
-            if relative == Path(".") and (_skipped(name) or name == STATE_FILE):
-                continue
-            if relative / name not in wanted:
-                (Path(root) / name).unlink()
-        for name in dirs:
-            path = Path(root) / name
-            if relative == Path(".") and _skipped(name):
-                continue
-            if not path.is_symlink() and relative / name not in wanted:
-                shutil.rmtree(path)
 
 
 def _rotate_backups(config_dir: Path) -> None:
@@ -219,10 +171,16 @@ def _run(
         holder = None
     try:
         _copy_tree(config_dir, staging)
+        # what the run starts from: the staging copy as just made; every later check compares live files with it
+        skip_plan = lambda n: _skipped(n) or n == STATE_FILE  # noqa: E731
+        baseline, baseline_dirs = delta.baseline_of(staging, skip_plan)
+        state_before = journal.fingerprint(staging / STATE_FILE)
         held: dict = {}
+        seen: dict = {}
+        reads: set = set()
         applied = list(state.applied)
         for migration in pending:
-            ctx = MigrationContext(staging, data_dir, migration.id, held)
+            ctx = MigrationContext(staging, data_dir, migration.id, held, seen, reads)
             try:
                 summary = migration.apply(ctx) or {}
             except Exception as exc:
@@ -245,45 +203,52 @@ def _run(
         _check_links(config_dir, data_dir)  # again: the trees may have changed while the migrations ran
         name = f"pre-v{state.version}-{stamp}"
         backup = config_dir / BACKUPS_DIR / name
-        transaction = journal.begin(
-            config_dir / BACKUPS_DIR, name, from_version=state.version, to_version=latest,
-            migrations=[m.id for m in pending], app_version=app_version(),
-        )
-        try:
-            _copy_tree(config_dir, backup, exist_ok=True)
-            data_plan = transaction.protect_data(data_dir, held)
-            config_plan = journal.plan_config(config_dir, staging, lambda n: _skipped(n) or n == STATE_FILE)
-            new_state = State(latest, applied, True)
-            transaction.arm(
-                config=config_plan, data=data_plan, to_version=latest,
-                dirs_created=journal.plan_dirs(config_dir, staging, _skipped),
-                state_before=journal.fingerprint(config_dir / STATE_FILE),
-                state_after=journal.fingerprint_bytes(new_state.to_json().encode("utf-8")),
+        new_state = State(latest, applied, True)
+        with delta.writer_locks(config_dir, data_dir):  # the stores' own locks, held until the state is written
+            transaction = journal.begin(
+                config_dir / BACKUPS_DIR, name, from_version=state.version, to_version=latest,
+                migrations=[m.id for m in pending], app_version=app_version(),
             )
-        except Exception as exc:
-            transaction.abort()
-            raise MigrationError(
-                f"Could not back up the original files ({type(exc).__name__}: {exc}). Nothing was changed."
-            ) from exc
-        result.backup = backup
-        try:
-            _swap_in(staging, config_dir)
-            MigrationContext(config_dir, data_dir, "", held).apply_data_writes()
-            write_state(config_dir, new_state)
-        except Exception as exc:
-            raise MigrationError(
-                f"Applying the migrations failed halfway ({type(exc).__name__}: {exc}). The original files are in "
-                f"{backup} (configuration) and {transaction.data_originals} (data); the run is journaled as unfinished "
-                "and RECALL will not start until it is recovered."
-            ) from exc
-        try:
-            transaction.sync_changes(config_dir, data_dir)
-            transaction.commit()
-        except Exception as exc:
-            raise MigrationError(
-                f"The state was written but the journal could not be marked committed ({type(exc).__name__}: {exc}); "
-                f"the run stays unfinished: {backup}."
-            ) from exc
+            try:
+                _copy_tree(config_dir, backup, exist_ok=True)
+                data_plan = transaction.protect_data(data_dir, held, seen)
+                config_plan = delta.plan_config(baseline, staging, skip_plan)
+                delta.verify_start(  # nothing the run depends on changed since it was read: the last check before arming
+                    config_dir=config_dir, data_dir=data_dir, backup=backup, baseline=baseline, config_plan=config_plan,
+                    data_plan=data_plan, state_file=STATE_FILE, state_before=state_before, reads=reads, seen=seen,
+                )
+                transaction.arm(
+                    config=config_plan, data=data_plan, to_version=latest,
+                    dirs_created=delta.plan_dirs(baseline_dirs, staging, _skipped),
+                    state_before=state_before,
+                    state_after=journal.fingerprint_bytes(new_state.to_json().encode("utf-8")),
+                )
+            except Exception as exc:
+                transaction.abort()
+                if isinstance(exc, MigrationError):
+                    raise
+                raise MigrationError(
+                    f"Could not back up the original files ({type(exc).__name__}: {exc}). Nothing was changed."
+                ) from exc
+            result.backup = backup
+            try:
+                delta.apply_config(staging, config_dir, config_plan, transaction.record["dirs_created"])
+                MigrationContext(config_dir, data_dir, "", held).apply_data_writes(data_plan, transaction.data_originals)
+                write_state(config_dir, new_state, guard=lambda: delta.expect(config_dir, STATE_FILE, state_before))
+            except Exception as exc:
+                raise MigrationError(
+                    f"Applying the migrations failed halfway ({type(exc).__name__}: {exc}). The original files are in "
+                    f"{backup} (configuration) and {transaction.data_originals} (data); the run is journaled as "
+                    "unfinished and RECALL will not start until it is recovered."
+                ) from exc
+            try:
+                transaction.sync_changes(config_dir, data_dir)
+                transaction.commit()
+            except Exception as exc:
+                raise MigrationError(
+                    f"The state was written but the journal could not be marked committed ({type(exc).__name__}: {exc}); "
+                    f"the run stays unfinished: {backup}."
+                ) from exc
         _rotate_backups(config_dir)
         return result
     except MigrationError as exc:

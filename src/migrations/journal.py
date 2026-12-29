@@ -60,7 +60,7 @@ def fingerprint(path: Path) -> dict | None:
     return fingerprint_bytes(path.read_bytes())
 
 
-def _tree_entries(root: Path, skip: Callable[[str], bool]) -> dict[str, Path]:
+def tree_entries(root: Path, skip: Callable[[str], bool]) -> dict[str, Path]:
     """Files and links under `root` by relative posix path (links not followed); `skip` filters top-level names."""
     found: dict[str, Path] = {}
     for current, dirs, files in os.walk(root, followlinks=False):
@@ -71,35 +71,6 @@ def _tree_entries(root: Path, skip: Callable[[str], bool]) -> dict[str, Path]:
         for name in files + [d for d in dirs if (here / d).is_symlink()]:
             found[(here / name).relative_to(root).as_posix()] = here / name
     return found
-
-
-def plan_dirs(live: Path, staging: Path, skip: Callable[[str], bool]) -> list[str]:
-    """Folders the swap will create (the staging copy has them, the live tree does not), parents first."""
-    created = []
-    for current, dirs, _files in os.walk(staging, followlinks=False):
-        here = Path(current)
-        if here == staging:
-            dirs[:] = [d for d in dirs if not skip(d)]
-        for name in sorted(dirs):
-            path = here / name
-            if path.is_symlink():
-                continue
-            relative = path.relative_to(staging)
-            if not (live / relative).exists() and not (live / relative).is_symlink():
-                created.append(relative.as_posix())
-    return sorted(created)
-
-
-def plan_config(live: Path, staging: Path, skip: Callable[[str], bool]) -> dict[str, dict]:
-    """The config files the swap will add, change or delete, with their before/after fingerprints."""
-    live_files, staged = _tree_entries(live, skip), _tree_entries(staging, skip)
-    plan = {}
-    for relative in sorted(live_files.keys() | staged.keys()):
-        before = fingerprint(live_files[relative]) if relative in live_files else None
-        after = fingerprint(staged[relative]) if relative in staged else None
-        if before != after:
-            plan[relative] = {"before": before, "after": after}
-    return plan
 
 
 def journal_dir(backups: Path, name: str) -> Path:
@@ -182,12 +153,21 @@ class Transaction:
         self.record.update(extra, status=status)
         write_text(self.dir / JOURNAL_FILE, json.dumps(self.record, indent=2, ensure_ascii=False) + "\n")
 
-    def protect_data(self, data_dir: Path, held: dict[Path, tuple[str, str]]) -> dict[str, dict]:
-        """Copy the original of every held data file next to the journal; returns the data plan (not yet saved)."""
+    def protect_data(
+        self, data_dir: Path, held: dict[Path, tuple[str, str]], seen: dict[Path, dict | None],
+    ) -> dict[str, dict]:
+        """Copy the original of every held data file next to the journal; returns the data plan (not yet saved).
+
+        The original is what the migration first saw (`seen`), not what the file holds now: if the file changed since,
+        the copy does not match and the run stops. A file the migration rewrote with the same bytes is not in the plan.
+        """
         plan = {}
         for path, (text, migration_id) in held.items():
             relative = path.relative_to(data_dir).as_posix()
-            before = fingerprint(path)
+            before = seen[path] if path in seen else fingerprint(path)
+            after = fingerprint_bytes(text.encode("utf-8"))
+            if before == after:
+                continue
             if before is not None:
                 if "sha256" not in before:
                     raise MigrationError(f"Cannot protect {relative}: it is not a regular file.")
@@ -195,11 +175,11 @@ class Transaction:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(path, target)
                 if fingerprint(target) != before:
-                    raise MigrationError(f"The protected copy of {relative} does not match the original.")
-            plan[relative] = {"before": before, "after": fingerprint_bytes(text.encode("utf-8")), "migration": migration_id}
+                    raise MigrationError(f"{relative} changed while the migration was running, so it is not safe to overwrite it.")
+            plan[relative] = {"before": before, "after": after, "migration": migration_id}
             if before is not None:
                 bak = path.with_name(f"{path.name}.bak-m{migration_id.split('_', 1)[0]}")
-                bak_before = fingerprint(bak)  # an existing `.bak` is kept; otherwise the run writes the original bytes
+                bak_before = seen[bak] if bak in seen else fingerprint(bak)  # an existing `.bak` is kept; otherwise the run writes the original bytes
                 plan[relative]["bak"] = {
                     "path": bak.relative_to(data_dir).as_posix(), "before": bak_before,
                     "after": before if bak_before is None else bak_before,

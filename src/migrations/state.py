@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Callable
 
 from src.migrations.errors import MigrationError
 from src.migrations.durable import write_text
@@ -50,5 +51,5 @@ def read_state(config_dir: Path) -> State:
     return State(version=version, applied=applied, exists=True)
 
 
-def write_state(config_dir: Path, state: State) -> None:
-    write_text(config_dir / STATE_FILE, state.to_json())
+def write_state(config_dir: Path, state: State, guard: Callable[[], None] | None = None) -> None:
+    write_text(config_dir / STATE_FILE, state.to_json(), guard=guard)

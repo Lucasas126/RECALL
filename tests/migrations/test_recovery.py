@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from src.migrations import journal, recovery, runner
+from src.migrations import delta, journal, recovery, runner
 from src.migrations.errors import MigrationError
 from src.migrations.runner import run_pending
 from src.migrations.state import STATE_FILE, read_state
@@ -131,24 +131,24 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual((self.config / STATE_FILE).read_bytes(), old_state)
 
     def test_crash_during_the_swap_is_recovered(self):
-        real = runner._swap_in
-        def half(staging, live):
-            real(staging, live)
+        real = delta.apply_config
+        def half(*args):
+            real(*args)
             raise KeyboardInterrupt
-        with patch.object(runner, "_swap_in", half), self.assertRaises(KeyboardInterrupt):
+        with patch.object(delta, "apply_config", half), self.assertRaises(KeyboardInterrupt):
             self.run_it()
         self.run_it()
         self.assertEqual(read_state(self.config).version, 1)
 
     def test_crash_between_data_files_is_recovered(self):
         real = runner.MigrationContext.apply_data_writes
-        def partial(ctx):
+        def partial(ctx, *args):
             first = next(iter(ctx.held))
             text, migration_id = ctx.held.pop(first)
             held = dict(ctx.held)
             ctx.held.clear()
             ctx.held[first] = (text, migration_id)
-            real(ctx)
+            real(ctx, *args)
             ctx.held.update(held)
             raise KeyboardInterrupt
         with patch.object(runner.MigrationContext, "apply_data_writes", partial), self.assertRaises(KeyboardInterrupt):

@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from src.migrations import journal, runner
+from src.migrations import delta, journal, runner
 from src.migrations.errors import MigrationError
 from src.migrations.runner import run_pending
 from src.migrations.state import read_state
@@ -146,7 +146,7 @@ class JournalTests(unittest.TestCase):
 
     def test_swap_failure_keeps_originals(self):
         original, task = self.original_config(), self.task.read_bytes()
-        with patch.object(runner, "_swap_in", side_effect=OSError("boom")), self.assertRaises(MigrationError):
+        with patch.object(delta, "apply_config", side_effect=OSError("boom")), self.assertRaises(MigrationError):
             self.run_it()
         self.assert_originals_protected(original, task)
 

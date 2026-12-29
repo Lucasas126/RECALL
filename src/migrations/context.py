@@ -9,6 +9,7 @@ from typing import Iterator
 
 import yaml
 
+from src.migrations import delta, journal
 from src.migrations.durable import write_bytes
 from src.migrations.errors import MigrationError
 from src.utils.files import atomic_write_text
@@ -37,13 +38,18 @@ class MigrationContext:
 
     def __init__(
         self, config_dir: Path, data_dir: Path, migration_id: str = "",
-        held: dict[Path, tuple[str, str]] | None = None,
+        held: dict[Path, tuple[str, str]] | None = None, seen: dict[Path, dict | None] | None = None,
+        reads: set[str] | None = None,
     ) -> None:
         self.config_dir = config_dir
         self.data_dir = data_dir
         self.migration_id = migration_id
         # data file -> (new text, id of the migration that first wrote it); shared by all migrations of one run
         self.held = held if held is not None else {}
+        # data file -> its fingerprint at the first time a migration read or wrote it (None: it did not exist): the
+        # original every later check compares with, whatever the file became since
+        self.seen = seen if seen is not None else {}
+        self.reads = reads if reads is not None else set()  # config files (relative) a migration read
 
     # ------------------------------------------------------------------ discovery
 
@@ -82,6 +88,16 @@ class MigrationContext:
     def read_text(self, path: Path) -> str:
         if path in self.held:
             return self.held[path][0]
+        if self._is_data(path):
+            try:
+                data = path.read_bytes()
+            except FileNotFoundError:
+                self.seen.setdefault(path, None)
+                raise
+            self.seen.setdefault(path, journal.fingerprint_bytes(data))  # the bytes the migration decided on
+            return data.decode("utf-8")
+        if path.is_relative_to(self.config_dir):
+            self.reads.add(path.relative_to(self.config_dir).as_posix())
         return path.read_text(encoding="utf-8")
 
     def read_yaml(self, path: Path) -> object:
@@ -100,7 +116,10 @@ class MigrationContext:
 
     def write_text(self, path: Path, text: str) -> None:
         if self._is_data(path):
+            self.seen.setdefault(path, journal.fingerprint(path))
             first = self.held[path][1] if path in self.held else self.migration_id
+            bak = path.with_name(f"{path.name}.bak-m{first.split('_', 1)[0]}")
+            self.seen.setdefault(bak, journal.fingerprint(bak))  # the copy slot as the run first saw it
             self.held[path] = (text, first)
         else:
             atomic_write_text(path, text)
@@ -112,13 +131,32 @@ class MigrationContext:
     def write_json(self, path: Path, data: object) -> None:
         self.write_text(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
-    def apply_data_writes(self) -> int:
-        """Write the held data files, each after a byte-exact `<file>.bak-mNNNN` copy of its current content."""
-        for path, (text, migration_id) in self.held.items():
-            backup = path.with_name(f"{path.name}.bak-m{migration_id.split('_', 1)[0]}")
-            if path.exists() and not backup.exists():
-                write_bytes(backup, path.read_bytes(), path.stat().st_mode)
-            write_bytes(path, text.encode("utf-8"), path.stat().st_mode if path.exists() else None)
-        count = len(self.held)
+    def apply_data_writes(self, plan: dict[str, dict], originals: Path) -> int:
+        """Write the held data files of the journal's data plan; returns how many.
+
+        Each file is preceded by a byte-exact `<file>.bak-mNNNN` copy of the protected original (an existing `.bak` is
+        kept). Every path is checked against the plan immediately before it is written: a file that is no longer what
+        the run saw stops the run (the journal lets the next start roll back what was already written).
+        """
+        count = 0
+        for path, (text, _migration_id) in self.held.items():
+            relative = path.relative_to(self.data_dir).as_posix()
+            entry = plan.get(relative)
+            if entry is None:  # the migration wrote what the file already held
+                continue
+            bak = entry.get("bak")
+            mode = path.stat().st_mode if path.exists() else None
+            if bak is not None and bak["before"] is None:
+                delta.expect(self.data_dir, bak["path"], None)
+                write_bytes(
+                    self.data_dir / bak["path"], (originals / relative).read_bytes(), mode,
+                    guard=lambda b=bak: delta.expect(self.data_dir, b["path"], None),
+                )
+            delta.expect(self.data_dir, relative, entry["before"])
+            write_bytes(
+                path, text.encode("utf-8"), mode,
+                guard=lambda r=relative, e=entry: delta.expect(self.data_dir, r, e["before"]),
+            )
+            count += 1
         self.held.clear()
         return count

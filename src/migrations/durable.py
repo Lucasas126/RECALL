@@ -49,10 +49,11 @@ def fsync_tree(root: Path, skip: Callable[[str], bool] = lambda name: False) -> 
         fsync_dir(here)
 
 
-def write_bytes(path: Path, data: bytes, mode: int | None = None) -> None:
+def write_bytes(path: Path, data: bytes, mode: int | None = None, guard: Callable[[], None] | None = None) -> None:
     """Replace `path` atomically with `data` and make the new content and the rename durable.
 
-    `mode` sets the permissions of the new file (default: the private mode of a temporary file).
+    `mode` sets the permissions of the new file (default: the private mode of a temporary file). `guard` runs once the
+    new content is durable in its temporary file, immediately before the rename: it raises to refuse the write.
     """
     temporary: Path | None = None
     try:
@@ -63,6 +64,8 @@ def write_bytes(path: Path, data: bytes, mode: int | None = None) -> None:
             os.fsync(handle.fileno())
         if mode is not None:
             os.chmod(temporary, mode & 0o7777)
+        if guard is not None:
+            guard()
         temporary.replace(path)
         temporary = None
     finally:
@@ -71,6 +74,6 @@ def write_bytes(path: Path, data: bytes, mode: int | None = None) -> None:
     fsync_dir(path.parent)
 
 
-def write_text(path: Path, text: str) -> None:
+def write_text(path: Path, text: str, guard: Callable[[], None] | None = None) -> None:
     """`write_bytes` of `text` encoded as UTF-8 (no newline translation, so the bytes are exactly the text)."""
-    write_bytes(path, text.encode("utf-8"))
+    write_bytes(path, text.encode("utf-8"), guard=guard)
