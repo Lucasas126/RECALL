@@ -90,7 +90,7 @@ class MigrationMalformedTests(unittest.TestCase):
             self.assertEqual(migration.apply(ctx), {"task_files_changed": 1})
         text = "\n".join(logs.output)
         self.assertNotIn(SECRET, text)
-        for name in BAD:
+        for name in ("aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc", "dddddddddddd", "eeeeeeeeeeee"):  # not objects / unreadable
             self.assertIn(f"{name}.json", text)
         self.assertEqual(ctx.read_json(folder / f"{HELD['id']}.json")["wake"]["state"], "pending")
         for name, raw in BAD.items():

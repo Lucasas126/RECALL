@@ -15,15 +15,6 @@ ID = "0003_tasks_held_to_pending"
 DESCRIPTION = "tasks: wake.state held -> pending"
 
 
-def _usable(record: object) -> bool:
-    """Frozen copy of what the task store needs to list a record: an object with text `id`, `status`, `created_at`."""
-    return (
-        isinstance(record, dict)
-        and all(isinstance(record.get(key), str) for key in ("id", "status", "created_at"))
-        and (record.get("wake") is None or isinstance(record["wake"], dict))
-    )
-
-
 def apply(ctx) -> dict:
     changed = 0
     for path in task_files(ctx.data_dir):  # the traversal the link guard checks
@@ -31,7 +22,7 @@ def apply(ctx) -> dict:
             record = ctx.read_json(path)
         except MigrationError:  # bad JSON or encoding: the store skips such a file too; left as it is
             record = None
-        if not _usable(record):
+        if not isinstance(record, dict):  # historical records may lack fields (kept as they are); only non-objects are skipped
             logger.warning("Skipping malformed task record %s (left untouched).", path.name)  # the name only
             continue
         wake = record.get("wake")
