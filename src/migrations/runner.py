@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
+from src.migrations import isolation
 from src.migrations.context import MigrationContext
 from src.migrations.errors import MigrationError
 from src.migrations.registry import Migration, discover
@@ -150,6 +151,11 @@ def run_pending(
     migrations = discover() if migrations is None else migrations
     validate = validate or validate_config
     latest = len(migrations)
+    # links that leave a tree are refused before anything is written: no lock file, staging, backup or swap
+    isolation.check_bookkeeping(config_dir, LOCK_FILE, STATE_FILE, BACKUPS_DIR, STAGING_PREFIX)
+    if config_dir.is_dir() and read_state(config_dir).version < latest:
+        isolation.check_config_tree(config_dir, _SKIP)
+        isolation.check_data_tree(data_dir)
     if not config_dir.is_dir():
         if dry_run:
             return RunResult(0, latest, fresh=True, dry_run=True)
