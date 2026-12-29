@@ -77,9 +77,9 @@ class UpgradeFixtureTests(unittest.TestCase):
             self.assertNotIn("enabled", yaml.safe_load(path.read_text())["dream"], path)
         nova = yaml.safe_load((self.config / "user-a" / "agents" / "nova.yaml").read_text())["dream"]
         self.assertNotIn("every_hours", nova)
-        task = json.loads((self.data / "user-a" / ".tasks" / "task-0001.json").read_text())
+        task = json.loads((self.data / "user-a" / ".tasks" / "a1b2c3d4e5f6.json").read_text())
         self.assertEqual(task["wake"]["state"], "pending")
-        self.assertTrue((self.data / "user-a" / ".tasks" / "task-0001.json.bak-m0003").exists())
+        self.assertTrue((self.data / "user-a" / ".tasks" / "a1b2c3d4e5f6.json.bak-m0003").exists())
 
 
 if __name__ == "__main__":

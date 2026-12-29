@@ -15,7 +15,7 @@ from src.migrations.state import STATE_FILE
 
 LEGACY_PREFS = json.dumps({"accent": "gold", "background_color": "#101010"}) + "\n"
 LEGACY_AGENT = "id: nova\ndream:\n  enabled: false\n  daily_at: '22:00'\n"
-HELD_TASK = json.dumps({"id": "task-0001", "wake": {"state": "held"}}) + "\n"
+HELD_TASK = json.dumps({"id": "a1b2c3d4e5f6", "wake": {"state": "held"}}) + "\n"
 
 
 def snapshot(root: Path) -> dict:
@@ -47,7 +47,7 @@ class IsolationTests(unittest.TestCase):
         self.outside = self.base / "outside"  # a tree that is not ours: it must never change
         self._user(self.config / "user-a")
         (self.data / "user-a" / ".tasks").mkdir(parents=True)
-        (self.data / "user-a" / ".tasks" / "task-0001.json").write_text(HELD_TASK)
+        (self.data / "user-a" / ".tasks" / "a1b2c3d4e5f6.json").write_text(HELD_TASK)
         (self.data / "user-a" / "nova").mkdir()
         self._user(self.outside / "user-x")
         self.outside_before = snapshot(self.outside)
@@ -81,7 +81,7 @@ class IsolationTests(unittest.TestCase):
         self.assertEqual((snapshot(self.config), snapshot(self.data)), before)
         self.run_it()
         self.assertNotIn("gold", (self.config / "user-a" / "preferences.json").read_text())
-        self.assertIn("pending", (self.data / "user-a" / ".tasks" / "task-0001.json").read_text())
+        self.assertIn("pending", (self.data / "user-a" / ".tasks" / "a1b2c3d4e5f6.json").read_text())
 
     def test_root_folders_may_be_links(self):
         real = self.base / "real-config"
@@ -212,18 +212,18 @@ class IsolationTests(unittest.TestCase):
     def test_linked_tasks_folder_is_refused(self):
         tasks = self.data / "user-a" / ".tasks"
         (self.outside / "tasks").mkdir()
-        (self.outside / "tasks" / "task-0002.json").write_text(HELD_TASK)
-        (tasks / "task-0001.json").unlink()
+        (self.outside / "tasks" / "0f1e2d3c4b5a.json").write_text(HELD_TASK)
+        (tasks / "a1b2c3d4e5f6.json").unlink()
         tasks.rmdir()
         tasks.symlink_to(self.outside / "tasks")
         self.assert_refused(mention=".tasks")
 
     def test_linked_task_file_is_refused(self):
-        record = self.data / "user-a" / ".tasks" / "task-0001.json"
+        record = self.data / "user-a" / ".tasks" / "a1b2c3d4e5f6.json"
         (self.outside / "task.json").write_text(HELD_TASK)
         record.unlink()
         record.symlink_to(self.outside / "task.json")
-        self.assert_refused(mention="task-0001.json")
+        self.assert_refused(mention="a1b2c3d4e5f6.json")
 
     def test_linked_agent_data_folder_is_refused(self):
         agent = self.data / "user-a" / "nova"
@@ -241,8 +241,17 @@ class IsolationTests(unittest.TestCase):
     def test_task_traversal_is_the_guarded_one(self):
         from src.migrations.isolation import task_files
         (self.data / "not a user" / ".tasks").mkdir(parents=True)
-        (self.data / "not a user" / ".tasks" / "t.json").write_text("{}")
-        self.assertEqual([p.name for p in task_files(self.data)], ["task-0001.json"])
+        (self.data / "not a user" / ".tasks" / "0f1e2d3c4b5a.json").write_text("{}")
+        self.assertEqual([p.name for p in task_files(self.data)], ["a1b2c3d4e5f6.json"])
+
+    def test_task_traversal_skips_files_that_are_not_task_records(self):
+        folder = self.data / "user-a" / ".tasks"
+        for name in (".state.json", "notes.json", "task-0001.json", "A1B2C3D4E5F6.json", "a1b2c3d4e5f.json",
+                     "a1b2c3d4e5f6.run.lock", "a1b2c3d4e5f6.cmd.jsonl", "0f1e2d3c4b5a.json.bak-m0003"):
+            (folder / name).write_text("{}")
+        (folder / "123456789abc.json").write_text("{}")
+        from src.migrations.isolation import task_files
+        self.assertEqual([p.name for p in task_files(self.data)], ["123456789abc.json", "a1b2c3d4e5f6.json"])
 
     def test_link_is_refused_again_after_the_migrations_ran(self):
         # a link created while the staging copy was being migrated must still stop the real swap

@@ -10,7 +10,7 @@ keeps links as links. Such a tree is refused before anything is written.
   file inside the tree that is not bookkeeping (lock, state file, `.backups/`, staging) nor a migrated path; a link
   that cannot be resolved is refused. The bookkeeping names must be real files and folders.
 - Data tree: it can be huge, so only what the migrations touch is checked, with the same traversal the migrations
-  use (`task_files`): user folders, their `.tasks` folder and its `*.json` files, plus the agent folders. Nothing
+  use (`task_files`): user folders, their `.tasks` folder and its task records (`<12 hex>.json`), plus the agent folders. Nothing
   below an agent folder is inspected.
 - The roots themselves may be links (a mounted volume, a shared folder): they are resolved once and trusted.
 """
@@ -24,6 +24,9 @@ from pathlib import Path
 from src.migrations.errors import MigrationError
 
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")  # same rule as MigrationContext
+# a task record is `<12 lowercase hex>.json` (TaskStore ids, frozen here like any migration constant); everything else in
+# `.tasks` (`.state.json`, locks, command inboxes, backups, stray files) is not a record and is neither read nor checked
+_TASK_FILE_RE = re.compile(r"^[0-9a-f]{12}\.json$")
 _NOTHING = "Nothing was changed."
 
 
@@ -106,7 +109,7 @@ def check_config_tree(config_dir: Path, skip: tuple[str, ...], staging_prefix: s
 
 
 def task_files(data_dir: Path):
-    """`<data_dir>/<user>/.tasks/*.json`, sorted: the one traversal shared by migrations and the guard."""
+    """Task records `<data_dir>/<user>/.tasks/<12 hex>.json`, sorted: the one traversal shared by migrations and the guard."""
     if not data_dir.is_dir():
         return
     for user in sorted(data_dir.iterdir()):
@@ -114,7 +117,7 @@ def task_files(data_dir: Path):
             continue
         folder = user / ".tasks"
         if folder.is_dir():
-            yield from sorted(folder.glob("*.json"))
+            yield from sorted(path for path in folder.glob("*.json") if _TASK_FILE_RE.match(path.name))
 
 
 def check_data_tree(data_dir: Path) -> None:

@@ -139,13 +139,38 @@ class FirstMigrationsTests(unittest.TestCase):
     def test_tasks_held_becomes_pending(self):
         folder = self.data / "user-a" / ".tasks"
         folder.mkdir(parents=True)
-        for name, state in (("t1", "held"), ("t2", "claimed")):
+        for name, state in (("a1b2c3d4e5f6", "held"), ("0f1e2d3c4b5a", "claimed")):
             (folder / f"{name}.json").write_text(json.dumps({"id": name, "wake": {"state": state}}))
         (folder / ".state.json").write_text('{"launch_blocked_until": 1}')
         self.assertEqual(self.run_twice("0003_tasks_held_to_pending"), {"task_files_changed": 1})
-        self.assertEqual(self.ctx.read_json(folder / "t1.json")["wake"]["state"], "pending")  # held write, read back
-        self.assertEqual(json.loads((folder / "t2.json").read_text())["wake"]["state"], "claimed")
+        self.assertEqual(self.ctx.read_json(folder / "a1b2c3d4e5f6.json")["wake"]["state"], "pending")  # held write, read back
+        self.assertEqual(json.loads((folder / "0f1e2d3c4b5a.json").read_text())["wake"]["state"], "claimed")
 
+    def test_tasks_migration_ignores_files_that_are_not_task_records(self):
+        folder = self.data / "user-a" / ".tasks"
+        folder.mkdir(parents=True)
+        others = {
+            ".state.json": '{"wake": {"state": "held"}}', "notes.json": '{"wake": {"state": "held"}}',
+            "task-0001.json": '{"wake": {"state": "held"}}', "a1b2c3d4e5f6.cmd.jsonl": "not json\n",
+            "0f1e2d3c4b5a.json.bak-m0003": '{"wake": {"state": "held"}}', "broken.json": "{not json",
+        }
+        for name, text in others.items():
+            (folder / name).write_text(text)
+        (folder / "123456789abc.json").write_text('{"id": "123456789abc", "wake": {"state": "held"}}')
+        self.assertEqual(self.run_twice("0003_tasks_held_to_pending"), {"task_files_changed": 1})
+        for name, text in others.items():
+            self.assertEqual((folder / name).read_text(), text, name)
+
+    def test_tasks_migration_keeps_other_wake_states_and_non_object_records(self):
+        folder = self.data / "user-a" / ".tasks"
+        folder.mkdir(parents=True)
+        texts = {"aaaaaaaaaaaa": "[]", "bbbbbbbbbbbb": '{"wake": null}', "cccccccccccc": '{"wake": {"state": "consumed"}}',
+                 "dddddddddddd": '{"id": "dddddddddddd"}'}
+        for name, text in texts.items():
+            (folder / f"{name}.json").write_text(text)
+        self.assertEqual(self.run_twice("0003_tasks_held_to_pending"), {"task_files_changed": 0})
+        for name, text in texts.items():
+            self.assertEqual((folder / f"{name}.json").read_text(), text)
 
 if __name__ == "__main__":
     unittest.main()
