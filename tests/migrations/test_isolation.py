@@ -272,3 +272,90 @@ class IsolationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PartialRestoreTests(unittest.TestCase):
+    """No state and no user is a fresh install only when nothing recognizable is there; else fail closed."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.config = self.base / "config"
+        self.data = self.base / "data"
+        self.config.mkdir()
+        self.data.mkdir()
+
+    def run_it(self, dry_run=False):
+        return run_pending(self.config, self.data, migrations=discover(), validate=lambda c, d: [], dry_run=dry_run)
+
+    def assert_refused(self, *, create_config=True):
+        if not create_config:
+            self.config.rmdir()
+        for dry_run in (True, False):
+            with self.subTest(dry_run=dry_run):
+                before = (snapshot(self.config), snapshot(self.data)) if self.config.exists() else None
+                with self.assertRaises(MigrationError) as caught:
+                    self.run_it(dry_run=dry_run)
+                self.assertIn("partly restored", str(caught.exception))
+                self.assertIn("Nothing was changed", str(caught.exception))
+                self.assertFalse((self.config / STATE_FILE).exists())
+                if before is None:
+                    self.assertFalse(self.config.exists())
+                else:
+                    self.assertEqual((snapshot(self.config), snapshot(self.data)), before)
+
+    def task(self):
+        folder = self.data / "user-a" / ".tasks"
+        folder.mkdir(parents=True)
+        (folder / "a1b2c3d4e5f6.json").write_text(HELD_TASK)
+
+    def test_task_records_without_config_are_refused(self):
+        self.task()
+        self.assert_refused()
+
+    def test_task_records_with_a_missing_config_folder_are_refused(self):
+        self.task()
+        self.assert_refused(create_config=False)
+
+    def test_agent_data_without_users_is_refused(self):
+        (self.data / "user-a" / "nova").mkdir(parents=True)
+        (self.data / "user-a" / "nova" / "notes.md").write_text("hello\n")
+        self.assert_refused()
+
+    def test_orphan_config_without_user_yaml_is_refused(self):
+        (self.config / "user-a" / "agents").mkdir(parents=True)
+        (self.config / "user-a" / "agents" / "nova.yaml").write_text(LEGACY_AGENT)
+        self.assert_refused()
+
+    def test_orphan_preferences_are_refused(self):
+        (self.config / "user-a").mkdir()
+        (self.config / "user-a" / "preferences.json").write_text(LEGACY_PREFS)
+        self.assert_refused()
+
+    def test_link_is_refused_before_discovery(self):
+        outside = self.base / "outside"
+        (outside / "user-x").mkdir(parents=True)
+        (outside / "user-x" / "user.yaml").write_text("id: user-x\n")
+        (self.config / "user-x").symlink_to(outside / "user-x")
+        for dry_run in (True, False):
+            with self.assertRaises(MigrationError) as caught:
+                self.run_it(dry_run=dry_run)
+            self.assertIn("symbolic link", str(caught.exception))
+        self.assertFalse((self.config / STATE_FILE).exists())
+
+    def test_observability_and_empty_folders_alone_are_a_fresh_install(self):
+        (self.data / ".observability").mkdir()
+        (self.data / ".observability" / "events.jsonl").write_text("{}\n")
+        (self.data / "user-a" / "nova").mkdir(parents=True)
+        (self.data / "user-a" / ".tasks").mkdir()
+        (self.data / "user-a" / ".tasks" / ".state.json").write_text("{}")
+        self.assertTrue(self.run_it(dry_run=True).fresh)
+        self.assertTrue(self.run_it().fresh)
+        self.assertTrue((self.config / STATE_FILE).exists())
+
+    def test_empty_installation_is_fresh_with_or_without_folders(self):
+        self.assertTrue(self.run_it(dry_run=True).fresh)
+        self.config.rmdir()
+        self.data.rmdir()
+        self.assertTrue(self.run_it().fresh)

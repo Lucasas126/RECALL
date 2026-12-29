@@ -139,3 +139,29 @@ def check_data_tree(data_dir: Path) -> None:
     for record in task_files(data_dir):
         if _link(record):
             raise _refuse(record, "is a symbolic link")
+
+
+def partial_restore_evidence(config_dir: Path, data_dir: Path) -> list[Path]:
+    """Recognizable RECALL files that exist although there is no state and no user: what a half restore leaves.
+
+    User data (a task record, or anything inside an agent folder of a user folder) and orphan config (a user folder
+    with agent files or preferences but no `user.yaml`). Loose files, hidden folders such as `.observability` and empty
+    folders are not evidence, so a genuinely empty installation still counts as fresh.
+    """
+    found: list[Path] = []
+    found.extend(task_files(data_dir))
+    if data_dir.is_dir():
+        for user in sorted(data_dir.iterdir()):
+            if _ID_RE.match(user.name) and user.is_dir():
+                found.extend(
+                    next(agent.iterdir()) for agent in sorted(user.iterdir())
+                    if _ID_RE.match(agent.name) and agent.is_dir() and any(agent.iterdir())
+                )
+    if config_dir.is_dir():
+        for user in sorted(config_dir.iterdir()):
+            if _ID_RE.match(user.name) and user.is_dir():
+                found.extend(
+                    path for path in (user / "preferences.json", *sorted((user / "agents").glob("*.yaml")))
+                    if path.is_file()
+                )
+    return found

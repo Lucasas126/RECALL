@@ -4,7 +4,7 @@ RECALL keeps one global **state version** for everything it persists in the conf
 
 ## how it works
 
-- **State file**: `<config_dir>/.state-version.json` holds `{"version": N, "applied": [{"id", "at", "app_version"}]}`. A missing file is version 0 (an install older than the migrations). A new install with no users yet is stamped at the latest version without running anything.
+- **State file**: `<config_dir>/.state-version.json` holds `{"version": N, "applied": [{"id", "at", "app_version"}]}`. A missing file is version 0 (an install older than the migrations). A new install with no users yet is stamped at the latest version without running anything, but only when it is genuinely empty: with no state and no user, a task record, a file inside an agent's data folder, or an agent file or `preferences.json` of a user folder without `user.yaml` is read as a partial restore. The run (dry run too) then refuses before creating or stamping anything and asks you to restore the configuration that matches the data. Links are checked first; `.observability`, empty folders and loose files do not count.
 - **Startup**: the web and Telegram entry points call `migrate_at_startup()` before any configuration is loaded. If nothing is pending it returns at once. The admin CLI never migrates by itself, except `migrate run`.
 - **Lock**: a run holds an exclusive lock on `<config_dir>/.migrate.lock`; a second process waits, then finds nothing pending.
 - **Newer-version guard**: if the state on disk is higher than the newest migration this code knows, RECALL refuses to start and says so (the state was written by a newer RECALL: upgrade, or restore a backup).

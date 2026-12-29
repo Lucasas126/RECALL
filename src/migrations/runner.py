@@ -99,6 +99,19 @@ def _check_links(config_dir: Path, data_dir: Path) -> None:
     isolation.check_data_tree(data_dir)
 
 
+def _refuse_partial_restore(config_dir: Path, data_dir: Path) -> None:
+    """No state and no user is a fresh install only when nothing recognizable is there: else it is a partial restore."""
+    _check_links(config_dir, data_dir)  # a link is refused before anything is discovered through it
+    found = isolation.partial_restore_evidence(config_dir, data_dir)
+    if found:
+        raise MigrationError(
+            f"Refusing to stamp {config_dir} as a fresh install: there is no migration state and no user, but "
+            f"{found[0]} and {len(found) - 1} more file(s) of RECALL exist. This looks like a partly restored "
+            f"installation (data without its configuration, or the other way round). Restore the configuration "
+            f"that matches this data (with its {STATE_FILE}) and start again. Nothing was changed."
+        )
+
+
 def run_pending(
     config_dir: Path, data_dir: Path, *,
     migrations: list[Migration] | None = None,
@@ -116,6 +129,7 @@ def run_pending(
     # links that leave a tree are refused before anything is written: no lock file, staging, backup or swap
     isolation.check_bookkeeping(config_dir, LOCK_FILE, STATE_FILE, BACKUPS_DIR, STAGING_PREFIX, journal.JOURNAL_DIR)
     if not config_dir.is_dir():
+        _refuse_partial_restore(config_dir, data_dir)  # before the folder is created
         if dry_run:
             return RunResult(0, latest, fresh=True, dry_run=True)
         config_dir.mkdir(parents=True)
@@ -152,7 +166,10 @@ def _run(
         )
     if state.version == latest:
         return RunResult(state.version, latest, dry_run=dry_run)
+    if not state.exists:
+        _check_links(config_dir, data_dir)  # before anything is discovered through a link
     if not state.exists and not MigrationContext(config_dir, data_dir).users():
+        _refuse_partial_restore(config_dir, data_dir)
         if not dry_run:
             write_state(config_dir, State(latest, [], True))
             logger.info("Fresh install: state stamped at version %d.", latest)
