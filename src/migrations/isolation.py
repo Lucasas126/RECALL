@@ -35,9 +35,11 @@ def _link(path: Path) -> bool:
     return path.is_symlink()
 
 
-def check_bookkeeping(config_dir: Path, lock_file: str, state_file: str, backups_dir: str, staging_prefix: str) -> None:
+def check_bookkeeping(
+    config_dir: Path, lock_file: str, state_file: str, backups_dir: str, staging_prefix: str, journal_dir: str | None = None,
+) -> None:
     """The names the runner itself creates, replaces or deletes in `config_dir` must not be links."""
-    for name in (lock_file, state_file, backups_dir):
+    for name in (lock_file, state_file, backups_dir, *([journal_dir] if journal_dir else [])):
         if _link(config_dir / name):
             raise _refuse(config_dir / name, "is a symbolic link")
     if config_dir.is_dir():
@@ -45,9 +47,21 @@ def check_bookkeeping(config_dir: Path, lock_file: str, state_file: str, backups
         for entry in (backups.iterdir() if backups.is_dir() else []):
             if _link(entry):
                 raise _refuse(entry, "is a symbolic link")
+            if journal_dir and (entry / journal_dir).is_symlink():
+                raise _refuse(entry / journal_dir, "is a symbolic link")
+            if journal_dir and (entry / journal_dir).is_dir():
+                _check_journal(entry / journal_dir)
         for entry in config_dir.glob(f"{staging_prefix}*"):
             if _link(entry):
                 raise _refuse(entry, "is a symbolic link")
+
+
+def _check_journal(folder: Path) -> None:
+    """A run's journal folder (journal file and protected data originals) holds real files and folders only."""
+    for current, dirs, files in os.walk(folder, followlinks=False):
+        for name in dirs + files:
+            if _link(Path(current) / name):
+                raise _refuse(Path(current) / name, "is a symbolic link")
 
 
 def _inside(target: Path, root: Path) -> bool:

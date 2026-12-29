@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from src.migrations import isolation
+from src.migrations import isolation, journal
 from src.migrations.context import MigrationContext
 from src.migrations.errors import MigrationError
 from src.migrations.registry import Migration, discover
@@ -32,7 +32,7 @@ LOCK_FILE = ".migrate.lock"
 BACKUPS_DIR = ".backups"
 STAGING_PREFIX = ".migrating-"
 KEEP_BACKUPS = 3
-_SKIP = (LOCK_FILE, BACKUPS_DIR)  # top-level names that are never copied, backed up or swapped
+_SKIP = (LOCK_FILE, BACKUPS_DIR, journal.JOURNAL_DIR)  # reserved top-level names: never copied, backed up or swapped
 
 
 @dataclass
@@ -66,8 +66,8 @@ def status(config_dir: Path, migrations: list[Migration] | None = None) -> Statu
     return Status(state.version, len(migrations), migrations[state.version:], state.applied, state.version > len(migrations))
 
 
-def _copy_tree(source: Path, target: Path) -> None:
-    target.mkdir(parents=True)
+def _copy_tree(source: Path, target: Path, *, exist_ok: bool = False) -> None:
+    target.mkdir(parents=True, exist_ok=exist_ok)
     for entry in source.iterdir():
         if _skipped(entry.name):
             continue
@@ -124,11 +124,10 @@ def _swap_in(staging: Path, live: Path) -> None:
 
 
 def _rotate_backups(config_dir: Path) -> None:
-    backups = config_dir / BACKUPS_DIR
-    if not backups.is_dir():
-        return
-    folders = sorted((d for d in backups.iterdir() if d.is_dir()), key=lambda d: d.name.rsplit("-", 1)[-1])
-    for old in folders[:-KEEP_BACKUPS]:
+    """Keep the newest `KEEP_BACKUPS` finished backups; an unfinished run is never removed."""
+    finished = [d for d in journal.run_folders(config_dir, BACKUPS_DIR) if journal.status_of(d) in (journal.COMMITTED, "legacy")]
+    finished.sort(key=lambda d: d.name.rsplit("-", 1)[-1])
+    for old in finished[:-KEEP_BACKUPS]:
         shutil.rmtree(old)
 
 
@@ -138,7 +137,7 @@ def _remove_stale_staging(config_dir: Path) -> None:
 
 
 def _check_links(config_dir: Path, data_dir: Path) -> None:
-    isolation.check_bookkeeping(config_dir, LOCK_FILE, STATE_FILE, BACKUPS_DIR, STAGING_PREFIX)
+    isolation.check_bookkeeping(config_dir, LOCK_FILE, STATE_FILE, BACKUPS_DIR, STAGING_PREFIX, journal.JOURNAL_DIR)
     isolation.check_config_tree(config_dir, _SKIP, STAGING_PREFIX)
     isolation.check_data_tree(data_dir)
 
@@ -158,7 +157,7 @@ def run_pending(
     validate = validate or validate_config
     latest = len(migrations)
     # links that leave a tree are refused before anything is written: no lock file, staging, backup or swap
-    isolation.check_bookkeeping(config_dir, LOCK_FILE, STATE_FILE, BACKUPS_DIR, STAGING_PREFIX)
+    isolation.check_bookkeeping(config_dir, LOCK_FILE, STATE_FILE, BACKUPS_DIR, STAGING_PREFIX, journal.JOURNAL_DIR)
     if not config_dir.is_dir():
         if dry_run:
             return RunResult(0, latest, fresh=True, dry_run=True)
@@ -175,6 +174,7 @@ def _run(
 ) -> RunResult:
     latest = len(migrations)
     state = read_state(config_dir)
+    journal.refuse_unfinished(config_dir, BACKUPS_DIR)  # before the newer-version, current-version and fresh-install returns
     if state.version > latest:
         raise MigrationError(
             f"The state in {config_dir} is at version {state.version}, but this RECALL only knows migrations up to "
@@ -226,8 +226,25 @@ def _run(
         if dry_run:
             return result
         _check_links(config_dir, data_dir)  # again: the trees may have changed while the migrations ran
-        backup = config_dir / BACKUPS_DIR / f"pre-v{state.version}-{stamp}"
-        _copy_tree(config_dir, backup)
+        name = f"pre-v{state.version}-{stamp}"
+        backup = config_dir / BACKUPS_DIR / name
+        transaction = journal.begin(
+            config_dir / BACKUPS_DIR, name, from_version=state.version, to_version=latest,
+            migrations=[m.id for m in pending], app_version=app_version(),
+        )
+        try:
+            _copy_tree(config_dir, backup, exist_ok=True)
+            data_plan = transaction.protect_data(data_dir, held)
+            config_plan = journal.plan_config(config_dir, staging, lambda n: _skipped(n) or n == STATE_FILE)
+            transaction.arm(
+                config=config_plan, data=data_plan, to_version=latest,
+                state_before=journal.fingerprint(config_dir / STATE_FILE),
+            )
+        except Exception as exc:
+            transaction.abort()
+            raise MigrationError(
+                f"Could not back up the original files ({type(exc).__name__}: {exc}). Nothing was changed."
+            ) from exc
         result.backup = backup
         try:
             _swap_in(staging, config_dir)
@@ -235,8 +252,16 @@ def _run(
             write_state(config_dir, State(latest, applied, True))
         except Exception as exc:
             raise MigrationError(
-                f"Applying the migrations failed halfway ({type(exc).__name__}: {exc}). The configuration before the run "
-                f"is in {backup}; the migrations are safe to run again."
+                f"Applying the migrations failed halfway ({type(exc).__name__}: {exc}). The original files are in "
+                f"{backup} (configuration) and {transaction.data_originals} (data); the run is journaled as unfinished "
+                "and RECALL will not start until it is recovered."
+            ) from exc
+        try:
+            transaction.commit()
+        except Exception as exc:
+            raise MigrationError(
+                f"The state was written but the journal could not be marked committed ({type(exc).__name__}: {exc}); "
+                f"the run stays unfinished: {backup}."
             ) from exc
         _rotate_backups(config_dir)
         return result

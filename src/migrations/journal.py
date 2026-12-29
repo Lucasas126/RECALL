@@ -1,0 +1,217 @@
+"""Transaction journal and protected original backup of one migration run.
+
+Layout inside `<config_dir>/.backups/pre-v<old>-<stamp>/` (one folder per run, so it rotates as a unit):
+
+    <the whole config tree as it was>       the config originals (the folder the runner always made)
+    .migration-journal/journal.json         the plan and the status of the run
+    .migration-journal/data/<relative>      the original of every data file the run changes; a file that did not
+                                            exist is recorded as absent in the journal, not copied
+
+The journal holds relative paths only (config paths relative to the config folder, data paths to the data folder) and
+a before/after fingerprint for each file the run changes, so a later recovery can tell "still original", "already
+migrated" and "changed by someone else" apart without reading the copies. Status flow:
+
+    preparing -> applying -> committed       the marker is written only after the state file was written
+    preparing -> (run folder removed)        failed before the first live change; nothing to recover
+
+A run left in `preparing` or `applying`, or with an unreadable journal, is unfinished: the runner refuses to start
+and to dry-run until it is recovered, and the rotation never removes it. The copies and the journal are written once,
+under the migration lock, and never overwritten. A backup folder without a journal is a legacy (already finished) one.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable
+
+from src.migrations.durable import fsync_dir, fsync_tree, write_text
+from src.migrations.errors import MigrationError
+
+JOURNAL_DIR = ".migration-journal"  # reserved name inside every run folder, and at the top of the config tree
+JOURNAL_FILE = "journal.json"
+DATA_DIR = "data"
+FORMAT = 1
+
+PREPARING, APPLYING, COMMITTED = "preparing", "applying", "committed"
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def fingerprint_bytes(data: bytes) -> dict:
+    return {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+
+
+def fingerprint(path: Path) -> dict | None:
+    """What a recovery compares: a file's hash and size, a link's target, or None when nothing is there."""
+    if path.is_symlink():
+        return {"link": os.readlink(path)}
+    if not path.exists():
+        return None
+    if path.is_dir():
+        return {"dir": True}
+    return fingerprint_bytes(path.read_bytes())
+
+
+def _tree_entries(root: Path, skip: Callable[[str], bool]) -> dict[str, Path]:
+    """Files and links under `root` by relative posix path (links not followed); `skip` filters top-level names."""
+    found: dict[str, Path] = {}
+    for current, dirs, files in os.walk(root, followlinks=False):
+        here = Path(current)
+        if here == root:
+            dirs[:] = [d for d in dirs if not skip(d)]
+            files[:] = [f for f in files if not skip(f)]
+        for name in files + [d for d in dirs if (here / d).is_symlink()]:
+            found[(here / name).relative_to(root).as_posix()] = here / name
+    return found
+
+
+def plan_config(live: Path, staging: Path, skip: Callable[[str], bool]) -> dict[str, dict]:
+    """The config files the swap will add, change or delete, with their before/after fingerprints."""
+    live_files, staged = _tree_entries(live, skip), _tree_entries(staging, skip)
+    plan = {}
+    for relative in sorted(live_files.keys() | staged.keys()):
+        before = fingerprint(live_files[relative]) if relative in live_files else None
+        after = fingerprint(staged[relative]) if relative in staged else None
+        if before != after:
+            plan[relative] = {"before": before, "after": after}
+    return plan
+
+
+def journal_dir(backups: Path, name: str) -> Path:
+    return backups / name / JOURNAL_DIR
+
+
+def read(run_dir: Path) -> dict:
+    """The journal record of a run folder; MigrationError when it is missing or damaged."""
+    path = run_dir / JOURNAL_DIR / JOURNAL_FILE
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(record, dict) or record.get("status") not in (PREPARING, APPLYING, COMMITTED):
+            raise ValueError("unexpected content")
+    except (OSError, ValueError, UnicodeError) as exc:
+        raise MigrationError(f"The migration journal {path} is unreadable ({exc}).") from exc
+    return record
+
+
+def status_of(run_dir: Path) -> str | None:
+    """`committed`, `applying`, `preparing`; `legacy` for a backup made before journals; `unreadable` when damaged."""
+    if not (run_dir / JOURNAL_DIR).exists() and not (run_dir / JOURNAL_DIR).is_symlink():
+        return "legacy"
+    try:
+        return read(run_dir)["status"]
+    except MigrationError:
+        return "unreadable"
+
+
+def run_folders(config_dir: Path, backups_dir: str = ".backups") -> list[Path]:
+    backups = config_dir / backups_dir
+    return sorted(d for d in backups.iterdir() if d.is_dir()) if backups.is_dir() else []
+
+
+def unfinished(config_dir: Path, backups_dir: str = ".backups") -> list[tuple[str, str]]:
+    """`(backup name, status)` of every run that did not commit, sorted by name."""
+    found = []
+    for folder in run_folders(config_dir, backups_dir):
+        status = status_of(folder)
+        if status not in (COMMITTED, "legacy"):
+            found.append((folder.name, status))
+    return found
+
+
+def refuse_unfinished(config_dir: Path, backups_dir: str = ".backups") -> None:
+    """Raise when an earlier run did not finish. Recovery is not implemented yet: nothing may start on top of it."""
+    runs = unfinished(config_dir, backups_dir)
+    if not runs:
+        return
+    name, status = runs[0]
+    folder = config_dir / backups_dir / name
+    raise MigrationError(
+        f"A previous migration run did not finish (backup {name}, journal status: {status}"
+        + (f"; {len(runs) - 1} more unfinished" if len(runs) > 1 else "")
+        + f"). The original configuration is in {folder} and the original data files in "
+        f"{folder / JOURNAL_DIR / DATA_DIR}. Automatic recovery is not available yet, so RECALL will not "
+        "migrate or start on top of it: restore from those copies, or keep the folders and ask for help. Nothing was changed."
+    )
+
+
+class Transaction:
+    """One run's journal; every status change rewrites `journal.json` atomically and durably."""
+
+    def __init__(self, backups: Path, name: str, record: dict) -> None:
+        self.backups = backups
+        self.name = name
+        self.folder = backups / name
+        self.dir = self.folder / JOURNAL_DIR
+        self.record = record
+
+    @property
+    def data_originals(self) -> Path:
+        return self.dir / DATA_DIR
+
+    def _save(self, status: str, **extra) -> None:
+        self.record.update(extra, status=status)
+        write_text(self.dir / JOURNAL_FILE, json.dumps(self.record, indent=2, ensure_ascii=False) + "\n")
+
+    def protect_data(self, data_dir: Path, held: dict[Path, tuple[str, str]]) -> dict[str, dict]:
+        """Copy the original of every held data file next to the journal; returns the data plan (not yet saved)."""
+        plan = {}
+        for path, (text, migration_id) in held.items():
+            relative = path.relative_to(data_dir).as_posix()
+            before = fingerprint(path)
+            if before is not None:
+                if "sha256" not in before:
+                    raise MigrationError(f"Cannot protect {relative}: it is not a regular file.")
+                target = self.data_originals / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(path, target)
+                if fingerprint(target) != before:
+                    raise MigrationError(f"The protected copy of {relative} does not match the original.")
+            plan[relative] = {"before": before, "after": fingerprint_bytes(text.encode("utf-8")), "migration": migration_id}
+            if before is not None:
+                bak = path.with_name(f"{path.name}.bak-m{migration_id.split('_', 1)[0]}")
+                plan[relative]["bak"] = {"path": bak.relative_to(data_dir).as_posix(), "before": fingerprint(bak)}
+        return plan
+
+    def arm(self, *, config: dict[str, dict], data: dict[str, dict], state_before: dict | None, to_version: int) -> None:
+        """Make the copies and the complete plan durable, then mark the run `applying`: the first live change may follow."""
+        fsync_tree(self.folder)
+        fsync_dir(self.backups)
+        self._save(
+            APPLYING, config=config, data=data,
+            state={"before": state_before, "after_version": to_version},
+        )
+
+    def commit(self) -> None:
+        """The state file was written: mark the run committed (the only marker that lets the backup rotate)."""
+        self._save(COMMITTED, committed_at=_now())
+
+    def abort(self) -> None:
+        """Failed before the first live change: nothing was modified, so the partial run folder is removed."""
+        shutil.rmtree(self.folder)
+
+
+def begin(
+    backups: Path, name: str, *, from_version: int, to_version: int, migrations: list[str], app_version: str,
+) -> Transaction:
+    """Create the run folder and its first journal (`preparing`); refuses to touch a run that already exists."""
+    folder = backups / name
+    if folder.exists() or folder.is_symlink():
+        raise MigrationError(f"Backup {name} already exists in {backups}; it is never overwritten.")
+    backups.mkdir(exist_ok=True)
+    folder.mkdir()
+    (folder / JOURNAL_DIR).mkdir()
+    record = {
+        "format": FORMAT, "backup": name, "from_version": from_version, "to_version": to_version,
+        "migrations": migrations, "app_version": app_version, "started_at": _now(),
+    }
+    transaction = Transaction(backups, name, record)
+    transaction._save(PREPARING)
+    fsync_dir(backups)
+    return transaction
