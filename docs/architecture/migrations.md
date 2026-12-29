@@ -58,7 +58,7 @@ Rules:
 
 - Work on **raw** dicts (`ctx.read_yaml`, `ctx.read_json`), never on the current pydantic models: a migration must keep its meaning when the models change. Freeze any constant it needs inside the module.
 - Be **idempotent**: a second run changes nothing and returns zero counts. Only write files that actually change.
-- Use `ctx.users()`, `ctx.agent_files(user)`, `ctx.preferences_file(user)`, `ctx.agent_data_dirs()`, and write with `ctx.write_json`, `ctx.write_yaml` or `ctx.write_text`. YAML written by `write_yaml` loses comments; when an agent file may carry hand comments, edit the text instead (see `0002_dream_schedule_enabled`).
+- Use `ctx.users()`, `ctx.agent_files(user)`, `ctx.preferences_file(user)`, `ctx.agent_data_dirs()`, and write with `ctx.write_json`, `ctx.write_yaml` or `ctx.write_text`. YAML written by `write_yaml` loses comments; when an agent file may carry hand comments, edit the text instead: cut exact spans found with `yaml.compose` marks, parse the whole result and compare it with the expected document, and raise `MigrationError` (before any write) when the edit is not safe (see `0002_dream_schedule_enabled`). Read with `ctx.read_text`, which keeps line endings as they are.
 - Do not take the services' own locks in a migration: the runner takes the store locks around the apply phase (see above).
 
 Existing migrations: `0001` preferences (drop `background_color`/`background_mode`, accent `gold` to `orange`), `0002` agent files (`dream.enabled`), `0003` task records (wake state `held` to `pending`).
