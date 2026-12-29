@@ -718,7 +718,7 @@ class ChatService:
         self._last_cleanup = 0.0
         self._approvals = ApprovalBroker(
             TERMINAL.approval_timeout_seconds, self._approval_timeout_seconds,
-            on_change=lambda owner, agent_id, chat_id: self.notify_owner(owner, "chats"),
+            on_change=self._approvals_changed,
         )
         # speech-to-text of queued recordings started early, so sending the queue does not wait for it (see `_pre_transcribe`)
         self._early_transcripts = _EarlyTranscripts()
@@ -851,9 +851,28 @@ class ChatService:
             people = list(user.members) if user.kind == "space" else [owner]
         self.user_changes.publish(people, *kinds)
 
+    def notify_row(self, owner: str, agent_id: str, chat_id: str, **fields) -> None:
+        """Like `notify_owner(owner, "chats")`, plus the chat's new dot values (`unread`, `pending_approvals`, `active`)
+        so open pages redraw that row at once. Only people who reach the agent get the patch; the list refetch follows."""
+        try:
+            user = self._user(owner)
+        except (UnknownUser, SpaceError):
+            people = [owner]
+        else:
+            people = list(user.members) if user.kind == "space" else [owner]
+        self.user_changes.publish_row(people, agent_id, chat_id, fields)
+        self.user_changes.publish(people, "chats")
+
+    def _approvals_changed(self, owner: str, agent_id: str, chat_id: str) -> None:
+        """An approval card opened or closed: the row's dot follows at once."""
+        self.notify_row(owner, agent_id, chat_id, pending_approvals=self._approvals.pending_counts(owner, agent_id).get(chat_id, 0))
+
     def _chat_changed(self, owner: str, agent_id: str, chat_id: str, kind: str) -> None:
         """A chat changed: tell the lists of everyone who reaches it, and the event streams watching that chat."""
-        self.notify_owner(owner, "chats")
+        if kind in ("reply_started", "reply_done"):
+            self.notify_row(owner, agent_id, chat_id, active=kind == "reply_started")
+        else:
+            self.notify_owner(owner, "chats")
         self.user_changes.publish_chat(
             (owner, agent_id, chat_id), kind, lambda person: self.agent_owner(person, agent_id) == owner,
         )
@@ -4932,7 +4951,7 @@ class ChatService:
             if conversations.is_hidden(chat_id):
                 return
             conversations.set_unread(chat_id, True)
-            self.notify_owner(user_id, "chats")
+            self.notify_row(user_id, agent_id, chat_id, unread=True)
         except Exception:  # a failed mark must never break the reply
             logger.warning("could not mark chat %s/%s/%s unread", user_id, agent_id, chat_id, exc_info=True)
 
@@ -4942,7 +4961,7 @@ class ChatService:
         conversations = self._conversations(user_id, agent_id)
         self._require_chat(conversations, chat_id)
         conversations.set_unread(chat_id, False)
-        self.notify_owner(user_id, "chats")
+        self.notify_row(user_id, agent_id, chat_id, unread=False)
         return {"unread": False}
 
     @staticmethod

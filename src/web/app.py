@@ -336,7 +336,8 @@ def _changes_stream(queue, unsubscribe, heartbeat: float = CHANGES_HEARTBEAT_SEC
 async def _user_events_stream(stream, unsubscribe, request: Request, heartbeat: float = CHANGES_HEARTBEAT_SECONDS):
     """A person's change notices as SSE with keepalives; no thread is held while idle.
 
-    `event: change` carries `{kinds}` (lists, preferences...). A stream opened to watch chats first says `event: ready`
+    `event: change` carries `{kinds}` (lists, preferences...) and, when a chat's dots changed, `{rows}`: one
+    `{agent_id, chat_id, unread?, pending_approvals?, active?}` per chat for the page to apply before its list refetch. A stream opened to watch chats first says `event: ready`
     with its opaque `{handle}`, then sends `event: chat` with `{notices}` (slot, generation, kinds or gone), never ids."""
     try:
         yield ": open\n\n"
@@ -347,11 +348,12 @@ async def _user_events_stream(stream, unsubscribe, request: Request, heartbeat: 
             if closed:
                 return
             notices = stream.drain_chats()
-            if kinds:
-                yield _sse("change", {"kinds": kinds})
+            rows = stream.drain_rows()
+            if kinds or rows:
+                yield _sse("change", {"kinds": kinds, "rows": rows} if rows else {"kinds": kinds})
             if notices:
                 yield _sse("chat", {"notices": notices})
-            if kinds or notices:
+            if kinds or rows or notices:
                 continue
             if await request.is_disconnected():
                 return

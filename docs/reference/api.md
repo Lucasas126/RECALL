@@ -266,7 +266,7 @@ Pending approvals are visible both ways: replayed as `approval` events and liste
 
 ## Event stream and chat subscriptions
 
-`GET /api/events` is the person's one change stream (session required, async, no thread held while idle). `event: change` carries `{"kinds": [...]}` (`chats`, `agents`, `invitations`, `preferences`, `tasks`, `processes`), coalesced, and a `: keepalive` comment every 20 s. It never carries titles, text or ids.
+`GET /api/events` is the person's one change stream (session required, async, no thread held while idle). `event: change` carries `{"kinds": [...]}` (`chats`, `agents`, `invitations`, `preferences`, `tasks`, `processes`), coalesced, and a `: keepalive` comment every 20 s. It never carries titles or text. When a chat's dots change (a reply starts or ends, a chat is read, an approval opens or closes) the same event also carries `"rows": [{"agent_id", "chat_id", "unread"?, "pending_approvals"?, "active"?}]`, the new values for those rows (merged per chat, at most 200 held per connection); only the people who reach that agent receive them, and the stream is per person. The page applies the rows at once and still refetches the list after its usual short delay; a client that ignores `rows` (or a server that sends none) works as before.
 
 `GET /api/events?chats=1` additionally lets the page follow up to 4 chats (one per visible pane) on the same connection, so a split view needs one stream per tab instead of one per pane:
 

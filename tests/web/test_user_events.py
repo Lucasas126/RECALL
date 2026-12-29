@@ -28,6 +28,36 @@ class UserChangesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await first.next(1), (["chats", "invitations"], False))
         self.assertEqual(await other.next(0.05), ([], False))
 
+    async def test_row_patches_reach_only_the_listed_people_and_merge_per_chat(self) -> None:
+        changes = UserChanges()
+        first, other = changes.subscribe("user-a"), changes.subscribe("user-b")
+        changes.publish_row(["user-a"], "atlas", "c1", {"unread": True})
+        changes.publish_row(["user-a"], "atlas", "c1", {"active": False})
+        changes.publish_row(["user-a"], "atlas", "c2", {"pending_approvals": 2})
+        self.assertEqual(first.drain_rows(), [
+            {"agent_id": "atlas", "chat_id": "c1", "unread": True, "active": False},
+            {"agent_id": "atlas", "chat_id": "c2", "pending_approvals": 2},
+        ])
+        self.assertEqual(first.drain_rows(), [])
+        self.assertEqual(other.drain_rows(), [])
+        with self.assertRaises(ValueError):
+            changes.publish_row(["user-a"], "atlas", "c1", {"title": "secret"})
+
+    async def test_generator_sends_rows_with_the_change_and_plain_changes_stay_as_before(self) -> None:
+        changes, request = UserChanges(), _Request()
+        stream = changes.subscribe("user-a")
+        body = _user_events_stream(stream, lambda: None, request, heartbeat=0.05)
+        self.assertEqual(await anext(body), ": open\n\n")
+        changes.publish_row(["user-a"], "atlas", "c1", {"unread": False})
+        changes.publish(["user-a"], "chats")
+        self.assertEqual(
+            await anext(body),
+            'event: change\ndata: {"kinds": ["chats"], "rows": [{"agent_id": "atlas", "chat_id": "c1", "unread": false}]}\n\n',
+        )
+        changes.publish(["user-a"], "chats")
+        self.assertEqual(await anext(body), 'event: change\ndata: {"kinds": ["chats"]}\n\n')
+        await body.aclose()
+
     async def test_unknown_kind_is_refused(self) -> None:
         with self.assertRaises(ValueError):
             UserChanges().publish(["user-a"], "secret-title")
@@ -91,6 +121,27 @@ class UserEventsRouteTests(SharedAgentFixture):
         self.assertIn("chats", seen["user-one"])
         self.assertIn("chats", seen["user-two"])  # a member of the shared agent hears about its chats
         self.assertEqual(seen["user-three"], [])  # not a member: nothing, not even a timing hint
+
+    def test_dot_changes_carry_a_row_patch_for_members_only(self) -> None:
+        async def scenario() -> dict[str, list[dict]]:
+            streams = {user: self.service.user_changes.subscribe(user) for user in ("user-one", "user-two", "user-three")}
+
+            def act() -> None:
+                chat = self.service.create_chat(SPACE, SHARED)["id"]
+                self.service.mark_chat_read(SPACE, SHARED, chat)
+                self.service._mark_unread(SPACE, SHARED, chat)
+                self.service._chat_changed(SPACE, SHARED, chat, "reply_started")
+
+            await asyncio.get_running_loop().run_in_executor(None, act)
+            return {user: s.drain_rows() for user, s in streams.items()}
+
+        rows = asyncio.run(scenario())
+        for user in ("user-one", "user-two"):
+            self.assertEqual(len(rows[user]), 1)
+            self.assertEqual(rows[user][0]["agent_id"], SHARED)
+            self.assertEqual({k: v for k, v in rows[user][0].items() if k not in ("agent_id", "chat_id")},
+                             {"unread": True, "active": True})
+        self.assertEqual(rows["user-three"], [])
 
     def _act(self) -> None:
         chat = self.service.create_chat(SPACE, SHARED)["id"]

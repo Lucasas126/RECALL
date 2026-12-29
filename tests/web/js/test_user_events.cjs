@@ -246,18 +246,18 @@ test("a notice right after a read of the same view is not read again", () => {
 test("a pane relays tasks and processes kinds", () => {
   const parent = {};
   const event = { origin: "https://app.example", source: parent, data: { type: "recall-split", action: "events", healthy: true, kinds: ["tasks", "processes", "other"] } };
-  assert.deepEqual(plain(api.paneEventsMessage(event, { origin: "https://app.example", parent })), { healthy: true, kinds: ["tasks", "processes"] });
+  assert.deepEqual(plain(api.paneEventsMessage(event, { origin: "https://app.example", parent })), { healthy: true, kinds: ["tasks", "processes"], rows: [] });
 });
 
 test("split relay: a pane accepts only its owner page, same origin, the events action", () => {
   const parent = {};
   const ok = { origin: "https://app.example", source: parent, data: { type: "recall-split", action: "events", healthy: true, kinds: ["chats", "tasks", "unknown"] } };
   const accept = (event) => api.paneEventsMessage(event, { origin: "https://app.example", parent });
-  assert.deepEqual(plain(accept(ok)), { healthy: true, kinds: ["chats", "tasks"] });
+  assert.deepEqual(plain(accept(ok)), { healthy: true, kinds: ["chats", "tasks"], rows: [] });
   assert.equal(accept({ ...ok, origin: "https://other.example" }), null);
   assert.equal(accept({ ...ok, source: {} }), null);
   assert.equal(accept({ ...ok, data: { ...ok.data, action: "layout" } }), null);
-  assert.deepEqual(plain(accept({ ...ok, data: { ...ok.data, healthy: false, kinds: "x" } })), { healthy: false, kinds: [] });
+  assert.deepEqual(plain(accept({ ...ok, data: { ...ok.data, healthy: false, kinds: "x" } })), { healthy: false, kinds: [], rows: [] });
 });
 
 test("the stream has no pane cap: a wanted session opens it whatever the layout", () => {
@@ -407,4 +407,30 @@ test("rearming leaves a look that follows running work, a running poll and a log
     context.rearm();
     assert.deepEqual([calls, timers], [[], []], JSON.stringify(override));
   }
+});
+
+test("row patches reach onRows at once, apart from the debounced kinds; malformed ones are ignored; panes keep valid rows", () => {
+  FakeSource.all = [];
+  const calls = [];
+  const clock = { now: 1000000, timers: [] };
+  const events = api.createUserEvents({
+    wanted: () => "s1", open: (url) => new FakeSource(url), now: () => clock.now,
+    setTimeout: (fn, ms) => { const t = { fn, at: clock.now + ms }; clock.timers.push(t); return t; },
+    clearTimeout: (t) => { clock.timers = clock.timers.filter((x) => x !== t); }, random: () => 0.5,
+    onChange: (kinds) => calls.push(["change", kinds]), onHealth() {}, onRows: (rows) => calls.push(["rows", plain(rows)]),
+  });
+  events.sync();
+  const source = FakeSource.all[0];
+  source.open();
+  const row = { agent_id: "atlas", chat_id: "c1", unread: true };
+  source.listeners.change({ data: JSON.stringify({ kinds: ["chats"], rows: [row] }) });
+  assert.deepEqual(calls, [["rows", [row]]], "the patch is applied before any debounce");
+  clock.now += 1000; for (const t of clock.timers.splice(0)) t.fn();
+  assert.deepEqual(plain(calls[1]), ["change", ["chats"]], "the refetch still follows");
+  source.listeners.change({ data: JSON.stringify({ kinds: ["chats"] }) });   // an older server: no rows
+  source.listeners.change({ data: JSON.stringify({ kinds: ["chats"], rows: "x" }) });
+  assert.equal(calls.filter((c) => c[0] === "rows").length, 1);
+  const parent = {};
+  const event = { origin: "o", source: parent, data: { type: "recall-split", action: "events", healthy: true, kinds: [], rows: [row, null, { agent_id: 1 }] } };
+  assert.deepEqual(plain(api.paneEventsMessage(event, { origin: "o", parent }).rows), [row]);
 });

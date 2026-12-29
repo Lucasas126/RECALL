@@ -54,6 +54,8 @@ class ChatChanges:
 
 
 USER_EVENT_KINDS = frozenset({"chats", "agents", "invitations", "preferences", "tasks", "processes"})
+ROW_FIELDS = frozenset({"unread", "pending_approvals", "active"})  # what a row patch may carry: the dots, never content
+MAX_PENDING_ROWS = 200  # row patches one slow stream may hold; past it the debounced list refetch still reconciles
 MAX_USER_STREAMS = 16  # open event streams one person may hold; opening another closes the oldest
 CHAT_KINDS = frozenset({"renamed", "deleted", "queue", "turn", "reply_started", "reply_done"})  # what `ChatChanges` publishes
 MAX_CHAT_SLOTS = 4  # chats one stream may watch at once (one per visible pane)
@@ -66,6 +68,7 @@ class UserStream:
         self._loop = loop
         self._lock = threading.Lock()
         self._kinds: set[str] = set()
+        self._rows: dict[tuple[str, str], dict] = {}  # (agent, chat) -> the latest fields of that chat's list row
         self._closed = False
         self._wake = asyncio.Event()
         self.user_id = ""
@@ -80,6 +83,20 @@ class UserStream:
         with self._lock:
             self._kinds.update(kinds)
         return self._signal()
+
+    def push_row(self, agent_id: str, chat_id: str, fields: dict) -> bool:
+        """Record new values for one chat's list row (later values win); False when the stream's loop is gone."""
+        with self._lock:
+            if len(self._rows) < MAX_PENDING_ROWS or (agent_id, chat_id) in self._rows:
+                self._rows.setdefault((agent_id, chat_id), {}).update(fields)
+        return self._signal()
+
+    def drain_rows(self) -> list[dict]:
+        """Pending row patches: `{agent_id, chat_id, <fields>}`, one per chat."""
+        with self._lock:
+            rows = [{"agent_id": agent, "chat_id": chat, **fields} for (agent, chat), fields in self._rows.items()]
+            self._rows = {}
+        return rows
 
     def close(self) -> None:
         with self._lock:
@@ -228,6 +245,21 @@ class UserChanges:
                 streams.remove(stream)
             if not streams:
                 del self._streams[user_id]
+
+    def publish_row(self, people: Iterable[str], agent_id: str, chat_id: str, fields: dict) -> None:
+        """Send one chat's new dot values to the listed people (those who reach the agent; the caller decides who).
+
+        The patch rides next to the usual `chats` notice (which makes the page refetch the list), so a client that
+        does not know patches loses nothing. Streams are per person: nobody else ever receives it."""
+        unknown = set(fields) - ROW_FIELDS
+        if unknown:
+            raise ValueError(f"unknown row fields: {sorted(unknown)}")
+        for user_id in set(people):
+            with self._lock:
+                streams = list(self._streams.get(user_id, ()))
+            for stream in streams:
+                if not stream.push_row(agent_id, chat_id, fields):
+                    self.unsubscribe(user_id, stream)
 
     def publish(self, user_ids: Iterable[str], *kinds: str) -> None:
         unknown = set(kinds) - USER_EVENT_KINDS

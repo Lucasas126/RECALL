@@ -5450,7 +5450,29 @@ globalThis.addEventListener("focus", async () => {
 
 // the open chat is being read: clear the server's unread mark (a reply that ends while it is open is read too)
 function markChatRead(agentId, chatId) {
+  patchChatRows([{ agent_id: agentId, chat_id: chatId, unread: false }]);   // the dot goes at once; the next list reconciles
   api(`/api/agents/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(chatId)}/read`, { method: "POST" }).catch(() => {});
+}
+
+// Applies dot patches (`{agent_id, chat_id, unread?, pending_approvals?, active?}`) to the rows already listed and redraws
+// the list with no request. A chat not in the list is left to the refresh that follows every notice. Only these three fields
+// are taken, so an unknown or odd patch from another server version changes nothing else.
+function patchChatRows(rows) {
+  const chats = state.navChats;
+  if (!Array.isArray(chats) || !Array.isArray(rows) || !rows.length) return;
+  let changed = false;
+  const next = chats.map((chat) => {
+    const row = rows.find((r) => r?.agent_id === chat.agent_id && r?.chat_id === chat.id);
+    if (!row) return chat;
+    const patch = {};
+    if (typeof row.unread === "boolean" && row.unread !== Boolean(chat.unread)) patch.unread = row.unread;
+    if (Number.isInteger(row.pending_approvals) && row.pending_approvals >= 0 && row.pending_approvals !== chat.pending_approvals) patch.pending_approvals = row.pending_approvals;
+    if (typeof row.active === "boolean" && row.active !== Boolean(chat.active)) patch.active = row.active;
+    if (!Object.keys(patch).length) return chat;
+    changed = true;
+    return { ...chat, ...patch };
+  });
+  if (changed) renderChatList(next);
 }
 
 // The side panel is collapsed on a phone, so the row dots are out of sight: the menu buttons repeat the strongest one
@@ -9828,6 +9850,8 @@ async function answerApproval(entry, decision, scope = "once") {
   if (entry.state.phase !== "pending") return;
   applyApproval(entry, { type: "submit", decision });
   const { agent_id: agentId, chat_id: chatId, id } = entry.data;
+  const listed = (state.navChats ?? []).find((chat) => chat.agent_id === agentId && chat.id === chatId);
+  if (listed?.pending_approvals > 0) patchChatRows([{ agent_id: agentId, chat_id: chatId, pending_approvals: listed.pending_approvals - 1 }]);   // optimistic; the server's patch and list follow
   try {
     const result = await api(
       `/api/agents/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(chatId)}/approvals/${encodeURIComponent(id)}`,
@@ -15390,7 +15414,11 @@ function userEventActions(kinds, { pane, settingsBusy, editingTitle }) {
 function paneEventsMessage(event, { origin, parent }) {
   const data = event?.data;
   if (event?.origin !== origin || event.source !== parent || data?.type !== "recall-split" || data.action !== "events") return null;
-  return { healthy: data.healthy === true, kinds: Array.isArray(data.kinds) ? data.kinds.filter((kind) => USER_EVENT_KINDS.includes(kind)) : [] };
+  return {
+    healthy: data.healthy === true,
+    kinds: Array.isArray(data.kinds) ? data.kinds.filter((kind) => USER_EVENT_KINDS.includes(kind)) : [],
+    rows: Array.isArray(data.rows) ? data.rows.filter((row) => row && typeof row.agent_id === "string" && typeof row.chat_id === "string") : [],
+  };
 }
 
 // ---- the chats on screen, over the same stream: one `POST /api/events/chats` names up to four chats (one per slot) under a
@@ -15658,6 +15686,9 @@ function createUserEvents(env) {
       if (source !== opened) return;
       let kinds = [];
       try { kinds = JSON.parse(event.data)?.kinds ?? []; } catch { /* a malformed notice is ignored */ }
+      let rows = [];
+      try { rows = JSON.parse(event.data)?.rows ?? []; } catch { /* a malformed notice is ignored */ }
+      if (Array.isArray(rows) && rows.length) env.onRows?.(rows);   // dot patches apply at once; the debounced list refresh still follows
       if (Array.isArray(kinds)) queue(kinds);
     });
     opened.onerror = () => failed(opened);
@@ -15699,6 +15730,7 @@ const userEvents = IS_PANE ? null : createUserEvents({
   setTimeout: (fn, ms) => setTimeout(fn, ms),
   clearTimeout: (id) => clearTimeout(id),
   random: () => Math.random(),
+  onRows: (rows) => { patchChatRows(rows); globalThis.SplitView?.broadcast?.({ action: "events", healthy: true, kinds: [], rows }); },
   onChange: (kinds, session) => { globalThis.SplitView?.broadcast?.({ action: "events", healthy: true, kinds }); runUserEvents(kinds, session); },
   onHealth: (healthy) => { if (!healthy) globalThis.SplitView?.broadcast?.({ action: "events", healthy: false, kinds: [] }); },
   onReady: (handle) => { chatsLegacy = false; void chatWatch.setHandle(handle); },
@@ -15785,6 +15817,7 @@ if (IS_PANE) {
     if (!message) return;
     paneEvents.healthy = message.healthy;
     paneEvents.at = Date.now();
+    patchChatRows(message.rows);
     const session = state.session;
     if (message.kinds.length) setTimeout(() => runUserEvents(message.kinds, session), Math.random() * 300);  // panes do not all ask at once
   });
