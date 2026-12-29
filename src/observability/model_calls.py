@@ -16,6 +16,7 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from typing import Any, Final
 
+from src.observability.cache_chain import CacheChain
 from src.observability.records import CallFunction, CallOutcome, ModelCallRecord, ModelProvider
 from src.providers.cancellation import GenerationCancelled
 from src.providers.provider import safe_model
@@ -29,15 +30,21 @@ class CallContext:
 
     user_id: str
     function: CallFunction
+    chain: CacheChain | None = None  # an Agent's cache chain: only its chat and task-worker calls carry one
+    tools_key: int | None = None  # in-memory fingerprint of the tool definitions this call sends, never stored
 
 
 _CONTEXT: contextvars.ContextVar[CallContext | None] = contextvars.ContextVar("model_call_context", default=None)
 
 
 @contextmanager
-def call_context(user_id: str, function: CallFunction) -> Iterator[CallContext]:
-    """Attribute provider calls made inside the block (and in contexts copied from it) to a user and function."""
-    ctx = CallContext(user_id, CallFunction(function))
+def call_context(
+    user_id: str, function: CallFunction, *, chain: CacheChain | None = None, tools_key: int | None = None,
+) -> Iterator[CallContext]:
+    """Attribute provider calls made inside the block (and in contexts copied from it) to a user and function.
+
+    `chain` (an Agent's) makes each call of the block also measure prompt-cache retention against the previous one."""
+    ctx = CallContext(user_id, CallFunction(function), chain, tools_key)
     token = _CONTEXT.set(ctx)
     try:
         yield ctx
@@ -74,6 +81,7 @@ class Usage:
     cached_tokens: int | None = None
     reasoning_tokens: int | None = None
     cost_usd: float | None = None
+    cache_write_tokens: int | None = None  # only when the provider reported it: absent is unknown, not 0
 
     @classmethod
     def from_api(cls, usage: object) -> "Usage":
@@ -91,6 +99,7 @@ class Usage:
             cached_tokens=_count(prompt.get("cached_tokens")) if isinstance(prompt, dict) else None,
             reasoning_tokens=_count(completion.get("reasoning_tokens")) if isinstance(completion, dict) else None,
             cost_usd=_amount(usage.get("cost")),
+            cache_write_tokens=_count(prompt.get("cache_write_tokens")) if isinstance(prompt, dict) else None,
         )
 
     def __add__(self, other: "Usage") -> "Usage":
@@ -104,7 +113,7 @@ def total_usage(records: "list[ModelCallRecord]") -> Usage:
     """Sum the usage of several calls (for example every hop of one turn)."""
     total = Usage()
     for r in records:
-        total += Usage(r.input_tokens, r.output_tokens, r.cached_tokens, r.reasoning_tokens, r.cost_usd)
+        total += Usage(r.input_tokens, r.output_tokens, r.cached_tokens, r.reasoning_tokens, r.cost_usd, r.cache_write_tokens)
     return total
 
 
@@ -160,6 +169,7 @@ class _Call:
         self._provider = provider
         self._model = model
         self._start = recorder._monotonic()
+        self._step = ctx.chain.take_step() if ctx.chain is not None else None  # fixed when the call starts
         self._first: int | None = None
         self.done = False
 
@@ -177,6 +187,7 @@ class _Call:
         self._recorder._emit(
             self._ctx, self._provider, self._model, outcome, self._elapsed(), usage or Usage(), self._first,
             _error_type(error) if outcome is CallOutcome.ERROR and error is not None else None,
+            self._step, self._start,
         )
 
     def fail(self, exc: BaseException) -> None:
@@ -198,6 +209,7 @@ class CallRecorder:
         self.unattributed = 0  # calls made outside any call_context: not recorded
         self.sink_errors: dict[str, int] = {}  # sink failures by exception class name only: not recorded
         self.rejected = 0  # records that failed validation (a bug at the caller): not recorded
+        self.cache_errors = 0  # cache measurements that failed: the record is still written, without cache figures
 
     def _begin(self, provider: object, model: object) -> _Call | None:
         ctx = current_context()
@@ -206,12 +218,30 @@ class CallRecorder:
             return None
         return _Call(self, ctx, ModelProvider.normalize(getattr(provider, "name", None)), model)
 
-    def _emit(self, ctx, provider, model, outcome, duration_ms, usage, ttft_ms, error_type) -> None:
+    def _cache_figures(self, ctx, provider, model, outcome, usage, step, started) -> dict:
+        """Cache retention fields of one chat call, from the Agent's chain; {} when the call has no chain."""
+        if ctx.chain is None or step is None:
+            return {}
+        try:
+            figures = ctx.chain.observe(
+                step, provider, safe_model(model), ctx.tools_key, outcome, usage.input_tokens, usage.cached_tokens,
+                usage.cache_write_tokens, started, self._monotonic(),
+            )
+        except Exception:  # noqa: BLE001 - measuring must never break a call or lose its record
+            self.cache_errors += 1
+            return {}
+        return dict(
+            cache_class=figures.cache_class, cache_step=figures.step, cache_prior_tokens=figures.prior_tokens,
+            cache_basis=figures.basis, cache_gap_s=figures.gap_s,
+        )
+
+    def _emit(self, ctx, provider, model, outcome, duration_ms, usage, ttft_ms, error_type, step=None, started=0.0) -> None:
+        cache = self._cache_figures(ctx, provider, model, outcome, usage, step, started)
         try:
             record = ModelCallRecord(
                 self.run_id, self._clock(), ctx.user_id, ctx.function, provider, safe_model(model), outcome,
                 duration_ms, usage.input_tokens, usage.output_tokens, usage.cached_tokens, usage.reasoning_tokens,
-                usage.cost_usd, ttft_ms, error_type,
+                usage.cost_usd, ttft_ms, error_type, usage.cache_write_tokens, **cache,
             )
         except ValueError:
             self.rejected += 1
@@ -330,9 +360,9 @@ def uninstall_recorder(recorder: CallRecorder) -> None:
         _ACTIVE = None
 
 
-def calls_as(user_id: str, function: CallFunction):
+def calls_as(user_id: str, function: CallFunction, *, chain: CacheChain | None = None, tools_key: int | None = None):
     """`call_context` while observability is on, a no-op context otherwise."""
-    return nullcontext() if _ACTIVE is None else call_context(user_id, function)
+    return nullcontext() if _ACTIVE is None else call_context(user_id, function, chain=chain, tools_key=tools_key)
 
 
 def observed(provider):

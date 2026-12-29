@@ -88,7 +88,9 @@ class TaskWorkerTests(RecordingCase):
     def test_a_subagent_task_chat_is_labelled_task_worker(self) -> None:
         provider = Mock(spec=LLMProvider)
         provider.invoke.return_value = iter([("content", "x"), {"usage": {"prompt_tokens": 1, "completion_tokens": 1}}])
-        agent = SimpleNamespace(config=SimpleNamespace(user_id="user-a"), _task=object())
+        agent = SimpleNamespace(
+            config=SimpleNamespace(user_id="user-a"), _task=object(), _cache_chain=None, _tools_fingerprint=lambda tools: 0,
+        )
         with Agent._model_call(agent):
             list(observed(provider).invoke([], "vendor/model", stream=True))
         self.assertEqual(self.functions(), [(CallFunction.TASK_WORKER, CallOutcome.OK)])

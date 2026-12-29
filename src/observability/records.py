@@ -193,6 +193,35 @@ class CallOutcome(str, Enum):
     ABANDONED = "abandoned"  # the consumer stopped reading a stream before its final result
 
 
+class CacheClass(str, Enum):
+    """Why a chat call does or does not count for prompt-cache retention. Closed set, never free text."""
+
+    COMPARABLE = "comparable"  # the previous call of this conversation is a valid denominator
+    INITIAL = "initial"  # first call seen for this conversation in this process
+    MODEL_CHANGED = "model_changed"
+    PROVIDER_CHANGED = "provider_changed"
+    TOOLS_CHANGED = "tools_changed"  # the tool definitions sent differ from the previous call
+    AFTER_COMPACTION = "after_compaction"
+    AFTER_CONTEXT_RESET = "after_context_reset"  # the history was cut or restarted since the previous call
+    AFTER_INCOMPLETE = "after_incomplete"  # the previous call failed, was cancelled or abandoned, or had no usage
+    CALL_INCOMPLETE = "call_incomplete"  # this call failed, was cancelled or abandoned
+    USAGE_UNKNOWN = "usage_unknown"  # this call succeeded but reported no input tokens
+    UNSUPPORTED_PROVIDER = "unsupported_provider"  # the provider reports no cache figures to compare
+    PRIOR_UNREPORTED = "prior_unreported"  # the previous call lacks the figures its provider's denominator needs
+    CURRENT_UNREPORTED = "current_unreported"  # this call reported no cache read figure
+    PRIOR_EMPTY = "prior_empty"  # the denominator would be 0
+
+
+class CacheStep(str, Enum):
+    NEW_TURN = "new_turn"  # the first model call after a user message
+    TOOL_FOLLOWUP = "tool_followup"  # a later call of the same reply, after tool results
+
+
+class CacheBasis(str, Enum):
+    READ_WRITE = "read_write"  # previous cache read + cache write (both reported)
+    INPUT_PROXY = "input_proxy"  # previous total input, only a proxy: used when the provider reports no cache write
+
+
 _USER_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _ERROR_TYPE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
 
@@ -229,6 +258,16 @@ class ModelCallRecord:
     cost_usd: float | None = None
     ttft_ms: int | None = None
     error_type: str | None = None
+    # Prompt-cache retention, only for chat model calls (None everywhere otherwise). `cached_tokens` over
+    # `cache_prior_tokens` is the raw retention (it can exceed 1; cap only when aggregating). `cache_prior_tokens` and
+    # `cache_basis` are set only when `cache_class` is COMPARABLE. `cache_gap_s` is the seconds since the previous
+    # call of the same conversation ended (a number only; None for the first call).
+    cache_write_tokens: int | None = None
+    cache_prior_tokens: int | None = None
+    cache_basis: CacheBasis | None = None
+    cache_class: CacheClass | None = None
+    cache_step: CacheStep | None = None
+    cache_gap_s: float | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.run_id, str) or not _RUN_ID_RE.fullmatch(self.run_id):
@@ -247,8 +286,25 @@ class ModelCallRecord:
         _check_count("duration_ms", self.duration_ms)
         if self.duration_ms is None:
             raise ValueError("duration_ms is required")
-        for name in ("input_tokens", "output_tokens", "cached_tokens", "reasoning_tokens", "ttft_ms"):
+        for name in ("input_tokens", "output_tokens", "cached_tokens", "reasoning_tokens", "ttft_ms",
+                     "cache_write_tokens", "cache_prior_tokens"):
             _check_count(name, getattr(self, name))
+        for name, kind in (("cache_basis", CacheBasis), ("cache_class", CacheClass), ("cache_step", CacheStep)):
+            if getattr(self, name) is not None and not isinstance(getattr(self, name), kind):
+                raise ValueError(f"{name} must be None or a {kind.__name__}")
+        if self.cache_gap_s is not None and (
+            isinstance(self.cache_gap_s, bool) or not isinstance(self.cache_gap_s, (int, float))
+            or not math.isfinite(self.cache_gap_s) or self.cache_gap_s < 0
+        ):
+            raise ValueError("cache_gap_s must be None or a finite number >= 0")
+        if self.cache_class is None and any(
+            getattr(self, n) is not None for n in ("cache_prior_tokens", "cache_basis", "cache_step", "cache_gap_s")
+        ):
+            raise ValueError("cache figures need a cache_class")
+        if (self.cache_class is CacheClass.COMPARABLE) != (self.cache_prior_tokens is not None):
+            raise ValueError("cache_prior_tokens is set exactly when the call is comparable")
+        if (self.cache_prior_tokens is None) != (self.cache_basis is None):
+            raise ValueError("cache_basis goes with cache_prior_tokens")
         if self.cost_usd is not None and (
             isinstance(self.cost_usd, bool) or not isinstance(self.cost_usd, (int, float))
             or not math.isfinite(self.cost_usd) or self.cost_usd < 0
