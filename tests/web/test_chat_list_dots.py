@@ -68,14 +68,14 @@ class ChatListTaskActivityTests(models_tests.ModelFixture):
 
     def test_the_task_store_is_read_per_listing_not_per_chat(self) -> None:
         store = self.service._tasks.store
-        with patch.object(store, "list", wraps=store.list) as listing:
-            self.service.list_chats("user-one", "agent-one", self.chat)
-        first = listing.call_count
-        self.service.create_chat("user-one", "agent-one")
-        self.service.create_chat("user-one", "agent-one")
-        with patch.object(store, "list", wraps=store.list) as listing:
-            self.service.list_chats("user-one", "agent-one", self.chat)
-        self.assertEqual(listing.call_count, first)
+        self.service.list_chats("user-one", "agent-one", self.chat)  # first listing: housekeeping reads the store too
+        counts = []
+        for _ in range(2):
+            with patch.object(store, "list", wraps=store.list) as listing:
+                self.service.list_chats("user-one", "agent-one", self.chat)
+            counts.append(listing.call_count)
+            self.service.create_chat("user-one", "agent-one")
+        self.assertEqual(counts, [1, 1])
 
 
 class UnreadStateTests(models_tests.ModelFixture):
