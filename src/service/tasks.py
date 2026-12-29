@@ -73,6 +73,15 @@ TASK_KEEP_DAYS = 30  # final task records (and their hidden worker chats) older 
 PRUNE_EVERY_SECONDS = 3600  # at most once per hour per user
 
 
+def _usable_record(record: object) -> bool:
+    """The fields every read of a record relies on (listing sorts by `created_at`); `wake` may be absent in old records."""
+    return (
+        isinstance(record, dict)
+        and all(isinstance(record.get(key), str) for key in ("id", "status", "created_at"))
+        and (record.get("wake") is None or isinstance(record["wake"], dict))
+    )
+
+
 def _now() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
@@ -251,6 +260,7 @@ class TaskStore:
         self._data_dir = Path(data_dir)
         self._cache: dict[str, dict[str, tuple[tuple[int, int], dict]]] = {}  # user -> file name -> (signature, record)
         self._cache_guard = threading.Lock()
+        self._skipped: dict[Path, tuple[int, int]] = {}  # malformed files already warned about, by (mtime, size)
 
     def folder(self, user_id: str, *, create: bool = True) -> Path:
         path = self._data_dir / user_id / ".tasks"
@@ -305,14 +315,30 @@ class TaskStore:
                 commands.append(command)
         return commands
 
-    def _read(self, path: Path) -> dict | None:
+    def _warn_skipped(self, path: Path) -> None:
+        """Warn once per version of a skipped file (the poller lists every couple of seconds); a repaired file is read again."""
         try:
-            return json.loads(path.read_text(encoding="utf-8"))
+            stat = path.stat()
+        except OSError:
+            return
+        signature = (stat.st_mtime_ns, stat.st_size)
+        if self._skipped.get(path) != signature:
+            self._skipped[path] = signature
+            logger.warning("skipping malformed task record %s", path.name)  # the name only: never the contents
+
+    def _read(self, path: Path, *, task: bool = True) -> dict | None:
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return None
         except ValueError:  # JSONDecodeError and UnicodeDecodeError: a corrupt record is skipped, not fatal
-            logger.warning("skipping corrupt task record %s", path.name)
+            self._warn_skipped(path)
             return None
+        if not (_usable_record(record) if task else isinstance(record, dict)):
+            self._warn_skipped(path)
+            return None
+        self._skipped.pop(path, None)
+        return record
 
     def get(self, user_id: str, task_id: str) -> dict | None:
         return self._read(self._path(user_id, task_id))
@@ -331,6 +357,8 @@ class TaskStore:
                 except OSError:
                     continue
                 signature = (stat.st_mtime_ns, stat.st_size)
+                if self._skipped.get(path) == signature:
+                    continue  # malformed and unchanged since the warning
                 cached = cache.get(path.name)
                 if cached is not None and cached[0] == signature:
                     record = cached[1]
@@ -373,7 +401,7 @@ class TaskStore:
         return self.folder(user_id) / ".state.json"
 
     def _state(self, user_id: str) -> dict:
-        return self._read(self._state_path(user_id)) or {}
+        return self._read(self._state_path(user_id), task=False) or {}
 
     def blocked_until(self, user_id: str) -> datetime | None:
         """When launching is allowed again after a rate limit, None when it is allowed now."""

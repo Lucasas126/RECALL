@@ -8,6 +8,7 @@ and a crash never leaves a half-written file). The previous tree is copied to `.
 from __future__ import annotations
 
 import functools
+import re
 import shutil
 import tempfile
 from dataclasses import dataclass, field
@@ -16,6 +17,7 @@ from pathlib import Path
 from typing import Callable
 
 from src.migrations import delta, isolation, journal, recovery, restore
+from src.migrations.durable import write_text
 from src.migrations.context import MigrationContext
 from src.migrations.errors import MigrationError, describe_os_error
 from src.migrations.registry import Migration, discover
@@ -30,8 +32,11 @@ logger = get_logger("migrations")
 LOCK_FILE = ".migrate.lock"
 BACKUPS_DIR = ".backups"
 STAGING_PREFIX = ".migrating-"
+STAGING_MARKER = ".migration-staging"  # first file in every staging folder: the proof, with its name, that the folder is ours
+STAGING_TEXT = "recall-migration-staging 1\n"
+_STAGING_ID = re.compile(r"^\.migrating-\d{8}T\d{6,12}$")
 KEEP_BACKUPS = 3
-_SKIP = (LOCK_FILE, BACKUPS_DIR, journal.JOURNAL_DIR, journal.RUN_MARKER)  # reserved top-level names: never copied, backed up or swapped
+_SKIP = (LOCK_FILE, BACKUPS_DIR, journal.JOURNAL_DIR, journal.RUN_MARKER, STAGING_MARKER)  # reserved top-level names: never copied, backed up or swapped
 
 
 @dataclass
@@ -117,14 +122,19 @@ def _rotate_backups(config_dir: Path) -> list[str]:
     def sweep() -> None:
         for entry in sorted(backups.iterdir()):
             if journal.is_tombstone(entry):  # only `.deleting-<run id>` real folders: any other name is somebody else's
-                attempt(lambda entry=entry: shutil.rmtree(entry), f"the leftover {entry.name}")
+                attempt(lambda entry=entry: journal.remove_marked_tree(entry, journal.TOMBSTONE_MARKER), f"the leftover {entry.name}")
         folders = [d for d in journal.run_folders(config_dir, BACKUPS_DIR) if journal.RUN_ID.fullmatch(d.name) and not d.is_symlink()]
         for kinds in ((journal.COMMITTED, "legacy"), (journal.ROLLED_BACK, journal.RESTORED)):
             pool = sorted((d for d in folders if journal.status_of(d) in kinds), key=lambda d: d.name.rsplit("-", 1)[-1])
             for old in pool[:-KEEP_BACKUPS]:
                 def remove(old=old) -> None:
-                    hidden = old.rename(old.with_name(f"{journal.DELETING_PREFIX}{old.name}"))
-                    shutil.rmtree(hidden)
+                    write_text(old / journal.TOMBSTONE_MARKER, journal.TOMBSTONE_TEXT)  # the proof, before the folder is hidden
+                    try:
+                        hidden = old.rename(old.with_name(f"{journal.DELETING_PREFIX}{old.name}"))
+                    except OSError:
+                        (old / journal.TOMBSTONE_MARKER).unlink(missing_ok=True)
+                        raise
+                    journal.remove_marked_tree(hidden, journal.TOMBSTONE_MARKER)
                 attempt(remove, f"the old backup {old.name}")
 
     if backups.is_dir() and not backups.is_symlink():
@@ -133,8 +143,18 @@ def _rotate_backups(config_dir: Path) -> list[str]:
 
 
 def _remove_stale_staging(config_dir: Path) -> None:
-    for entry in config_dir.glob(f"{STAGING_PREFIX}*"):
-        shutil.rmtree(entry, ignore_errors=True)
+    """Remove the staging folders an earlier run left, only those with a generated name AND the marker this runner writes.
+
+    Anything else called `.migrating-*` (a look-alike, a link, a folder somebody made) is kept; the link guard already
+    refuses links. A failure to remove is logged and the run goes on: its own staging has a new unique name.
+    """
+    for entry in sorted(config_dir.glob(f"{STAGING_PREFIX}*")):
+        if not _STAGING_ID.fullmatch(entry.name) or not journal.has_marker(entry, STAGING_MARKER, STAGING_TEXT):
+            continue
+        try:
+            journal.remove_marked_tree(entry, STAGING_MARKER)
+        except OSError as exc:
+            logger.warning("Could not remove the stale staging folder %s (%s); it is retried at the next run.", entry.name, describe_os_error(exc))
 
 
 def _check_links(config_dir: Path, data_dir: Path) -> None:
@@ -232,8 +252,10 @@ def _run(
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
         staging = config_dir / f"{STAGING_PREFIX}{stamp}"
         holder = None
+        staging.mkdir()
+        write_text(staging / STAGING_MARKER, STAGING_TEXT)  # before anything else is copied: a crash leaves provably ours
     try:
-        _copy_tree(config_dir, staging)
+        _copy_tree(config_dir, staging, exist_ok=True)
         # what the run starts from: the staging copy as just made; every later check compares live files with it
         skip_plan = lambda n: _skipped(n) or n == STATE_FILE  # noqa: E731
         baseline, baseline_dirs = delta.baseline_of(staging, skip_plan)

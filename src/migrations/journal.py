@@ -40,6 +40,8 @@ from src.migrations.errors import MigrationError
 JOURNAL_DIR = ".migration-journal"  # reserved name inside every run folder, and at the top of the config tree
 RUN_MARKER = ".migration-run"  # written first in every run folder: tells a run of this format from a legacy backup
 DELETING_PREFIX = ".deleting-"  # a finished backup renamed to `.deleting-<run id>` while it is removed
+TOMBSTONE_MARKER = ".migration-deleting"  # written inside a backup before it is renamed to `.deleting-<run id>`: the proof it is ours
+TOMBSTONE_TEXT = "recall-migration-backup-removal 1\n"
 RUN_ID = re.compile(r"^pre-v\d{1,6}-\d{8}T\d{6,12}$")  # the only names the runner gives a run folder: pre-v<version>-<UTC stamp>
 JOURNAL_FILE = "journal.json"
 DATA_DIR = "data"
@@ -112,17 +114,47 @@ def status_of(run_dir: Path) -> str | None:
         return "unreadable"
 
 
+def has_marker(folder: Path, marker: str, text: str) -> bool:
+    """Is `folder` a real folder holding `marker` as a regular file with exactly `text`? (A name alone is no proof.)"""
+    try:
+        path = folder / marker
+        return folder.is_dir() and not folder.is_symlink() and path.is_file() and not path.is_symlink() and path.read_text(encoding="utf-8") == text
+    except (OSError, UnicodeError):
+        return False
+
+
 def is_tombstone(path: Path) -> bool:
-    """A real folder named exactly `.deleting-<run id>`: what rotation left when a removal was interrupted."""
+    """A real folder named `.deleting-<run id>` that holds the removal marker: what rotation left when a removal was interrupted."""
     name = path.name
-    return name.startswith(DELETING_PREFIX) and bool(RUN_ID.fullmatch(name[len(DELETING_PREFIX):])) and path.is_dir() and not path.is_symlink()
+    return (
+        name.startswith(DELETING_PREFIX) and bool(RUN_ID.fullmatch(name[len(DELETING_PREFIX):]))
+        and has_marker(path, TOMBSTONE_MARKER, TOMBSTONE_TEXT)
+    )
+
+
+def is_hidden_name(path: Path) -> bool:
+    """A `.deleting-<run id>` folder, owned or not: never a run, never listed, never classified."""
+    return path.name.startswith(DELETING_PREFIX) and bool(RUN_ID.fullmatch(path.name[len(DELETING_PREFIX):]))
+
+
+def remove_marked_tree(folder: Path, marker: str) -> None:
+    """Delete `folder` (links are removed, never followed), its `marker` last: an interrupted removal stays provably ours."""
+    for entry in folder.iterdir():
+        if entry.name == marker:
+            continue
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry)
+        else:
+            entry.unlink()
+    (folder / marker).unlink()
+    folder.rmdir()
 
 
 def run_folders(config_dir: Path, backups_dir: str = ".backups") -> list[Path]:
     backups = config_dir / backups_dir
     if not backups.is_dir():
         return []
-    return sorted(d for d in backups.iterdir() if d.is_dir() and not is_tombstone(d))
+    return sorted(d for d in backups.iterdir() if d.is_dir() and not is_hidden_name(d))
 
 
 def unfinished(config_dir: Path, backups_dir: str = ".backups") -> list[tuple[str, str]]:

@@ -338,6 +338,7 @@ class RotationOwnershipTests(FsBase):
         stale = self.backups() / ".deleting-pre-v0-20200101T000000000000"
         stale.mkdir()
         (stale / "x").write_text("old")
+        (stale / journal.TOMBSTONE_MARKER).write_text(journal.TOMBSTONE_TEXT)
         target = self.base / "elsewhere"
         target.mkdir()
         (target / "keep.txt").write_text("keep")
@@ -421,6 +422,112 @@ class RotationOwnershipTests(FsBase):
         self.assertEqual(read_state(self.config).version, 2)
         self.assertEqual(len(result.warnings), 1)
         self.assertIn("committed", result.warnings[0])
+
+
+class OwnershipEvidenceTests(FsBase):
+    """A name alone is never proof: stale staging and leftovers are removed only with positive ownership evidence."""
+
+    def sentinel(self, parent: Path, name: str) -> Path:
+        folder = parent / name
+        folder.mkdir(parents=True)
+        (folder / "keep.txt").write_text("keep")
+        return folder
+
+    def stage(self, name: str, marker: str | None = None) -> Path:
+        folder = self.sentinel(self.config, name)
+        if marker is not None:
+            (folder / runner.STAGING_MARKER).write_text(marker)
+        return folder
+
+    def test_stale_staging_with_evidence_is_removed_and_everything_else_kept(self):
+        owned = self.stage(".migrating-20200101T000000000000", runner.STAGING_TEXT)
+        notes = self.stage(".migrating-notes")
+        lookalike = self.stage(".migrating-20200102T000000000000")  # exact id, no evidence
+        wrong = self.stage(".migrating-20200103T000000000000", "hello\n")
+        folder_marker = self.stage(".migrating-20200104T000000000000")
+        (folder_marker / runner.STAGING_MARKER).mkdir()
+        (folder_marker / runner.STAGING_MARKER / "inner.txt").write_text("keep")
+        unrelated = self.sentinel(self.config, "user-b-notes")
+        self.assertEqual(self.run_it().to_version, 1)
+        self.assertFalse(owned.exists())
+        for kept in (notes, lookalike, wrong, folder_marker):
+            self.assertEqual((kept / "keep.txt").read_text(), "keep", kept.name)
+        self.assertEqual((folder_marker / runner.STAGING_MARKER / "inner.txt").read_text(), "keep")
+        self.assertEqual((unrelated / "keep.txt").read_text(), "keep")
+
+    def test_a_staging_link_or_file_is_never_followed_or_removed(self):
+        target = self.sentinel(self.base, "elsewhere")
+        link = self.config / ".migrating-20200101T000000000000"
+        link.symlink_to(target, target_is_directory=True)
+        with self.assertRaises(MigrationError):  # the link guard refuses it first, as before
+            self.run_it()
+        self.assertEqual((target / "keep.txt").read_text(), "keep")
+
+    def test_a_crashed_run_leaves_its_own_staging_removable(self):
+        def interrupted(config_dir, data_dir):
+            raise KeyboardInterrupt  # the validation: the run dies before it commits, its staging stays behind
+        with patch.object(runner.shutil, "rmtree", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.run_it(validate=interrupted)
+        [left] = self.config.glob(".migrating-*")
+        self.assertTrue((left / runner.STAGING_MARKER).is_file())
+        self.assertEqual(self.run_it().to_version, 1)
+        self.assertEqual(list(self.config.glob(".migrating-*")), [])
+
+    def test_the_staging_marker_is_never_migrated_or_swapped(self):
+        result = self.run_it()
+        self.assertFalse((self.config / runner.STAGING_MARKER).exists())
+        self.assertFalse((result.backup / runner.STAGING_MARKER).exists())
+
+    def test_a_staging_that_cannot_be_removed_is_a_warning_and_the_run_goes_on(self):
+        owned = self.stage(".migrating-20200101T000000000000", runner.STAGING_TEXT)
+        with patch.object(runner.journal, "remove_marked_tree", side_effect=enospc(str(owned))), \
+                self.assertLogs("recall.migrations", "WARNING"):
+            self.assertEqual(self.run_it().to_version, 1)
+        self.assertTrue(owned.exists())
+
+    def test_tombstones_need_the_rotation_marker_not_just_a_valid_name(self):
+        self.run_it()
+        backups = self.config / runner.BACKUPS_DIR
+        by_name = self.sentinel(backups, ".deleting-pre-v0-20200101T000000000000")  # valid id, no evidence
+        wrong = self.sentinel(backups, ".deleting-pre-v0-20200102T000000000000")
+        (wrong / journal.TOMBSTONE_MARKER).write_text("x\n")
+        directory = self.sentinel(backups, ".deleting-pre-v0-20200103T000000000000")
+        (directory / journal.TOMBSTONE_MARKER).mkdir()
+        owned = self.sentinel(backups, ".deleting-pre-v0-20200104T000000000000")
+        (owned / journal.TOMBSTONE_MARKER).write_text(journal.TOMBSTONE_TEXT)
+        self.assertEqual(runner._rotate_backups(self.config), [])
+        self.assertFalse(owned.exists())
+        for kept in (by_name, wrong, directory):
+            self.assertEqual((kept / "keep.txt").read_text(), "keep", kept.name)
+
+    def test_rotation_marks_a_backup_before_it_hides_it(self):
+        for number in range(1, 5):
+            self.run_it([make(n) for n in range(1, number + 1)])
+        seen = []
+        real = shutil.rmtree
+        def spy(path, *args, **kwargs):
+            if Path(path).name.startswith(journal.DELETING_PREFIX) or Path(path).parent.name.startswith(journal.DELETING_PREFIX):
+                seen.append(Path(path).name)
+            return real(path, *args, **kwargs)
+        with patch.object(shutil, "rmtree", spy):
+            runner._rotate_backups(self.config)  # nothing more to rotate: no evidence-less deletion happens
+        self.assertEqual(seen, [])
+
+    def test_an_interrupted_removal_keeps_its_marker_until_last(self):
+        for number in range(1, 4):
+            self.run_it([make(n) for n in range(1, number + 1)])
+        real = shutil.rmtree
+        def fail(path, *args, **kwargs):
+            if journal.DELETING_PREFIX in str(path):
+                raise enospc(str(path))
+            return real(path, *args, **kwargs)
+        with patch.object(shutil, "rmtree", fail):
+            result = self.run_it([make(n) for n in range(1, 5)])
+        self.assertTrue(result.warnings)
+        [leftover] = [d for d in (self.config / runner.BACKUPS_DIR).iterdir() if d.name.startswith(journal.DELETING_PREFIX)]
+        self.assertTrue((leftover / journal.TOMBSTONE_MARKER).is_file())  # still provably ours, retried next time
+        self.assertEqual(self.run_it([make(n) for n in range(1, 6)]).to_version, 5)
+        self.assertEqual([d.name for d in (self.config / runner.BACKUPS_DIR).iterdir() if d.name.startswith(journal.DELETING_PREFIX)], [])
 
 
 if __name__ == "__main__":
