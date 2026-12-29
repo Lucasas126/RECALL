@@ -7,27 +7,71 @@ STATES = ("ok", "no_access", "protected", "not_git")
 STORED = ("ok", "not_git")  # the answers kept in the record: a refusal belongs to one session, not to the folder
 
 
-def record_folder(observed: list[dict], backend: str, folder: str, first: str, last: str, count: int = 1) -> None:
+SIGNALS = ("edit", "cwd", "hint")  # strongest first: a successful file write or patch, an explicit working folder, a literal `cd` / `git -C`
+SIGNAL_KEYS = {kind: f"{kind}_ts" for kind in SIGNALS}  # the record keeps the time of the last one per folder (older records have none)
+
+
+def record_folder(observed: list[dict], backend: str, folder: str, first: str, last: str, count: int = 1,
+                  signals: dict[str, str] | None = None) -> None:
     """Add `count` calls in `folder` of `backend` to the list (one entry per backend and folder, at most MAX_FOLDERS).
 
-    A folder beyond the cap is dropped: the first ones stay, so what the user saw does not move.
+    `signals` maps a kind of SIGNALS to the time of its last occurrence. A folder beyond the cap is dropped: the first
+    ones stay, so what the user saw does not move.
     """
     for entry in observed:
         if entry["backend"] == backend and entry["folder"] == folder:
             entry["count"] += count
             entry["last_ts"] = max(entry["last_ts"], last)
+            _merge_signals(entry, signals)
             return
     if len(observed) < MAX_FOLDERS:
-        observed.append({"backend": backend, "folder": folder, "first_ts": first, "last_ts": last, "count": count})
+        entry = {"backend": backend, "folder": folder, "first_ts": first, "last_ts": last, "count": count}
+        _merge_signals(entry, signals)
+        observed.append(entry)
+
+
+def _merge_signals(entry: dict, signals: dict[str, str] | None) -> None:
+    for kind, ts in (signals or {}).items():
+        key = SIGNAL_KEYS.get(kind)
+        if key and ts > entry.get(key, ""):
+            entry[key] = ts
+
+
+def _tier_leader(resolved: list[dict], kind: str) -> dict | None:
+    """The entry whose project has the latest `kind` signal; None when no project has one, or (hints) when two disagree."""
+    key = SIGNAL_KEYS[kind]
+    marked = [e for e in resolved if e.get(key)]
+    if not marked:
+        return None
+    if kind == "hint" and len({(e["backend"], e["git"]["project"]) for e in marked}) > 1:
+        return None  # a hint is a guess: two different projects mean none is chosen by it
+    return max(marked, key=lambda e: e[key])
 
 
 def pick(observed: list[dict]) -> tuple[dict | None, list[dict]]:
-    """(primary, others): the most used folder that resolved to a Git project, and the other resolved folders."""
+    """(primary, others): the folder that resolved to a Git project and that the task most plausibly works on, and the rest.
+
+    Per validated project, in order: the last successful file write or patch (a later one in another project switches
+    the choice, whatever was only read since); the last explicit working folder of an executed call; a literal folder
+    hint of a command, when only one project has hints; then the most used folder (the older rule).
+    """
     resolved = [e for e in observed if (e.get("git") or {}).get("state") == "ok"]
     if not resolved:
         return None, []
     ranked = sorted(resolved, key=lambda e: (-e["count"], e["first_ts"]))
-    return ranked[0], ranked[1:]
+    primary = next((leader for kind in SIGNALS if (leader := _tier_leader(resolved, kind)) is not None), ranked[0])
+    return primary, [e for e in ranked if e is not primary]
+
+
+def leaders(observed: list[dict]) -> tuple:
+    """What decides the primary folder by signal, folder only: it changes when a signal moves to another folder."""
+    out = []
+    for kind in SIGNALS:
+        key = SIGNAL_KEYS[kind]
+        marked = [e for e in observed if e.get(key)]
+        top = max(marked, key=lambda e: e[key]) if marked else None
+        out.append((top["backend"], top["folder"]) if top else None)
+    return tuple(out)
 
 
 MAX_CLIMB = 8  # parent folders tried when an observed folder is inside a project but is not its root
@@ -110,17 +154,18 @@ def resolve_pending(panel, observed: list[dict], now: str, *, refresh: bool = Fa
     return out
 
 
-def view(observed: list[dict]) -> dict | None:
+def view(observed: list[dict], rev: int = 0) -> dict | None:
     """The `git` field of an ordinary task view (list, detail, stream): a hint only, no Git and no metadata.
 
+    `rev` counts the moves of a signal to another folder: the card asks again when it changes, as when `folders` does.
     It says that folders were observed and not how many names, where or on which backend; the Git route gives the rest.
     """
     if not observed:
         return None
-    return {"state": "pending", "origin": "observed", "extra_folders": [], "pending": True, "folders": len(observed)}
+    return {"state": "pending", "origin": "observed", "extra_folders": [], "pending": True, "folders": len(observed), "rev": rev}
 
 
-def resolved_view(observed: list[dict]) -> dict | None:
+def resolved_view(observed: list[dict], rev: int = 0) -> dict | None:
     """The `git` field of the explicit Git route, from the answers this session got; None when nothing was observed.
 
     `pending` is true while any observed folder has no answer yet (a new folder after others were resolved included),
@@ -135,7 +180,7 @@ def resolved_view(observed: list[dict]) -> dict | None:
         states = [(e.get("git") or {}).get("state") for e in observed]
         state = "pending" if waiting else next((s for s in ("protected", "no_access", "not_git") if s in states), "not_git")
         return {"state": state, "origin": "observed", "backend": observed[0]["backend"], "extra_folders": [],
-                "pending": waiting, "folders": len(observed)}
+                "pending": waiting, "folders": len(observed), "rev": rev}
     git = primary["git"]
     extra, seen = [], {(primary["backend"], git["project"])}
     for entry in others:
@@ -147,5 +192,5 @@ def resolved_view(observed: list[dict]) -> dict | None:
         "state": "ok", "origin": "observed", "backend": primary["backend"], "project": git["project"],
         "branch": git.get("branch"), "worktree": git.get("worktree"),
         "commit_short": (git.get("commit") or "")[:8] or None, "extra_folders": extra,
-        "pending": waiting, "folders": len(observed),
+        "pending": waiting, "folders": len(observed), "rev": rev,
     }

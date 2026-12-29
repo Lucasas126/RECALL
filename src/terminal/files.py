@@ -265,6 +265,7 @@ def _write(session: TerminalSession, tool: str, display: str, path: str, content
         return None, "error: writing timed out"
     if result.exit_code != 0:
         return None, _problem(result.exit_code, path, result.stderr)
+    session.signal(tool, path=target_path(session, path))  # only a write that went through is an edit
     return len(data), None
 
 

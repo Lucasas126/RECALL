@@ -137,6 +137,7 @@ def build_process_tools(
             session._audit("process_start", command, cwd, decision, None, time.monotonic() - started, verdict=verdict.level, ruling=ruling, shell=shell)
             return f"error: {exc}"
         session._audit("process_start", command, cwd, decision, None, time.monotonic() - started, verdict=verdict.level, ruling=ruling, shell=shell)
+        session.signal("process_start", cwd=workdir or None, command=command, shell=shell)  # started: its folder is real
         note = session.approval_note(decision, ruling)
         wake = "You will be woken with a message when it ends." if notify_on_complete else "No message will wake you; poll it."
         return "\n".join(filter(None, [note, f"started process {record['id']} on {chosen}. {wake}"]))

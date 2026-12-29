@@ -475,7 +475,8 @@ class _LiveTask:
     paused: float = 0.0  # seconds already spent waiting for approvals
 
     approvals: int = 0  # approval requests of this run so far
-    seen: dict = field(default_factory=dict)  # (backend, folder) -> [first_ts, last_ts, calls] not yet written to the record
+    seen: dict = field(default_factory=dict)  # (backend, folder) -> [first_ts, last_ts, calls, {signal: ts}] not yet written to the record
+    leaders: dict = field(default_factory=dict)  # signal kind -> (backend, folder) of its last occurrence
     known: set = field(default_factory=set)  # (backend, folder) pairs already noted; never cleared, so only a new one flushes at once
     seen_flushed: float = 0.0  # monotonic time of the last write of `seen`
     closeout_started: float = 0.0  # monotonic start of the current (or last) closeout attempt; 0 = no closeout yet
@@ -619,7 +620,7 @@ class TaskManager:
         channel = self.origin_of(user_id, agent_id, chat_id)
         context.approval_emit = emit
         context.approval_wait = waiting
-        context.observe = lambda backend, folder: self._observe(user_id, task.task_id, backend, folder)
+        context.observe = lambda backend, folder, kind=None: self._observe(user_id, task.task_id, backend, folder, kind)
 
         def gate() -> str | None:
             with self._guard:
@@ -629,8 +630,12 @@ class TaskManager:
         context.approval_gate = gate
         return context
 
-    def _observe(self, user_id: str, task_id: str, backend: str, folder: str) -> None:
-        """Note a folder the worker works in. Hot path: memory only, the record is written for a new folder or every few seconds."""
+    def _observe(self, user_id: str, task_id: str, backend: str, folder: str, kind: str | None = None) -> None:
+        """Note a folder the worker works in. Hot path: memory only, the record is written for a new folder or every few seconds.
+
+        `kind` is a signal of task_git.SIGNALS (a successful edit, an explicit working folder, a literal hint) or None for
+        a plain observation. A signal is written at once when it moves to another folder than the last one of its kind.
+        """
         with self._guard:
             live = self._live.get((user_id, task_id))
         if live is None:
@@ -639,10 +644,16 @@ class TaskManager:
         with live.guard:
             fresh = (backend, folder) not in live.known
             live.known.add((backend, folder))
-            entry = live.seen.setdefault((backend, folder), [now, now, 0])
+            entry = live.seen.setdefault((backend, folder), [now, now, 0, {}])
             entry[1] = now
-            entry[2] += 1
-            due = fresh or monotonic() - live.seen_flushed >= OBSERVE_FLUSH_SECONDS
+            if kind is None:
+                entry[2] += 1
+            else:
+                entry[3][kind] = now
+            moved = kind is not None and live.leaders.get(kind) != (backend, folder)
+            if moved:
+                live.leaders[kind] = (backend, folder)
+            due = fresh or moved or monotonic() - live.seen_flushed >= OBSERVE_FLUSH_SECONDS
         if due:
             self._flush_observed(live)
 
@@ -656,8 +667,11 @@ class TaskManager:
 
         def change(record: dict) -> None:
             observed = record.setdefault("observed", [])
-            for (backend, folder), (first, last, count) in pending.items():
-                task_git.record_folder(observed, backend, folder, first, last, count)
+            before = task_git.leaders(observed)
+            for (backend, folder), (first, last, count, signals) in pending.items():
+                task_git.record_folder(observed, backend, folder, first, last, count, signals)
+            if task_git.leaders(observed) != before:
+                record["observed_rev"] = int(record.get("observed_rev") or 0) + 1
 
         try:
             self.store.update(live.user_id, live.task_id, change, final_ok=True)
@@ -2279,7 +2293,7 @@ class TaskManager:
             "unattended": bool(record.get("unattended")), "trigger": record.get("trigger"),
             "created_at": record.get("created_at"),
             "activity": activity,
-            "git": task_git.view(record.get("observed") or []),
+            "git": task_git.view(record.get("observed") or [], int(record.get("observed_rev") or 0)),
         }
         if full:
             out["result"] = text[:FULL_RESULT_CHARS]
@@ -2325,7 +2339,7 @@ class TaskManager:
         for index, git in found:  # this session's answers, refusals included, only in this reply
             observed[index]["git"] = git
         out = self.detail(user_id, task_id)
-        out["git"] = task_git.resolved_view(observed)
+        out["git"] = task_git.resolved_view(observed, int(record.get("observed_rev") or 0))
         return out
 
     def detail(self, user_id: str, task_id: str) -> dict:
