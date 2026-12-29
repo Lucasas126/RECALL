@@ -255,7 +255,6 @@ class Agent:
         self._disposable, self._task = self._chat_kind(chat_id)
         # prompt-cache retention of this agent's active chat, in memory only (see `observability/cache_chain.py`)
         self._cache_chain = CacheChain()
-        self._tools_key: tuple[list[dict], int] | None = None  # (the last tool list, its fingerprint)
         # called with (input tokens, output tokens) after each model call; the task manager's token watchdog
         self.usage_hook: Callable[[int, int], None] | None = None
         self.speaker: str | None = None  # space agents: the member whose message this turn answers (USER.md section)
@@ -524,13 +523,18 @@ class Agent:
         self._mcp_notes = toolset.notes
         self.messages[0] = {"role": "system", "content": self._system_prompt()}
 
-    def _tools_fingerprint(self, tools: list[dict] | None) -> int:
-        """In-memory fingerprint of the tool definitions one call sends (never stored, only compared)."""
+    def _tools_fingerprint(self, tools: list[dict] | None) -> int | None:
+        """In-memory fingerprint of the tool definitions one call sends (never stored, only compared).
+
+        None when it cannot be computed: the cache measurement then treats the call as not comparable. It never
+        raises, so a tool definition that cannot be serialised cannot break a model call."""
         if tools is None:
             return 0
-        if self._tools_key is None or self._tools_key[0] is not tools:
-            self._tools_key = (tools, hash(json.dumps(tools, sort_keys=True, default=str)))
-        return self._tools_key[1]
+        try:
+            return hash(json.dumps(tools, sort_keys=True, default=str))
+        except Exception:  # noqa: BLE001 - measuring must never break a call
+            logger.debug("agent.cache.fingerprint_failed")
+            return None
 
     def _model_call(self, tools: list[dict] | None = None):
         """Attribute the next provider call to this chat's user: a subagent task's worker or a chat turn.
