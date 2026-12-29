@@ -33,6 +33,12 @@ class TurnRailStaticTests(unittest.TestCase):
         for forbidden in ("width", "height", "padding", "margin", "right", "top", "bottom"):
             self.assertNotRegex(held, rf"(^|[\s;]){forbidden}\s*:")
 
+    def test_mouse_hover_is_fainter_than_press_and_click_jumps_once(self) -> None:
+        self.assertRegex(_CSS, r"@media \(hover: hover\) and \(pointer: fine\) \{ \.turn-rail:hover \{ box-shadow: inset")
+        js = (_STATIC / "turnrail.js").read_text(encoding="utf-8")
+        click = re.search(r'nav\.addEventListener\("click", \(event\) => \{(.*?)\n    \}\);', js, re.S).group(1)
+        self.assertIn("event.detail !== 0", click)   # only a keyboard click jumps from the click event
+
     def test_touch_has_no_scrub_on_down_and_cleans_up(self) -> None:
         js = (_STATIC / "turnrail.js").read_text(encoding="utf-8")
         for event in ("pointercancel", "lostpointercapture", "pointerup"):
