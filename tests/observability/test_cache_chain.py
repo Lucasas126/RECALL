@@ -286,20 +286,205 @@ class UsageTests(unittest.TestCase):
 
 
 class AgentLifecycleTests(unittest.TestCase):
-    def agent(self):
-        return SimpleNamespace(
-            config=SimpleNamespace(user_id="user-a"), _task=None, _cache_chain=CacheChain(), _tools_key=None,
-            _tools_fingerprint=lambda tools: Agent._tools_fingerprint(a, tools),
-        )
-
     def test_tool_fingerprint_follows_the_definitions_not_the_list_object(self) -> None:
-        a = SimpleNamespace(_tools_key=None)
+        a = SimpleNamespace()
         one = [{"name": "t", "x": 1}]
-        self.assertEqual(Agent._tools_fingerprint(a, one), Agent._tools_fingerprint(a, one))
+        self.assertEqual(Agent._tools_fingerprint(a, one), Agent._tools_fingerprint(a, [dict(one[0])]))
         self.assertEqual(Agent._tools_fingerprint(a, one), Agent._tools_fingerprint(a, [{"x": 1, "name": "t"}]))
         self.assertNotEqual(Agent._tools_fingerprint(a, one), Agent._tools_fingerprint(a, [{"name": "t", "x": 2}]))
         self.assertEqual(Agent._tools_fingerprint(a, None), 0)
+        one[0]["x"] = 5  # a list changed in place is seen as changed
+        self.assertNotEqual(Agent._tools_fingerprint(a, one), Agent._tools_fingerprint(a, [{"name": "t", "x": 1}]))
+
+    def test_fingerprint_never_raises(self) -> None:
+        class Bad:
+            def __str__(self):
+                raise ValueError("no")
+        circular: dict = {}
+        circular["self"] = circular
+        for tools in ([{"x": circular}], [{"x": Bad()}], [{1: 1, "a": 2}]):
+            with self.subTest(tools=tools):
+                self.assertIsNone(Agent._tools_fingerprint(SimpleNamespace(), tools))
+
+    def test_model_call_survives_an_unserialisable_tool_even_without_a_recorder(self) -> None:
+        circular: dict = {}
+        circular["self"] = circular
+        agent = SimpleNamespace(config=SimpleNamespace(user_id="user-a"), _task=None, _cache_chain=CacheChain())
+        agent._tools_fingerprint = lambda tools: Agent._tools_fingerprint(agent, tools)
+        with Agent._model_call(agent, [{"x": circular}]):
+            pass  # no recorder installed: a no-op context, and no exception
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+
+from tests.observability.test_model_call_wiring import ObservedFixture  # noqa: E402
+
+
+class ServiceFlow(ObservedFixture):
+    """Real Agent and ChatService with fake providers: chains follow the agent, never cross chats or agents."""
+
+    figures = [(1000, 0, 800), (1200, 700, 100), (1500, 900, 0), (900, 0, 900)]
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.seen = iter(())
+        for key, provider in self.providers.items():
+            provider._provider.name = CLAUDE
+            real = provider._provider.invoke.side_effect
+
+            def respond(messages, model, *, _real=real, **kw):
+                stream = kw.get("stream", True)
+                items = list(_real(messages, model, **{k: v for k, v in kw.items() if k != "stream"}))
+                inp, read, write = next(self.seen)
+                final = {"response": "ok", "usage": usage_dict(inp, read, write)}
+                if stream:
+                    return iter([*[i for i in items if isinstance(i, tuple)], final])
+                return final
+            provider._provider.invoke.side_effect = respond
+        self.records.clear()
+
+    def feed(self, *figures) -> None:
+        self.seen = iter(figures)
+
+    def test_streamed_turns_of_one_chat_are_chained_and_new_chats_start_over(self) -> None:
+        self.feed(*self.figures)
+        list(self._send("one"))
+        list(self._send("two"))
+        other = self.service.create_chat("user-one", "agent-one")["id"]
+        list(self._send("three", chat=other))
+        list(self._send("four", chat=other, stream=False))
+        got = [(r.cache_class, r.cache_step, r.cache_prior_tokens) for r in self.records]
+        self.assertEqual(got, [
+            (CacheClass.INITIAL, CacheStep.NEW_TURN, None),
+            (CacheClass.COMPARABLE, CacheStep.NEW_TURN, 800),
+            (CacheClass.INITIAL, CacheStep.NEW_TURN, None),
+            (CacheClass.COMPARABLE, CacheStep.NEW_TURN, 900),
+        ])
+        self.assertEqual([r.cache_write_tokens for r in self.records], [800, 100, 0, 900])
+        self.assertNoCanary()
+
+    def test_two_agents_in_turn_do_not_share_a_chain(self) -> None:
+        self.feed((100, 0, 100), (100, 90, 0), (100, 0, 100))
+        list(self._send("a1"))
+        list(self.service.send("user-one", "agent-two", self.service.create_chat("user-one", "agent-two")["id"], "b1"))
+        list(self._send("a2"))
+        self.assertEqual(
+            [r.cache_class for r in self.records], [CacheClass.INITIAL, CacheClass.INITIAL, CacheClass.COMPARABLE],
+        )
+
+    def test_a_failed_turn_breaks_the_chain(self) -> None:
+        self.feed((100, 0, 100), (100, 90, 0), (100, 90, 0))
+        list(self._send("one"))
+        with self.assertRaises(RuntimeError):
+            list(self._send("fail"))
+        list(self._send("three"))
+        list(self._send("four"))
+        self.assertEqual(
+            [r.cache_class for r in self.records],
+            [CacheClass.INITIAL, CacheClass.CALL_INCOMPLETE, CacheClass.AFTER_INCOMPLETE, CacheClass.COMPARABLE],
+        )
+
+    def test_opening_another_chat_on_the_same_agent_resets_the_chain(self) -> None:
+        self.feed((100, 0, 100), (100, 90, 0))
+        list(self._send("one"))
+        agent = self.agents[("user-one", "agent-one")]
+        agent.open_chat(self.service.create_chat("user-one", "agent-one")["id"])
+        list(agent.invoke("two", stream=True))
+        self.assertEqual([r.cache_class for r in self.records], [CacheClass.INITIAL, CacheClass.INITIAL])
+
+    def test_a_real_compaction_makes_the_next_call_not_comparable(self) -> None:
+        from src.config.models import CompactionConfig
+        self.compaction = CompactionConfig(model=None, mode="tokens", trigger=10_000_000, keep_recent=0)
+        self.feed((100, 0, 100), (100, 90, 0), (100, 90, 0), (100, 90, 0))
+        for i in range(3):
+            list(self._send(f"message {i}"))
+        agent = self.agents[("user-one", "agent-one")]
+        agent.config.compaction = self.compaction
+        agent.provider._provider.context_window.return_value = 40_000
+        summary = {"response": "summary", "usage": usage_dict(10, 0, 0)}
+        agent.provider._provider.invoke.side_effect = lambda *a, **k: summary
+        self.assertIsNotNone(agent.compact(manual=True))
+        self.records.clear()
+        agent.provider._provider.invoke.side_effect = lambda *a, **k: iter([("content", "x"), {"usage": usage_dict(100, 90, 0)}])
+        list(agent.invoke("after", stream=True))
+        list(agent.invoke("again", stream=True))
+        classes = [(r.function, r.cache_class) for r in self.records]
+        self.assertEqual(classes, [
+            (CallFunction.CHAT_TURN, CacheClass.AFTER_COMPACTION), (CallFunction.CHAT_TURN, CacheClass.COMPARABLE),
+        ])
+
+
+class ToolRounds(ObservedFixture):
+    """A reply with a tool round: the follow-up call is chained to the first one, in both stream modes."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        for provider in self.providers.values():
+            provider._provider.name = CLAUDE
+        self.agent_key = ("user-one", "agent-one")
+        self.spec = [{"type": "function", "function": {"name": "probe", "parameters": {"type": "object", "properties": {}}}}]
+
+    def script(self, *rounds, stream: bool) -> None:
+        """Every provider call returns the next (final dict) of `rounds`."""
+        it = iter(rounds)
+
+        def respond(messages, model, **kw):
+            final = next(it)
+            return iter([("content", "x"), final]) if kw.get("stream", True) else final
+        self.providers[self.agent_key]._provider.invoke.side_effect = respond
+
+    def run_turn(self, stream: bool) -> None:
+        tool = {"response": "", "tool_calls": [{"id": "c1", "name": "probe", "arguments": {}}], "usage": usage_dict(1000, 0, 900)}
+        done = {"response": "done", "usage": usage_dict(1300, 850, 100)}
+        self.script(tool, done, stream=stream)
+        list(self._send("go", stream=stream))  # builds the agent
+        self.records.clear()
+        agent = self.agents[self.agent_key]
+        agent._tool_specs = self.spec
+        self.script(tool, done, tool, done, stream=stream)
+        list(self._send("again", stream=stream))
+
+    def check(self, stream: bool) -> None:
+        self.run_turn(stream)
+        got = [(r.cache_class, r.cache_step, r.cache_prior_tokens, r.cache_basis) for r in self.records]
+        self.assertEqual(len(got), 2, got)
+        # the first call of the second turn follows a reply whose last call carried no tool specs: tools changed
+        self.assertEqual(got[0][1], CacheStep.NEW_TURN)
+        self.assertEqual(got[1], (CacheClass.COMPARABLE, CacheStep.TOOL_FOLLOWUP, 900, CacheBasis.READ_WRITE))
+        self.assertEqual([r.function for r in self.records], [CallFunction.CHAT_TURN] * 2)
+
+    def test_stream(self) -> None:
+        self.check(True)
+
+    def test_non_stream(self) -> None:
+        self.check(False)
+
+
+class ModelAndProviderChanges(Case):
+    def test_unsafe_model_ids_are_never_comparable_even_when_both_sanitise_to_none(self) -> None:
+        self.call(usage=usage_dict(100, 0, 100), model="bad id one")
+        r = self.call(usage=usage_dict(100, 90, 0), model="bad id two")
+        self.assertEqual((r.model, r.cache_class), (None, CacheClass.MODEL_UNKNOWN))
+        same = self.call(usage=usage_dict(100, 90, 0), model="bad id two")
+        self.assertEqual(same.cache_class, CacheClass.MODEL_UNKNOWN)  # even the same unsafe id is not trusted
+        self.assertEqual(self.call(usage=usage_dict(100, 90, 0), model="m1").cache_class, CacheClass.MODEL_UNKNOWN)
+        self.assertEqual(self.call(usage=usage_dict(100, 90, 0), model="m1").cache_class, CacheClass.COMPARABLE)
+
+    def test_unknown_tool_fingerprint_is_not_comparable(self) -> None:
+        self.call(usage=usage_dict(100, 0, 100), tools_key=None)
+        self.assertEqual(self.call(usage=usage_dict(100, 90, 0), tools_key=None).cache_class, CacheClass.TOOLS_UNKNOWN)
+        self.assertEqual(self.call(usage=usage_dict(100, 90, 0), tools_key=3).cache_class, CacheClass.TOOLS_UNKNOWN)
+        self.assertEqual(self.call(usage=usage_dict(100, 90, 0), tools_key=3).cache_class, CacheClass.COMPARABLE)
+
+    def test_legitimate_switches_rebaseline_then_compare_again(self) -> None:
+        self.call(CLAUDE, usage_dict(100, 0, 100), model="m1")
+        for provider, model, expected in (
+            (CLAUDE, "m2", CacheClass.MODEL_CHANGED), (GPT, "m2", CacheClass.PROVIDER_CHANGED),
+            (CLAUDE, "m1", CacheClass.PROVIDER_CHANGED), (CLAUDE, "m1", CacheClass.COMPARABLE),
+        ):
+            with self.subTest(provider=provider, model=model):
+                self.assertEqual(self.call(provider, usage_dict(100, 90, 10), model=model).cache_class, expected)

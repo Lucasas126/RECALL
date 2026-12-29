@@ -92,8 +92,12 @@ class CacheChain:
             gap = max(0.0, started - prior.ended)
             if prior.provider is not provider:
                 return CacheFigures(CacheClass.PROVIDER_CHANGED, step, gap_s=gap)
+            if model is None or prior.model is None:  # unknown never equals unknown: two unsafe ids may differ
+                return CacheFigures(CacheClass.MODEL_UNKNOWN, step, gap_s=gap)
             if prior.model != model:
                 return CacheFigures(CacheClass.MODEL_CHANGED, step, gap_s=gap)
+            if tools is None or prior.tools is None:
+                return CacheFigures(CacheClass.TOOLS_UNKNOWN, step, gap_s=gap)
             if prior.tools != tools:
                 return CacheFigures(CacheClass.TOOLS_CHANGED, step, gap_s=gap)
             if provider is ModelProvider.CLAUDE_SUBSCRIPTION:

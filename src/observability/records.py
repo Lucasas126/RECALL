@@ -200,6 +200,8 @@ class CacheClass(str, Enum):
     INITIAL = "initial"  # first call seen for this conversation in this process
     MODEL_CHANGED = "model_changed"
     PROVIDER_CHANGED = "provider_changed"
+    MODEL_UNKNOWN = "model_unknown"  # the model id is not a plain id, so it cannot be told apart from another
+    TOOLS_UNKNOWN = "tools_unknown"  # the tool definitions could not be fingerprinted
     TOOLS_CHANGED = "tools_changed"  # the tool definitions sent differ from the previous call
     AFTER_COMPACTION = "after_compaction"
     AFTER_CONTEXT_RESET = "after_context_reset"  # the history was cut or restarted since the previous call
