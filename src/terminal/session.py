@@ -475,6 +475,7 @@ class TerminalSession:
         )
         if denial is not None:
             return None, denial
+        requested = cwd  # what the model asked for: the folder `authorize` fills in for a call without one is not a statement
         cwd, ruling, verdict, decision = allowed
         started = time.monotonic()
         if shell == "powershell":
@@ -485,7 +486,7 @@ class TerminalSession:
             result = self.backend.run(command, cwd, self.timeout_for(timeout), stdin)
         elapsed = time.monotonic() - started
         if tool == "terminal":  # an executed call; a command that failed or timed out says nothing about where the work is
-            self.signal(tool, cwd=cwd, command=command, shell=shell, ran=result.exit_code is not None and not result.cancelled,
+            self.signal(tool, cwd=requested, command=command, shell=shell, ran=result.exit_code is not None and not result.cancelled,
                         ok=result.exit_code == 0 and not result.timed_out and not result.cancelled)
         result.approval = self.approval_note(decision, ruling)
         self._audit(tool, display, cwd, decision, result.exit_code, elapsed, timed_out=result.timed_out, verdict=verdict.level,

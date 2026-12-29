@@ -128,6 +128,12 @@ class SignalTests(unittest.TestCase):
         self.run_as(lambda: self.session.run("terminal", "cd other && ls", "cd other && ls"))
         self.assertEqual(self.signals(), [("proj", "cwd"), ("other", "hint")])
 
+    def test_a_call_without_a_folder_is_no_cwd_signal(self) -> None:
+        self.sandbox.handler = lambda command, cwd, timeout, stdin: Result(0, "ok\n")
+        self.run_as(lambda: self.session.run("terminal", "git status", "git status"))
+        self.run_as(lambda: self.session.run("terminal", "git status", "git status", cwd="~/workspace"))
+        self.assertEqual(self.signals(), [])
+
     def test_a_failed_command_keeps_its_cwd_but_not_its_hint(self) -> None:
         self.sandbox.handler = lambda command, cwd, timeout, stdin: Result(1, "", "boom")
         self.run_as(lambda: self.session.run("terminal", "cd other && false", "cd other && false", cwd="~/workspace/proj"))

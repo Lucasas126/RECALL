@@ -37,29 +37,31 @@ def _merge_signals(entry: dict, signals: dict[str, str] | None) -> None:
             entry[key] = ts
 
 
-def _tier_leader(resolved: list[dict], kind: str) -> dict | None:
-    """The entry whose project has the latest `kind` signal; None when no project has one, or (hints) when two disagree."""
-    key = SIGNAL_KEYS[kind]
-    marked = [e for e in resolved if e.get(key)]
-    if not marked:
-        return None
-    if kind == "hint" and len({(e["backend"], e["git"]["project"]) for e in marked}) > 1:
-        return None  # a hint is a guess: two different projects mean none is chosen by it
-    return max(marked, key=lambda e: e[key])
+TIERS = (("edit",), ("cwd", "hint"))  # an edit outranks where commands ran; among those, the latest place wins
+
+
+def _tier_leader(resolved: list[dict], kinds: tuple[str, ...]) -> dict | None:
+    """The entry with the latest signal of any of `kinds`; None when no resolved project has one."""
+    def latest(entry: dict) -> str:
+        return max((entry.get(SIGNAL_KEYS[kind]) or "" for kind in kinds), default="")
+
+    marked = [e for e in resolved if latest(e)]
+    return max(marked, key=latest) if marked else None
 
 
 def pick(observed: list[dict]) -> tuple[dict | None, list[dict]]:
     """(primary, others): the folder that resolved to a Git project and that the task most plausibly works on, and the rest.
 
     Per validated project, in order: the last successful file write or patch (a later one in another project switches
-    the choice, whatever was only read since); the last explicit working folder of an executed call; a literal folder
-    hint of a command, when only one project has hints; then the most used folder (the older rule).
+    the choice, whatever was only read since); else the place of the last executed command, by an explicit working
+    folder or a literal `cd` / `git -C` hint of a command that succeeded (a later one moves the choice); then the most
+    used folder (the older rule, for records without signals).
     """
     resolved = [e for e in observed if (e.get("git") or {}).get("state") == "ok"]
     if not resolved:
         return None, []
     ranked = sorted(resolved, key=lambda e: (-e["count"], e["first_ts"]))
-    primary = next((leader for kind in SIGNALS if (leader := _tier_leader(resolved, kind)) is not None), ranked[0])
+    primary = next((leader for kinds in TIERS if (leader := _tier_leader(resolved, kinds)) is not None), ranked[0])
     return primary, [e for e in ranked if e is not primary]
 
 

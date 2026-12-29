@@ -27,13 +27,14 @@ class PriorityTests(unittest.TestCase):
     def test_a_later_edit_in_another_project_switches(self) -> None:
         self.assertEqual(primary(entry("a", edit="2026-01-01T00:00:01"), entry("b", edit="2026-01-01T00:00:05")), "b")
 
-    def test_explicit_cwd_beats_a_hint_and_frequency(self) -> None:
-        self.assertEqual(primary(entry("a", 9, hint="2026-01-01T00:00:09"), entry("b", 1, cwd="2026-01-01T00:00:01")), "b")
+    def test_the_last_command_place_wins_by_cwd_or_hint(self) -> None:
         self.assertEqual(primary(entry("a", 9), entry("b", 1, cwd="2026-01-01T00:00:01"), entry("c", 3, cwd="2026-01-01T00:00:02")), "c")
-
-    def test_a_hint_decides_only_when_one_project_has_hints(self) -> None:
+        self.assertEqual(primary(entry("a", 9, cwd="2026-01-01T00:00:02"), entry("b", 1, hint="2026-01-01T00:00:05")), "b")  # `cd b && ...` later
+        self.assertEqual(primary(entry("a", 1, hint="2026-01-01T00:00:01"), entry("b", 9, cwd="2026-01-01T00:00:03")), "b")
         self.assertEqual(primary(entry("a", 9), entry("b", 1, hint="2026-01-01T00:00:01")), "b")
-        self.assertEqual(primary(entry("a", 9, hint="2026-01-01T00:00:01"), entry("b", 1, hint="2026-01-01T00:00:02")), "a")  # ambiguous: frequency
+
+    def test_an_edit_still_beats_a_later_command_elsewhere(self) -> None:
+        self.assertEqual(primary(entry("a", 1, edit="2026-01-01T00:00:01"), entry("b", 9, hint="2026-01-01T00:00:09", cwd="2026-01-01T00:00:08")), "a")
 
     def test_two_folders_of_one_project_count_as_one(self) -> None:
         got, others = task_git.pick([entry("p", 1, project="p", hint="2026-01-01T00:00:01"), entry("p/sub", 4, project="p", hint="2026-01-01T00:00:02")])
