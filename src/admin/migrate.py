@@ -72,6 +72,8 @@ def run(args) -> int:
     except MigrationError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
+    for warning in result.warnings:
+        print(f"warning: {warning}", file=sys.stderr)
     prefix = "dry run: would apply" if args.dry_run else "applied"
     if result.fresh:
         print(f"{'dry run: ' if args.dry_run else ''}fresh install (no users): state stamped at version {result.to_version}, nothing run")

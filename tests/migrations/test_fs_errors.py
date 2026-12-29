@@ -1,0 +1,312 @@
+"""File system failures (full disk, permissions) around the migration runner (fictional trees only)."""
+
+import contextlib
+import errno
+import io
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from src.admin import users
+from src.migrations import journal, recovery, restore, runner
+from src.migrations.errors import MigrationError, describe_os_error
+from src.migrations.registry import Migration
+from src.migrations.runner import run_pending
+from src.migrations.state import read_state
+from tests.migrations.test_isolation import snapshot
+from tests.migrations.test_runner import make, no_problems
+
+
+def enospc(path="/x/journal.json"):
+    return OSError(errno.ENOSPC, "No space left on device", path)
+
+
+def denied(path="/x/.migrate.lock"):
+    return PermissionError(errno.EACCES, "Permission denied", path)
+
+
+class FsBase(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.config, self.data = self.base / "config", self.base / "data"
+        (self.config / "user-a" / "agents").mkdir(parents=True)
+        (self.config / "user-a" / "user.yaml").write_text("id: user-a\n")
+        (self.config / "user-a" / "agents" / "nova.yaml").write_text("id: nova\n")
+        self.data.mkdir()
+        self.migrations = [make(1)]
+
+    def run_it(self, migrations=None, **kwargs):
+        kwargs.setdefault("validate", no_problems)
+        return run_pending(self.config, self.data, migrations=migrations or self.migrations, **kwargs)
+
+    def trees(self):
+        return snapshot(self.config), snapshot(self.data)
+
+    def runs(self):
+        return journal.run_folders(self.config, runner.BACKUPS_DIR)
+
+
+class DescribeTests(unittest.TestCase):
+    def test_short_actionable_lines(self):
+        text = describe_os_error(enospc("/some/dir/journal.json"))
+        self.assertIn("no space left on device", text)
+        self.assertIn("/some/dir/journal.json", text)
+        self.assertIn("free disk space", text)
+        self.assertNotIn("\n", text)
+        self.assertIn("access", describe_os_error(denied()))
+        self.assertTrue(describe_os_error(OSError("odd")))  # no errno, no path
+
+
+class StartupAndRunFailureTests(FsBase):
+    def test_full_disk_on_the_first_journal_write_is_a_clean_error_and_leaves_nothing(self):
+        before = self.trees()
+        with patch.object(journal, "write_text", side_effect=enospc()), self.assertRaises(MigrationError) as caught:
+            self.run_it()
+        self.assertIsInstance(caught.exception, MigrationError)
+        self.assertIn("no space left", str(caught.exception))
+        self.assertNotIn("Traceback", str(caught.exception))
+        self.assertEqual(self.trees(), before)  # no empty run folder, no backups folder
+        self.assertEqual(read_state(self.config).version, 0)
+        self.assertEqual(self.run_it(dry_run=True).applied[0]["id"], "0001_test")  # the dry run is not blocked
+        self.assertEqual(self.run_it().to_version, 1)
+
+    def test_permission_error_on_the_lock_is_a_clean_error_without_a_no_changes_claim(self):
+        with patch.object(runner, "exclusive_file_lock", side_effect=denied()), self.assertRaises(MigrationError) as caught:
+            self.run_it()
+        message = str(caught.exception)
+        self.assertIn("permission denied", message)
+        self.assertIn("access", message)
+        self.assertNotIn("Nothing was changed", message)  # a generic file system error cannot promise that
+
+    def test_error_in_the_staging_copy_is_clean(self):
+        with patch.object(runner, "_copy_tree", side_effect=enospc("/x/staging")), self.assertRaises(MigrationError) as caught:
+            self.run_it()
+        self.assertIn("no space left", str(caught.exception))
+        self.assertEqual(self.runs(), [])
+
+    def test_startup_exits_with_a_short_message(self):
+        with patch("src.config.settings.CONFIG_DIR", self.config), patch("src.config.settings.DATA_DIR", self.data), \
+                patch("src.migrations.runner.discover", lambda: self.migrations), \
+                patch("src.migrations.runner.validate_config", no_problems), \
+                patch.object(journal, "write_text", side_effect=enospc()), self.assertRaises(SystemExit) as caught:
+            runner.migrate_at_startup()
+        text = str(caught.exception)
+        self.assertTrue(text.startswith("RECALL cannot start: "))
+        self.assertIn("no space left", text)
+        self.assertNotIn("\n", text)
+
+    def test_full_disk_during_recovery_is_clean_and_the_run_stays_unfinished(self):
+        with patch.object(runner, "write_state", side_effect=OSError("disk full")), self.assertRaises(MigrationError):
+            self.run_it()
+        [(name, _)] = journal.unfinished(self.config)
+        with patch.object(recovery, "_put_back", side_effect=enospc("/x/user-a/user.yaml")), self.assertRaises(MigrationError) as caught:
+            self.run_it()
+        self.assertIn("no space left", str(caught.exception))
+        self.assertEqual(journal.unfinished(self.config)[0][0], name)  # never deleted
+        self.assertEqual(self.run_it().to_version, 1)  # the next start rolls back and migrates
+
+    def test_read_only_helpers_translate_too(self):
+        self.run_it()
+        with patch.object(restore.journal, "status_of", side_effect=denied("/x/.backups/pre-v0-1")), \
+                self.assertRaises(MigrationError) as caught:
+            runner.list_backups(self.config)
+        self.assertIn("permission denied", str(caught.exception))
+        with patch.object(runner.restore, "preview", side_effect=denied()), self.assertRaises(MigrationError):
+            runner.preview_restore(self.config, self.data, "pre-v0-20260101T000000000000")
+        with patch.object(runner.restore, "restore", side_effect=enospc()), self.assertRaises(MigrationError):
+            runner.restore_backup(self.config, self.data, "pre-v0-20260101T000000000000", writers_stopped=True)
+        with patch.object(runner, "read_state", side_effect=denied()), self.assertRaises(MigrationError):
+            runner.status(self.config, self.migrations)
+
+
+class CliTests(FsBase):
+    def call(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                patch("src.migrations.runner.discover", lambda: self.migrations), \
+                patch("src.migrations.runner.validate_config", no_problems):
+            code = users.main(["migrate", *args, "--config-dir", str(self.config), "--data-dir", str(self.data)])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_run_reports_one_error_line(self):
+        with patch.object(journal, "write_text", side_effect=enospc()):
+            code, out, err = self.call("run")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertTrue(err.startswith("error: "))
+        self.assertEqual(len(err.strip().splitlines()), 1)
+        self.assertIn("no space left", err)
+        self.assertNotIn("Traceback", err)
+
+    def test_dry_run_backups_and_restore_report_clean_errors(self):
+        with patch.object(runner, "_copy_tree", side_effect=denied("/x/config")):
+            code, _, err = self.call("run", "--dry-run")
+        self.assertEqual((code, err.startswith("error: "), "Traceback" in err), (1, True, False))
+        with patch.object(runner.restore, "list_backups", side_effect=denied()):
+            code, _, err = self.call("backups")
+        self.assertEqual((code, err.startswith("error: ")), (1, True))
+        with patch.object(runner.restore, "restore", side_effect=enospc()):
+            code, _, err = self.call("restore", "pre-v0-20260101T000000000000", "--confirm-writers-stopped")
+        self.assertEqual((code, err.startswith("error: ")), (1, True))
+        with patch.object(runner, "read_state", side_effect=denied()):
+            code, _, err = self.call("status")
+        self.assertEqual((code, err.startswith("error: ")), (1, True))
+
+
+class RunFolderCleanupTests(FsBase):
+    def test_failure_on_the_marker_removes_the_new_folder_and_the_backups_folder_it_made(self):
+        before = self.trees()
+        with patch.object(journal, "write_text", side_effect=enospc()), self.assertRaises(MigrationError):
+            self.run_it()
+        self.assertEqual(self.trees(), before)
+        self.assertFalse((self.config / runner.BACKUPS_DIR).exists())
+
+    def test_failure_on_the_journal_keeps_older_backups_and_removes_only_the_new_artifacts(self):
+        self.run_it()
+        older = self.runs()
+        before = self.trees()
+        real = journal.write_text
+        def fail_on_journal(path, text, **kwargs):
+            if Path(path).name == journal.JOURNAL_FILE:
+                raise enospc()
+            real(path, text, **kwargs)
+        with patch.object(journal, "write_text", fail_on_journal), self.assertRaises(MigrationError):
+            self.run_it([make(1), make(2)])
+        self.assertEqual(self.runs(), older)
+        self.assertEqual(self.trees(), before)
+
+    def test_unknown_content_in_the_new_folder_is_never_deleted(self):
+        real = journal.write_text
+        def stray_then_fail(path, text, **kwargs):
+            if Path(path).name == journal.JOURNAL_FILE:
+                (Path(path).parent.parent / "stray.txt").write_text("not ours")
+                raise enospc()
+            real(path, text, **kwargs)
+        with patch.object(journal, "write_text", stray_then_fail), self.assertRaises(MigrationError):
+            self.run_it()
+        [folder] = self.runs()
+        self.assertEqual((folder / "stray.txt").read_text(), "not ours")
+        self.assertEqual(journal.status_of(folder), "unreadable")  # the leftover blocks until it is handled by hand
+        with self.assertRaises(MigrationError):
+            self.run_it(dry_run=True)
+
+    def test_dry_run_fails_closed_on_remnants_and_writes_nothing(self):
+        folder = self.config / runner.BACKUPS_DIR / "pre-v0-20260101T000000000000"
+        folder.mkdir(parents=True)
+        (folder / journal.RUN_MARKER).write_text("2\n")
+        (folder / journal.JOURNAL_DIR).mkdir()
+        before = self.trees()
+        with self.assertRaises(MigrationError) as caught:
+            self.run_it(dry_run=True)
+        self.assertIn("empty", str(caught.exception))
+        self.assertEqual(self.trees(), before)
+        self.assertEqual(self.run_it().to_version, 1)  # a real run removes the empty remnant and migrates
+        self.assertFalse(folder.exists())
+
+    def test_ambiguous_remnants_are_refused_by_both_modes_and_kept(self):
+        folder = self.config / runner.BACKUPS_DIR / "pre-v0-20260101T000000000000"
+        (folder / journal.JOURNAL_DIR).mkdir(parents=True)
+        (folder / journal.RUN_MARKER).write_text("2\n")
+        (folder / "user-a").mkdir()
+        (folder / "user-a" / "user.yaml").write_text("id: user-a\n")
+        before = self.trees()
+        for dry in (True, False):
+            with self.assertRaises(MigrationError):
+                self.run_it(dry_run=dry)
+            self.assertEqual(self.trees(), before)
+
+    def test_a_config_file_named_like_the_run_marker_cannot_replace_it(self):
+        (self.config / journal.RUN_MARKER).write_text("a config file, not a marker\n")
+        result = self.run_it()
+        self.assertEqual((result.backup / journal.RUN_MARKER).read_text(), f"{journal.FORMAT}\n")
+        self.assertEqual((self.config / journal.RUN_MARKER).read_text(), "a config file, not a marker\n")
+        self.assertEqual(journal.status_of(result.backup), journal.COMMITTED)
+        self.assertEqual(journal.unfinished(self.config), [])
+
+
+def failing_backup_removal(error):
+    """An `rmtree` that fails inside the backups folder only (the staging copy is removed normally)."""
+    real = shutil.rmtree
+    def rmtree(path, *args, **kwargs):
+        if runner.BACKUPS_DIR in Path(path).parts:
+            raise error
+        return real(path, *args, **kwargs)
+    return patch.object(shutil, "rmtree", rmtree)
+
+
+class RotationFailureTests(FsBase):
+    def committed_runs(self, count):
+        for number in range(1, count + 1):
+            self.run_it([make(n) for n in range(1, number + 1)])
+
+    def test_rotation_failure_after_the_commit_is_a_warning_not_a_failure(self):
+        self.committed_runs(3)
+        with failing_backup_removal(enospc("/x/old")), self.assertLogs("recall.migrations", "WARNING") as logs:
+            result = self.run_it([make(n) for n in range(1, 5)])
+        self.assertEqual(result.to_version, 4)
+        self.assertEqual(read_state(self.config).version, 4)
+        self.assertEqual(journal.read(result.backup)["status"], journal.COMMITTED)
+        self.assertEqual(journal.unfinished(self.config), [])
+        [warning] = result.warnings
+        self.assertIn("committed", warning)
+        self.assertIn("no space left", warning)
+        self.assertNotIn("rolled back", warning.lower().replace("not rolled back", ""))
+        self.assertTrue(any("committed" in line for line in logs.output))
+
+    def test_a_half_deleted_backup_never_looks_unfinished_and_is_cleaned_later(self):
+        self.committed_runs(3)
+        real = shutil.rmtree
+        failing = [True]
+        def partial(path, *args, **kwargs):
+            if runner.BACKUPS_DIR not in Path(path).parts:
+                return real(path, *args, **kwargs)
+            if failing[0]:
+                for item in sorted(Path(path).rglob(journal.JOURNAL_FILE)):
+                    item.unlink()  # the journal goes first, then the disk fails
+                raise enospc(str(path))
+            return real(path, *args, **kwargs)
+        with patch.object(shutil, "rmtree", partial):
+            result = self.run_it([make(n) for n in range(1, 5)])
+            self.assertTrue(result.warnings)
+            self.assertEqual(journal.unfinished(self.config), [])  # not a run: it was renamed out of the way first
+            self.assertEqual(runner.list_backups(self.config)[1], 1)  # listed as an ignored entry, not as a backup
+            failing[0] = False
+            self.assertEqual(self.run_it([make(n) for n in range(1, 6)]).to_version, 5)
+        self.assertEqual([d.name for d in (self.config / runner.BACKUPS_DIR).iterdir() if d.name.startswith(journal.DELETING_PREFIX)], [])
+
+    def test_a_failed_rename_leaves_the_old_backup_whole(self):
+        self.committed_runs(3)
+        oldest = self.runs()[0]
+        with patch.object(Path, "rename", side_effect=denied(str(oldest))):
+            result = self.run_it([make(n) for n in range(1, 5)])
+        self.assertTrue(result.warnings)
+        self.assertEqual(journal.status_of(oldest), journal.COMMITTED)
+
+    def test_rotation_never_touches_an_unfinished_run_even_when_it_fails(self):
+        self.committed_runs(2)
+        with patch.object(runner, "write_state", side_effect=OSError("disk full")), self.assertRaises(MigrationError):
+            self.run_it([make(n) for n in range(1, 4)])
+        [(name, status)] = journal.unfinished(self.config)
+        with failing_backup_removal(enospc()):
+            runner._rotate_backups(self.config)
+        self.assertEqual(journal.unfinished(self.config), [(name, status)])
+
+    def test_cli_prints_the_warning_and_succeeds(self):
+        self.committed_runs(3)
+        out, err = io.StringIO(), io.StringIO()
+        with patch("src.migrations.runner.discover", lambda: [make(n) for n in range(1, 5)]), \
+                patch("src.migrations.runner.validate_config", no_problems), \
+                failing_backup_removal(enospc("/x/old")), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = users.main(["migrate", "run", "--config-dir", str(self.config), "--data-dir", str(self.data)])
+        self.assertEqual(code, 0)
+        self.assertIn("warning: ", err.getvalue())
+        self.assertIn("state version 3 -> 4", out.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

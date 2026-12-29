@@ -278,10 +278,9 @@ def recover(
     if status == journal.RESTORING:
         journal.refuse_unfinished(config_dir, backups_dir)  # an interrupted restore is finished by `migrate restore`, never here
     if status == "unreadable":
-        entries = list((run_dir / journal.JOURNAL_DIR).iterdir()) if (run_dir / journal.JOURNAL_DIR).is_dir() else None
-        names = {p.name for p in run_dir.iterdir()}
-        if entries in ([], None) and journal.RUN_MARKER in names and names <= {journal.RUN_MARKER, journal.JOURNAL_DIR}:
+        if journal.is_empty_remnant(run_dir):
             shutil.rmtree(run_dir)  # crashed before the first journal was written: nothing exists yet
+            fsync_dir(run_dir.parent)
             return Recovery(run, journal.PREPARING)
         raise _fail(run, "its journal is missing or damaged")
     record = journal.read(run_dir)

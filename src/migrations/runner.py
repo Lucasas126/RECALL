@@ -7,6 +7,7 @@ and a crash never leaves a half-written file). The previous tree is copied to `.
 
 from __future__ import annotations
 
+import functools
 import shutil
 import tempfile
 from dataclasses import dataclass, field
@@ -16,7 +17,7 @@ from typing import Callable
 
 from src.migrations import delta, isolation, journal, recovery, restore
 from src.migrations.context import MigrationContext
-from src.migrations.errors import MigrationError
+from src.migrations.errors import MigrationError, describe_os_error
 from src.migrations.registry import Migration, discover
 from src.migrations.state import STATE_FILE, State, now_iso, read_state, write_state
 from src.migrations.validate import validate_config
@@ -30,7 +31,7 @@ LOCK_FILE = ".migrate.lock"
 BACKUPS_DIR = ".backups"
 STAGING_PREFIX = ".migrating-"
 KEEP_BACKUPS = 3
-_SKIP = (LOCK_FILE, BACKUPS_DIR, journal.JOURNAL_DIR)  # reserved top-level names: never copied, backed up or swapped
+_SKIP = (LOCK_FILE, BACKUPS_DIR, journal.JOURNAL_DIR, journal.RUN_MARKER)  # reserved top-level names: never copied, backed up or swapped
 
 
 @dataclass
@@ -42,6 +43,7 @@ class RunResult:
     dry_run: bool = False
     backup: Path | None = None
     data_files: int = 0  # data files written (dry run: that would be written)
+    warnings: list[str] = field(default_factory=list)  # problems after the commit that do not undo it
 
 
 @dataclass
@@ -53,11 +55,31 @@ class Status:
     newer: bool  # the state on disk is newer than this code
 
 
+_RESERVED = (*_SKIP, STATE_FILE)
+
+
+def _os_errors(function):
+    """Turn a file system error into a MigrationError: one short actionable line, never a traceback.
+
+    The text does not claim that nothing changed: an unfinished run is rolled back at the next start.
+    """
+    @functools.wraps(function)
+    def wrapper(*args, **kwargs):
+        try:
+            return function(*args, **kwargs)
+        except OSError as exc:
+            raise MigrationError(
+                f"File system error during the migration step: {describe_os_error(exc)}. Fix it and start again. A run that "
+                "stopped halfway is rolled back at the next start; an interrupted restore is finished by running it again."
+            ) from exc
+    return wrapper
+
 
 def _skipped(name: str) -> bool:
     return name in _SKIP or name.startswith(STAGING_PREFIX)
 
 
+@_os_errors
 def status(config_dir: Path, migrations: list[Migration] | None = None) -> Status:
     migrations = discover() if migrations is None else migrations
     state = read_state(config_dir)
@@ -75,17 +97,35 @@ def _copy_tree(source: Path, target: Path, *, exist_ok: bool = False) -> None:
             shutil.copy2(entry, target / entry.name, follow_symlinks=False)
 
 
-def _rotate_backups(config_dir: Path) -> None:
+def _rotate_backups(config_dir: Path) -> list[str]:
     """Keep the newest `KEEP_BACKUPS` committed (or pre-journal) backups and the newest `KEEP_BACKUPS` rolled-back or restored ones.
 
     An unfinished run is never removed. Rolled-back runs are a separate, bounded pool, so a loop of failing and
-    recovered attempts can neither pile up copies nor push the last good backups out.
+    recovered attempts can neither pile up copies nor push the last good backups out. It runs after the commit, so a
+    file system error here is returned as warnings, never raised: an old backup is renamed out of the way first, so a
+    half-deleted one can never be mistaken for a run.
     """
-    folders = journal.run_folders(config_dir, BACKUPS_DIR)
-    for kinds in ((journal.COMMITTED, "legacy"), (journal.ROLLED_BACK, journal.RESTORED)):
-        pool = sorted((d for d in folders if journal.status_of(d) in kinds), key=lambda d: d.name.rsplit("-", 1)[-1])
-        for old in pool[:-KEEP_BACKUPS]:
-            shutil.rmtree(old)
+    warnings: list[str] = []
+    backups = config_dir / BACKUPS_DIR
+
+    def attempt(action: Callable[[], None], what: str) -> None:
+        try:
+            action()
+        except OSError as exc:
+            warnings.append(f"Could not remove {what} ({describe_os_error(exc)}); remove it by hand, or it is retried at the next run.")
+
+    if backups.is_dir() and not backups.is_symlink():
+        for entry in sorted(backups.glob(f"{journal.DELETING_PREFIX}*")):
+            attempt(lambda entry=entry: shutil.rmtree(entry), f"the leftover {entry.name}")
+        folders = journal.run_folders(config_dir, BACKUPS_DIR)
+        for kinds in ((journal.COMMITTED, "legacy"), (journal.ROLLED_BACK, journal.RESTORED)):
+            pool = sorted((d for d in folders if journal.status_of(d) in kinds), key=lambda d: d.name.rsplit("-", 1)[-1])
+            for old in pool[:-KEEP_BACKUPS]:
+                def remove(old=old) -> None:
+                    hidden = old.rename(old.with_name(f"{journal.DELETING_PREFIX}{old.name}"))
+                    shutil.rmtree(hidden)
+                attempt(remove, f"the old backup {old.name}")
+    return warnings
 
 
 def _remove_stale_staging(config_dir: Path) -> None:
@@ -112,6 +152,7 @@ def _refuse_partial_restore(config_dir: Path, data_dir: Path) -> None:
         )
 
 
+@_os_errors
 def run_pending(
     config_dir: Path, data_dir: Path, *,
     migrations: list[Migration] | None = None,
@@ -149,14 +190,15 @@ def _run(
     else:
         done = recovery.recover(
             config_dir, data_dir, migrations, backups_dir=BACKUPS_DIR, state_file=STATE_FILE,
-            reserved=(LOCK_FILE, BACKUPS_DIR, journal.JOURNAL_DIR, STATE_FILE),
+            reserved=_RESERVED,
         )  # under the lock, before the state is read and before every shortcut
         if done is not None:
             logger.warning(
                 "Rolled back the unfinished migration run %s (journal status %s): %d file(s) restored, %d removed.",
                 done.run, done.status, len(done.restored), len(done.removed),
             )
-            _rotate_backups(config_dir)  # keeps a loop of failing attempts bounded
+            for warning in _rotate_backups(config_dir):  # keeps a loop of failing attempts bounded
+                logger.warning("%s", warning)
     state = read_state(config_dir)
     if state.version > latest:
         raise MigrationError(
@@ -266,7 +308,10 @@ def _run(
                     f"The state was written but the journal could not be marked committed ({type(exc).__name__}: {exc}); "
                     f"the run stays unfinished: {backup}."
                 ) from exc
-        _rotate_backups(config_dir)
+        for warning in _rotate_backups(config_dir):
+            text = f"The migration is committed (state version {latest}) and stays in effect. {warning}"
+            logger.warning("%s", text)
+            result.warnings.append(text)
         return result
     except MigrationError as exc:
         logger.error("%s", exc)
@@ -278,14 +323,13 @@ def _run(
             shutil.rmtree(staging, ignore_errors=True)
 
 
-_RESERVED = (LOCK_FILE, BACKUPS_DIR, journal.JOURNAL_DIR, STATE_FILE)
-
-
+@_os_errors
 def list_backups(config_dir: Path) -> tuple[list[restore.BackupInfo], int]:
     """The backups of `config_dir` with their journal status (read only)."""
     return restore.list_backups(config_dir, BACKUPS_DIR)
 
 
+@_os_errors
 def preview_restore(config_dir: Path, data_dir: Path, backup_id: str, migrations: list[Migration] | None = None) -> restore.Preview:
     """What `restore_backup` would change; writes nothing."""
     return restore.preview(
@@ -294,6 +338,7 @@ def preview_restore(config_dir: Path, data_dir: Path, backup_id: str, migrations
     )
 
 
+@_os_errors
 def restore_backup(
     config_dir: Path, data_dir: Path, backup_id: str, *, writers_stopped: bool, migrations: list[Migration] | None = None,
 ) -> recovery.Recovery:

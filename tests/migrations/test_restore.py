@@ -262,8 +262,9 @@ class RestoreTests(RestoreBase):
             if path.name == "gone.bin":
                 raise OSError("disk full")
             return real(path, *a, **k)
-        with patch.object(recovery, "write_bytes", failing), self.assertRaises(OSError):
+        with patch.object(recovery, "write_bytes", failing), self.assertRaises(MigrationError) as caught:
             self.restore()
+        self.assertIn("disk full", str(caught.exception))  # a short line, not a traceback
         self.assertEqual(self.record()["status"], journal.RESTORING)
         self.restore()
         self.assertEqual(tree_bytes(self.config), self.config_before)

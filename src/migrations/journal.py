@@ -38,6 +38,7 @@ from src.migrations.errors import MigrationError
 
 JOURNAL_DIR = ".migration-journal"  # reserved name inside every run folder, and at the top of the config tree
 RUN_MARKER = ".migration-run"  # written first in every run folder: tells a run of this format from a legacy backup
+DELETING_PREFIX = ".deleting-"  # a finished backup renamed here while it is removed: never a run, swept by the next rotation
 JOURNAL_FILE = "journal.json"
 DATA_DIR = "data"
 FORMAT = 2
@@ -111,7 +112,9 @@ def status_of(run_dir: Path) -> str | None:
 
 def run_folders(config_dir: Path, backups_dir: str = ".backups") -> list[Path]:
     backups = config_dir / backups_dir
-    return sorted(d for d in backups.iterdir() if d.is_dir()) if backups.is_dir() else []
+    if not backups.is_dir():
+        return []
+    return sorted(d for d in backups.iterdir() if d.is_dir() and not d.name.startswith(DELETING_PREFIX))
 
 
 def unfinished(config_dir: Path, backups_dir: str = ".backups") -> list[tuple[str, str]]:
@@ -122,6 +125,19 @@ def unfinished(config_dir: Path, backups_dir: str = ".backups") -> list[tuple[st
         if status not in (*FINISHED, "legacy"):
             found.append((folder.name, status))
     return found
+
+
+def is_empty_remnant(folder: Path) -> bool:
+    """A run folder that holds only its marker and an empty (or missing) journal folder: the run died before writing anything."""
+    try:
+        names = {entry.name for entry in folder.iterdir()}
+        inner = folder / JOURNAL_DIR
+        if inner.is_symlink() or (inner.exists() and not inner.is_dir()):
+            return False
+        inner_names = list(inner.iterdir()) if inner.is_dir() else []
+        return RUN_MARKER in names and names <= {RUN_MARKER, JOURNAL_DIR} and not inner_names and not (folder / RUN_MARKER).is_symlink()
+    except OSError:
+        return False
 
 
 def refuse_unfinished(config_dir: Path, backups_dir: str = ".backups") -> None:
@@ -135,6 +151,11 @@ def refuse_unfinished(config_dir: Path, backups_dir: str = ".backups") -> None:
         raise MigrationError(
             f"An admin restore of backup {name} did not finish. Finish it with `migrate restore {name}` (offline, with the "
             "previous RECALL version pinned); nothing starts and nothing is migrated until then. Nothing was changed."
+        )
+    if status == "unreadable" and is_empty_remnant(folder):
+        raise MigrationError(
+            f"An empty run folder {folder} is left from a migration run that failed before it wrote anything (it holds no "
+            "copies and no plan). A dry run never removes it; start RECALL or run `migrate run` to clean it up. Nothing was changed."
         )
     raise MigrationError(
         f"A previous migration run did not finish (backup {name}, journal status: {status}"
@@ -257,15 +278,45 @@ def begin(
     folder = backups / name
     if folder.exists() or folder.is_symlink():
         raise MigrationError(f"Backup {name} already exists in {backups}; it is never overwritten.")
-    backups.mkdir(exist_ok=True)
-    folder.mkdir()
-    write_text(folder / RUN_MARKER, f"{FORMAT}\n")  # before the journal folder: losing the journal must not read as legacy
-    (folder / JOURNAL_DIR).mkdir()
-    record = {
-        "format": FORMAT, "backup": name, "from_version": from_version, "to_version": to_version,
-        "migrations": migrations, "app_version": app_version, "started_at": _now(),
-    }
-    transaction = Transaction(backups, name, record)
-    transaction._save(PREPARING)
-    fsync_dir(backups)
+    made_backups = not backups.exists()
+    try:
+        backups.mkdir(exist_ok=True)
+        folder.mkdir()
+        write_text(folder / RUN_MARKER, f"{FORMAT}\n")  # before the journal folder: losing the journal must not read as legacy
+        (folder / JOURNAL_DIR).mkdir()
+        record = {
+            "format": FORMAT, "backup": name, "from_version": from_version, "to_version": to_version,
+            "migrations": migrations, "app_version": app_version, "started_at": _now(),
+        }
+        transaction = Transaction(backups, name, record)
+        transaction._save(PREPARING)
+        fsync_dir(backups)
+    except BaseException:
+        _discard_new_artifacts(backups, folder, made_backups)
+        raise
     return transaction
+
+
+def _discard_new_artifacts(backups: Path, folder: Path, made_backups: bool) -> None:
+    """Remove what `begin` itself created, but only when the folder holds nothing else (never `rmtree`).
+
+    Anything unexpected keeps the folder as it is: with its marker it reads as an unfinished run and blocks until it is
+    handled, the same as a crash at that point.
+    """
+    try:
+        if not folder.is_dir() or folder.is_symlink():
+            return
+        names = {entry.name for entry in folder.iterdir()}
+        inner = folder / JOURNAL_DIR
+        inner_names = {entry.name for entry in inner.iterdir()} if inner.is_dir() and not inner.is_symlink() else set()
+        if not names <= {RUN_MARKER, JOURNAL_DIR} or not inner_names <= {JOURNAL_FILE}:
+            return
+        for path in (inner / JOURNAL_FILE, folder / RUN_MARKER):
+            path.unlink(missing_ok=True)
+        if inner.is_dir():
+            inner.rmdir()
+        folder.rmdir()
+        if made_backups:
+            backups.rmdir()  # only when empty: rmdir refuses otherwise
+    except OSError:
+        pass  # the original error is the one to report; what is left blocks like a crash at that point
