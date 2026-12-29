@@ -247,6 +247,58 @@
     "title": "ChatTitle",
     "type": "object"
   },
+  "<data>/<user>/.tasks/<task id>.json": {
+    "$defs": {
+      "TaskWake": {
+        "additionalProperties": true,
+        "description": "The `wake` object of a task record (`<data>/<user>/.tasks/<12 hex>.json`). Task records are plain dicts in\n`src/service/tasks.py`, so this hand-kept model is the only schema they have; `test_schema_guard` checks that\nevery wake state the code writes is listed here. Keep it in step with the code, then add a migration if a state\ndisappears.",
+        "properties": {
+          "state": {
+            "enum": [
+              "none",
+              "pending",
+              "claimed",
+              "delivered",
+              "consumed",
+              "orphaned"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "TaskWake",
+        "type": "object"
+      }
+    },
+    "additionalProperties": true,
+    "description": "The persisted part of a task record that migrations and the schema guard care about (other keys are free).",
+    "properties": {
+      "id": {
+        "pattern": "^[0-9a-f]{12}$",
+        "title": "Id",
+        "type": "string"
+      },
+      "wake": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/TaskWake"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "title": "TaskRecord",
+    "type": "object"
+  },
   "<user>/agents/<agent>.yaml": {
     "$defs": {
       "AgentDelegationConfig": {

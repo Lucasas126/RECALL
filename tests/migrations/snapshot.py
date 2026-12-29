@@ -9,7 +9,9 @@ import json
 import sys
 from pathlib import Path
 
-from pydantic import BaseModel
+from typing import Literal, Optional
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from src.config.favorites import _Favorites
 from src.config.git_pins import _Pins
@@ -21,7 +23,27 @@ from src.core.sources.conversations import (
 )
 
 SNAPSHOT = Path(__file__).with_name("schema_snapshot.json")
+BASELINE = Path(__file__).with_name("schema_baseline.json")  # the schema of the last release; see test_schema_guard
+REVIEWS = Path(__file__).with_name("schema_reviews.json")
 COMMAND = "uv run python -m tests.migrations.snapshot --update"
+
+
+class TaskWake(BaseModel):
+    """The `wake` object of a task record (`<data>/<user>/.tasks/<12 hex>.json`). Task records are plain dicts in
+    `src/service/tasks.py`, so this hand-kept model is the only schema they have; `test_schema_guard` checks that
+    every wake state the code writes is listed here. Keep it in step with the code, then add a migration if a state
+    disappears."""
+
+    model_config = ConfigDict(extra="allow")
+    state: Literal["none", "pending", "claimed", "delivered", "consumed", "orphaned"]
+
+
+class TaskRecord(BaseModel):
+    """The persisted part of a task record that migrations and the schema guard care about (other keys are free)."""
+
+    model_config = ConfigDict(extra="allow")
+    id: str = Field(pattern=r"^[0-9a-f]{12}$")
+    wake: Optional[TaskWake] = None
 
 # file -> model; AgentConfig carries the dream schedule, folders, terminal and delegation blocks
 PERSISTED: dict[str, type[BaseModel]] = {
@@ -38,6 +60,7 @@ PERSISTED: dict[str, type[BaseModel]] = {
     "<chat>.title.json": ChatTitle,
     "<chat>.origin.json": ChatOrigin,
     "<chat>.task.json": ChatTask,
+    "<data>/<user>/.tasks/<task id>.json": TaskRecord,
 }
 
 
@@ -50,12 +73,18 @@ def render(schemas: dict) -> str:
 
 
 def main(argv: list[str]) -> int:
-    if argv != ["--update"]:
-        print(f"usage: python -m tests.migrations.snapshot --update  (rewrites {SNAPSHOT.name})")
-        return 2
-    SNAPSHOT.write_text(render(current()), encoding="utf-8")
-    print(f"wrote {SNAPSHOT}")
-    return 0
+    if argv == ["--update"]:
+        SNAPSHOT.write_text(render(current()), encoding="utf-8")
+        print(f"wrote {SNAPSHOT}")
+        return 0
+    if len(argv) == 2 and argv[0] == "--rebaseline":
+        # only on a release: run it from a checkout of that release tag, never to make a failing guard pass
+        text = json.dumps({"release": argv[1], "schemas": current()}, indent=2, sort_keys=True, ensure_ascii=False)
+        BASELINE.write_text(text + "\n", encoding="utf-8")
+        print(f"wrote {BASELINE} for release {argv[1]}")
+        return 0
+    print(f"usage: python -m tests.migrations.snapshot --update | --rebaseline <release>  (rewrites {SNAPSHOT.name} | {BASELINE.name})")
+    return 2
 
 
 if __name__ == "__main__":
