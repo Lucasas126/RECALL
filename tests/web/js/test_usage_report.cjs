@@ -92,5 +92,7 @@ test("the usage meter names the two subscriptions by company, with one shared he
   assert.deepEqual({ ...ctx.usageBrand("claude_subscription") }, { tag: "ANT", name: "Anthropic" });
   assert.deepEqual({ ...ctx.usageBrand("chatgpt_subscription") }, { tag: "OAI", name: "OpenAI" });
   assert.equal(context.usageHeader({ provider: "chatgpt_subscription", label: "ChatGPT subscription", plan: "plus" }), "OpenAI · Plus");
+  assert.deepEqual({ ...ctx.usageBrand("other_provider") }, { tag: "", name: "" });
+  assert.equal(context.usageHeader({ provider: "other_provider", label: "Example plan" }), "Example plan");
   assert.ok(!/"CLA"|"GPT"/.test(source));
 });

@@ -41,6 +41,7 @@ AGENT_EVENTS = (
     "agent.checkpoint.failed",
     "agent.compaction.completed",
     "agent.compaction.failed",
+    "agent.cache.fingerprint_failed",
     "agent.compaction.retry",
     "agent.context.cut",
     "agent.graph.responded",

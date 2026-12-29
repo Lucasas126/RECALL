@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from src.agent.agent import Agent
+import src.agent.agent as agent_module
 from src.observability import store as obs
 from src.observability.cache_chain import CacheChain
 from src.observability.model_calls import CallRecorder, Usage, call_context
@@ -304,7 +305,11 @@ class AgentLifecycleTests(unittest.TestCase):
         circular["self"] = circular
         for tools in ([{"x": circular}], [{"x": Bad()}], [{1: 1, "a": 2}]):
             with self.subTest(tools=tools):
-                self.assertIsNone(Agent._tools_fingerprint(SimpleNamespace(), tools))
+                stub = SimpleNamespace(config=SimpleNamespace(user_id="user-a"))
+                with self.assertLogs(agent_module.logger, level="DEBUG") as logged:
+                    self.assertIsNone(Agent._tools_fingerprint(stub, tools))
+                self.assertIn("agent.cache.fingerprint_failed", logged.output[0])
+                self.assertEqual(logged.records[0].getMessage(), "agent.cache.fingerprint_failed")
 
     def test_model_call_survives_an_unserialisable_tool_even_without_a_recorder(self) -> None:
         circular: dict = {}

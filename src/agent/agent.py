@@ -532,8 +532,8 @@ class Agent:
             return 0
         try:
             return hash(json.dumps(tools, sort_keys=True, default=str))
-        except Exception:  # noqa: BLE001 - measuring must never break a call
-            logger.debug("agent.cache.fingerprint_failed")
+        except Exception as exc:  # noqa: BLE001 - measuring must never break a call
+            log_event(logger, logging.DEBUG, "agent.cache.fingerprint_failed", user_id=self.config.user_id, error_type=type(exc).__name__)
             return None
 
     def _model_call(self, tools: list[dict] | None = None):
