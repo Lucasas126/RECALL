@@ -534,8 +534,8 @@
     };
     const CACHE_HELP = [
       ["Reuse", "Cache read over input, weighted, for successful calls that reported both."],
-      ["Retention \u00b7 Claude", "Exact basis: the previous call's cache read + write; only comparable calls."],
-      ["Retention \u00b7 ChatGPT (est.)", "Estimate: the previous call's input as a proxy, because no cache write is reported."],
+      ["Retention \u00b7 Anthropic", "Exact basis: the previous call's cache read + write; only comparable calls."],
+      ["Retention \u00b7 OpenAI (est.)", "Estimate: the previous call's input as a proxy, because no cache write is reported."],
       ["Partial losses", "Comparable calls that kept more than 0 but less than 95% of the previous cache; the 95% threshold is provisional."],
       ["Full losses", "Comparable calls that read 0 from a previous cache that existed."],
       ["Comparable calls", "Calls whose previous call has a valid cache figure to compare with."],

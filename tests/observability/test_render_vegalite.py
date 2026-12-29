@@ -241,7 +241,7 @@ class CategoryOrderTests(unittest.TestCase):
     def test_long_qualified_labels_get_an_uncut_legend(self):
 
 
-        label = "ChatGPT \u00b7 gpt-5.4-codex-long-model-id"
+        label = "OpenAI \u00b7 gpt-5.4-codex-long-model-id"
         spec = make_chart("l", "Lines", "line", "time", "percent", [{"key": "k", "label": label, "points": [["2026-12-01T00:00:00+00:00", 1]]}])
         vl = to_vegalite(spec)
         enc = (vl["layer"][0] if "layer" in vl else vl)["encoding"]

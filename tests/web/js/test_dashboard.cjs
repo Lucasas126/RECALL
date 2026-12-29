@@ -186,12 +186,12 @@ test("a subtitle with a number is translated clause by clause with the number as
 });
 
 test("a provider and model label translates the provider only and keeps the two sides apart", () => {
-  const es = { "Claude": "Claude", "OpenRouter": "OpenRouter", "model not recorded": "modelo no registrado" };
+  const es = { "Anthropic": "Anthropic", "OpenRouter": "OpenRouter", "model not recorded": "modelo no registrado" };
   const tr = (text) => { if (!(text in es)) throw new Error("missing"); return es[text]; };
-  assert.equal(D.translateText("Claude \u00b7 sonnet-x", tr), "Claude \u00b7 sonnet-x");
-  assert.equal(D.translateText("Claude \u00b7 model not recorded", tr), "Claude \u00b7 modelo no registrado");
+  assert.equal(D.translateText("Anthropic \u00b7 sonnet-x", tr), "Anthropic \u00b7 sonnet-x");
+  assert.equal(D.translateText("Anthropic \u00b7 model not recorded", tr), "Anthropic \u00b7 modelo no registrado");
   assert.equal(D.translateText("OpenRouter \u00b7 sonnet-x", tr), "OpenRouter \u00b7 sonnet-x");
-  assert.notEqual(D.translateText("Claude \u00b7 sonnet-x", tr), D.translateText("OpenRouter \u00b7 sonnet-x", tr));
+  assert.notEqual(D.translateText("Anthropic \u00b7 sonnet-x", tr), D.translateText("OpenRouter \u00b7 sonnet-x", tr));
 });
 
 test("a table cell translates fixed words and keeps recorded names", () => {

@@ -11,7 +11,7 @@ const providers = source.match(/function usageProviders\([\s\S]*?\r?\n\}\r?\n/)[
 const summary = source.match(/function usageSummary\([\s\S]*?\r?\n\}\r?\n/)[0];
 const visible = source.match(/function visibleUsageReports\([\s\S]*?\r?\n\}\r?\n/)[0];
 const context = vm.createContext({ tr: (text) => text });
-vm.runInContext(`${fn}\n${header}\n${providers}\n${summary}\n${visible}\nthis.visibleUsageReports = visibleUsageReports; this.usageSummary = usageSummary; this.lastUsageReport = lastUsageReport; this.usageHeader = usageHeader; this.usageProviders = usageProviders;`, context);
+vm.runInContext(`${source.match(/const USAGE_BRANDS[\s\S]*?\r?\n\}\r?\n/)[0]}\n${fn}\n${header}\n${providers}\n${summary}\n${visible}\nthis.visibleUsageReports = visibleUsageReports; this.usageSummary = usageSummary; this.lastUsageReport = lastUsageReport; this.usageHeader = usageHeader; this.usageProviders = usageProviders; this.usageBrand = usageBrand;`, context);
 
 test("a chat gets its own last known report, never another chat's", () => {
   const usages = new Map([["a\u0000one", "report one"]]);
@@ -83,4 +83,14 @@ test("two profiles offer a direct switch to the other one and no off action", ()
 test("three or more profiles are all listed, without an off action", () => {
   const profiles = [...profileChoices, { id: "third", name: "Third" }];
   assert.deepEqual(quickIds(profiles, "third"), ["claude", "chatgpt", "third"]);
+});
+
+test("the usage meter names the two subscriptions by company, with one shared helper", () => {
+  const brand = source.match(/const USAGE_BRANDS[\s\S]*?\r?\n\}\r?\n/)[0];
+  const ctx = vm.createContext({});
+  vm.runInContext(`${brand}\nthis.usageBrand = usageBrand;`, ctx);
+  assert.deepEqual({ ...ctx.usageBrand("claude_subscription") }, { tag: "ANT", name: "Anthropic" });
+  assert.deepEqual({ ...ctx.usageBrand("chatgpt_subscription") }, { tag: "OAI", name: "OpenAI" });
+  assert.equal(context.usageHeader({ provider: "chatgpt_subscription", label: "ChatGPT subscription", plan: "plus" }), "OpenAI · Plus");
+  assert.ok(!/"CLA"|"GPT"/.test(source));
 });

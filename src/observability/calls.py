@@ -23,7 +23,7 @@ from src.observability.turn_charts import turn_section
 
 MAX_TABLE_ROWS: Final = 50
 PROVIDER_LABELS: Final = {
-    "openrouter": "OpenRouter", "claude_subscription": "Claude subscription", "chatgpt_subscription": "ChatGPT subscription",
+    "openrouter": "OpenRouter", "claude_subscription": "Anthropic", "chatgpt_subscription": "OpenAI",
     "ollama": "Ollama", "other": "Other",
 }
 _FROM = (

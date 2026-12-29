@@ -5,7 +5,7 @@ call without a recorded model is the "model not recorded" pair of its own provid
 Every figure is a weighted sum, never an average of ratios, and a figure nobody reported is null, never 0:
 - Reuse = sum(cache read) / sum(input) over successful chat and task worker calls that reported BOTH (matched figures only).
 - Retention (estimated) = sum(min(read, prior)) / sum(prior) over calls whose class is `comparable` only. The prior is the
-  previous call's cache read + write (Claude) or its whole input (ChatGPT proxy), so the two bases are never pooled in one
+  previous call's cache read + write (Anthropic) or its whole input (OpenAI proxy), so the two bases are never pooled in one
   retention figure. Retention is an estimate: the denominator is what the previous call could have left in the cache.
 - A full loss is a comparable call that read 0; a partial loss read more than 0 but under 95% of the prior (provisional: a
   short gap or an eviction cannot be told apart from a prompt change).
@@ -29,10 +29,10 @@ OTHER_KEY: Final = "other"  # a pair key always contains "|", so it cannot colli
 OTHER_LABEL: Final = "Other models"
 NO_MODEL: Final = "model not recorded"
 PROVIDER_LABELS: Final = {
-    "openrouter": "OpenRouter", "claude_subscription": "Claude subscription", "chatgpt_subscription": "ChatGPT subscription",
+    "openrouter": "OpenRouter", "claude_subscription": "Anthropic", "chatgpt_subscription": "OpenAI",
     "ollama": "Ollama", "other": "Other",
 }
-SHORT_PROVIDERS: Final = {"openrouter": "OpenRouter", "claude_subscription": "Claude", "chatgpt_subscription": "ChatGPT", "ollama": "Ollama", "other": "Other"}
+SHORT_PROVIDERS: Final = {"openrouter": "OpenRouter", "claude_subscription": "Anthropic", "chatgpt_subscription": "OpenAI", "ollama": "Ollama", "other": "Other"}
 PAIR_SEP: Final = " \u00b7 "  # middle dot: neither a provider word nor a model id (ids use letters, digits and _.:@+-/) contains it
 BASIS_LABELS: Final = {"read_write": "Cache read + write", "input_proxy": "Previous input (proxy)"}
 STEP_LABELS: Final = {"new_turn": "First call of a turn", "tool_followup": "Tool follow-up call"}
@@ -232,9 +232,9 @@ def cache_section(win, data: Pairs) -> dict:
     ret_why = "no comparable call in this window"
     kpis = [
         _kpi("cache_reuse", "Reuse", t.reuse, "percent", int(t.match_n), reuse_why),
-        _kpi("cache_retention", "Retention \u00b7 Claude", t.retention_rw, "percent", int(t.rw_n),
+        _kpi("cache_retention", "Retention \u00b7 Anthropic", t.retention_rw, "percent", int(t.rw_n),
              "no comparable call with a cache read and write basis"),
-        _kpi("cache_retention_proxy", "Retention \u00b7 ChatGPT (est.)", t.retention_px, "percent", int(t.px_n),
+        _kpi("cache_retention_proxy", "Retention \u00b7 OpenAI (est.)", t.retention_px, "percent", int(t.px_n),
              "no comparable call with a previous input basis"),
         _kpi("cache_full_losses", "Full losses", int(t.full) if t.comparable else None, "count", t.comparable, ret_why),
         _kpi("cache_partial_losses", "Partial losses", int(t.partial) if t.comparable else None, "count",

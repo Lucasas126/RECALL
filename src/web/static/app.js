@@ -15116,9 +15116,14 @@ function usageReset(iso, now = Date.now()) {
 }
 
 // "Claude subscription · user@example.com · Pro": what the numbers belong to; fields the answer lacks are left out
+const USAGE_BRANDS = { claude_subscription: { tag: "ANT", name: "Anthropic" }, chatgpt_subscription: { tag: "OAI", name: "OpenAI" } };
+function usageBrand(provider) {
+  return USAGE_BRANDS[provider] ?? USAGE_BRANDS.claude_subscription;
+}
+
 function usageHeader(report) {
   const plan = typeof report?.plan === "string" && report.plan ? report.plan[0].toUpperCase() + report.plan.slice(1) : "";
-  return [report?.label ? tr(report.label) : "", report?.account_email || "", plan].filter(Boolean).join(" · ");
+  return [Object.hasOwn(USAGE_BRANDS, report?.provider) ? usageBrand(report.provider).name : report?.label ? tr(report.label) : "", report?.account_email || "", plan].filter(Boolean).join(" · ");
 }
 
 function usageProviders(report) {
@@ -15287,7 +15292,7 @@ function renderUsage() {
   if (multi) {
     for (const dot of group.querySelectorAll(":scope > .usage-dot")) dot.hidden = true;
     for (const provider of providers) {
-      const tag = provider.provider === "chatgpt_subscription" ? "GPT" : "CLA";
+      const tag = usageBrand(provider.provider).tag;
       const node = element("span", { className: "usage-dot-group", title: tr(provider.label || "") });
       node.dataset.provider = provider.provider;
       node.append(element("span", { className: "usage-dot-tag", textContent: tag }));
@@ -15319,7 +15324,7 @@ function renderUsage() {
     const header = usageHeader(provider);
     if (header) {
       const head = element("div", { className: "usage-account", title: header });
-      head.append(element("span", { className: "usage-badge", textContent: provider.provider === "chatgpt_subscription" ? "GPT" : "CLA" }), element("span", { className: "usage-account-text", textContent: header }));
+      head.append(element("span", { className: "usage-badge", textContent: usageBrand(provider.provider).tag }), element("span", { className: "usage-account-text", textContent: header }));
       if (usageAlways()[provider.provider]) head.append(usagePin());
       section.append(head);
     }

@@ -44,11 +44,11 @@ class PairTests(CacheFixture):
         self.assertEqual(len(keys), 5)
         self.assertEqual(len(set(keys)), 5)
         self.assertEqual(len(set(labels)), 5)
-        self.assertIn("Claude \u00b7 sonnet-x", labels)
+        self.assertIn("Anthropic \u00b7 sonnet-x", labels)
         self.assertIn("OpenRouter \u00b7 sonnet-x", labels)
         self.assertIn("OpenRouter \u00b7 model not recorded", labels)
-        self.assertIn("Claude \u00b7 model not recorded", labels)
-        self.assertEqual(self.row(data, "cache_breakdown", "Claude subscription", "sonnet-x")["Reuse"], "90.0%")
+        self.assertIn("Anthropic \u00b7 model not recorded", labels)
+        self.assertEqual(self.row(data, "cache_breakdown", "Anthropic", "sonnet-x")["Reuse"], "90.0%")
         self.assertEqual(self.row(data, "cache_breakdown", "OpenRouter", "sonnet-x")["Reuse"], "10.0%")
         self.assertEqual(self.row(data, "cache_breakdown", "OpenRouter", "other-y")["Reuse"], "50.0%")
 
@@ -102,11 +102,11 @@ class AggregationTests(CacheFixture):
         hist = self.chart(data, "cache_retention_histogram")
         self.assertEqual([p for p in hist["series"][0]["points"]],
                          [["<50%", 1], ["50-80%", 1], ["80-95%", 0], ["95-99%", 1], ["99-100%", 3]])
-        row = self.row(data, "cache_breakdown", "Claude subscription", "s")
+        row = self.row(data, "cache_breakdown", "Anthropic", "s")
         self.assertEqual(row["Comparable calls"], 6)
         self.assertEqual(row["Retention basis"], "Cache read + write")
         excl = {tuple(r[:3]): r[3] for r in next(t for t in data["tables"] if t["id"] == "cache_exclusions")["rows"]}
-        self.assertEqual(excl[("Claude subscription", "s", "Model changed")], 1)
+        self.assertEqual(excl[("Anthropic", "s", "Model changed")], 1)
 
     def test_bases_are_never_pooled_in_one_provider_figure(self):
         run = self.run_for()
@@ -115,7 +115,7 @@ class AggregationTests(CacheFixture):
         data = self.data()
         self.assertAlmostEqual(self.kpi(data, "cache_retention")["value"], 50.0)
         self.assertAlmostEqual(self.kpi(data, "cache_retention_proxy")["value"], 80.0)
-        self.assertEqual(self.row(data, "cache_breakdown", "ChatGPT subscription", "g")["Retention basis"], "Previous input (proxy)")
+        self.assertEqual(self.row(data, "cache_breakdown", "OpenAI", "g")["Retention basis"], "Previous input (proxy)")
 
     def test_openrouter_has_reuse_without_retention(self):
         run = self.run_for()
