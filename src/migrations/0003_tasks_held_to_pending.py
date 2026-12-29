@@ -1,7 +1,7 @@
 """Task records: the wake state `held` (a removed cap on automatic wakes) is now `pending`.
 
-No task-store lock is taken: migrations run at startup before any service starts, and the runner writes data files
-itself (with a `.bak-m0003` copy) after the configuration validated."""
+The migration takes no lock itself: the runner holds the task store's `.state.lock` while it applies, and writes data
+files itself (with a `.bak-m0003` copy) after the configuration validated."""
 
 from __future__ import annotations
 
