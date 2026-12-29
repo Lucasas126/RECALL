@@ -6,9 +6,6 @@ message as a generic `log.<level>` event. Names must be constants: never an f-st
 from __future__ import annotations
 
 PROVIDER_EVENTS = (
-    "account reminder diagnostics failed",
-    "account reminder leaked",
-    "account reminder removed",
     "claude process survived kill",
     "llm context lookup failed",
     "llm embeddings response",

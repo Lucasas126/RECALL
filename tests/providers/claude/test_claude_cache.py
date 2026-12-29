@@ -187,6 +187,25 @@ class StripAccountReminderTests(unittest.TestCase):
         self.assertNotIn("userEmail", out.decode())
         self.assertEqual(self.last(out)[0]["content"], "x")
 
+    def test_trailing_system_messages_are_skipped_but_not_across_an_assistant(self) -> None:
+        tail = {"role": "system", "content": [_text(DATE)]}
+        body = json.loads(_last_user([_result("12:00"), _text(ACCOUNT)]))
+        body["messages"].append(tail)
+        out = json.loads(strip_account_reminder(json.dumps(body).encode()))["messages"]
+        self.assertEqual(out[2]["content"], [_result("12:00")])
+        self.assertEqual(out[3], tail)
+        body["messages"].insert(3, {"role": "assistant", "content": [_text("ok")]})
+        payload = json.dumps(body).encode()
+        self.assertIs(strip_account_reminder(payload), payload)
+
+    def test_runs_with_a_trailing_system_message_when_the_queried_frame_does_not_match(self) -> None:
+        body = json.loads(_last_user([{"type": "tool_result", "tool_use_id": "other", "content": "x"}, _text(ACCOUNT)]))
+        body["messages"].append({"role": "system", "content": [_text(DATE)]})
+        out, unrestored = cache_ready(json.dumps(body).encode(), [_result("12:00")])
+        self.assertIsNotNone(unrestored)
+        self.assertNotIn("userEmail", out.decode())
+        self.assertEqual(json.loads(out)["messages"][2]["content"][0]["content"], "x")
+
 
 class _Recorder(BaseHTTPRequestHandler):
     bodies: list = []
@@ -258,53 +277,3 @@ class RelayCacheTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-LOGGER = "recall.provider-claude-subscription"
-
-
-class AccountReminderDiagnosticsTests(unittest.TestCase):
-    def run_ready(self, payload: bytes):
-        with self.assertLogs(LOGGER, level="INFO") as logs:
-            out, _ = cache_ready(payload, None)
-        records = [r for r in logs.records if r.getMessage().startswith("account reminder")]
-        return out, [(r.getMessage(), r.count) for r in records]
-
-    def body(self, last_content, first_content="hello") -> bytes:
-        return json.dumps({"messages": [
-            {"role": "user", "content": first_content},
-            {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_1", "name": "t", "input": {}}]},
-            {"role": "user", "content": last_content},
-        ]}).encode()
-
-    def assert_clean(self, lines) -> None:
-        for secret in ("user@example.com", "As you answer", "Use it only", "secret-body"):
-            self.assertNotIn(secret, repr(lines))
-
-    def test_leaked_reminder_is_counted_without_describing_its_shape(self) -> None:
-        text = f"secret-body before\n{ACCOUNT}\nsecret-body after"
-        payload = self.body([_result(text)])
-        out, lines = self.run_ready(payload)
-        self.assertEqual([("account reminder removed", 0), ("account reminder leaked", 1)], lines)
-        self.assert_clean(lines)
-        self.assertEqual(json.loads(payload)["messages"][-1], json.loads(out)["messages"][-1])
-
-    def test_leaked_reminder_in_older_message_is_counted(self) -> None:
-        payload = self.body([_text("hi")], first_content=f"secret-body {ACCOUNT}")
-        _, lines = self.run_ready(payload)
-        self.assertEqual([("account reminder removed", 0), ("account reminder leaked", 1)], lines)
-        self.assert_clean(lines)
-
-    def test_removed_reminder_is_counted(self) -> None:
-        payload = self.body([_result("secret-body"), _text(ACCOUNT)])
-        _, lines = self.run_ready(payload)
-        self.assertEqual([("account reminder removed", 1)], lines)
-
-    def test_no_log_without_the_marker(self) -> None:
-        payload = self.body([_result("plain")])
-        with self.assertNoLogs(LOGGER, level="INFO"):
-            cache_ready(payload, None)
-
-    def test_malformed_payload_does_not_raise(self) -> None:
-        from src.providers.claude_subscription.cache import log_account_reminder
-        log_account_reminder(b"userEmail {not json", b"userEmail # userEmail {not json")

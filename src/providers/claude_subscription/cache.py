@@ -15,15 +15,9 @@ newest message when the tool-result frame could not be restored, never anything 
 """
 from __future__ import annotations
 
-import logging
 import copy
 import json
 import re
-
-from src.utils.logger import get_logger
-from src.utils.logjson import log_event
-
-logger = get_logger("provider-claude-subscription")
 
 UNCACHEABLE = ("thinking", "redacted_thinking")
 # Anthropic's cache lookup walks back at most this many blocks from a breakpoint and allows this many
@@ -377,7 +371,7 @@ def _is_account_reminder(text) -> bool:
 
 
 def strip_account_reminder(payload: bytes) -> bytes:
-    """Remove the account-context reminder Claude Code appends to the newest user message.
+    """Remove the account-context reminder Claude Code appends to the newest user message (trailing system messages skipped).
 
     Only text Claude Code added is touched: bare text blocks of the newest message, and the trailing text
     block (or trailing suffix of a string) of a tool result when that is exactly one such reminder. A
@@ -403,7 +397,10 @@ def strip_account_reminder(payload: bytes) -> bytes:
         messages = body.get("messages") if isinstance(body, dict) else None
         if not isinstance(messages, list) or not messages:
             return payload
-        newest = messages[-1]
+        end = len(messages)
+        while end > 1 and isinstance(messages[end - 1], dict) and messages[end - 1].get("role") == "system":
+            end -= 1  # Claude Code appends system messages after the user turn it answers
+        newest = messages[end - 1]
         if not isinstance(newest, dict) or newest.get("role") != "user" or not isinstance(newest.get("content"), list):
             return payload
         content = newest["content"]
@@ -432,82 +429,6 @@ def strip_account_reminder(payload: bytes) -> bytes:
         return payload
 
 
-_REMINDER_MARK = "# userEmail"
-
-
-def _reminder_position(text: str, at: int) -> str:
-    """Where the reminder block around text[at] sits in its text: only / start / end / middle / untagged."""
-    start = text.rfind(_REMINDER_OPEN, 0, at)
-    if start < 0:
-        return "untagged"
-    close = text.find(_REMINDER_CLOSE, at)
-    end = close + len(_REMINDER_CLOSE) if close >= 0 else len(text)
-    head, tail = bool(text[:start].strip()), bool(text[end:].strip())
-    return "middle" if head and tail else "end" if head else "start" if tail else "only"
-
-
-def leaked_reminder_shapes(payload: bytes) -> list[str]:
-    """Describe where a `# userEmail` marker is left in the request, by shape only (no content, no email)."""
-    messages = json.loads(payload).get("messages")
-    if not isinstance(messages, list):
-        return []
-    shapes = []
-
-    def check(text, where: str):
-        if isinstance(text, str) and _REMINDER_MARK in text:
-            shapes.append(f"{where} pos={_reminder_position(text, text.index(_REMINDER_MARK))} len={len(text)}")
-
-    for i, message in enumerate(messages):
-        if not isinstance(message, dict):
-            continue
-        head = (f"msg={i}/{len(messages)} {'last' if i == len(messages) - 1 else 'older'} "
-                f"role={message.get('role')}")
-        content = message.get("content")
-        if isinstance(content, str):
-            check(content, f"{head} content=str")
-            continue
-        if not isinstance(content, list):
-            continue
-        for j, block in enumerate(content):
-            where = f"{head} content=list block={j}"
-            if not isinstance(block, dict):
-                check(block, f"{where} type=raw")
-                continue
-            kind = block.get("type")
-            where += f" type={kind}"
-            inner = block.get("content")
-            if kind == "tool_result" and isinstance(inner, str):
-                check(inner, f"{where} inner=str")
-            elif kind == "tool_result" and isinstance(inner, list):
-                for k, sub in enumerate(inner):
-                    text = sub.get("text") if isinstance(sub, dict) else sub
-                    check(text, f"{where} inner=list[{len(inner)}] sub={k} subtype="
-                                f"{sub.get('type') if isinstance(sub, dict) else 'raw'}")
-            elif isinstance(block.get("text"), str):
-                check(block["text"], where)
-            elif _REMINDER_MARK in json.dumps(block, ensure_ascii=False):
-                shapes.append(f"{where} pos=nested")
-    return shapes
-
-
-def log_account_reminder(before: bytes, after: bytes) -> None:
-    """Diagnostics only: INFO with how many reminders were removed, WARNING with how many are left (counts only).
-
-    Skips at once when the raw request holds no `userEmail`. Never logs message content or the address,
-    never alters the payload and never raises.
-    """
-    try:
-        if b"userEmail" not in before:
-            return
-        removed = max(before.count(_REMINDER_MARK.encode()) - after.count(_REMINDER_MARK.encode()), 0)
-        shapes = leaked_reminder_shapes(after) if _REMINDER_MARK.encode() in after else []
-        log_event(logger, logging.INFO, "account reminder removed", provider="claude_subscription", count=removed)
-        if shapes:
-            log_event(logger, logging.WARNING, "account reminder leaked", provider="claude_subscription", count=len(shapes))
-    except Exception:  # diagnostics must never affect a request
-        logger.debug("account reminder diagnostics failed", exc_info=True)
-
-
 def cache_ready(payload: bytes, queried: list[dict] | None) -> tuple[bytes, str | None]:
     """All transforms in the relay's order; returns the payload and why tool results were not restored."""
     unrestored = None
@@ -516,9 +437,7 @@ def cache_ready(payload: bytes, queried: list[dict] | None) -> tuple[bytes, str 
     except QueriedTurnMismatch as exc:
         # hygiene, not a gate: an unprovable frame forwards as Claude Code built it (an uncached tail)
         unrestored = str(exc)
-    before = payload
     payload = strip_account_reminder(payload)
-    log_account_reminder(before, payload)
     payload = stable_request_context(payload, queried)
     payload = pin_message_breakpoint(payload, queried)
     return payload, unrestored
