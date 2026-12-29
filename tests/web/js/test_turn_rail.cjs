@@ -125,3 +125,32 @@ test("shortcut keys are ignored while typing", () => {
   assert.equal(R.isTypingTarget({ tagName: "BUTTON" }), false);
   assert.equal(R.isTypingTarget(null), false);
 });
+
+test("a touch drag is relative to the starting turn, one turn per step, up earlier and down later", () => {
+  const step = R.dragStep(20, 200);
+  assert.equal(step, 10);
+  assert.equal(R.dragTurn(5, 0, step, 20), 5);
+  assert.equal(R.dragTurn(5, 25, step, 20), 7);
+  assert.equal(R.dragTurn(5, -25, step, 20), 3);
+  assert.equal(R.dragTurn(5, 9.9, step, 20), 5);
+  assert.equal(R.dragTurn(5, -9.9, step, 20), 5);
+});
+
+test("a touch drag stops at the first and last turn and reverses at once", () => {
+  const step = 10;
+  assert.equal(R.dragTurn(2, -500, step, 20), 0);
+  assert.equal(R.dragTurn(17, 500, step, 20), 19);
+  // the result depends on the total travel, so going back from far past the end gives the turn at the new travel
+  assert.equal(R.dragTurn(17, 30, step, 20), 19);
+  assert.equal(R.dragTurn(17, 10, step, 20), 18);
+  assert.equal(R.dragTurn(0, 0, step, 0), -1);
+});
+
+test("the drag step follows the rail pitch within limits and a small travel is a tap", () => {
+  assert.equal(R.dragStep(100, 200), 3);
+  assert.equal(R.dragStep(3, 30), 10);
+  assert.equal(R.dragStep(2, 500), R.DRAG_MAX_STEP_PX);
+  assert.equal(R.dragStep(0, 0), R.DRAG_MAX_STEP_PX);
+  assert.equal(R.dragStarted(R.TAP_SLOP_PX - 1), false);
+  assert.equal(R.dragStarted(-R.TAP_SLOP_PX), true);
+});

@@ -27,6 +27,19 @@ class TurnRailStaticTests(unittest.TestCase):
         rail = re.search(r"\.turn-rail \{([^}]*)\}", _CSS).group(1)
         self.assertIn("width: 16px", rail)
 
+    def test_touch_hold_shadow_keeps_the_hitbox(self) -> None:
+        held = re.search(r"\.turn-rail\.held \{([^}]*)\}", _CSS).group(1)
+        self.assertIn("inset", held)
+        for forbidden in ("width", "height", "padding", "margin", "right", "top", "bottom"):
+            self.assertNotRegex(held, rf"(^|[\s;]){forbidden}\s*:")
+
+    def test_touch_has_no_scrub_on_down_and_cleans_up(self) -> None:
+        js = (_STATIC / "turnrail.js").read_text(encoding="utf-8")
+        for event in ("pointercancel", "lostpointercapture", "pointerup"):
+            self.assertIn(f'"{event}"', js)
+        down = re.search(r'"pointerdown", \(event\) => \{(.*?)\n    \}\);', js, re.S).group(1)
+        self.assertNotIn("goTo(", down)
+
     def test_labels_are_translated(self) -> None:
         from src.utils.i18n import _SPANISH
 

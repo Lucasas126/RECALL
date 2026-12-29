@@ -86,6 +86,21 @@
     return flat.length > max ? `${flat.slice(0, max).trimEnd()}...` : flat;
   }
 
+  // Touch drag. The finger moves the chat relative to the turn that was current at touch down: every DRAG_STEP px of travel is one
+  // turn (the step follows the rail: its pitch per turn, kept between the two limits), up is earlier, down is later. The
+  // result comes from the total travel, not from the last move, so it stops at the first and last turn and comes back as soon
+  // as the finger reverses. A touch that travels less than TAP_SLOP_PX is a tap, not a drag.
+  const DRAG_MIN_STEP_PX = 3;
+  const DRAG_MAX_STEP_PX = 14;
+  const TAP_SLOP_PX = 8;
+  const dragStarted = (dy) => Math.abs(Number(dy) || 0) >= TAP_SLOP_PX;
+  const dragStep = (count, track) => Math.min(DRAG_MAX_STEP_PX, Math.max(DRAG_MIN_STEP_PX, count > 0 ? track / count : DRAG_MAX_STEP_PX));
+  function dragTurn(start, dy, step, count) {
+    if (!(count > 0)) return -1;
+    const moved = Math.trunc((Number(dy) || 0) / step);
+    return Math.min(count - 1, Math.max(0, start + moved));
+  }
+
   // The shortcut keys must not fire while the person types.
   function isTypingTarget(target) {
     if (!target) return false;
@@ -130,7 +145,7 @@
     function paint() {
       const show = shouldShow(bubbles.length);
       wrap.classList.toggle("has-rail", show);
-      if (!show) { nav.hidden = true; groups = []; signature = ""; marks = []; nav.replaceChildren(); return; }
+      if (!show) { endHold(); nav.hidden = true; groups = []; signature = ""; marks = []; nav.replaceChildren(); return; }
       wrap.style.setProperty("--rail-right", `${Math.max(0, box.offsetWidth - box.clientWidth)}px`);
       nav.hidden = false;
       const lay = layout(bubbles.length, nav.clientHeight);
@@ -207,15 +222,6 @@
 
     function hideTip() { shown = -1; delete tip.dataset.show; }
 
-    const markAt = (event) => {
-      const rect = nav.getBoundingClientRect();
-      const first = marks[0]?.getBoundingClientRect();
-      if (!first) return null;
-      const y = event.clientY - first.top;
-      const g = Math.min(marks.length - 1, Math.max(0, Math.floor(y / (track / marks.length))));
-      return { g, mark: marks[g], rect };
-    };
-
     // desktop: hover shows the card, a click jumps
     nav.addEventListener("pointerover", (event) => {
       if (event.pointerType === "touch" || !fine()) return;
@@ -228,32 +234,53 @@
       if (m && event.target.matches(":focus-visible")) showTip(groups[Number(m.dataset.group)].from, m);
     });
     nav.addEventListener("focusout", hideTip);
+    let touchedAt = 0;          // a tap already jumped on release: its synthetic click must not jump again
     nav.addEventListener("click", (event) => {
+      if (Date.now() - touchedAt < 700 && event.detail !== 0) return;
       if (event.detail === 0 || event.pointerType !== "touch") {
         const m = event.target.closest?.(".turn-mark");
         if (m) goTo(groups[Number(m.dataset.group)].from);
       }
     });
 
-    // touch: a drag that starts on the rail scrubs (the card follows the finger and the chat jumps with it)
-    let scrubbing = false;
-    const scrubTo = (event) => {
-      const hit = markAt(event);
-      if (!hit) return;
-      const turn = groups[hit.g].from;
-      showTip(turn, hit.mark);
+    // touch: a touch anywhere on the rail only shows the held shadow. A tap on a mark jumps on release; a drag moves the chat
+    // turn by turn, relative to the turn that was current when the finger went down (up = earlier, down = later).
+    let held = null;            // {id, y, from, turn, onMark, moved}
+    const endHold = () => { held = null; nav.classList.remove("held"); hideTip(); };
+    const holdTurn = (turn) => {
+      const at = groupOfTurn(groups, turn);
+      if (at < 0 || !marks[at]) return;
+      showTip(turn, marks[at]);
       goTo(turn);
     };
     nav.addEventListener("pointerdown", (event) => {
-      if (event.pointerType !== "touch") return;
-      scrubbing = true;
+      if (event.pointerType !== "touch" || (held && held.id !== event.pointerId) || !event.isPrimary) return;
+      const m = event.target.closest?.(".turn-mark");
+      held = { id: event.pointerId, y: event.clientY, from: Math.max(0, current), turn: -1, mark: m ? Number(m.dataset.group) : -1, moved: false };
       nav.setPointerCapture?.(event.pointerId);
-      scrubTo(event);
+      nav.classList.add("held");
     });
-    nav.addEventListener("pointermove", (event) => { if (scrubbing) scrubTo(event); });
-    const endScrub = () => { if (scrubbing) { scrubbing = false; hideTip(); } };
-    nav.addEventListener("pointerup", endScrub);
-    nav.addEventListener("pointercancel", endScrub);
+    nav.addEventListener("pointermove", (event) => {
+      if (!held || event.pointerId !== held.id) return;
+      const dy = event.clientY - held.y;
+      if (!held.moved && !dragStarted(dy)) return;
+      held.moved = true;
+      const turn = dragTurn(held.from, dy, dragStep(tops.length, track), tops.length);
+      if (turn === held.turn) return;
+      held.turn = turn;
+      holdTurn(turn);
+    });
+    nav.addEventListener("pointerup", (event) => {
+      if (!held || event.pointerId !== held.id) return;
+      const tap = !held.moved && held.mark >= 0 && groups[held.mark];
+      const target = tap ? groups[held.mark].from : -1;
+      touchedAt = Date.now();
+      endHold();
+      if (target >= 0) goTo(target);
+    });
+    const cancelHold = (event) => { if (held && event.pointerId === held.id) endHold(); };
+    nav.addEventListener("pointercancel", cancelHold);
+    nav.addEventListener("lostpointercapture", cancelHold);
 
     // `[` and `]`
     doc.addEventListener("keydown", (event) => {
@@ -272,7 +299,7 @@
         mutations?.disconnect();
         resize?.disconnect();
         view = next;
-        hideTip();
+        endHold();
         mutations = new root.MutationObserver(schedule);
         mutations.observe(next, { childList: true });
         if (typeof root.ResizeObserver !== "undefined") { resize = new root.ResizeObserver(schedule); resize.observe(next); }
@@ -284,6 +311,7 @@
 
   const api = {
     MIN_TURNS, COLUMN_PX, MIN_MARK_PX, MAX_MARK_PX, MIN_PITCH_PX, MAX_PITCH_PX, TIP_CHARS, REFERENCE_OFFSET_PX,
+    DRAG_MIN_STEP_PX, DRAG_MAX_STEP_PX, TAP_SLOP_PX, dragStarted, dragStep, dragTurn,
     shouldShow, markLength, turnSizes, layout, groupSizes, groupOfTurn, turnAtY, currentTurn, stepTurn, tipText, isTypingTarget, mount,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
