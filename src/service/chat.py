@@ -149,6 +149,20 @@ _TASK_CHAT_NO_DELETE = "this is an internal task chat: it cannot be deleted (it 
 _TASK_CHAT_NO_COMPACTION = "this is an internal task chat: its automatic compaction is not configurable"
 _NEW_CHAT_ATTEMPTS = 3  # chats `send_in_new_chat` creates at most before giving up
 _EMPTY_CHAT_GRACE_SECONDS = 0  # no grace: an empty chat is pruned at once; a page that loses its empty chat keeps the draft and sends in a new one
+
+
+@dataclass(frozen=True)
+class _UserActivity:
+    """Background processes, subagent tasks and pending approvals of one owner, by agent and then chat."""
+
+    processes: dict[str, dict[str, int]]
+    tasks: dict[str, dict[str, dict[str, int]]]
+    approvals: dict[str, dict[str, int]]
+
+    def of(self, agent_id: str) -> tuple[dict[str, int], dict[str, dict[str, int]], dict[str, int]]:
+        return self.processes.get(agent_id, {}), self.tasks.get(agent_id, {}), self.approvals.get(agent_id, {})
+
+
 _MAINTENANCE_SECONDS = 30  # least time between two runs of the chat list's housekeeping (expiry, process recovery)
 _OPEN_CHAT_LEASE_SECONDS = 120  # a chat named as `keep` by a list request counts as open in some page for this long (each poll renews it)
 _CREATED_LEASE = "created"  # lease holder of the chat an agent created last (see `_create_locked`)
@@ -2066,11 +2080,12 @@ class ChatService:
 
     def list_chats_page(
         self, user_id: str, agent_id: str, keep: Optional[str] = None, include_hidden: bool = False, page: Optional[str] = None,
-        limit: Optional[int] = None,
+        limit: Optional[int] = None, activity: Optional["_UserActivity"] = None,
     ) -> tuple[list[dict], int]:
         """Like `list_chats`, but with a `limit` only the `limit` newest chats are summarised, plus the ones that need
         attention (working, approvals pending, tasks or processes running, unread) and `keep`; also returns how many
-        chats the list would hold without the limit. A summary reads files, so a long history is never summarised whole."""
+        chats the list would hold without the limit. A summary reads files, so a long history is never summarised whole.
+        `activity` is `_user_activity(user_id)` when the caller lists several agents of the same owner."""
         conversations = self._conversations(user_id, agent_id)
         slot = self._slot(user_id, agent_id)
         self._maintain(user_id, agent_id, slot)
@@ -2082,12 +2097,7 @@ class ChatService:
                 scan.files.pop(chat_id, None)
             busy = {chat_id for chat_id in scan.files if self._chat_busy(slot, chat_id)}
         days = self._retention_days(user_id)
-        running: dict[str, int] = {}
-        for record in process_registry(DATA_DIR).list(user_id):
-            if record["state"] == "running" and record.get("agent") == agent_id and record.get("chat_id"):
-                running[record["chat_id"]] = running.get(record["chat_id"], 0) + 1
-        delegated = self._tasks.parent_activity(user_id, agent_id)  # subagent tasks per parent chat, read once
-        approvals = self._approvals.pending_counts(user_id, agent_id)
+        running, delegated, approvals = (activity or self._user_activity(user_id)).of(agent_id)
         shown = scan.visible(include_hidden=include_hidden)
         if limit is None:
             chosen = shown
@@ -2111,6 +2121,16 @@ class ChatService:
                 "unread": chat_id in scan.unread,  # a reply finished that nobody has opened (kept on the server)
             })
         return sorted(summaries, key=lambda s: s["updated"], reverse=True), len(shown)
+
+    def _user_activity(self, user_id: str) -> "_UserActivity":
+        """What a chat list shows beyond the transcripts, read once for all of the owner's agents: running background
+        processes, subagent tasks and pending approvals, each keyed by agent and chat."""
+        processes: dict[str, dict[str, int]] = {}
+        for record in process_registry(DATA_DIR).running(user_id):
+            if record.get("agent") and record.get("chat_id"):
+                per_chat = processes.setdefault(record["agent"], {})
+                per_chat[record["chat_id"]] = per_chat.get(record["chat_id"], 0) + 1
+        return _UserActivity(processes, self._tasks.parent_activity_all(user_id), self._approvals.pending_counts_all(user_id))
 
     def _maintain(self, user_id: str, agent_id: str, slot: "_AgentSlot") -> None:
         """Slow housekeeping a chat list used to run on every poll: expired disposable chats (retention is in days)
@@ -2143,8 +2163,9 @@ class ChatService:
         total = 0
         self._user(user_id)
         for owner, space_id in self._owners_of(user_id):
+            activity = self._user_activity(owner)  # once per owner, not once per agent
             for agent in self._own_agents(owner, space_id):
-                found, count = self.list_chats_page(owner, agent["id"], keep, include_hidden, page, limit)
+                found, count = self.list_chats_page(owner, agent["id"], keep, include_hidden, page, limit, activity)
                 total += count
                 for chat in found:
                     labelled = {**chat, "agent_id": agent["id"], "agent_name": agent["name"]}

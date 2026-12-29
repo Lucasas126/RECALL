@@ -151,9 +151,9 @@ def main() -> None:
                 return chats, total, digest
 
             parts = {
-                "process_registry.list": lambda: registry.list(USER),
-                "tasks.parent_activity (per agent)": lambda: [service._tasks.parent_activity(USER, a) for a in AGENTS],
-                "approvals.pending_counts (per agent)": lambda: [service._approvals.pending_counts(USER, a) for a in AGENTS],
+                "process_registry.list (full)": lambda: registry.list(USER),
+                "tasks.parent_activity x agents (old)": lambda: [service._tasks.parent_activity(USER, a) for a in AGENTS],
+                "user activity, once (procs+tasks+approvals)": lambda: service._user_activity(USER),
                 "conversations.listing (all agents)": lambda: [service._conversations(USER, a).listing() for a in AGENTS],
                 "list_all_chats_page": lambda: service.list_all_chats_page(USER, None, False, args.limit, None),
                 "running_dreams (digest header)": lambda: service.running_dreams(USER, count_pending=False),

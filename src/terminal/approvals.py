@@ -341,11 +341,16 @@ class ApprovalBroker:
 
     def pending_counts(self, user_id: str, agent_id: str) -> dict[str, int]:
         """Approvals waiting per chat of this agent, in one pass (a chat list needs it for every chat)."""
-        counts: dict[str, int] = {}
+        return self.pending_counts_all(user_id).get(agent_id, {})
+
+    def pending_counts_all(self, user_id: str) -> dict[str, dict[str, int]]:
+        """Approvals waiting per agent, then per chat, of the user, in one pass."""
+        counts: dict[str, dict[str, int]] = {}
         with self._lock:
             for p in self._pending.values():
-                if p.user_id == user_id and p.agent_id == agent_id:
-                    counts[p.chat_id] = counts.get(p.chat_id, 0) + 1
+                if p.user_id == user_id:
+                    per_chat = counts.setdefault(p.agent_id, {})
+                    per_chat[p.chat_id] = per_chat.get(p.chat_id, 0) + 1
         return counts
 
     def pending_for_task(self, user_id: str, task_id: str) -> int:

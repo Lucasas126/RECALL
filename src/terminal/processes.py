@@ -123,15 +123,30 @@ class ProcessRegistry:
         self._prune_list_cache(str(folder) + os.sep, seen)
         return sorted(records, key=lambda r: r.get("started", 0))
 
-    def _read_listed(self, path: Path) -> dict | None:
-        """The record in `path` (a copy), decoded again only if the file changed since the last read."""
+    def running(self, user_id: str) -> list[dict]:
+        """The records still `running`, copied; the others are not copied (a long history is cheap to scan)."""
+        folder = self.folder(user_id, create=False)
+        records = []
+        seen: set[str] = set()
+        for path in sorted(folder.glob("p*.json")) if folder.is_dir() else []:
+            record = self._read_listed(path, clone=False)
+            if record is None:
+                continue
+            seen.add(str(path))
+            if record.get("state") == RUNNING:
+                records.append(_clone(record))
+        self._prune_list_cache(str(folder) + os.sep, seen)
+        return records
+
+    def _read_listed(self, path: Path, *, clone: bool = True) -> dict | None:
+        """The record in `path` (a copy unless `clone=False`: then read only), decoded again only if the file changed."""
         key = str(path)
         try:
             info = path.stat()  # follows links like the open below; only used to recognise an unchanged file
             with self._list_cache_lock:
                 cached = self._list_cache.get(key)
             if cached is not None and cached[0] == self._signature(info):
-                return _clone(cached[1])  # cached values are never modified, so cloning needs no lock
+                return _clone(cached[1]) if clone else cached[1]  # cached values are never modified, so cloning needs no lock
             with open(path, encoding="utf-8") as handle:
                 signature = self._signature(os.fstat(handle.fileno()))  # the signature of the content actually read
                 record = json.loads(handle.read())
