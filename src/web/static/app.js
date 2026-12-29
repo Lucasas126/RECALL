@@ -7315,7 +7315,17 @@ function mountChatView(container) {
   $("messages").replaceChildren(container, $("message-queue"));
   turnRail ??= window.TurnRail.mount({
     wrap: $("messages-wrap"), box: $("messages"),
-    labels: { nav: () => tr("Chat turns"), mark: (n, total, text) => tr("Turn {n} of {total}: {text}", { n, total, text }) },
+    labels: {
+      nav: () => tr("Chat turns"),
+      // a turn with only a recording or a file: name it by the first attachment
+      media: (bubble) => {
+        const first = bubble.querySelector(":scope > .message-attachments > .attachment-name");
+        const attachment = first?._attachment;
+        if (!attachment) return "";
+        return attachment.modality === "audio" && isVoiceNote(attachment) ? tr("Voice note") : attachment.name || "";
+      },
+      mark: (n, total, text) => tr("Turn {n} of {total}: {text}", { n, total, text }),
+    },
   });
   turnRail.attach(container);
   // the 1 s timer drops a step that is off the page (its chat view was not mounted); show them ticking again

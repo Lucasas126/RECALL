@@ -86,6 +86,40 @@
     return flat.length > max ? `${flat.slice(0, max).trimEnd()}...` : flat;
   }
 
+  // Touch drag. The finger moves the chat relative to the turn that was current at touch down: every DRAG_STEP px of travel is one
+  // turn (the step follows the rail: its pitch per turn, kept between the two limits), up is earlier, down is later. The
+  // result comes from the total travel, not from the last move, so it stops at the first and last turn and comes back as soon
+  // as the finger reverses. A touch that travels less than TAP_SLOP_PX is a tap, not a drag.
+  const DRAG_MIN_STEP_PX = 3;
+  const DRAG_MAX_STEP_PX = 14;
+  const TAP_SLOP_PX = 8;
+  const dragStarted = (dy) => Math.abs(Number(dy) || 0) >= TAP_SLOP_PX;
+  const dragStep = (count, track) => Math.min(DRAG_MAX_STEP_PX, Math.max(DRAG_MIN_STEP_PX, count > 0 ? track / count : DRAG_MAX_STEP_PX));
+  function dragTurn(start, dy, step, count) {
+    if (!(count > 0)) return -1;
+    const moved = Math.trunc((Number(dy) || 0) / step);
+    return Math.min(count - 1, Math.max(0, start + moved));
+  }
+  // The turn for a finger at `y` and the origin to keep: when the finger goes past the first or last turn the origin moves
+  // with it (the finger is "at" that end), so reversing needs one step of travel and not the whole overshoot.
+  function dragAt(start, originY, y, step, count) {
+    const turn = dragTurn(start, y - originY, step, count);
+    const wanted = start + Math.trunc((y - originY) / step);
+    const origin = turn === wanted ? originY : y - (turn - start) * step;
+    return { turn, originY: origin };
+  }
+
+  // What the person wrote in a turn, for the card and the label: only the message text (the `.body` blocks of the bubble). The
+  // attachment players and cards, the edit form, buttons and every other part of the bubble are not text of the message.
+  // A turn with no text at all (a recording or a file alone) gets `fallback(bubble)`, when the page gives one.
+  function turnText(bubble, fallback) {
+    const bodies = bubble?.querySelectorAll ? [...bubble.querySelectorAll(":scope > .body")] : [];
+    // the "[AUDIO] Audio transcription:" heading is a note for the model; a recording without text leaves only that line behind
+    const text = tipText(bodies.map((b) => b.textContent.replace(/^\[AUDIO\] Audio transcription:[ \t]*$/gm, "")).join(" "));
+    if (text || typeof fallback !== "function") return text;
+    return tipText(fallback(bubble));
+  }
+
   // The shortcut keys must not fire while the person types.
   function isTypingTarget(target) {
     if (!target) return false;
@@ -95,7 +129,7 @@
 
   // ------------------------------------------------------------------ DOM (runs only in the page)
   // The rail lives in #messages-wrap, so every pane of the split view (each one is its own page) gets its own, sized by the
-  // pane and not by the window. `labels.nav()` and `labels.mark(n, total, text)` give the translated texts.
+  // pane and not by the window. `labels.nav()` and `labels.mark(n, total, text)` give the translated texts; `labels.media(bubble)` names a turn with no text.
   function mount({ wrap, box, labels }) {
     const doc = wrap.ownerDocument;
     const nav = doc.createElement("nav");
@@ -104,7 +138,12 @@
     const tip = doc.createElement("div");
     tip.className = "turn-tip";
     tip.setAttribute("aria-hidden", "true");
-    wrap.append(nav, tip);
+    const halo = doc.createElement("div");   // a soft accent glow at the right edge that follows the pointer; it never takes a touch
+    halo.className = "turn-halo";
+    halo.setAttribute("aria-hidden", "true");
+    const glow = doc.createElement("i");     // the gradient: centred on the pointer, never moved to stay inside; `halo` clips what falls outside the pane
+    halo.append(glow);
+    wrap.append(nav, tip, halo);
 
     let view = null;            // the chat view being followed
     let bubbles = [];           // user bubbles of the loaded turns
@@ -119,6 +158,17 @@
     let resize = null;
     let shown = -1;             // the turn the card describes
 
+    let hovering = false;       // a mouse is over the rail
+    function moveHalo(y) {
+      const wrapRect = wrap.getBoundingClientRect();
+      glow.style.top = `${y - wrapRect.top - glow.offsetHeight / 2}px`;
+    }
+    function setHalo(state, y) {
+      if (state === "off") { delete halo.dataset.state; return; }
+      if (y !== undefined) moveHalo(y);
+      halo.dataset.state = state;
+    }
+
     const fine = () => !(root.matchMedia && root.matchMedia("(pointer: coarse)").matches);
 
     function measure() {
@@ -130,7 +180,7 @@
     function paint() {
       const show = shouldShow(bubbles.length);
       wrap.classList.toggle("has-rail", show);
-      if (!show) { nav.hidden = true; groups = []; signature = ""; marks = []; nav.replaceChildren(); return; }
+      if (!show) { endHold(); nav.hidden = true; groups = []; signature = ""; marks = []; nav.replaceChildren(); return; }
       wrap.style.setProperty("--rail-right", `${Math.max(0, box.offsetWidth - box.clientWidth)}px`);
       nav.hidden = false;
       const lay = layout(bubbles.length, nav.clientHeight);
@@ -154,7 +204,7 @@
         });
         nav.replaceChildren(...marks);
         nav.setAttribute("aria-label", labels.nav());
-        for (let i = 0; i < marks.length; i++) marks[i].setAttribute("aria-label", labels.mark(groups[i].from + 1, bubbles.length, tipText(bubbles[groups[i].from].textContent)));
+        for (let i = 0; i < marks.length; i++) marks[i].setAttribute("aria-label", labels.mark(groups[i].from + 1, bubbles.length, turnText(bubbles[groups[i].from], labels.media)));
       }
       paintCurrent();
     }
@@ -198,7 +248,8 @@
       tip.replaceChildren();
       const small = doc.createElement("small");
       small.textContent = `${turn + 1} / ${bubbles.length}`;
-      tip.append(small, doc.createTextNode(tipText(bubbles[turn].textContent)));
+      tip.append(small, doc.createTextNode(turnText(bubbles[turn], labels.media)));
+      mark.setAttribute("aria-label", labels.mark(turn + 1, bubbles.length, turnText(bubbles[turn], labels.media)));   // the text of a live turn can change after the marks were drawn
       tip.dataset.show = "1";
       const centre = markRect.top - wrapRect.top + markRect.height / 2;
       const h = tip.offsetHeight;
@@ -207,53 +258,72 @@
 
     function hideTip() { shown = -1; delete tip.dataset.show; }
 
-    const markAt = (event) => {
-      const rect = nav.getBoundingClientRect();
-      const first = marks[0]?.getBoundingClientRect();
-      if (!first) return null;
-      const y = event.clientY - first.top;
-      const g = Math.min(marks.length - 1, Math.max(0, Math.floor(y / (track / marks.length))));
-      return { g, mark: marks[g], rect };
-    };
-
     // desktop: hover shows the card, a click jumps
     nav.addEventListener("pointerover", (event) => {
       if (event.pointerType === "touch" || !fine()) return;
       const m = event.target.closest?.(".turn-mark");
       if (m) showTip(groups[Number(m.dataset.group)].from, m);
     });
-    nav.addEventListener("pointerleave", (event) => { if (event.pointerType !== "touch") hideTip(); });
+    nav.addEventListener("pointerleave", (event) => {
+      if (event.pointerType === "touch") return;
+      hovering = false;
+      hideTip();
+      if (!held) setHalo("off");
+    });
     nav.addEventListener("focusin", (event) => {
       const m = event.target.closest?.(".turn-mark");
       if (m && event.target.matches(":focus-visible")) showTip(groups[Number(m.dataset.group)].from, m);
     });
     nav.addEventListener("focusout", hideTip);
+    // a press and release on a mark jumps once, on release (pointer up); the click that follows a pointer press is ignored, so
+    // a drag or a tap never jumps twice. Only a keyboard click (detail 0) jumps from the click event.
     nav.addEventListener("click", (event) => {
-      if (event.detail === 0 || event.pointerType !== "touch") {
-        const m = event.target.closest?.(".turn-mark");
-        if (m) goTo(groups[Number(m.dataset.group)].from);
-      }
+      if (event.detail !== 0) return;
+      const m = event.target.closest?.(".turn-mark");
+      if (m) goTo(groups[Number(m.dataset.group)].from);
     });
 
-    // touch: a drag that starts on the rail scrubs (the card follows the finger and the chat jumps with it)
-    let scrubbing = false;
-    const scrubTo = (event) => {
-      const hit = markAt(event);
-      if (!hit) return;
-      const turn = groups[hit.g].from;
-      showTip(turn, hit.mark);
+    // touch and mouse: a press anywhere on the rail only shows the held shadow. A tap on a mark jumps on release; a drag moves the chat
+    // turn by turn, relative to the turn that was current when the finger went down (up = earlier, down = later).
+    let held = null;            // {id, y, from, turn, onMark, moved}
+    const endHold = () => { held = null; nav.classList.remove("held"); hideTip(); setHalo(hovering ? "hover" : "off"); };
+    const holdTurn = (turn) => {
+      const at = groupOfTurn(groups, turn);
+      if (at < 0 || !marks[at]) return;
+      showTip(turn, marks[at]);
       goTo(turn);
     };
     nav.addEventListener("pointerdown", (event) => {
-      if (event.pointerType !== "touch") return;
-      scrubbing = true;
+      if ((held && held.id !== event.pointerId) || !event.isPrimary) return;
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      const m = event.target.closest?.(".turn-mark");
+      held = { id: event.pointerId, y: event.clientY, originY: event.clientY, from: Math.max(0, current), turn: -1, mark: m ? Number(m.dataset.group) : -1, moved: false };
       nav.setPointerCapture?.(event.pointerId);
-      scrubTo(event);
+      nav.classList.add("held");
+      setHalo("held", event.clientY);
     });
-    nav.addEventListener("pointermove", (event) => { if (scrubbing) scrubTo(event); });
-    const endScrub = () => { if (scrubbing) { scrubbing = false; hideTip(); } };
-    nav.addEventListener("pointerup", endScrub);
-    nav.addEventListener("pointercancel", endScrub);
+    nav.addEventListener("pointermove", (event) => {
+      if (event.pointerType === "mouse" && fine() && !held) { hovering = true; setHalo("hover", event.clientY); }
+      if (!held || event.pointerId !== held.id) return;
+      moveHalo(event.clientY);
+      if (!held.moved && !dragStarted(event.clientY - held.y)) return;
+      held.moved = true;
+      const { turn, originY } = dragAt(held.from, held.originY, event.clientY, dragStep(tops.length, track), tops.length);
+      held.originY = originY;
+      if (turn === held.turn) return;
+      held.turn = turn;
+      holdTurn(turn);
+    });
+    nav.addEventListener("pointerup", (event) => {
+      if (!held || event.pointerId !== held.id) return;
+      const tap = !held.moved && held.mark >= 0 && groups[held.mark];
+      const target = tap ? groups[held.mark].from : -1;
+      endHold();
+      if (target >= 0) goTo(target);
+    });
+    const cancelHold = (event) => { if (held && event.pointerId === held.id) endHold(); };
+    nav.addEventListener("pointercancel", cancelHold);
+    nav.addEventListener("lostpointercapture", cancelHold);
 
     // `[` and `]`
     doc.addEventListener("keydown", (event) => {
@@ -272,7 +342,7 @@
         mutations?.disconnect();
         resize?.disconnect();
         view = next;
-        hideTip();
+        endHold();
         mutations = new root.MutationObserver(schedule);
         mutations.observe(next, { childList: true });
         if (typeof root.ResizeObserver !== "undefined") { resize = new root.ResizeObserver(schedule); resize.observe(next); }
@@ -284,7 +354,8 @@
 
   const api = {
     MIN_TURNS, COLUMN_PX, MIN_MARK_PX, MAX_MARK_PX, MIN_PITCH_PX, MAX_PITCH_PX, TIP_CHARS, REFERENCE_OFFSET_PX,
-    shouldShow, markLength, turnSizes, layout, groupSizes, groupOfTurn, turnAtY, currentTurn, stepTurn, tipText, isTypingTarget, mount,
+    DRAG_MIN_STEP_PX, DRAG_MAX_STEP_PX, TAP_SLOP_PX, dragStarted, dragStep, dragTurn, dragAt,
+    shouldShow, markLength, turnSizes, layout, groupSizes, groupOfTurn, turnAtY, currentTurn, stepTurn, tipText, turnText, isTypingTarget, mount,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.TurnRail = api;
