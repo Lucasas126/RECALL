@@ -167,6 +167,7 @@ def restore(
     migrations = discover() if migrations is None else migrations
     if not config_dir.is_dir():
         raise _refuse(f"{config_dir} is not a folder")
+    check_links(config_dir, data_dir)  # before any lock is opened: a link in place of the lock must not create its target
     with exclusive_file_lock(config_dir / lock_file), delta.writer_locks(config_dir, data_dir):
         prepared, status = _prepare(
             config_dir, data_dir, backup_id, migrations, backups_dir=backups_dir, state_file=state_file, reserved=reserved,

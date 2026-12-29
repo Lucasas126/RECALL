@@ -86,6 +86,18 @@ class RestoreTests(RestoreBase):
         self.assertEqual((self.config / "user-a" / "extra.txt").read_text(), "added later")
         self.assertEqual((self.data / "user-a" / "nova" / "media.bin").read_bytes(), b"1")
 
+    def test_a_dangling_lock_link_creates_nothing_on_a_confirmed_restore(self):
+        target = self.config.parent / "absent-target"
+        lock = self.config / runner.LOCK_FILE
+        lock.unlink(missing_ok=True)
+        lock.symlink_to(target)
+        before = self.state()
+        with self.assertRaises(MigrationError) as caught:
+            self.restore()
+        self.assertIn("symbolic link", str(caught.exception))
+        self.assertFalse(target.exists())
+        self.assertEqual(self.state(), before)
+
     def test_restore_needs_the_writers_confirmation(self):
         self.refused("stopped", stopped=False)
 
