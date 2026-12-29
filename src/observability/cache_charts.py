@@ -221,7 +221,7 @@ def _pct(value: float | None) -> str | None:
 
 
 def _basis_note(acc: Acc) -> str:
-    return "" if not (acc.rw_n and acc.px_n) else "; bases differ: see the table"
+    return "" if not (acc.rw_n and acc.px_n) else "; bases differ"
 
 
 def cache_section(win, data: Pairs) -> dict:
