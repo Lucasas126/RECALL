@@ -145,8 +145,9 @@
   // the number passed as a value. A clause without translation throws, like tr().
   api.translateText = function translateText(text, tr) {
     try { return tr(text); } catch (error) {
-      if (!text.includes("; ") && !api.SUBTITLE_CLAUSES.some(([pattern]) => pattern.test(text))) throw error;
+      if (!text.includes("; ") && !api.SUBTITLE_CLAUSES.some(([pattern]) => pattern.test(text)) && !api.isPairLabel(text)) throw error;
     }
+    if (api.isPairLabel(text)) return api.translatePair(text, tr);
     return text.split("; ").map((clause) => {
       for (const [pattern, template] of api.SUBTITLE_CLAUSES) {
         const match = pattern.exec(clause);
@@ -154,6 +155,24 @@
       }
       return tr(clause);
     }).join("; ");
+  };
+
+  // A series or row label "Provider | model": the provider (and the words "model not recorded" or "Other models") are translated,
+  // the model id is data and stays as recorded. The two sides are never merged, so the same model on two providers stays two labels.
+  api.isPairLabel = (text) => / \| /.test(text);
+  api.translatePair = function translatePair(text, tr) {
+    const at = text.indexOf(" | ");
+    const part = (value) => { try { return tr(value); } catch { return value; } };
+    return `${part(text.slice(0, at))} | ${part(text.slice(at + 3))}`;
+  };
+
+  // A table cell that is text: translated when it is a fixed word of the dashboard ("Cache read + write", "First call of a turn"),
+  // each side of " and " alone for a mixed basis; a model id or any other recorded name stays as it is.
+  api.cellText = function cellText(text, tr) {
+    const part = (value) => { try { return tr(value); } catch { return value; } };
+    const whole = part(text);
+    if (whole !== text || !text.includes(" and ")) return whole;
+    return text.split(" and ").map(part).join(" + ");
   };
 
   // The reason of an empty chart as at most `maxLines` lines of `width` characters; the last is cut with an ellipsis, never clipped by the box.
@@ -253,7 +272,7 @@
       const body = el("tbody");
       for (const row of rows) {
         const line = el("tr");
-        row.forEach((cell, index) => line.append(el(index === 0 ? "th" : "td", "", index === 0 && typeof cell === "string" ? labelText(cell) : formatCell(cell))));
+        row.forEach((cell, index) => line.append(el(index === 0 ? "th" : "td", "", index === 0 && typeof cell === "string" ? labelText(cell) : typeof cell === "string" ? api.cellText(cell, tr) : formatCell(cell))));
         body.append(line);
       }
       table.append(body);
@@ -496,7 +515,132 @@
       paintNetwork(compare, data);
     }
 
-    function paint(data) {
+    // ---- Tokens: function view, a Provider / Model toggle for the token and cache charts, and the prompt-cache section
+    let tokenMode = "provider";      // "provider" (default) or "model": which breakdown the token and cache charts show
+    let lastTokens = null;
+
+    const CACHE_NOTES = {
+      cache_reuse: (k) => tr("{count} calls with both figures", { count: k.samples }),
+      cache_retention: (k) => tr("Exact basis: previous cache read + write. {count} comparable calls", { count: k.samples }),
+      cache_retention_proxy: (k) => tr("Estimate: previous input as a proxy, no cache write reported. {count} comparable calls", { count: k.samples }),
+      cache_full_losses: (k) => tr("Read 0 of a comparable previous cache. {count} comparable calls", { count: k.samples }),
+      cache_partial_losses: (k) => tr("Less than 95% kept but not 0: provisional threshold. {count} comparable calls", { count: k.samples }),
+      cache_comparable: (k) => tr("Calls with a valid previous cache to compare"),
+      cache_coverage: (k) => tr("Share of calls that reported input and cache read ({count} calls)", { count: k.samples }),
+      cache_write_tokens: (k) => tr("{count} calls reported it", { count: k.samples }),
+    };
+
+    function noteKpi(kpi) {
+      const card = kpiCard(kpi);
+      const note = CACHE_NOTES[kpi.id];
+      if (note) card.append(el("small", "dash-kpi-samples", note(kpi)));
+      return card;
+    }
+
+    function kpiRow(list, className) {
+      const row = el("div", className);
+      row.append(...list.map(noteKpi));
+      return row;
+    }
+
+    function modeToggle() {
+      const group = el("div", "dash-toggle");
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-label", tr("Group token and cache charts by"));
+      for (const [id, label] of [["provider", "Provider"], ["model", "Model"]]) {
+        const button = el("button", "", tr(label));
+        button.type = "button";
+        button.setAttribute("aria-pressed", String(id === tokenMode));
+        button.addEventListener("click", () => { tokenMode = id; paintTokens(lastTokens); });
+        group.append(button);
+      }
+      return group;
+    }
+
+    // One row per provider and model: the pair is the unit (a model on two providers is two rows), figures as a small list so
+    // a phone shows them without sideways scrolling. A figure nobody reported is "Not available", never 0.
+    function breakdownList(table) {
+      const list = el("ul", "dash-cache-rows");
+      table.rows.forEach((row) => {
+        const get = (name) => row[table.columns.indexOf(name)];
+        const item = el("li", "dash-cache-row");
+        const provider = String(get("Provider"));
+        const model = String(get("Model"));
+        item.append(el("strong", "dash-cache-name", api.translatePair(`${provider} | ${model}`, tr)));
+        const grid = el("dl", "dash-cache-fig");
+        const add = (name, value, extra) => {
+          const box = el("div");
+          box.append(el("dt", "", tr(name)), el("dd", value === null || value === undefined ? "dash-na" : "", value === null || value === undefined ? tr("Not available") : value));
+          if (extra) box.append(el("small", "dash-kpi-samples", extra));
+          grid.append(box);
+        };
+        const n = (value) => (value === null || value === undefined ? undefined : tr("{count} calls", { count: formatCell(value) }));
+        add("Reuse", get("Reuse"), n(get("Reuse calls")));
+        add("Estimated retention", get("Estimated retention"),
+          get("Retention basis") ? `${api.cellText(get("Retention basis"), tr)}; ${n(get("Comparable calls"))}` : undefined);
+        add("Full losses", get("Full losses") === null ? null : formatCell(get("Full losses")), n(get("Comparable calls")));
+        add("Partial losses (provisional)", get("Partial losses (provisional)") === null ? null : formatCell(get("Partial losses (provisional)")), n(get("Comparable calls")));
+        add("Input tokens", get("Input tokens") === null ? null : formatCell(get("Input tokens")));
+        add("Cache read tokens", get("Cache read tokens") === null ? null : formatCell(get("Cache read tokens")));
+        add("Cache write tokens", get("Cache write tokens") === null ? null : formatCell(get("Cache write tokens")));
+        item.append(grid);
+        list.append(item);
+      });
+      return list;
+    }
+
+    function paintTokens(data) {
+      lastTokens = data;
+      const byId = new Map(data.charts.map((chart) => [chart.spec.id, chart]));
+      const body = $("dashboard-body");
+      if (!byId.has("cache_retention_histogram")) return paint(data, true);
+      body.replaceChildren();
+      const isCache = (kpi) => kpi.id.startsWith("cache_");
+      const tokenKpis = data.kpis.filter((kpi) => !isCache(kpi));
+      const cacheKpis = new Map(data.kpis.filter(isCache).map((kpi) => [kpi.id, kpi]));
+      const pick = (...ids) => ids.map((id) => cacheKpis.get(id)).filter(Boolean);
+      const modeId = (provider, model) => (tokenMode === "model" ? model : provider);
+      const charts = (...ids) => ids.map((id) => byId.get(id)).filter(Boolean);
+      const grid = (list) => { const g = el("div", "dash-grid"); g.append(...list.map(chartCard)); return g; };
+
+      if (tokenKpis.length) body.append(kpiRow(tokenKpis, "dash-kpis"));
+      const bar = el("div", "dash-tokens-bar");
+      bar.append(modeToggle());
+      body.append(bar);
+      body.append(grid(charts("tokens_area", modeId("tokens_provider", "tokens_provider_model"), "tokens_io", "tokens_share", "tokens_unknown")));
+
+      const cacheBox = el("section", "dash-cache");
+      cacheBox.setAttribute("aria-labelledby", "dash-cache-title");
+      const title = el("h3", "dash-section-title", tr("Prompt cache"));
+      title.id = "dash-cache-title";
+      cacheBox.append(title, el("p", "dash-net-note dash-cache-intro",
+        tr("Chat replies and task workers that finished. Each chat or task keeps its own previous cache, so contexts are never mixed. Retention is an estimate.")));
+      cacheBox.append(kpiRow(pick("cache_reuse", "cache_retention", "cache_retention_proxy", "cache_partial_losses", "cache_full_losses"), "dash-kpis dash-cache-kpis"));
+      cacheBox.append(kpiRow(pick("cache_comparable", "cache_coverage", "cache_write_tokens"), "dash-kpis dash-kpis-secondary"));
+      cacheBox.append(grid(charts(modeId("cache_retention_provider", "cache_retention_model"), "cache_retention_histogram",
+        modeId("cache_reuse_provider", "cache_reuse_model"))));
+      const tables = new Map(data.tables.map((table) => [table.id, table]));
+      const breakdown = tables.get("cache_breakdown");
+      if (breakdown && breakdown.rows.length) {
+        const card = el("section", "dash-card");
+        card.append(el("h3", "dash-card-title", reasonText(breakdown.title)), breakdownList(breakdown));
+        cacheBox.append(card);
+      }
+      const details = el("details", "dash-card dash-cache-details");
+      details.append(el("summary", "", tr("Details by function, call position and exclusions")));
+      for (const id of ["cache_functions", "cache_steps", "cache_exclusions"]) {
+        const table = tables.get(id);
+        if (!table) continue;
+        details.append(el("h4", "dash-card-title", reasonText(table.title)));
+        if (table.rows.length) details.append(dataTable(table.columns, table.rows));
+        else details.append(el("p", "dash-na-reason", tr("No rows in this window")));
+      }
+      cacheBox.append(details);
+      body.append(cacheBox);
+    }
+
+    function paint(data, generic) {
+      if (section === "tokens" && !generic) return paintTokens(data);
       const body = $("dashboard-body");
       body.replaceChildren();
       if (data.kpis.length) {
