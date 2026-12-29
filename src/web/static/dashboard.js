@@ -159,7 +159,7 @@
 
   // A series or row label "Provider | model": the provider (and the words "model not recorded" or "Other models") are translated,
   // the model id is data and stays as recorded. The two sides are never merged, so the same model on two providers stays two labels.
-  const PAIR_SEP = " \u00b7 ";
+  const PAIR_SEP = " · ";
   api.PAIR_SEP = PAIR_SEP;
   api.isPairLabel = (text) => text.includes(PAIR_SEP);
   api.translatePair = function translatePair(text, tr) {
@@ -525,17 +525,17 @@
     const CACHE_NOTES = {
       cache_reuse: (k) => tr("n = {count}", { count: k.samples }),
       cache_retention: (k) => tr("n = {count}", { count: k.samples }),
-      cache_retention_proxy: (k) => tr("n = {count} \u00b7 approximation", { count: k.samples }),
+      cache_retention_proxy: (k) => tr("n = {count} · approximation", { count: k.samples }),
       cache_full_losses: (k) => tr("of {count}", { count: k.samples }),
-      cache_partial_losses: (k) => tr("of {count} \u00b7 provisional", { count: k.samples }),
+      cache_partial_losses: (k) => tr("of {count} · provisional", { count: k.samples }),
       cache_comparable: () => tr("calls"),
       cache_coverage: (k) => tr("of {count} calls", { count: k.samples }),
       cache_write_tokens: (k) => tr("n = {count}", { count: k.samples }),
     };
     const CACHE_HELP = [
       ["Reuse", "Cache read over input, weighted, for successful calls that reported both."],
-      ["Retention \u00b7 Anthropic", "Exact basis: the previous call's cache read + write; only comparable calls."],
-      ["Retention \u00b7 OpenAI (est.)", "Estimate: the previous call's input as a proxy, because no cache write is reported."],
+      ["Retention · Anthropic", "Exact basis: the previous call's cache read + write; only comparable calls."],
+      ["Retention · OpenAI (est.)", "Estimate: the previous call's input as a proxy, because no cache write is reported."],
       ["Partial losses", "Comparable calls that kept more than 0 but less than 95% of the previous cache; the 95% threshold is provisional."],
       ["Full losses", "Comparable calls that read 0 from a previous cache that existed."],
       ["Comparable calls", "Calls whose previous call has a valid cache figure to compare with."],
