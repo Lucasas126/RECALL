@@ -12,6 +12,9 @@ from src.migrations.context import MigrationContext
 from src.migrations.errors import MigrationError
 
 
+REAL_TASK = {"id": "a1b2c3d4e5f6", "status": "done", "created_at": "2026-01-01T10:00:00+00:00"}  # fields every writer sets
+
+
 def _migration(name: str):
     return importlib.import_module(f"src.migrations.{name}")
 
@@ -140,7 +143,7 @@ class FirstMigrationsTests(unittest.TestCase):
         folder = self.data / "user-a" / ".tasks"
         folder.mkdir(parents=True)
         for name, state in (("a1b2c3d4e5f6", "held"), ("0f1e2d3c4b5a", "claimed")):
-            (folder / f"{name}.json").write_text(json.dumps({"id": name, "wake": {"state": state}}))
+            (folder / f"{name}.json").write_text(json.dumps({**REAL_TASK, "id": name, "wake": {"state": state}}))
         (folder / ".state.json").write_text('{"launch_blocked_until": 1}')
         self.assertEqual(self.run_twice("0003_tasks_held_to_pending"), {"task_files_changed": 1})
         self.assertEqual(self.ctx.read_json(folder / "a1b2c3d4e5f6.json")["wake"]["state"], "pending")  # held write, read back
@@ -156,7 +159,7 @@ class FirstMigrationsTests(unittest.TestCase):
         }
         for name, text in others.items():
             (folder / name).write_text(text)
-        (folder / "123456789abc.json").write_text('{"id": "123456789abc", "wake": {"state": "held"}}')
+        (folder / "123456789abc.json").write_text(json.dumps({**REAL_TASK, "id": "123456789abc", "wake": {"state": "held"}}))
         self.assertEqual(self.run_twice("0003_tasks_held_to_pending"), {"task_files_changed": 1})
         for name, text in others.items():
             self.assertEqual((folder / name).read_text(), text, name)
@@ -171,6 +174,34 @@ class FirstMigrationsTests(unittest.TestCase):
         self.assertEqual(self.run_twice("0003_tasks_held_to_pending"), {"task_files_changed": 0})
         for name, text in texts.items():
             self.assertEqual((folder / f"{name}.json").read_text(), text)
+
+    def test_malformed_held_records_stay_byte_for_byte_and_valid_ones_are_readable(self):
+        from src.service.tasks import TaskStore
+
+        store = TaskStore(self.data)
+        folder = store.folder("user-a")
+        bad = {  # held, but the store would skip them: not migrated
+            "aaaaaaaaaaaa": '{"id": "aaaaaaaaaaaa", "status": "done", "wake": {"state": "held"}}',  # no created_at
+            "bbbbbbbbbbbb": '{"id": "bbbbbbbbbbbb", "status": 7, "created_at": "x", "wake": {"state": "held"}}',
+            "cccccccccccc": '[{"wake": {"state": "held"}}]',
+        }
+        for name, text in bad.items():
+            (folder / f"{name}.json").write_text(text)
+        for name, wake in (("0f1e2d3c4b5a", '{"state": "held"}'), ("123456789abc", "null"), ("fedcba987654", '{"state": "held"}')):
+            record = {**REAL_TASK, "id": name, "wake": json.loads(wake)}
+            (folder / f"{name}.json").write_text(json.dumps(record))
+        self.assertEqual(self.run_twice("0003_tasks_held_to_pending"), {"task_files_changed": 2})
+        self.assertEqual(set(self.ctx.held), {folder / "0f1e2d3c4b5a.json", folder / "fedcba987654.json"})  # nothing else is written
+        for path, (text, _first) in self.ctx.held.items():  # the runner swaps these in; do it here to read them back
+            path.write_text(text)
+        for name, text in bad.items():
+            self.assertEqual((folder / f"{name}.json").read_text(), text)
+        listed = {r["id"]: r for r in store.list("user-a")}
+        self.assertEqual(set(listed), {"0f1e2d3c4b5a", "123456789abc", "fedcba987654"})
+        self.assertEqual(listed["0f1e2d3c4b5a"]["wake"], {"state": "pending"})
+        self.assertIsNone(listed["123456789abc"]["wake"])
+        self.assertEqual(store.get("user-a", "fedcba987654")["wake"], {"state": "pending"})
+
 
 if __name__ == "__main__":
     unittest.main()
