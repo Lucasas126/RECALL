@@ -1229,7 +1229,8 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 #messages-wrap.has-rail > #messages { padding-right: max(var(--gutter), 20px); }
 .turn-rail { position: absolute; z-index: 5; top: 24px; bottom: 70px; right: var(--rail-right, 0px); width: 16px; display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch; overflow: hidden; touch-action: none; }
 .turn-rail[hidden] { display: none; }
-.turn-rail.held { box-shadow: inset 0 0 10px color-mix(in srgb, var(--accent) 40%, transparent); }   /* a finger is on the rail: a soft inward accent, no change of size */
+.turn-rail.held { box-shadow: inset 0 0 10px color-mix(in srgb, var(--accent) 40%, transparent); }   /* a finger or the mouse button is down on the rail: an inward accent, no change of size */
+@media (hover: hover) and (pointer: fine) { .turn-rail:hover { box-shadow: inset 0 0 8px color-mix(in srgb, var(--accent) 16%, transparent); } .turn-rail.held:hover { box-shadow: inset 0 0 10px color-mix(in srgb, var(--accent) 40%, transparent); } }   /* mouse over the rail: a faint one */
 #messages-wrap > .turn-rail > .turn-mark { box-sizing: border-box; flex: none; display: flex; align-items: center; justify-content: flex-end; width: 16px; min-height: 0; margin: 0; padding: 0 3px 0 0; border: 0; border-radius: 0; background: none; cursor: pointer; }
 #messages-wrap > .turn-rail > .turn-mark:hover:not(:disabled) { background: none; border: 0; }
 .turn-mark > span { display: block; flex: none; height: 2px; max-width: 8px; border-radius: 1px; background: var(--line-strong); transition: background var(--ease); }

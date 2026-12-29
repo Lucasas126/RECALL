@@ -3,6 +3,10 @@
 The notes of each release are on the GitHub Releases page. This file groups what changed by topic, starting with 0.4.0, which
 sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases between 5 and 15 November.
 
+## Unreleased
+
+- Web: the turn rail can be dragged. Press anywhere on the rail (finger or mouse) and drag up or down: the chat moves turn by turn, relative to the turn you started from, with the card following. A tap or click on a mark still jumps on release. The rail gets a soft accent shadow on mouse hover and a stronger one while pressed.
+
 ## 0.14.0 (29 December 2026)
 
 - Web: the folder button that opens a sent attachment in the file panel now also appears on a message you have just sent, without reloading: the server reports the stored copy of each new attachment in an `uploads` event and the page adds the button to the attachments already drawn.

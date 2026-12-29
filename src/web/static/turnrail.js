@@ -234,16 +234,15 @@
       if (m && event.target.matches(":focus-visible")) showTip(groups[Number(m.dataset.group)].from, m);
     });
     nav.addEventListener("focusout", hideTip);
-    let touchedAt = 0;          // a tap already jumped on release: its synthetic click must not jump again
+    // a press and release on a mark jumps once, on release (pointer up); the click that follows a pointer press is ignored, so
+    // a drag or a tap never jumps twice. Only a keyboard click (detail 0) jumps from the click event.
     nav.addEventListener("click", (event) => {
-      if (Date.now() - touchedAt < 700 && event.detail !== 0) return;
-      if (event.detail === 0 || event.pointerType !== "touch") {
-        const m = event.target.closest?.(".turn-mark");
-        if (m) goTo(groups[Number(m.dataset.group)].from);
-      }
+      if (event.detail !== 0) return;
+      const m = event.target.closest?.(".turn-mark");
+      if (m) goTo(groups[Number(m.dataset.group)].from);
     });
 
-    // touch: a touch anywhere on the rail only shows the held shadow. A tap on a mark jumps on release; a drag moves the chat
+    // touch and mouse: a press anywhere on the rail only shows the held shadow. A tap on a mark jumps on release; a drag moves the chat
     // turn by turn, relative to the turn that was current when the finger went down (up = earlier, down = later).
     let held = null;            // {id, y, from, turn, onMark, moved}
     const endHold = () => { held = null; nav.classList.remove("held"); hideTip(); };
@@ -254,7 +253,8 @@
       goTo(turn);
     };
     nav.addEventListener("pointerdown", (event) => {
-      if (event.pointerType !== "touch" || (held && held.id !== event.pointerId) || !event.isPrimary) return;
+      if ((held && held.id !== event.pointerId) || !event.isPrimary) return;
+      if (event.pointerType === "mouse" && event.button !== 0) return;
       const m = event.target.closest?.(".turn-mark");
       held = { id: event.pointerId, y: event.clientY, from: Math.max(0, current), turn: -1, mark: m ? Number(m.dataset.group) : -1, moved: false };
       nav.setPointerCapture?.(event.pointerId);
@@ -274,7 +274,6 @@
       if (!held || event.pointerId !== held.id) return;
       const tap = !held.moved && held.mark >= 0 && groups[held.mark];
       const target = tap ? groups[held.mark].from : -1;
-      touchedAt = Date.now();
       endHold();
       if (target >= 0) goTo(target);
     });
