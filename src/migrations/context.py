@@ -9,6 +9,7 @@ from typing import Iterator
 
 import yaml
 
+from src.migrations.durable import write_bytes
 from src.migrations.errors import MigrationError
 from src.utils.files import atomic_write_text
 
@@ -112,12 +113,12 @@ class MigrationContext:
         self.write_text(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
     def apply_data_writes(self) -> int:
-        """Write the held data files, each after a `<file>.bak-mNNNN` copy of its current content; returns the count."""
+        """Write the held data files, each after a byte-exact `<file>.bak-mNNNN` copy of its current content."""
         for path, (text, migration_id) in self.held.items():
             backup = path.with_name(f"{path.name}.bak-m{migration_id.split('_', 1)[0]}")
             if path.exists() and not backup.exists():
-                atomic_write_text(backup, path.read_text(encoding="utf-8"))
-            atomic_write_text(path, text)
+                write_bytes(backup, path.read_bytes(), path.stat().st_mode)
+            write_bytes(path, text.encode("utf-8"), path.stat().st_mode if path.exists() else None)
         count = len(self.held)
         self.held.clear()
         return count

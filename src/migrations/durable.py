@@ -49,20 +49,28 @@ def fsync_tree(root: Path, skip: Callable[[str], bool] = lambda name: False) -> 
         fsync_dir(here)
 
 
-def write_text(path: Path, text: str) -> None:
-    """Replace `path` atomically with `text` (UTF-8) and make the new content and the rename durable."""
+def write_bytes(path: Path, data: bytes, mode: int | None = None) -> None:
+    """Replace `path` atomically with `data` and make the new content and the rename durable.
+
+    `mode` sets the permissions of the new file (default: the private mode of a temporary file).
+    """
     temporary: Path | None = None
     try:
-        with NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}-", suffix=".tmp", delete=False,
-        ) as handle:
+        with NamedTemporaryFile(mode="wb", dir=path.parent, prefix=f".{path.name}-", suffix=".tmp", delete=False) as handle:
             temporary = Path(handle.name)
-            handle.write(text)
+            handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
+        if mode is not None:
+            os.chmod(temporary, mode & 0o7777)
         temporary.replace(path)
         temporary = None
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
     fsync_dir(path.parent)
+
+
+def write_text(path: Path, text: str) -> None:
+    """`write_bytes` of `text` encoded as UTF-8 (no newline translation, so the bytes are exactly the text)."""
+    write_bytes(path, text.encode("utf-8"))
