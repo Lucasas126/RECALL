@@ -101,7 +101,7 @@ class AggregationTests(CacheFixture):
         self.assertIsNone(self.kpi(data, "cache_retention_proxy")["value"])
         hist = self.chart(data, "cache_retention_histogram")
         self.assertEqual([p for p in hist["series"][0]["points"]],
-                         [["0 to <50%", 1], ["50 to <80%", 1], ["80 to <95%", 0], ["95 to <99%", 1], ["99 to 100%", 3]])
+                         [["<50%", 1], ["50-80%", 1], ["80-95%", 0], ["95-99%", 1], ["99-100%", 3]])
         row = self.row(data, "cache_breakdown", "Claude subscription", "s")
         self.assertEqual(row["Comparable calls"], 6)
         self.assertEqual(row["Retention basis"], "Cache read + write")
@@ -141,6 +141,39 @@ class AggregationTests(CacheFixture):
         values = [y for _, y in chart["series"][0]["points"]]
         self.assertAlmostEqual(values[0], 25.0)
         self.assertIsNone(values[-1])
+
+
+class FunctionAndClassTests(CacheFixture):
+    def test_task_worker_counts_and_is_listed_apart(self):
+        run = self.run_for()
+        self.insert(
+            comp(run, T0, P.CLAUDE_SUBSCRIPTION, "s", cached=1000, prior=1000, tin=2000),
+            comp(run, T0 + 1, P.CLAUDE_SUBSCRIPTION, "s", cached=0, prior=1000, tin=2000, fn=CallFunction.TASK_WORKER),
+            chat(run, T0 + 2, P.CLAUDE_SUBSCRIPTION, "s", cached=500, fn=CallFunction.TITLE))  # other functions stay out
+        data = self.data()
+        self.assertEqual(self.kpi(data, "cache_comparable")["value"], 2)
+        self.assertAlmostEqual(self.kpi(data, "cache_retention")["value"], 50.0)
+        table = next(t for t in data["tables"] if t["id"] == "cache_functions")
+        rows = {r[0]: dict(zip(table["columns"], r)) for r in table["rows"]}
+        self.assertEqual(rows["Chat replies"]["Estimated retention"], "100.0%")
+        self.assertEqual(rows["Task workers"]["Full losses"], 1)
+        self.assertEqual(rows["Task workers"]["Calls"], 1)
+
+    def test_new_classes_are_listed_as_exclusions_with_labels(self):
+        run = self.run_for()
+        self.insert(chat(run, T0, P.CLAUDE_SUBSCRIPTION, "s", cached=1, cls=CacheClass.MODEL_UNKNOWN),
+                    chat(run, T0 + 1, P.CLAUDE_SUBSCRIPTION, "s", cached=1, cls=CacheClass.TOOLS_UNKNOWN))
+        reasons = {r[2] for r in next(t for t in self.data()["tables"] if t["id"] == "cache_exclusions")["rows"]}
+        self.assertEqual(reasons, {"Model id not recognised", "Tools could not be compared"})
+
+    def test_every_exclusion_class_has_a_label(self):
+        from src.observability.cache_charts import CLASS_LABELS
+        self.assertEqual(set(CLASS_LABELS) - {"not_measured"}, {c.value for c in CacheClass} - {"comparable"})
+
+    def test_coverage_kpi_counts_matched_calls(self):
+        run = self.run_for()
+        self.insert(chat(run, T0, P.OPENROUTER, "m", cached=5), chat(run, T0 + 1, P.OPENROUTER, "m", cached=None))
+        self.assertAlmostEqual(self.kpi(self.data(), "cache_coverage")["value"], 50.0)
 
 
 class BoundsAndFilterTests(CacheFixture):

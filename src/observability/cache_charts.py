@@ -3,12 +3,14 @@
 The unit of comparison is the pair (provider, vetted model id): the same model id on two providers is two pairs, and a
 call without a recorded model is the "model not recorded" pair of its own provider, never merged with another provider.
 Every figure is a weighted sum, never an average of ratios, and a figure nobody reported is null, never 0:
-- Reuse = sum(cache read) / sum(input) over successful chat calls that reported BOTH (matched figures only).
+- Reuse = sum(cache read) / sum(input) over successful chat and task worker calls that reported BOTH (matched figures only).
 - Retention (estimated) = sum(min(read, prior)) / sum(prior) over calls whose class is `comparable` only. The prior is the
   previous call's cache read + write (Claude) or its whole input (ChatGPT proxy), so the two bases are never pooled in one
   retention figure. Retention is an estimate: the denominator is what the previous call could have left in the cache.
 - A full loss is a comparable call that read 0; a partial loss read more than 0 but under 95% of the prior (provisional: a
   short gap or an eviction cannot be told apart from a prompt change).
+Each Agent (a chat, a task worker) has its own chain, so the two functions never share a baseline; they are summed together
+and listed apart in the function table.
 Cardinality is bounded: charts show the top pairs by tokens plus one "Other" series, the breakdown table the top rows.
 """
 from __future__ import annotations
@@ -38,11 +40,14 @@ CLASS_LABELS: Final = {
     "after_incomplete": "After an incomplete call", "call_incomplete": "Call not completed", "usage_unknown": "No usage reported",
     "unsupported_provider": "Provider reports no cache figures", "prior_unreported": "Previous call lacked cache figures",
     "current_unreported": "No cache read reported", "prior_empty": "Previous call had nothing cached",
+    "model_unknown": "Model id not recognised", "tools_unknown": "Tools could not be compared",
     "not_measured": "Not measured (recorded before retention tracking)",
 }
-BINS: Final = (("0 to <50%", "0"), ("50 to <80%", "1"), ("80 to <95%", "2"), ("95 to <99%", "3"), ("99 to 100%", "4"))
+BINS: Final = (("<50%", "0"), ("50-80%", "1"), ("80-95%", "2"), ("95-99%", "3"), ("99-100%", "4"))  # language-neutral axis labels
 
-_CHAT = " AND m.function = 'chat_turn'"
+FUNCTIONS: Final = ("chat_turn", "task_worker")  # each Agent (a chat or a task worker) has its own chain: contexts never mix
+FUNCTION_LABELS: Final = {"chat_turn": "Chat replies", "task_worker": "Task workers"}
+_CHAT = " AND m.function IN ('chat_turn', 'task_worker')"
 _OK = _CHAT + " AND m.outcome = 'ok'"
 _COMP = "(m.cache_class = 'comparable' AND m.cached_tokens IS NOT NULL AND m.cache_prior_tokens > 0)"
 _LOSS_RATIO = "m.cached_tokens * 100"
@@ -205,7 +210,7 @@ def tokens_by_pair_chart(win, data: Pairs) -> dict:
         series.append(win.layout.series(key, label, at))
     return make_chart("tokens_provider_model", "Tokens by provider and model", "line", "time", "tokens", series,
                       subtitle="Input plus output; the same model on two providers is two lines"
-                               + (f"; top {MAX_PAIRS} by tokens, the rest as Other" if data.folded else ""),
+                               + ("; only the top models by tokens, the rest as Other" if data.folded else ""),
                       empty_reason=None if series else "no call reported token usage", **win.common)
 
 
@@ -214,15 +219,15 @@ def _pct(value: float | None) -> str | None:
 
 
 def _basis_note(acc: Acc) -> str:
-    return "" if not (acc.rw_n and acc.px_n) else " (bases differ: see the table)"
+    return "" if not (acc.rw_n and acc.px_n) else "; bases differ: see the table"
 
 
 def cache_section(win, data: Pairs) -> dict:
     """KPIs, charts and tables of the cache part of the Tokens section."""
     t = data.total
     lay = win.layout
-    reuse_why = "no successful chat call reported both input and cache read tokens"
-    ret_why = "no comparable chat call in this window"
+    reuse_why = "no successful call reported both input and cache read tokens"
+    ret_why = "no comparable call in this window"
     kpis = [
         _kpi("cache_reuse", "Cache reuse (weighted)", t.reuse, "percent", int(t.match_n), reuse_why),
         _kpi("cache_retention", "Estimated cache retention (cache read + write)", t.retention_rw, "percent", int(t.rw_n),
@@ -232,7 +237,9 @@ def cache_section(win, data: Pairs) -> dict:
         _kpi("cache_full_losses", "Full cache losses", int(t.full) if t.comparable else None, "count", t.comparable, ret_why),
         _kpi("cache_partial_losses", "Partial cache losses (provisional)", int(t.partial) if t.comparable else None, "count",
              t.comparable, ret_why),
-        _kpi("cache_comparable", "Comparable chat calls", t.comparable if t.comparable else None, "count", t.comparable, ret_why),
+        _kpi("cache_comparable", "Comparable calls", t.comparable if t.comparable else None, "count", t.comparable, ret_why),
+        _kpi("cache_coverage", "Calls with cache figures", ratio(t.match_n, t.n, 100) if t.n else None, "percent", int(t.n),
+             "no successful call in this window"),
         _kpi("cache_write_tokens", "Cache write tokens", t.write_sum if t.write_n else None, "tokens", int(t.write_n),
              "no provider reported cache write tokens"),
     ]
@@ -259,7 +266,7 @@ def cache_section(win, data: Pairs) -> dict:
 
     reuse_prov, reuse_pair = provider_series("reuse"), pair_series("reuse")
     ret_prov, ret_pair = provider_series("retention"), pair_series("retention")
-    cap = f"; top {MAX_PAIRS} pairs by tokens, the rest as Other" if data.folded else ""
+    cap = "; only the top models by tokens, the rest as Other" if data.folded else ""
 
     def line(cid, title, series, why, subtitle):
         return make_chart(cid, title, "line", "time", "percent", series, subtitle=subtitle,
@@ -268,7 +275,7 @@ def cache_section(win, data: Pairs) -> dict:
     hist = [[label, int(getattr(t, f"bin{i}"))] for label, i in BINS]
     charts = [
         line("cache_reuse_provider", "Cache reuse by provider", reuse_prov, reuse_why,
-             "Cache read over input, weighted, successful chat calls that reported both"),
+             "Cache read over input, weighted, successful calls that reported both (chat replies and task workers)"),
         line("cache_reuse_model", "Cache reuse by provider and model", reuse_pair, reuse_why,
              "Includes providers that report no retention figures" + cap),
         line("cache_retention_provider", "Estimated cache retention by provider", ret_prov, ret_why,
@@ -280,7 +287,10 @@ def cache_section(win, data: Pairs) -> dict:
                    x_label="Share of the previous cache kept", y_label="Calls", empty_reason=None if t.comparable else ret_why,
                    subtitle="Per call, capped at 100%" + _basis_note(t)),
     ]
-    return {"kpis": kpis, "charts": charts, "tables": [_breakdown(data), _steps(win), _exclusions(win)]}
+    return {"kpis": kpis, "charts": charts, "tables": [_breakdown(data), _by_group(win, "cache_functions", "Prompt cache by function", "Function",
+                                                                          "m.function", FUNCTION_LABELS),
+                                                       _by_group(win, "cache_steps", "Prompt cache by call position", "Call position",
+                                                                 "m.cache_step", STEP_LABELS), _exclusions(win)]}
 
 
 def _value(acc: Acc | None, which: str) -> float | None:
@@ -304,27 +314,29 @@ def _breakdown(data: Pairs) -> dict:
             merged.add({f: getattr(data.pair_acc[p], f) for f in FIELDS})
         rows.append(row("All providers", f"{len(rest)} other models", merged))
     return {"id": "cache_breakdown", "title": "Prompt cache by provider and model",
-            "columns": ["Provider", "Model", "Chat calls", "Input tokens", "Cache read tokens", "Cache write tokens", "Reuse",
+            "columns": ["Provider", "Model", "Calls", "Input tokens", "Cache read tokens", "Cache write tokens", "Reuse",
                         "Reuse calls", "Estimated retention", "Comparable calls", "Retention basis", "Full losses",
                         "Partial losses (provisional)", "Calls without cache read"], "rows": rows}
 
 
-def _steps(win) -> dict:
+def _by_group(win, table_id: str, title: str, first: str, column: str, labels: dict) -> dict:
+    """The cache figures of successful calls grouped by one closed column (function or call position)."""
+    names = ["grp", *FIELDS]
     rows = []
-    for step, label in STEP_LABELS.items():
+    cur = win.conn.execute(
+        f"SELECT {column}, {_SELECT} FROM model_calls m LEFT JOIN runs r ON r.run_id = m.run_id"
+        f" WHERE m.at >= :start AND m.at < :end AND (:user IS NULL OR m.user_id = :user){_OK} AND {column} IS NOT NULL GROUP BY {column}",
+        win.params)
+    found = {row[0]: dict(zip(names, row)) for row in cur.fetchall()}
+    for key, label in labels.items():
+        if key not in found:
+            continue
         acc = Acc()
-        names = ["step", *FIELDS]
-        cur = win.conn.execute(
-            f"SELECT m.cache_step, {_SELECT} FROM model_calls m LEFT JOIN runs r ON r.run_id = m.run_id"
-            f" WHERE m.at >= :start AND m.at < :end AND (:user IS NULL OR m.user_id = :user){_OK} AND m.cache_step = :step"
-            " GROUP BY m.cache_step", {**win.params, "step": step})
-        for values in cur.fetchall():
-            acc.add(dict(zip(names, values)))
-        if acc.n:
-            rows.append([label, int(acc.n), _pct(acc.reuse), _pct(acc.retention), acc.comparable or None, acc.basis,
-                         int(acc.full) if acc.comparable else None, int(acc.partial) if acc.comparable else None])
-    return {"id": "cache_steps", "title": "Prompt cache by call position",
-            "columns": ["Call position", "Chat calls", "Reuse", "Estimated retention", "Comparable calls", "Retention basis",
+        acc.add(found[key])
+        rows.append([label, int(acc.n), _pct(acc.reuse), int(acc.match_n) or None, _pct(acc.retention), acc.comparable or None, acc.basis,
+                     int(acc.full) if acc.comparable else None, int(acc.partial) if acc.comparable else None])
+    return {"id": table_id, "title": title,
+            "columns": [first, "Calls", "Reuse", "Reuse calls", "Estimated retention", "Comparable calls", "Retention basis",
                         "Full losses", "Partial losses (provisional)"], "rows": rows}
 
 
@@ -334,7 +346,7 @@ def _exclusions(win) -> dict:
         " FROM model_calls m WHERE m.at >= :start AND m.at < :end AND (:user IS NULL OR m.user_id = :user)"
         f"{_CHAT} AND COALESCE(m.cache_class, 'not_measured') != 'comparable' GROUP BY m.provider, m.model, cls"
         f" ORDER BY n DESC, m.provider, m.model, cls LIMIT {MAX_TABLE_ROWS}", win.params).fetchall()
-    return {"id": "cache_exclusions", "title": "Chat calls left out of cache retention",
+    return {"id": "cache_exclusions", "title": "Calls left out of cache retention",
             "columns": ["Provider", "Model", "Reason", "Calls"],
             "rows": [[_prov_label(p), m or NO_MODEL, CLASS_LABELS.get(c, c), n] for p, m, c, n in rows]}
 
