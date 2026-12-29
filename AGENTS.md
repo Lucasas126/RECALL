@@ -57,7 +57,7 @@
 
 ### Persisted state and migrations
 
-- Renaming or removing a key of a persisted file (user, agent, preferences, model profiles, favorites, git pins, task records...) needs a numbered migration in `src/migrations/`, an update of the upgrade fixture in `tests/migrations/fixtures/`, and a regenerated schema snapshot (`uv run python -m tests.migrations.snapshot --update`). See [state migrations](docs/architecture/migrations.md).
+- Renaming or removing a key of a persisted file (user, agent, preferences, model profiles, favorites, git pins, task records...) needs a numbered migration in `src/migrations/`, an update of the upgrade fixture in `tests/migrations/fixtures/`, a regenerated schema snapshot (`uv run python -m tests.migrations.snapshot --update`) and, for incompatible changes, an entry in `tests/migrations/schema_reviews.json` (the schema guard compares with the last release's baseline). See [state migrations](docs/architecture/migrations.md).
 - Adding an optional key with a default needs no migration (only the snapshot regeneration).
 - No read-time shims for files: models do not accept old formats; the migration fixes the file once.
 - Tolerance for old browser clients in a request body may stay for at most one release, with a "remove in X" comment and a line in `docs/project/backlog.md`.
