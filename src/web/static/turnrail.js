@@ -100,6 +100,14 @@
     const moved = Math.trunc((Number(dy) || 0) / step);
     return Math.min(count - 1, Math.max(0, start + moved));
   }
+  // The turn for a finger at `y` and the origin to keep: when the finger goes past the first or last turn the origin moves
+  // with it (the finger is "at" that end), so reversing needs one step of travel and not the whole overshoot.
+  function dragAt(start, originY, y, step, count) {
+    const turn = dragTurn(start, y - originY, step, count);
+    const wanted = start + Math.trunc((y - originY) / step);
+    const origin = turn === wanted ? originY : y - (turn - start) * step;
+    return { turn, originY: origin };
+  }
 
   // The shortcut keys must not fire while the person types.
   function isTypingTarget(target) {
@@ -256,16 +264,16 @@
       if ((held && held.id !== event.pointerId) || !event.isPrimary) return;
       if (event.pointerType === "mouse" && event.button !== 0) return;
       const m = event.target.closest?.(".turn-mark");
-      held = { id: event.pointerId, y: event.clientY, from: Math.max(0, current), turn: -1, mark: m ? Number(m.dataset.group) : -1, moved: false };
+      held = { id: event.pointerId, y: event.clientY, originY: event.clientY, from: Math.max(0, current), turn: -1, mark: m ? Number(m.dataset.group) : -1, moved: false };
       nav.setPointerCapture?.(event.pointerId);
       nav.classList.add("held");
     });
     nav.addEventListener("pointermove", (event) => {
       if (!held || event.pointerId !== held.id) return;
-      const dy = event.clientY - held.y;
-      if (!held.moved && !dragStarted(dy)) return;
+      if (!held.moved && !dragStarted(event.clientY - held.y)) return;
       held.moved = true;
-      const turn = dragTurn(held.from, dy, dragStep(tops.length, track), tops.length);
+      const { turn, originY } = dragAt(held.from, held.originY, event.clientY, dragStep(tops.length, track), tops.length);
+      held.originY = originY;
       if (turn === held.turn) return;
       held.turn = turn;
       holdTurn(turn);
@@ -310,7 +318,7 @@
 
   const api = {
     MIN_TURNS, COLUMN_PX, MIN_MARK_PX, MAX_MARK_PX, MIN_PITCH_PX, MAX_PITCH_PX, TIP_CHARS, REFERENCE_OFFSET_PX,
-    DRAG_MIN_STEP_PX, DRAG_MAX_STEP_PX, TAP_SLOP_PX, dragStarted, dragStep, dragTurn,
+    DRAG_MIN_STEP_PX, DRAG_MAX_STEP_PX, TAP_SLOP_PX, dragStarted, dragStep, dragTurn, dragAt,
     shouldShow, markLength, turnSizes, layout, groupSizes, groupOfTurn, turnAtY, currentTurn, stepTurn, tipText, isTypingTarget, mount,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

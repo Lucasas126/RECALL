@@ -154,3 +154,26 @@ test("the drag step follows the rail pitch within limits and a small travel is a
   assert.equal(R.dragStarted(R.TAP_SLOP_PX - 1), false);
   assert.equal(R.dragStarted(-R.TAP_SLOP_PX), true);
 });
+
+test("a drag past either end moves its origin there, so reversing takes one step", () => {
+  const step = 10;
+  const drag = (start, ys, count) => {   // finger positions in order, first one is the touch down
+    let origin = ys[0];
+    let turn = start;
+    for (const y of ys.slice(1)) ({ turn, originY: origin } = R.dragAt(start, origin, y, step, count));
+    return turn;
+  };
+  // top end: 5 turns up wanted 5, finger goes 400 px further up (large overshoot), then back down one step
+  assert.equal(drag(5, [500, 450, 50, -350, -350 + step], 20), 1);
+  assert.equal(drag(5, [500, 50, -350, -350 + 2 * step], 20), 2);
+  // repeated moves at the boundary keep the origin there
+  assert.equal(drag(5, [500, 0, -10, -20, -30, -30 + step], 20), 1);
+  // bottom end
+  assert.equal(drag(14, [500, 550, 950, 1350, 1350 - step], 20), 18);
+  assert.equal(drag(14, [500, 1000, 1010, 1020, 1020 - step], 20), 18);
+  // inside the range the origin does not move
+  assert.deepEqual(R.dragAt(5, 100, 130, step, 20), { turn: 8, originY: 100 });
+  // the first and last turn are still reached, not passed
+  assert.equal(R.dragAt(5, 100, -2000, step, 20).turn, 0);
+  assert.equal(R.dragAt(14, 100, 5000, step, 20).turn, 19);
+});
