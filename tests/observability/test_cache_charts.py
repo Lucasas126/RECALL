@@ -207,3 +207,34 @@ class BoundsAndFilterTests(CacheFixture):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SpanishTextTests(CacheFixture):
+    def test_every_label_the_cache_section_can_send_has_a_spanish_text(self):
+        from src.observability import cache_charts as cc
+        from src.utils.i18n import messages
+        es = messages("es")
+        run = self.run_for()
+        self.insert(comp(run, T0, P.CLAUDE_SUBSCRIPTION, "s", cached=500, prior=1000), comp(run, T0 + 1, P.CHATGPT_SUBSCRIPTION, "g", cached=5, prior=9, basis=PX),
+                    chat(run, T0 + 2, P.OPENROUTER, "m", cached=3), chat(run, T0 + 3, P.OPENROUTER, "m", cached=1, cls=CacheClass.MODEL_UNKNOWN))
+        data = self.data()
+        words = set()
+        for kpi in (k for k in data["kpis"] if k["id"].startswith("cache_")):
+            words.update((kpi["label"], kpi.get("reason", "")))
+        for table in data["tables"]:
+            words.add(table["title"])
+            words.update(table["columns"])
+        for chart in (c for c in data["charts"] if c["id"].startswith("cache_") or c["id"] == "tokens_provider_model"):
+            words.update((chart["title"], chart.get("subtitle") or "", chart.get("empty_reason") or "", (chart["x"].get("label") or "")))
+        words.update(cc.CLASS_LABELS.values())
+        words.update(cc.STEP_LABELS.values())
+        words.update(cc.FUNCTION_LABELS.values())
+        words.update(cc.BASIS_LABELS.values())
+        words.update((cc.NO_MODEL, cc.OTHER_LABEL))
+        words.discard("")
+        missing = []
+        for w in words:
+            clauses = w.split("; ") if w.count("; ") else [w]
+            if w not in es:  # the browser translates the whole text first, then clause by clause
+                missing += [c for c in clauses if c not in es]
+        self.assertEqual(sorted(missing), [])

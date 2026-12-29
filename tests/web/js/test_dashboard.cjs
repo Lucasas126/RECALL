@@ -184,3 +184,20 @@ test("a subtitle with a number is translated clause by clause with the number as
   assert.throws(() => D.translateText("Unknown words; 2 calls without usage not counted", tr), /Missing translation/);
   assert.throws(() => D.translateText("Plain unknown", tr), /Missing translation/);
 });
+
+test("a provider and model label translates the provider only and keeps the two sides apart", () => {
+  const es = { "Claude subscription": "Suscripción de Claude", "model not recorded": "modelo no registrado" };
+  const tr = (text) => { if (!(text in es)) throw new Error("missing"); return es[text]; };
+  assert.equal(D.translateText("Claude subscription | sonnet-x", tr), "Suscripción de Claude | sonnet-x");
+  assert.equal(D.translateText("Claude subscription | model not recorded", tr), "Suscripción de Claude | modelo no registrado");
+  assert.equal(D.translateText("OpenRouter | sonnet-x", tr), "OpenRouter | sonnet-x");
+  assert.notEqual(D.translateText("Claude subscription | sonnet-x", tr), D.translateText("OpenRouter | sonnet-x", tr));
+});
+
+test("a table cell translates fixed words and keeps recorded names", () => {
+  const es = { "Cache read + write": "Lectura + escritura", "Previous input (proxy)": "Entrada anterior" };
+  const tr = (text) => { if (!(text in es)) throw new Error("missing"); return es[text]; };
+  assert.equal(D.cellText("Cache read + write", tr), "Lectura + escritura");
+  assert.equal(D.cellText("Cache read + write and Previous input (proxy)", tr), "Lectura + escritura + Entrada anterior");
+  assert.equal(D.cellText("vendor/model-x", tr), "vendor/model-x");
+});
