@@ -39,7 +39,7 @@ chat_config:
   mcp:                               # MCP servers enabled for this agent (see mcp.md)
     google_calendar: {tools: null, read_only: false, instructions: ""}
 dream:                               # background self-review sessions (see dream.md)
-                                     # no trigger = manual only (/dream start works either way); an old `enabled:` key is read once and dropped
+                                     # no trigger = manual only (/dream start works either way); a leftover `enabled:` key is removed by migration 0002 at the first start
   every_hours: null                  # run every N hours, or
   daily_at: "04:00"                  # once a day at this local time, or
   cron: null                         # five-field cron in local time, e.g. "0 22 * * thu"

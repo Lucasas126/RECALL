@@ -73,7 +73,7 @@ SESSION_RENEW_AFTER = 60 * 60 * 24  # an active session is re-signed at most onc
 class PreferencesPatchIn(UserPreferences):
     """The preferences PATCH body, tolerant of browsers that still run the previous web UI.
 
-    Remove in 0.15 (see docs/project/backlog.md): an old page may still send the single `background_color` /
+    Remove one release after the first release that ships the state migrations (see docs/project/backlog.md): an old page may still send the single `background_color` /
     `background_mode` (ignored) and the `gold` accent (now `orange`). Stored files are migrated (0001), not shimmed.
     """
 

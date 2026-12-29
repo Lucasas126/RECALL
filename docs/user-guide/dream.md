@@ -450,7 +450,7 @@ The maximum sizes of `SOUL.md`, `MEMORY.md` and `USER.md` default to the applica
 
 the schedule runs in whichever process is up (web or Telegram), checked every
 minute; the lock and the `last_started_at` in `review_state.json` stop double
-runs. a schedule is on exactly when one trigger is set (`every_hours`, `daily_at`, `cron`, `every_chats` or `every_messages`); with none the dream is manual only, and `/dream start` works either way. old files with `enabled:` still load: `enabled: false` with a trigger clears the trigger (manual only), `enabled: true` is ignored, and the key is not written back. the next run counts from the last
+runs. a schedule is on exactly when one trigger is set (`every_hours`, `daily_at`, `cron`, `every_chats` or `every_messages`); with none the dream is manual only, and `/dream start` works either way. old files with `enabled:` are fixed once by the state migration `0002` at the first start (`enabled: false` with a trigger clears the trigger, so the agent is manual only; `enabled: true` is just dropped; comments and layout stay). A file still carrying the key that was never migrated (for example read by an admin command before the first start) is rejected as an unknown key: run `python -m src.admin migrate run` first. the next run counts from the last
 session start; before the first one it counts from `scheduled_since`, the moment
 a process first saw the schedule, so enabling a schedule never starts a session
 at once. scheduled runs are skipped while nothing is pending.

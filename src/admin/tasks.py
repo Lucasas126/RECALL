@@ -79,7 +79,7 @@ def task_run(service, user_id: str, agent_id: str, goal: str, *, context: str = 
     record = record or {}
     if notify is not None and record.get("status") in FINAL_STATES:  # let the wake reach the chat before the process ends
         deadline = monotonic() + WAKE_WAIT_SECONDS
-        while monotonic() < deadline and (manager.store.get(user_id, live.task_id) or {}).get("wake", {}).get("state") in ("pending", "claimed", "held"):
+        while monotonic() < deadline and (manager.store.get(user_id, live.task_id) or {}).get("wake", {}).get("state") in ("pending", "claimed", "held"):  # `held`: only in a tree no service has migrated yet (0003); the CLI never migrates
             sleep(0.2)
     usage = record.get("usage") or {}
     status = record.get("status", "unknown")

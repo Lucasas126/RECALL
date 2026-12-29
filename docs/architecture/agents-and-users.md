@@ -140,11 +140,11 @@ The `delegate` tool group (async `task_start`, the wake, task tools; see [delega
   `wait=true` become `consumed` and never wake (`task_wait` and `process_wait` also return early when `RunContext.input_pending` says a queued web message is deliverable, the same rule as `_steer_source`: no hold, no `keep_queue`, not cancelled; whatever has not ended keeps its own wake; tasks a `task_wait` is blocked on are skipped by the flush; a cancelled wait re-schedules); there is no cap on wake turns in a row: every result of a task the agent launched
   wakes the parent; delivery is idempotent (a run id
   `<task>:<follow-up n>` already listed in a turn of the chat is marked delivered, never rewritten); a cancelled task (stop, shutdown) sends no wake. Wake states: `none | pending | claimed |
-  delivered | consumed | orphaned` (`held` was written by versions with the removed `max_auto_wakes` cap; such records are delivered like `pending`).
+  delivered | consumed | orphaned` (`held` was written by versions up to 0.14 with the removed `max_auto_wakes` cap; the service no longer reads it, migration `0003` turns such records into `pending` once at the first start).
 - **Parent chat deleted.** `ChatService.delete_chat` (also `discard_chat`) first calls `TaskManager.cancel_for_parent`: the chat's running tasks are stopped (`cancelled`/`parent_deleted`,
   wake `orphaned`). A result whose chat is gone when the flush runs is `orphaned` too (the record and the worker chat stay readable); the chat is never recreated.
 - **Recovery.** `TaskManager.recover()` (called from `ChatService.start_dream_scheduler`, i.e. at start of the web and Telegram processes) fails non-terminal tasks whose run lock is free
-  (`owner_lost`, the parent is told) and schedules delivery of terminal tasks whose wake is `pending`, `held` or a stale `claimed` (only for chats whose origin the process serves, see the next item).
+  (`owner_lost`, the parent is told) and schedules delivery of terminal tasks whose wake is `pending` or a stale `claimed` (only for chats whose origin the process serves, see the next item).
 - **Process split (phase 4).** `web.py` and `run_telegram.py` are two processes with separate `ChatService`s that share only files. `ChatService(origins=...)` declares the chat origins a process drives
   (`create_app` → `{"web"}`, `build_application` → `{"telegram"}`; tests and the CLI declare none, then a process delivers its own tasks' wakes as before and claims nothing). The *executor* of a task is the
   process that runs the parent's turn; the *origin* of the parent chat (`<chat_id>.origin.json`) names the process that must deliver its wake. Mechanisms, all through the task store, no broker:
