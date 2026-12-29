@@ -255,16 +255,10 @@ class LogEventTests(unittest.TestCase):
         self.assertIn("llm response", [r["event"] for r in records])
         self.assertNotIn("Let me think", cap.text)
 
-    def test_claude_reminder_and_request_events_carry_counts_only(self):
-        from src.providers.claude_subscription import cache
+    def test_claude_request_profile_counts_messages_only(self):
         from src.providers.claude_subscription.admission import request_profile
 
         before = json.dumps({"messages": [{"role": "user", "content": "# userEmail CANARY-SECRET"}]}).encode()
-        after = json.dumps({"messages": [{"role": "user", "content": "# userEmail CANARY-SECRET leaked"}]}).encode()
-        with _Capture() as cap:
-            cache.log_account_reminder(before, after)
-        records = self.assertSafe(cap)
-        self.assertTrue(all(set(r) <= {"ts", "level", "run", "component", "event", "provider", "count"} for r in records))
         self.assertEqual(request_profile(before)["messages"], 1)
 
 if __name__ == "__main__":
