@@ -900,7 +900,7 @@ _SPANISH = {
     "Sum of min(read, previous) over sum of previous, comparable calls only; each provider has its own basis": "Suma de min(lectura, anterior) sobre suma de anterior, solo llamadas comparables; cada proveedor tiene su propia base",
     "Comparable calls only; points with no comparable call are gaps, never 0": "Solo llamadas comparables; los puntos sin llamada comparable son huecos, nunca 0",
     "Per call, capped at 100%": "Por llamada, limitado al 100 %",
-    "bases differ: see the table": "las bases difieren: mira la tabla",
+    "bases differ": "bases distintas",
     "Share of the previous cache kept": "Parte de la caché anterior conservada",
     "Prompt cache": "Caché de prompt",
     "Group token and cache charts by": "Agrupar las gráficas de tokens y caché por",
