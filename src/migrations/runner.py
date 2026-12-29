@@ -100,7 +100,7 @@ def _copy_tree(source: Path, target: Path, *, exist_ok: bool = False) -> None:
 def _rotate_backups(config_dir: Path) -> list[str]:
     """Keep the newest `KEEP_BACKUPS` committed (or pre-journal) backups and the newest `KEEP_BACKUPS` rolled-back or restored ones.
 
-    An unfinished run is never removed. Rolled-back runs are a separate, bounded pool, so a loop of failing and
+    Only folders named exactly like a run (`pre-v<n>-<stamp>`) are ever removed; any other name is left alone, and an unfinished run is never removed. Rolled-back runs are a separate, bounded pool, so a loop of failing and
     recovered attempts can neither pile up copies nor push the last good backups out. It runs after the commit, so a
     file system error here is returned as warnings, never raised: an old backup is renamed out of the way first, so a
     half-deleted one can never be mistaken for a run.
@@ -114,10 +114,11 @@ def _rotate_backups(config_dir: Path) -> list[str]:
         except OSError as exc:
             warnings.append(f"Could not remove {what} ({describe_os_error(exc)}); remove it by hand, or it is retried at the next run.")
 
-    if backups.is_dir() and not backups.is_symlink():
-        for entry in sorted(backups.glob(f"{journal.DELETING_PREFIX}*")):
-            attempt(lambda entry=entry: shutil.rmtree(entry), f"the leftover {entry.name}")
-        folders = journal.run_folders(config_dir, BACKUPS_DIR)
+    def sweep() -> None:
+        for entry in sorted(backups.iterdir()):
+            if journal.is_tombstone(entry):  # only `.deleting-<run id>` real folders: any other name is somebody else's
+                attempt(lambda entry=entry: shutil.rmtree(entry), f"the leftover {entry.name}")
+        folders = [d for d in journal.run_folders(config_dir, BACKUPS_DIR) if journal.RUN_ID.fullmatch(d.name) and not d.is_symlink()]
         for kinds in ((journal.COMMITTED, "legacy"), (journal.ROLLED_BACK, journal.RESTORED)):
             pool = sorted((d for d in folders if journal.status_of(d) in kinds), key=lambda d: d.name.rsplit("-", 1)[-1])
             for old in pool[:-KEEP_BACKUPS]:
@@ -125,6 +126,9 @@ def _rotate_backups(config_dir: Path) -> list[str]:
                     hidden = old.rename(old.with_name(f"{journal.DELETING_PREFIX}{old.name}"))
                     shutil.rmtree(hidden)
                 attempt(remove, f"the old backup {old.name}")
+
+    if backups.is_dir() and not backups.is_symlink():
+        attempt(sweep, "old backups (the backups folder could not be listed)")
     return warnings
 
 

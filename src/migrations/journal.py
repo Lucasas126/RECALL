@@ -28,6 +28,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
@@ -38,7 +39,8 @@ from src.migrations.errors import MigrationError
 
 JOURNAL_DIR = ".migration-journal"  # reserved name inside every run folder, and at the top of the config tree
 RUN_MARKER = ".migration-run"  # written first in every run folder: tells a run of this format from a legacy backup
-DELETING_PREFIX = ".deleting-"  # a finished backup renamed here while it is removed: never a run, swept by the next rotation
+DELETING_PREFIX = ".deleting-"  # a finished backup renamed to `.deleting-<run id>` while it is removed
+RUN_ID = re.compile(r"^pre-v\d{1,6}-\d{8}T\d{6,12}$")  # the only names the runner gives a run folder: pre-v<version>-<UTC stamp>
 JOURNAL_FILE = "journal.json"
 DATA_DIR = "data"
 FORMAT = 2
@@ -110,11 +112,17 @@ def status_of(run_dir: Path) -> str | None:
         return "unreadable"
 
 
+def is_tombstone(path: Path) -> bool:
+    """A real folder named exactly `.deleting-<run id>`: what rotation left when a removal was interrupted."""
+    name = path.name
+    return name.startswith(DELETING_PREFIX) and bool(RUN_ID.fullmatch(name[len(DELETING_PREFIX):])) and path.is_dir() and not path.is_symlink()
+
+
 def run_folders(config_dir: Path, backups_dir: str = ".backups") -> list[Path]:
     backups = config_dir / backups_dir
     if not backups.is_dir():
         return []
-    return sorted(d for d in backups.iterdir() if d.is_dir() and not d.name.startswith(DELETING_PREFIX))
+    return sorted(d for d in backups.iterdir() if d.is_dir() and not is_tombstone(d))
 
 
 def unfinished(config_dir: Path, backups_dir: str = ".backups") -> list[tuple[str, str]]:
@@ -135,8 +143,11 @@ def is_empty_remnant(folder: Path) -> bool:
         if inner.is_symlink() or (inner.exists() and not inner.is_dir()):
             return False
         inner_names = list(inner.iterdir()) if inner.is_dir() else []
-        return RUN_MARKER in names and names <= {RUN_MARKER, JOURNAL_DIR} and not inner_names and not (folder / RUN_MARKER).is_symlink()
-    except OSError:
+        marker = folder / RUN_MARKER
+        if marker.is_symlink() or not marker.is_file() or marker.read_text(encoding="utf-8") != f"{FORMAT}\n":
+            return False  # a folder, a link or other content under the marker's name is not ours
+        return names <= {RUN_MARKER, JOURNAL_DIR} and not inner_names
+    except (OSError, UnicodeError):
         return False
 
 

@@ -308,5 +308,120 @@ class RotationFailureTests(FsBase):
         self.assertIn("state version 3 -> 4", out.getvalue())
 
 
+class RotationOwnershipTests(FsBase):
+    """Rotation deletes only what it can prove it made; unknown names, links and look-alikes are never touched."""
+
+    def backups(self):
+        return self.config / runner.BACKUPS_DIR
+
+    def committed_runs(self, count):
+        for number in range(1, count + 1):
+            self.run_it([make(n) for n in range(1, number + 1)])
+
+    def test_unknown_names_survive_rotation(self):
+        self.committed_runs(1)
+        sentinel = self.backups() / ".deleting-personal"
+        sentinel.mkdir()
+        (sentinel / "notes.txt").write_text("keep")
+        unrelated = self.backups() / "old-notes"  # an unrelated folder: no marker, no journal, so it reads as "legacy"
+        unrelated.mkdir()
+        (unrelated / "a.txt").write_text("keep")
+        lookalike = self.backups() / "pre-v0-notes"
+        lookalike.mkdir()
+        (lookalike / "b.txt").write_text("keep")
+        self.committed_runs(5)  # more rotations than the pool keeps
+        for folder, name in ((sentinel, "notes.txt"), (unrelated, "a.txt"), (lookalike, "b.txt")):
+            self.assertEqual((folder / name).read_text(), "keep", folder.name)
+
+    def test_a_tombstone_with_a_run_id_is_swept_but_a_link_or_file_is_not(self):
+        self.committed_runs(1)
+        stale = self.backups() / ".deleting-pre-v0-20200101T000000000000"
+        stale.mkdir()
+        (stale / "x").write_text("old")
+        target = self.base / "elsewhere"
+        target.mkdir()
+        (target / "keep.txt").write_text("keep")
+        link = self.backups() / ".deleting-pre-v0-20200102T000000000000"
+        link.symlink_to(target, target_is_directory=True)
+        plain = self.backups() / ".deleting-pre-v0-20200103T000000000000"
+        plain.write_text("a file")
+        self.assertEqual(runner._rotate_backups(self.config), [])
+        self.assertFalse(stale.exists())
+        self.assertTrue(link.is_symlink())
+        self.assertEqual((target / "keep.txt").read_text(), "keep")
+        self.assertEqual(plain.read_text(), "a file")
+
+    def test_a_run_id_folder_that_is_a_link_is_never_removed_or_followed(self):
+        self.committed_runs(4)
+        target = self.base / "elsewhere"
+        target.mkdir()
+        (target / "keep.txt").write_text("keep")
+        link = self.backups() / "pre-v0-20190101T000000000000"
+        link.symlink_to(target, target_is_directory=True)
+        runner._rotate_backups(self.config)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual((target / "keep.txt").read_text(), "keep")
+
+    def test_unrelated_folders_still_do_not_count_as_unfinished_or_runs(self):
+        unrelated = self.backups() / "old-notes"
+        unrelated.mkdir(parents=True)
+        self.assertEqual(journal.unfinished(self.config), [])
+        self.assertEqual(self.run_it().to_version, 1)
+
+    def remnant(self, marker):
+        folder = self.backups() / "pre-v0-20260101T000000000000"
+        (folder / journal.JOURNAL_DIR).mkdir(parents=True)
+        marker(folder / journal.RUN_MARKER)
+        return folder
+
+    def test_a_marker_that_is_a_folder_with_contents_is_not_an_empty_remnant(self):
+        def directory(path):
+            path.mkdir()
+            (path / "precious.txt").write_text("keep")
+        folder = self.remnant(directory)
+        self.assertFalse(journal.is_empty_remnant(folder))
+        for dry in (True, False):
+            with self.assertRaises(MigrationError):
+                self.run_it(dry_run=dry)
+            self.assertEqual((folder / journal.RUN_MARKER / "precious.txt").read_text(), "keep")
+
+    def test_a_marker_with_other_content_or_an_empty_marker_folder_is_not_an_empty_remnant(self):
+        for marker in (lambda p: p.write_text("hello\n"), lambda p: p.mkdir(), lambda p: p.symlink_to(self.base)):
+            folder = self.remnant(marker)
+            self.assertFalse(journal.is_empty_remnant(folder))
+            with self.assertRaises(MigrationError):
+                self.run_it()
+            self.assertTrue(folder.is_dir())
+            shutil.rmtree(folder)
+
+    def test_enumeration_failure_after_the_commit_is_a_warning(self):
+        self.committed_runs(1)
+        real = Path.iterdir
+        def broken(path):
+            if path.name == runner.BACKUPS_DIR:
+                raise denied(str(path))
+            return real(path)
+        with patch.object(Path, "iterdir", broken):
+            warnings = runner._rotate_backups(self.config)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("permission denied", warnings[0])
+        with patch.object(journal, "status_of", side_effect=denied()):  # classification fails
+            warnings = runner._rotate_backups(self.config)
+        self.assertEqual(len(warnings), 1)
+
+    def test_a_run_whose_rotation_cannot_list_still_succeeds(self):
+        self.committed_runs(1)
+        real = journal.status_of
+        def after_commit(folder):
+            if read_state(self.config).version == 2:  # only once the new state is written: the rotation, not the start
+                raise denied(str(folder))
+            return real(folder)
+        with patch.object(journal, "status_of", after_commit):
+            result = self.run_it([make(1), make(2)])
+        self.assertEqual(read_state(self.config).version, 2)
+        self.assertEqual(len(result.warnings), 1)
+        self.assertIn("committed", result.warnings[0])
+
+
 if __name__ == "__main__":
     unittest.main()
