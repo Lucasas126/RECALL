@@ -303,3 +303,102 @@ class AgentLifecycleTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+
+from tests.observability.test_model_call_wiring import ObservedFixture  # noqa: E402
+
+
+class ServiceFlow(ObservedFixture):
+    """Real Agent and ChatService with fake providers: chains follow the agent, never cross chats or agents."""
+
+    figures = [(1000, 0, 800), (1200, 700, 100), (1500, 900, 0), (900, 0, 900)]
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.seen = iter(())
+        for key, provider in self.providers.items():
+            provider._provider.name = CLAUDE
+            real = provider._provider.invoke.side_effect
+
+            def respond(messages, model, *, _real=real, **kw):
+                stream = kw.get("stream", True)
+                items = list(_real(messages, model, **{k: v for k, v in kw.items() if k != "stream"}))
+                inp, read, write = next(self.seen)
+                final = {"response": "ok", "usage": usage_dict(inp, read, write)}
+                if stream:
+                    return iter([*[i for i in items if isinstance(i, tuple)], final])
+                return final
+            provider._provider.invoke.side_effect = respond
+        self.records.clear()
+
+    def feed(self, *figures) -> None:
+        self.seen = iter(figures)
+
+    def test_streamed_turns_of_one_chat_are_chained_and_new_chats_start_over(self) -> None:
+        self.feed(*self.figures)
+        list(self._send("one"))
+        list(self._send("two"))
+        other = self.service.create_chat("user-one", "agent-one")["id"]
+        list(self._send("three", chat=other))
+        list(self._send("four", chat=other, stream=False))
+        got = [(r.cache_class, r.cache_step, r.cache_prior_tokens) for r in self.records]
+        self.assertEqual(got, [
+            (CacheClass.INITIAL, CacheStep.NEW_TURN, None),
+            (CacheClass.COMPARABLE, CacheStep.NEW_TURN, 800),
+            (CacheClass.INITIAL, CacheStep.NEW_TURN, None),
+            (CacheClass.COMPARABLE, CacheStep.NEW_TURN, 900),
+        ])
+        self.assertEqual([r.cache_write_tokens for r in self.records], [800, 100, 0, 900])
+        self.assertNoCanary()
+
+    def test_two_agents_in_turn_do_not_share_a_chain(self) -> None:
+        self.feed((100, 0, 100), (100, 90, 0), (100, 0, 100))
+        list(self._send("a1"))
+        list(self.service.send("user-one", "agent-two", self.service.create_chat("user-one", "agent-two")["id"], "b1"))
+        list(self._send("a2"))
+        self.assertEqual(
+            [r.cache_class for r in self.records], [CacheClass.INITIAL, CacheClass.INITIAL, CacheClass.COMPARABLE],
+        )
+
+    def test_a_failed_turn_breaks_the_chain(self) -> None:
+        self.feed((100, 0, 100), (100, 90, 0), (100, 90, 0))
+        list(self._send("one"))
+        with self.assertRaises(RuntimeError):
+            list(self._send("fail"))
+        list(self._send("three"))
+        list(self._send("four"))
+        self.assertEqual(
+            [r.cache_class for r in self.records],
+            [CacheClass.INITIAL, CacheClass.CALL_INCOMPLETE, CacheClass.AFTER_INCOMPLETE, CacheClass.COMPARABLE],
+        )
+
+    def test_opening_another_chat_on_the_same_agent_resets_the_chain(self) -> None:
+        self.feed((100, 0, 100), (100, 90, 0))
+        list(self._send("one"))
+        agent = self.agents[("user-one", "agent-one")]
+        agent.open_chat(self.service.create_chat("user-one", "agent-one")["id"])
+        list(agent.invoke("two", stream=True))
+        self.assertEqual([r.cache_class for r in self.records], [CacheClass.INITIAL, CacheClass.INITIAL])
+
+    def test_a_real_compaction_makes_the_next_call_not_comparable(self) -> None:
+        from src.config.models import CompactionConfig
+        self.compaction = CompactionConfig(model=None, mode="tokens", trigger=10_000_000, keep_recent=0)
+        self.feed((100, 0, 100), (100, 90, 0), (100, 90, 0), (100, 90, 0))
+        for i in range(3):
+            list(self._send(f"message {i}"))
+        agent = self.agents[("user-one", "agent-one")]
+        agent.config.compaction = self.compaction
+        agent.provider._provider.context_window.return_value = 40_000
+        summary = {"response": "summary", "usage": usage_dict(10, 0, 0)}
+        agent.provider._provider.invoke.side_effect = lambda *a, **k: summary
+        self.assertIsNotNone(agent.compact(manual=True))
+        self.records.clear()
+        agent.provider._provider.invoke.side_effect = lambda *a, **k: iter([("content", "x"), {"usage": usage_dict(100, 90, 0)}])
+        list(agent.invoke("after", stream=True))
+        list(agent.invoke("again", stream=True))
+        classes = [(r.function, r.cache_class) for r in self.records]
+        self.assertEqual(classes, [
+            (CallFunction.CHAT_TURN, CacheClass.AFTER_COMPACTION), (CallFunction.CHAT_TURN, CacheClass.COMPARABLE),
+        ])
