@@ -1199,7 +1199,7 @@ function translateInterface() {
     
     ["model-zdr-warning", "ZDR is not required for your next selection. Providers may retain your prompts and replies. Your OpenRouter account may still enforce ZDR."],
     ["tab-chats", "Chats"], ["tab-agents", "Agents"], ["tab-dashboard", "Dashboard"],
-    ["dashboard-title", "Dashboard"], ["dashboard-user-label", "User"], ["dashboard-range-label", "Period"],
+    ["dashboard-user-label", "User"], ["dashboard-range-label", "Period"],
     ["agent-hidden-label", "Hidden"],
     ["agent-share-legend", "Share"], ["agent-share-invite", "Invite"], ["agent-leave", "Leave"], ["agent-unshare", "Unshare"],
     ["agent-share-hint", "Invite another user by their user id. They get access to this agent and all its chats."],
@@ -2166,7 +2166,7 @@ $("nav-scrim").addEventListener("click", () => setNav(false));
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") setNav(false); });
 // choosing a chat or agent, or starting a new one, closes the drawer
 // the "load more" bar of the chat list keeps the panel open
-$("sidebar").addEventListener("click", (e) => { if (e.target.closest("#chat-list li, #agent-list button, #new-chat, #new-disposable-chat") && !e.target.closest(".chat-limit-bar")) setNav(false); });
+$("sidebar").addEventListener("click", (e) => { if (e.target.closest("#chat-list li, #agent-list button, #dashboard-nav button, #new-chat, #new-disposable-chat") && !e.target.closest(".chat-limit-bar")) setNav(false); });
 
 // ------------------------------------------------------------------ agents & chats
 
@@ -2300,6 +2300,7 @@ function showTab(tab) {
   $("chat-view").hidden = agents || dashboard;
   $("agents-view").hidden = !agents;
   $("chat-list").hidden = agents || dashboard;
+  $("dashboard-nav").hidden = !dashboard;
   $("new-chat-row").hidden = agents || dashboard;
   $("agent-list").hidden = !agents;
   $("agent-new").hidden = !agents;

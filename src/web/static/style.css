@@ -2264,9 +2264,6 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 #dashboard-body { display: flex; flex-direction: column; gap: 12px; }
 .dash-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
 .dash-head h2 { margin: 0; font-size: var(--s1); font-family: var(--serif); }
-.dash-nav { display: flex; flex-wrap: wrap; gap: 4px; }
-.dash-nav button { background: none; border-color: transparent; color: var(--muted); padding: 5px 10px; }
-.dash-nav button[aria-pressed="true"] { color: var(--text); border-color: var(--accent); background: var(--accent-soft); }
 .dash-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin-left: auto; }
 .dash-filters label { display: flex; flex-direction: column; gap: 2px; font-size: var(--s-2); color: var(--muted); }
 .dash-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
@@ -2320,3 +2317,27 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
   .dash-net-kpi .dash-kpi-value { font-size: .92rem; gap: 3px; }   /* "381.7 KB -> 361.2 KB" stays on one line in a half-width card */
   .dash-net-kpi .icon { width: 12px; height: 12px; flex: none; }
 }
+
+/* dashboard sections live in the sidebar, styled like the active chat row */
+.dash-side { display: flex; flex-direction: column; gap: 2px; flex: 1; min-height: 0; overflow-y: auto; margin: 0 -4px; padding: 0 4px; }
+.dash-side[hidden] { display: none; }
+.dash-side button { position: relative; display: flex; align-items: center; gap: 10px; width: 100%; flex: none; text-align: left; padding: 9px 8px 9px 16px; border: 1px solid transparent; border-radius: var(--radius-sm); background: none; color: var(--muted); font-size: .875rem; }
+.dash-side button:hover { background: var(--raised); color: var(--text); }
+.dash-side button.active { background: var(--raised); color: var(--text); font-weight: 560; }
+.dash-side button.active::before { content: ""; position: absolute; left: -1px; top: -1px; bottom: -1px; width: 4px; background: var(--accent); border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
+.dash-side .icon { width: 17px; height: 17px; flex: none; }
+.sidebar-footer { flex: none; }
+@media (max-width: 800px) { .dash-side button { min-height: 48px; } }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+#dashboard-stage { position: relative; }
+#dashboard-stage.loading #dashboard-body { opacity: .45; filter: saturate(.2); pointer-events: none; transition: opacity .15s ease, filter .15s ease; }
+#dashboard-loading { position: absolute; inset: 0; display: flex; align-items: flex-start; justify-content: center; padding-top: min(30vh, 220px); pointer-events: none; }
+#dashboard-loading[hidden] { display: none; }
+.dash-spinner { width: 34px; height: 34px; border: 3px solid var(--line-strong, var(--line)); border-top-color: var(--accent); border-radius: 50%; animation: dash-spin .8s linear infinite; }
+@keyframes dash-spin { to { transform: rotate(360deg); } }
+.dash-skel-box, .dash-skel-chart { background: var(--panel); min-height: 64px; animation: dash-pulse 1.3s ease-in-out infinite; }
+.dash-skel-chart { min-height: 220px; border: 1px solid var(--line); border-radius: var(--radius); }
+.dash-skeleton.dash-grid { gap: 10px; border: 0; background: none; padding: 0; }
+@keyframes dash-pulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .dash-spinner { animation-duration: 2.4s; } .dash-skel-box, .dash-skel-chart { animation: none; } #dashboard-stage.loading #dashboard-body { transition: none; } }
+.dash-net-toggle { flex-direction: row !important; align-items: center; gap: 6px !important; }

@@ -6,6 +6,16 @@
   const SECTIONS = [
     ["overview", "Overview"], ["tokens", "Tokens"], ["performance", "Performance"], ["network", "Network"], ["errors", "Errors"], ["system", "System"], ["deployments", "Deployments"],
   ];
+  // one 24x24 stroke path per section, drawn like the other sidebar icons
+  const SECTION_ICONS = {
+    overview: "M4 4h7v7H4zM13 4h7v4h-7zM13 11h7v9h-7zM4 14h7v6H4z",
+    tokens: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9 9h6M12 9v7",
+    performance: "M13 3L5 14h6l-1 7 8-11h-6z",
+    network: "M3 12h4l3-7 4 14 3-7h4",
+    errors: "M12 3l10 18H2zM12 10v5M12 18v.01",
+    system: "M4 5h16v10H4zM8 20h8M12 15v5",
+    deployments: "M12 3v12M7 8l5-5 5 5M4 19h16",
+  };
   const DAY = 86400000;
   // KPI cards of the network section: metric id, label, unit, whether lower is better (null: no judgement)
   const NET_KPIS = [
@@ -21,6 +31,8 @@
   ];
   const NET_CHARTS = ["net_bytes_request", "net_requests", "net_latency", "net_encoding", "net_bytes_turn", "net_reads", "net_rss", "net_cpu"];
   // window choices: "<kind>:<days>"; kinds last (ends now) and prev (the same length just before)
+  // single-period choices of the network timeline: "<kind>:<days>" like the windows below
+  const NET_PERIODS = [["last:1", "Last 24 hours"], ["last:7", "Last 7 days"], ["last:30", "Last 30 days"], ["last:90", "Last 90 days"]];
   const NET_WINDOWS = [["last:7", "Last 7 days"], ["prev:7", "Previous 7 days"], ["last:1", "Last 24 hours"], ["prev:1", "Previous 24 hours"], ["last:30", "Last 30 days"], ["prev:30", "Previous 30 days"]];
   const RANGES = [["7d", "7 days"], ["30d", "30 days"], ["90d", "90 days"], ["1y", "1 year"]];
 
@@ -133,7 +145,7 @@
     return { available: true, text: kpi.text };
   }
 
-  const api = { kpiDisplay, SECTIONS, KIND_WORDS, markerRows, RANGES, NET_WINDOWS, NET_KPIS, NET_CHARTS, dashboardUrl, formatCell, resolveWindow, compareUrl, spanOf, formatValue, kpiView, cachedJson };
+  const api = { kpiDisplay, SECTIONS, KIND_WORDS, markerRows, RANGES, NET_WINDOWS, NET_PERIODS, SECTION_ICONS, NET_KPIS, NET_CHARTS, dashboardUrl, formatCell, resolveWindow, compareUrl, spanOf, formatValue, kpiView, cachedJson };
 
   // Subtitle clauses that carry a number: the pattern reads the server's English text, the template is the translated sentence.
   api.SUBTITLE_CLAUSES = [
@@ -178,7 +190,7 @@
     let section = "overview";
     let ticket = 0;
     const cache = new Map();                 // url -> {etag, body} for the conditional requests of the network section
-    const net = { a: "prev:7", b: "last:7", overlay: false, markers: new Map() };   // chosen windows and the deployments seen so far (at -> label)
+    const net = { period: "last:7", compare: false, a: "prev:7", b: "last:7", overlay: false, markers: new Map() };   // chosen windows and the deployments seen so far (at -> label)
 
     function el(tag, className, text) {
       const node = document.createElement(tag);
@@ -198,19 +210,51 @@
       const nav = $("dashboard-nav");
       nav.replaceChildren();
       for (const [id, label] of SECTIONS) {
-        const button = el("button", "", tr(label));
+        const button = el("button", id === section ? "active" : "");
         button.type = "button";
-        button.setAttribute("aria-pressed", String(id === section));
-        button.addEventListener("click", () => { section = id; paintNav(); load(); });
+        button.dataset.section = id;
+        if (id === section) button.setAttribute("aria-current", "page");
+        button.append(svgIcon(SECTION_ICONS[id]), el("span", "", tr(label)));
+        button.addEventListener("click", () => select(id));
         nav.append(button);
       }
+      $("dashboard-title").textContent = tr(SECTIONS.find(([id]) => id === section)[1]);
     }
 
+    // a new section: the title and the selection change at once, the view goes to the top and shows placeholders until the data comes
+    function select(id) {
+      if (id === section && !view.hidden) return;
+      section = id;
+      paintNav();
+      syncFilters();
+      view.scrollTop = 0;
+      load("switch");
+    }
+
+    function skeleton() {
+      const body = $("dashboard-body");
+      body.replaceChildren();
+      const kpis = el("div", "dash-kpis dash-skeleton");
+      for (let i = 0; i < 4; i += 1) kpis.append(el("div", "dash-kpi dash-skel-box"));
+      const grid = el("div", "dash-grid dash-skeleton");
+      for (let i = 0; i < 4; i += 1) grid.append(el("div", "dash-card dash-skel-chart"));
+      body.append(kpis, grid);
+    }
+
+    function busy(on) {
+      $("dashboard-stage").classList.toggle("loading", on);
+      $("dashboard-body").setAttribute("aria-busy", String(on));
+      $("dashboard-loading").hidden = !on;
+    }
+
+    let filtersTicket = 0;
     async function paintFilters() {
+      const mineFilters = ++filtersTicket;
       const user = $("dashboard-user");
       user.replaceChildren(option("", tr("All users"), !filters.user));
       let list = [];
       try { list = await users(); } catch { list = []; }
+      if (mineFilters !== filtersTicket) return;
       for (const item of list) if (item.id) user.append(option(item.id, item.name || item.id, item.id === filters.user));
       const range = $("dashboard-range");
       range.replaceChildren(...RANGES.map(([id, label]) => option(id, tr(label), id === filters.range)));
@@ -394,7 +438,8 @@
       return svg;
     }
 
-    function windowOptions() {
+    function windowOptions(key) {
+      if (key === "period") return NET_PERIODS.map(([id, label]) => [id, tr(label)]);
       const list = NET_WINDOWS.map(([id, label]) => [id, tr(label)]);
       const marks = [...net.markers].sort((x, y) => (x[0] < y[0] ? 1 : -1)).slice(0, 8);
       for (const [at, label] of marks) {
@@ -406,8 +451,8 @@
     function windowSelect(key, labelText) {
       const label = el("label");
       const select = el("select");
-      for (const [id, text] of windowOptions()) select.append(option(id, text, id === net[key]));
-      select.addEventListener("change", () => { net[key] = select.value; load(); });
+      for (const [id, text] of windowOptions(key)) select.append(option(id, text, id === net[key]));
+      select.addEventListener("change", () => { net[key] = select.value; load("same"); });
       label.append(el("span", "", labelText), select);
       return label;
     }
@@ -446,30 +491,45 @@
       return tr("{label}: {samples} samples, {covered}", { label, samples: win.samples.toLocaleString("en"), covered });
     }
 
-    function paintNetwork(compare, data) {
-      const body = $("dashboard-body");
-      body.replaceChildren();
-      for (const win of Object.values(compare.windows)) for (const marker of win.markers) net.markers.set(marker.at, marker.label);
-      for (const chart of data.charts) for (const marker of chart.spec.markers || []) net.markers.set(marker.at, marker.label);
+    // the period bar of the network section: the period, and the opt-in switch to two compared periods
+    function netBar(body) {
+      for (const [key, label] of net.compare ? [["a", "Window A"], ["b", "Window B"]] : [["period", "Period"]]) body.append(windowSelect(key, tr(label)));
+      return body;
+    }
+
+    function netBarHead() {
       const bar = el("div", "dash-net-bar");
-      const mode = el("label");
-      const modeSelect = el("select");
-      modeSelect.append(option("timeline", tr("Timeline"), !net.overlay), option("overlay", tr("Overlay A and B"), net.overlay));
-      modeSelect.addEventListener("change", () => { net.overlay = modeSelect.value === "overlay"; load(); });
-      mode.append(el("span", "", tr("Charts")), modeSelect);
-      bar.append(windowSelect("a", tr("Window A")), windowSelect("b", tr("Window B")), mode, el("p", "dash-net-note", tr("Comparable activity, dashboard excluded")));
-      body.append(bar);
-      const rows = new Map(compare.metrics.map((row) => [row.id, row]));
-      const kpis = el("div", "dash-kpis");
-      const cards = NET_KPIS.filter(([id]) => rows.has(id)).map((kpi) => netKpiCard(kpi, rows));
-      kpis.append(...cards);
-      body.append(kpis);
+      const toggle = el("label", "dash-net-toggle");
+      const box = el("input");
+      box.type = "checkbox";
+      box.checked = net.compare;
+      box.addEventListener("change", () => { net.compare = box.checked; load("same"); });
+      toggle.append(box, el("span", "", tr("Compare two periods")));
+      netBar(bar);
+      if (net.compare) {
+        const mode = el("label");
+        const modeSelect = el("select");
+        modeSelect.append(option("timeline", tr("Timeline"), !net.overlay), option("overlay", tr("Overlay A and B"), net.overlay));
+        modeSelect.addEventListener("change", () => { net.overlay = modeSelect.value === "overlay"; load("same"); });
+        mode.append(el("span", "", tr("Charts")), modeSelect);
+        bar.append(mode);
+      }
+      bar.append(toggle, el("p", "dash-net-note", tr("Comparable activity, dashboard excluded")));
+      return bar;
+    }
+
+    function collectMarkers(compare, data) {
+      for (const win of Object.values(compare?.windows || {})) for (const marker of win.markers) net.markers.set(marker.at, marker.label);
+      for (const chart of data.charts) for (const marker of chart.spec.markers || []) net.markers.set(marker.at, marker.label);
+    }
+
+    function netCharts(body, data) {
       const grid = el("div", "dash-grid dash-net-grid");
       const byId = new Map(data.charts.map((chart) => [chart.spec.id, chart]));
-      // only what the server returned: the chosen charts, or its own empty chart when the windows hold no samples
+      // only what the server returned: the chosen charts, or its own empty chart when the period holds no samples
       const wanted = NET_CHARTS.map((id) => byId.get(id)).filter(Boolean);
-      const drawn = (wanted.length ? wanted : data.charts).map(netChartCard);
-      grid.append(...drawn);
+      const shown = wanted.length ? wanted : data.charts;
+      grid.append(...shown.map(netChartCard));
       body.append(grid);
       for (const table of data.tables || []) {
         const card = el("section", "dash-card");
@@ -477,21 +537,51 @@
         card.append(el("h3", "dash-card-title", title), dataTable(table.columns, table.rows));
         body.append(card);
       }
+    }
+
+    function paintNetwork(compare, data) {
+      const body = $("dashboard-body");
+      body.replaceChildren();
+      collectMarkers(compare, data);
+      body.append(netBarHead());
+      const kpis = el("div", "dash-kpis");
+      if (compare) {
+        const rows = new Map(compare.metrics.map((row) => [row.id, row]));
+        const known = NET_KPIS.filter(([id]) => rows.has(id));
+        kpis.append(...known.map((kpi) => netKpiCard(kpi, rows)));
+      } else {
+        const byId = new Map(data.kpis.map((kpi) => [kpi.id, kpi]));
+        const known = NET_KPIS.filter(([id]) => byId.has(id));
+        kpis.append(...known.map(([id, label]) => kpiCard({ ...byId.get(id), label })));
+      }
+      body.append(kpis);
+      netCharts(body, data);
       const foot = el("p", "dash-net-foot");
-      foot.append(coverageText(tr("Window A"), compare.windows.a), el("br"), coverageText(tr("Window B"), compare.windows.b), el("br"),
-        tr("HTTP bodies after compression, headers and TLS excluded"));
+      if (compare) foot.append(coverageText(tr("Window A"), compare.windows.a), el("br"), coverageText(tr("Window B"), compare.windows.b), el("br"));
+      foot.append(tr("HTTP bodies after compression, headers and TLS excluded"));
       body.append(foot);
     }
 
     async function loadNetwork(mine) {
       const now = Date.now();
+      const get = (url) => cachedJson(cache, url, conditional);
+      if (!net.compare) {
+        // one period, one request: the timeline never asks for the comparison
+        const [start, end] = resolveWindow(net.period, now);
+        const data = await get(dashboardUrl("network", { start, end }, theme()));
+        if (mine !== ticket) return;
+        busy(false);
+        $("dashboard-status").textContent = "";
+        paintNetwork(null, data);
+        return;
+      }
       const a = resolveWindow(net.a, now), b = resolveWindow(net.b, now);
       const [start, end] = spanOf(a, b);
-      const get = (url) => cachedJson(cache, url, conditional);
       const [compare, data] = await Promise.all([
         get(compareUrl(a, b)), get(dashboardUrl("network", { start, end, a, b, overlay: net.overlay }, theme())),
       ]);
       if (mine !== ticket) return;
+      busy(false);
       $("dashboard-status").textContent = "";
       paintNetwork(compare, data);
     }
@@ -519,23 +609,27 @@
       const network = section === "network";
       $("dashboard-range").closest("label").hidden = network;
       const user = $("dashboard-user");
-      user.disabled = network;
-      user.title = network ? tr("Network samples are not recorded per user") : "";
+      user.closest("label").hidden = network;   // its samples carry no user: the filter does not apply
     }
 
-    async function load() {
+    // kind "switch": a new section, placeholders at once; anything else keeps the old content, dimmed, until the answer comes
+    async function load(kind = "same") {
       const mine = ++ticket;
       $("dashboard-error").textContent = "";
       $("dashboard-status").textContent = tr("Loading…");
+      if (kind === "switch") { skeleton(); busy(false); } else busy(true);
       try {
         syncFilters();
         if (section === "network") return await loadNetwork(mine);
         const data = await request(dashboardUrl(section, filters, theme()));
         if (mine !== ticket) return;
+        busy(false);
         $("dashboard-status").textContent = "";
         paint(data);
       } catch (err) {
         if (mine !== ticket) return;
+        busy(false);
+        if (kind === "switch") $("dashboard-body").replaceChildren();
         $("dashboard-status").textContent = "";
         $("dashboard-error").textContent = err.message;
       }
@@ -546,8 +640,8 @@
     $("dashboard-refresh").addEventListener("click", load);
 
     return {
-      show() { view.hidden = false; paintNav(); paintFilters(); load(); },
-      hide() { view.hidden = true; ticket += 1; },
+      show() { view.hidden = false; paintNav(); paintFilters(); view.scrollTop = 0; load("switch"); },
+      hide() { view.hidden = true; ticket += 1; busy(false); },
       relabel() { paintNav(); paintFilters(); },
     };
   };

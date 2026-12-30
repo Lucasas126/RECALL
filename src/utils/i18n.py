@@ -717,6 +717,8 @@ _SPANISH = {
     "Restart": "Reinicio",
     "Unproven build": "Build sin verificar",
     "Timeline": "Línea de tiempo",
+    "Compare two periods": "Comparar dos periodos",
+    "Last 90 days": "Últimos 90 días",
     "Overlay A and B": "Superponer A y B",
     "Charts": "Gráficas",
     "Window B": "Ventana B",

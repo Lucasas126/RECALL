@@ -58,6 +58,7 @@
         <button id="new-disposable-chat" type="button" class="primary" title="New disposable chat" aria-label="New disposable chat"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></button>
       </div>
       <button id="agent-new" type="button" class="primary" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg> <span id="agent-new-label">New agent</span></button>
+      <nav id="dashboard-nav" class="dash-side" aria-label="Dashboard sections" hidden></nav>
       <ul id="chat-list"></ul>
       <ul id="agent-list" hidden></ul>
       <p id="notify-hint" class="model-note" role="status" hidden></p>
@@ -197,7 +198,6 @@
         <header class="dash-head">
           <button class="nav-toggle" type="button" aria-controls="sidebar" aria-expanded="false" title="Menu" aria-label="Menu"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
           <h2 id="dashboard-title">Dashboard</h2>
-          <nav id="dashboard-nav" class="dash-nav" aria-label="Dashboard sections"></nav>
           <div class="dash-filters">
             <label><span id="dashboard-user-label">User</span><select id="dashboard-user"></select></label>
             <label><span id="dashboard-range-label">Period</span><select id="dashboard-range"></select></label>
@@ -205,8 +205,11 @@
           </div>
         </header>
         <p id="dashboard-error" class="error" role="alert"></p>
-        <p id="dashboard-status" class="model-note" role="status"></p>
-        <div id="dashboard-body"></div>
+        <p id="dashboard-status" class="sr-only" role="status"></p>
+        <div id="dashboard-stage">
+          <div id="dashboard-body" aria-live="off"></div>
+          <div id="dashboard-loading" hidden aria-hidden="true"><span class="dash-spinner"></span></div>
+        </div>
       </section>
       <section id="agents-view" hidden>
         <button class="nav-toggle" type="button" aria-controls="sidebar" aria-expanded="false" title="Menu" aria-label="Menu"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
