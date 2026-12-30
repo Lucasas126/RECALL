@@ -191,3 +191,20 @@ test("every section has an icon and the network timeline offers single periods",
   const url = D.dashboardUrl("network", { start: "2026-12-01T00:00:00.000Z", end: "2026-12-08T00:00:00.000Z" }, "dark");
   assert.doesNotMatch(url, /a_start|overlay/);
 });
+
+test("a provider and model label translates the provider only and keeps the two sides apart", () => {
+  const es = { "Anthropic": "Anthropic", "OpenRouter": "OpenRouter", "model not recorded": "modelo no registrado" };
+  const tr = (text) => { if (!(text in es)) throw new Error("missing"); return es[text]; };
+  assert.equal(D.translateText("Anthropic \u00b7 sonnet-x", tr), "Anthropic \u00b7 sonnet-x");
+  assert.equal(D.translateText("Anthropic \u00b7 model not recorded", tr), "Anthropic \u00b7 modelo no registrado");
+  assert.equal(D.translateText("OpenRouter \u00b7 sonnet-x", tr), "OpenRouter \u00b7 sonnet-x");
+  assert.notEqual(D.translateText("Anthropic \u00b7 sonnet-x", tr), D.translateText("OpenRouter \u00b7 sonnet-x", tr));
+});
+
+test("a table cell translates fixed words and keeps recorded names", () => {
+  const es = { "Cache read + write": "Lectura + escritura", "Previous input (proxy)": "Entrada anterior" };
+  const tr = (text) => { if (!(text in es)) throw new Error("missing"); return es[text]; };
+  assert.equal(D.cellText("Cache read + write", tr), "Lectura + escritura");
+  assert.equal(D.cellText("Cache read + write and Previous input (proxy)", tr), "Lectura + escritura + Entrada anterior");
+  assert.equal(D.cellText("vendor/model-x", tr), "vendor/model-x");
+});

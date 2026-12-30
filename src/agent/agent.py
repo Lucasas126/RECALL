@@ -11,8 +11,9 @@ from typing import Any, Callable, Iterator, Optional, Union
 import src.providers.openrouter  # noqa: F401  (registers the openrouter provider)
 import src.providers.ollama  # noqa: F401  (registers the ollama provider)
 from src.config.model_refs import CLAUDE_SUBSCRIPTION, OPENROUTER, is_claude_subscription, is_subscription, prefix_of, provider_of
+from src.observability.cache_chain import CacheChain
 from src.observability.model_calls import calls_as, observed
-from src.observability.records import TOOL_KIND_MCP, CallFunction, StepKind, StepOutcome
+from src.observability.records import TOOL_KIND_MCP, CacheClass, CallFunction, StepKind, StepOutcome
 from src.observability.steps import record_step
 from src.providers.routing import provider_for
 from src.agent import usage
@@ -252,6 +253,8 @@ class Agent:
         # a disposable chat (decided by its stored flag) cannot change the agent's persistent state
         # the hidden chat of a subagent task is also disposable and carries its grant and worker prompt (stored mark)
         self._disposable, self._task = self._chat_kind(chat_id)
+        # prompt-cache retention of this agent's active chat, in memory only (see `observability/cache_chain.py`)
+        self._cache_chain = CacheChain()
         # called with (input tokens, output tokens) after each model call; the task manager's token watchdog
         self.usage_hook: Callable[[int, int], None] | None = None
         self.speaker: str | None = None  # space agents: the member whose message this turn answers (USER.md section)
@@ -360,6 +363,7 @@ class Agent:
         effort = conversations.reasoning_effort_selection(chat_id)
         self.config.reasoning_effort = effort.effort if effort is not None else self._default_reasoning_effort
         self.chat_id = chat_id
+        self._cache_chain.clear()  # another conversation: no call of the previous one is a baseline
         # real input tokens of the current context (seeded on load, updated each turn)
         self._ctx_input_tokens: Optional[int] = None
         # previous usage breakdown, to compute per-category turn deltas
@@ -519,9 +523,27 @@ class Agent:
         self._mcp_notes = toolset.notes
         self.messages[0] = {"role": "system", "content": self._system_prompt()}
 
-    def _model_call(self):
-        """Attribute the next provider call to this chat's user: a subagent task's worker or a chat turn."""
-        return calls_as(self.config.user_id, CallFunction.TASK_WORKER if self._task is not None else CallFunction.CHAT_TURN)
+    def _tools_fingerprint(self, tools: list[dict] | None) -> int | None:
+        """In-memory fingerprint of the tool definitions one call sends (never stored, only compared).
+
+        None when it cannot be computed: the cache measurement then treats the call as not comparable. It never
+        raises, so a tool definition that cannot be serialised cannot break a model call."""
+        if tools is None:
+            return 0
+        try:
+            return hash(json.dumps(tools, sort_keys=True, default=str))
+        except Exception as exc:  # noqa: BLE001 - measuring must never break a call
+            log_event(logger, logging.DEBUG, "agent.cache.fingerprint_failed", user_id=self.config.user_id, error_type=type(exc).__name__)
+            return None
+
+    def _model_call(self, tools: list[dict] | None = None):
+        """Attribute the next provider call to this chat's user: a subagent task's worker or a chat turn.
+
+        The call also measures prompt-cache retention against the previous call of this chat (in memory)."""
+        return calls_as(
+            self.config.user_id, CallFunction.TASK_WORKER if self._task is not None else CallFunction.CHAT_TURN,
+            chain=self._cache_chain, tools_key=self._tools_fingerprint(tools),
+        )
 
     def _embeddings_provider(self) -> LLMProvider:
         return embeddings_provider(self.config, self._base_provider)
@@ -630,6 +652,9 @@ class Agent:
         if not self.config.has_memory and not continuation:
             self.messages = [{"role": "system", "content": self._system_prompt()}]
             self._truncated = False
+            self._cache_chain.reset(CacheClass.AFTER_CONTEXT_RESET)
+        if not continuation:
+            self._cache_chain.begin_turn()
         self._assoc_suggestion = None
         self._assoc_match_count = 0
         self._assoc_fragments: list[dict] = []  # structured hits shown to the user, see associative.RecallResult
@@ -805,7 +830,7 @@ class Agent:
                             stack.enter_context(cancellation._link(call_token))
                             job.attach(call_token, cut_ok)
                             stack.callback(job.detach)
-                        with self._model_call():
+                        with self._model_call(tools):
                             started = self.provider.invoke(
                                 context, self.config.models.chat,
                                 stream=True, reasoning=self.config.reasoning,
@@ -937,6 +962,7 @@ class Agent:
         channel, author = item.get("channel"), item.get("author")
         extra_author = {"author": author} if author else {}
         turn = self._log_turn("user", content, ts=ts, **dict(item.get("meta") or {}, channel=channel, **extra_author))
+        self._cache_chain.begin_turn()
         self.messages.append({"role": "user", "content": self._stamped(content, ts, channel, author)})
         # `media` (references, as history returns them) and `index` (the turn's stored position) let a page draw the turn
         # like the saved chat does, and recognise it when it already drew it from the saved chat
@@ -1017,7 +1043,7 @@ class Agent:
             elif warning := _hops_warning(hop, max_hops):
                 context = context + [{"role": "system", "content": warning}]
             model_started_at = perf_counter()
-            with self._model_call():
+            with self._model_call(tools):
                 result = self.provider.invoke(
                     context, self.config.models.chat,
                     stream=False, reasoning=self.config.reasoning,
@@ -1586,6 +1612,7 @@ class Agent:
         self.messages = [self.messages[0], *tail]
         self._summary = summary
         self._truncated = False
+        self._cache_chain.reset(CacheClass.AFTER_COMPACTION)
         self._ctx_input_tokens = after
         self._prev_breakdown = None
         self._log_turn(compaction.COMPACTION_ROLE, summary, **compaction.record(result, covers))
@@ -1614,6 +1641,7 @@ class Agent:
         if cut is not None:
             self.messages = [self.messages[0], *self.messages[cut.start:]]
             self._truncated = True
+            self._cache_chain.reset(CacheClass.AFTER_CONTEXT_RESET)
             self._ctx_input_tokens = None
             log_event(logger, logging.WARNING, "agent.context.cut", user_id=self.config.user_id)
 

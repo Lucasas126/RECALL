@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Final, Iterator
 
 from src.observability.records import (
-    CallFunction, CallOutcome, ContentEncoding, HttpMeasurement, HttpMethod, ModelCallRecord, ModelProvider,
+    CacheBasis, CacheClass, CacheStep, CallFunction, CallOutcome, ContentEncoding, HttpMeasurement, HttpMethod, ModelCallRecord, ModelProvider,
     ProcessSample, ReplyRecord, RouteGroup, StepKind, StepOutcome, StepRecord, TrafficKind,
     TurnChannel, TurnOutcome, TurnRecord,
 )
@@ -164,6 +164,16 @@ MIGRATIONS: Final[tuple[tuple[str, ...], ...]] = (
         )""",
         "CREATE INDEX replies_at ON replies (at)",
         "CREATE INDEX replies_run_at ON replies (run_id, at)",
+    ),
+    (
+        # Prompt-cache retention of chat calls. NULL means unknown or not applicable, never zero. A closed class and
+        # numbers only: no link to a previous row, no chat or user identity beyond user_id, no content.
+        "ALTER TABLE model_calls ADD COLUMN cache_write_tokens INTEGER",
+        "ALTER TABLE model_calls ADD COLUMN cache_prior_tokens INTEGER",
+        "ALTER TABLE model_calls ADD COLUMN cache_basis TEXT",
+        "ALTER TABLE model_calls ADD COLUMN cache_class TEXT",
+        "ALTER TABLE model_calls ADD COLUMN cache_step TEXT",
+        "ALTER TABLE model_calls ADD COLUMN cache_gap_s REAL",
     ),
 )
 SCHEMA_VERSION: Final = len(MIGRATIONS)
@@ -465,7 +475,8 @@ class ObservabilityStore:
     # -------------------------------------------------------------- model calls
     _CALL_COLUMNS = (
         "run_id, at, user_id, function, provider, model, outcome, duration_ms, input_tokens, output_tokens,"
-        " cached_tokens, reasoning_tokens, cost_usd, ttft_ms, error_type"
+        " cached_tokens, reasoning_tokens, cost_usd, ttft_ms, error_type, cache_write_tokens, cache_prior_tokens,"
+        " cache_basis, cache_class, cache_step, cache_gap_s"
     )
 
     def insert_model_calls(self, calls: Sequence[ModelCallRecord]) -> int:
@@ -475,6 +486,10 @@ class ObservabilityStore:
                 c.run_id, float(c.at), c.user_id, c.function.value, c.provider.value, c.model, c.outcome.value,
                 c.duration_ms, c.input_tokens, c.output_tokens, c.cached_tokens, c.reasoning_tokens,
                 None if c.cost_usd is None else float(c.cost_usd), c.ttft_ms, c.error_type,
+                c.cache_write_tokens, c.cache_prior_tokens, None if c.cache_basis is None else c.cache_basis.value,
+                None if c.cache_class is None else c.cache_class.value,
+                None if c.cache_step is None else c.cache_step.value,
+                None if c.cache_gap_s is None else float(c.cache_gap_s),
             )
             for c in calls
         ]
@@ -482,7 +497,7 @@ class ObservabilityStore:
             return 0
         with self._write() as conn:
             conn.executemany(
-                f"INSERT INTO model_calls ({self._CALL_COLUMNS}) VALUES ({', '.join('?' * 15)})", rows
+                f"INSERT INTO model_calls ({self._CALL_COLUMNS}) VALUES ({', '.join('?' * 21)})", rows
             )
         return len(rows)
 
@@ -502,7 +517,9 @@ class ObservabilityStore:
             rows = conn.execute(query + " ORDER BY id", args).fetchall()
         return [
             ModelCallRecord(
-                r[0], r[1], r[2], CallFunction(r[3]), ModelProvider(r[4]), r[5], CallOutcome(r[6]), *r[7:]
+                r[0], r[1], r[2], CallFunction(r[3]), ModelProvider(r[4]), r[5], CallOutcome(r[6]), *r[7:15],
+                r[15], r[16], None if r[17] is None else CacheBasis(r[17]),
+                None if r[18] is None else CacheClass(r[18]), None if r[19] is None else CacheStep(r[19]), r[20],
             )
             for r in rows
         ]

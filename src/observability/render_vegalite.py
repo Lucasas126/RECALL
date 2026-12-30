@@ -145,6 +145,8 @@ def to_vegalite(spec: dict) -> dict:
         return _empty_vl(spec)
     time = spec["x"]["type"] == "time"
     x_enc = {"field": "x", "type": "temporal" if time else "nominal", "axis": _x_axis(spec, time)}
+    if not time:  # categories keep the order the backend sent (a histogram is ordered by value, not alphabetically)
+        x_enc["sort"] = list(dict.fromkeys(p[0] for s in spec["series"] for p in s["points"]))
     if time and spec["x"].get("relative"):
         x_enc["scale"] = {"type": "utc"}
     stack = spec["y"].get("stack", "none")
@@ -155,7 +157,12 @@ def to_vegalite(spec: dict) -> dict:
         y_enc["stack"] = "zero"
     else:
         y_enc["stack"] = None
-    color = {"field": "series", "type": "nominal", "legend": {"title": None, "orient": "bottom", "columns": 2, "symbolSize": 90, "padding": 6},
+    longest = max((len(s["label"]) for s in spec["series"]), default=0)
+    # a long qualified label ("Provider · model") gets a column of its own and is never cut: the whole text is the point
+    legend = {"title": None, "orient": "bottom", "columns": 1 if longest > 24 else 2, "symbolSize": 90, "padding": 6}
+    if longest > 24:
+        legend["labelLimit"] = 0
+    color = {"field": "series", "type": "nominal", "legend": legend,
              "sort": [s["label"] for s in spec["series"]], "scale": {"domain": [s["label"] for s in spec["series"]]}}
     mark_type = _MARK[spec["kind"]]
     mark = {"type": mark_type, "tooltip": False}

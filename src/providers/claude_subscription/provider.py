@@ -342,15 +342,17 @@ def _usage(native_usage: dict | None, result: dict | None, admission: Admission)
     """OpenAI-style usage with Anthropic cache fields; the CLI's cost is a list-price estimate, not a charge."""
     if not isinstance(native_usage, dict) or not isinstance(native_usage.get("input_tokens"), int):
         return None
-    read = native_usage.get("cache_read_input_tokens") or 0
-    written = native_usage.get("cache_creation_input_tokens") or 0
-    prompt = native_usage["input_tokens"] + read + written
+    read = native_usage.get("cache_read_input_tokens")
+    written = native_usage.get("cache_creation_input_tokens")
+    prompt = native_usage["input_tokens"] + (read or 0) + (written or 0)
+    # a cache figure the CLI did not report stays absent (unknown), it is not turned into a reported 0
+    cache = {name: value for name, value in (("cached_tokens", read), ("cache_write_tokens", written)) if value is not None}
     completion = native_usage.get("output_tokens") or 0
     return {
         "prompt_tokens": prompt,
         "completion_tokens": completion,
         "total_tokens": prompt + completion,
-        "prompt_tokens_details": {"cached_tokens": read, "cache_write_tokens": written},
+        "prompt_tokens_details": cache,
         "provider": "claude_subscription",
         "list_price_estimate_usd": (result or {}).get("total_cost_usd"),
         "admission": {

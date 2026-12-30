@@ -226,3 +226,24 @@ class AxisAndSubtitleTests(unittest.TestCase):
         from src.observability.render_vegalite import render
         svg = render(self.spec(subtitle="x " * 60), "dark")
         self.assertIn("<svg", svg)
+
+
+class CategoryOrderTests(unittest.TestCase):
+    def test_category_axis_keeps_the_order_sent_not_alphabetical(self):
+
+
+        pts = [["<50%", 1], ["50-80%", 2], ["80-95%", 3], ["95-99%", 4], ["99-100%", 5]]
+        spec = make_chart("h", "Histogram", "bar", "category", "count", [{"key": "n", "label": "Calls", "points": pts}])
+        vl = to_vegalite(spec)
+        enc = vl["layer"][0]["encoding"] if "layer" in vl else vl["encoding"]
+        self.assertEqual(enc["x"]["sort"], [p[0] for p in pts])
+
+    def test_long_qualified_labels_get_an_uncut_legend(self):
+
+
+        label = "OpenAI \u00b7 gpt-5.4-codex-long-model-id"
+        spec = make_chart("l", "Lines", "line", "time", "percent", [{"key": "k", "label": label, "points": [["2026-12-01T00:00:00+00:00", 1]]}])
+        vl = to_vegalite(spec)
+        enc = (vl["layer"][0] if "layer" in vl else vl)["encoding"]
+        self.assertEqual(enc["color"]["legend"]["labelLimit"], 0)
+        self.assertEqual(enc["color"]["legend"]["columns"], 1)
