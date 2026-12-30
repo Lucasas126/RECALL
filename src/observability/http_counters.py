@@ -41,6 +41,8 @@ _TEMPLATE_GROUPS: dict[str, RouteGroup] = {
     "/api/tool-groups": RouteGroup.AGENTS,
     "/api/me": RouteGroup.ACCOUNT,
     "/api/preferences": RouteGroup.ACCOUNT,
+    "/api/events": RouteGroup.ACCOUNT,
+    "/api/events/chats": RouteGroup.CHATS,
     "/api/invitations": RouteGroup.ACCOUNT,
     "/api/levels": RouteGroup.ACCOUNT,
     "/api/localization": RouteGroup.ACCOUNT,
