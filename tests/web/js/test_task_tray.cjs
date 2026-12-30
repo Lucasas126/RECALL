@@ -51,3 +51,11 @@ test("a row awaiting approval stands still and is flagged", () => {
   const [later] = plain(context.taskTrayRows([task(1, "running", waiting)], "a", "c", NOW + 60000));
   assert.equal(later.elapsed, "3m 10s");
 });
+
+test("the Git button shows once a folder was observed, without any project detail in the row", () => {
+  const [none] = plain(context.taskTrayRows([task(1, "running")], "a", "c", NOW));
+  assert.equal(none.hasGit, false);
+  const [seen] = plain(context.taskTrayRows([task(1, "running", { git: { state: "pending", folders: 2 } })], "a", "c", NOW));
+  assert.equal(seen.hasGit, true);
+  assert.equal(JSON.stringify(seen).includes("folders"), false);
+});
