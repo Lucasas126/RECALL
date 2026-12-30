@@ -5,6 +5,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Web: the sidebar section tabs (Chats, Agents, Dashboard) are evenly spaced. The generic button padding used to leave a wider gap after Agents than after Chats; the Agents attention dot now sits at the corner of its label like the Chats one.
 - Claude subscription: the account reminder is also removed when Claude Code appends system messages after the user turn. The reminder diagnostics (log events `account reminder removed/leaked/diagnostics failed`) were removed.
 - Web: the turn rail can be dragged. Press anywhere on the rail (finger or mouse) and drag up or down: the chat moves turn by turn, relative to the turn you started from, with the card following. A tap or click on a mark still jumps on release. A soft accent halo follows the pointer along the right edge, faint on mouse hover and stronger while pressed.
 
