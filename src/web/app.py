@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES
 from starlette.middleware.sessions import SessionMiddleware
 
+from src.utils.charts_render import close_render_worker
 from src.config.agents import AgentConflict, MaxLevelConflict, UnknownApprovalRule
 from src.config.levels import LevelField
 from src.config.favorites import FavoriteModelId, FavoritesError
@@ -454,6 +455,7 @@ def create_app(
         yield
         if observability is not None:
             observability.stop()
+        close_render_worker()
         service.close()
 
     app = FastAPI(title="RECALL", lifespan=lifespan)
