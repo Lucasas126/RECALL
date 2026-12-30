@@ -2344,7 +2344,7 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 @media (max-width: 640px) {
   #dashboard-view { padding: 10px 10px 24px; }
   .dash-filters { margin-left: 0; width: 100%; }
-  .dash-filters label { flex: 1; }
+  .dash-filters label { flex: 1 1 30%; min-width: 0; }
   .dash-filters select { width: 100%; }
   .dash-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dash-kpi { padding: 10px 12px; }
