@@ -246,7 +246,7 @@ class ProcessRegistry:
             try:
                 callback(dict(record))
             except Exception:  # a hook must never fail the start
-                logger.exception("process start hook failed")
+                logger.error("processes.start_hook_failed", exc_info=True)
         return dict(record)
 
     def _pump(self, record: dict, live: _Live) -> None:

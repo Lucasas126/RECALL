@@ -67,6 +67,7 @@ AGENT_EVENTS = (
 )
 
 TERMINAL_EVENTS = (
+    "terminal.approval.change_callback_failed",
     "terminal.approval.deliver_failed",
     "terminal.approval.explain_failed",
     "terminal.approval.explanation_deliver_failed",
@@ -98,6 +99,7 @@ TERMINAL_EVENTS = (
     "processes.finish_hook_failed",
     "processes.remote_stop_failed",
     "processes.seen_hook_failed",
+    "processes.start_hook_failed",
 )
 
 OBSERVABILITY_EVENTS = (
@@ -278,6 +280,7 @@ WEB_EVENTS = (
     "web.preferences.failed",
     "web.profile_picture.failed",
     "web.reply.failed",
+    "web.reply.stored_state_unreadable",
 )
 
 CORE_EVENTS = (

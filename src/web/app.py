@@ -424,7 +424,7 @@ def _event_stream(
         try:
             stored = {"stored": outcome()}
         except Exception:
-            logger.warning("could not read the stored state of %s/%s/%s for the end of the reply", user_id, agent_id, chat_id, exc_info=True)
+            log_event(logger, logging.WARNING, "web.reply.stored_state_unreadable", user_id=user_id, exc_info=True)
     yield _sse("done", stored, generation_id)
 
 

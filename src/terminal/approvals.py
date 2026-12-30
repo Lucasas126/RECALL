@@ -190,7 +190,7 @@ class ApprovalBroker:
         try:
             self.on_change(user_id, agent_id, chat_id)
         except Exception:
-            logger.exception("approval change callback failed")
+            logger.error("terminal.approval.change_callback_failed", exc_info=True)
 
     def _timeout_for(self, user_id: str) -> float:
         """The card timeout for this user in seconds: their own choice (0 = never expires) or the installation default."""
