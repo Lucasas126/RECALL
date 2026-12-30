@@ -49,8 +49,9 @@ class _Scan:
         self.rows = [dict(zip(names, row)) for row in cur.fetchall()]
         self.durations: dict[tuple[int, int, int], list[float]] = defaultdict(list)
         if self.rows:  # the second pass is skipped for an empty window
-            for b, dep, st, d in conn.execute(
-                "SELECT CAST((s.at - :origin) / :size AS INTEGER), COALESCE(r.deployment_id, 0), s.stream, s.duration_s" + _FROM, params):
+            cur = conn.execute(
+                "SELECT CAST((s.at - :origin) / :size AS INTEGER), COALESCE(r.deployment_id, 0), s.stream, s.duration_s" + _FROM, params)
+            for b, dep, st, d in cur.fetchall():
                 self.durations[(b, dep, st)].append(d)
 
     @staticmethod
