@@ -15,7 +15,7 @@ from src.migrations.state import STATE_FILE
 
 LEGACY_PREFS = json.dumps({"accent": "gold", "background_color": "#101010"}) + "\n"
 LEGACY_AGENT = "id: nova\ndream:\n  enabled: false\n  daily_at: '22:00'\n"
-HELD_TASK = json.dumps({"id": "a1b2c3d4e5f6", "status": "done", "created_at": "2026-01-01T10:00:00+00:00", "wake": {"state": "held"}}) + "\n"
+HELD_TASK = json.dumps({"id": "a1b2c3d4e5f6", "status": "done", "created_at": "2026-01-01T10:00:00+00:00", "parent": {"agent_id": "nova", "chat_id": "c1"}, "child": {"agent_id": "nova", "chat_id": None}, "wake": {"state": "held"}}) + "\n"
 
 
 def snapshot(root: Path) -> dict:

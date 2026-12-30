@@ -15,13 +15,19 @@ ID = "0003_tasks_held_to_pending"
 DESCRIPTION = "tasks: wake.state held -> pending"
 
 
+def _text(obj: object, *keys: str) -> bool:
+    return isinstance(obj, dict) and all(isinstance(obj.get(key), str) for key in keys)
+
+
 def _readable(record: object) -> bool:
-    """Frozen copy of what the task store needs to read a record (every writer since the task store wrote these fields):
-    an object with text `id`, `status` and `created_at`, and `wake` absent, null or an object. Anything else the store
-    skips, so the migration leaves it byte for byte as it is."""
+    """Frozen copy of what the task store needs to read a record: an object with text `id`, `status` and `created_at`,
+    a `parent` with text `agent_id` and `chat_id`, a `child` with a text `agent_id` and a text or null `chat_id`, and
+    `wake` absent, null or an object. Anything else the store skips, so the migration leaves it byte for byte."""
     return (
-        isinstance(record, dict)
-        and all(isinstance(record.get(key), str) for key in ("id", "status", "created_at"))
+        _text(record, "id", "status", "created_at")
+        and _text(record["parent"] if "parent" in record else None, "agent_id", "chat_id")
+        and _text(record.get("child"), "agent_id")
+        and isinstance(record["child"].get("chat_id"), (str, type(None)))
         and (record.get("wake") is None or isinstance(record["wake"], dict))
     )
 
