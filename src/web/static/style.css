@@ -606,6 +606,13 @@ details.msg.task-wake { align-self: flex-start; padding: 6px 12px; border-style:
 .task-tray-row .task-steer-form input { flex: 1; min-width: 0; }
 .task-tray-row .task-error { flex: 1 1 100%; margin-top: 0; }
 .task-tray-actions button[hidden], #tasks-tray[hidden] { display: none; }
+#tasks-tray { container-type: inline-size; }
+/* a narrow tray (phone, split pane) keeps the buttons on the row: icons only, the label stays in the tooltip and aria-label */
+@container (max-width: 560px) {
+  .task-tray-actions { flex-wrap: nowrap; gap: 4px; }
+  .task-tray-actions button { padding: 4px 7px; }
+  .task-tray-actions .task-tray-label { display: none; }
+}
 .process-command { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px var(--mono); }
 .process-meta, .process-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .process-stop { padding: 2px 8px; font-size: .85em; }
