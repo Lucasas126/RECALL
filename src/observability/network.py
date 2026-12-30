@@ -18,7 +18,7 @@ from src.observability.process_charts import STOP_COLUMNS, STOP_LABEL, process_c
 from src.observability.process_sampler import DEFAULT_INTERVAL_S
 from src.observability.source import NO_DATA, MetricsFilter, NullSource
 from src.observability.traffic import (
-    PAIRED_COLUMNS, kind_table, reads_series, reads_stats, reads_value, route_table, web_turns, web_turns_by_point,
+    PAIRED_COLUMNS, kind_rows_table, kind_table, reads_series, reads_stats, reads_value, route_rows_table, route_table, web_turns, web_turns_by_point,
 )
 from src.observability.store import ObservabilityStore
 
@@ -29,36 +29,71 @@ _FROM = (
 )
 
 
-def _aggregate(conn, params: dict) -> list[dict]:
-    cur = conn.execute(
-        "SELECT CAST((s.at - :origin) / :size AS INTEGER) AS b, COALESCE(r.deployment_id, 0) AS dep, s.route AS route,"
-        " s.stream AS st, count(*) AS n, total(s.response_bytes) AS bytes, count(s.response_bytes) AS nb,"
-        " total(s.incomplete) AS inc, total(s.status = 304) AS n304, total(s.status >= 400 AND s.status < 500) AS n4,"
-        " total(s.status >= 500) AS n5, count(s.status) AS ns," + PAIRED_COLUMNS + " min(s.at) AS first_at" + _FROM + " GROUP BY b, dep, route, st",
-        params,
-    )
-    names = [c[0] for c in cur.description]
-    return [dict(zip(names, row)) for row in cur.fetchall()]
+class _Scan:
+    """Everything the network section needs from the HTTP samples of one window, from two passes over the rows.
+
+    `rows` are sums per bucket, deployment, route group, stream flag, route template and traffic kind (every figure is a
+    count, a sum, a min or a max, so any coarser grouping is an exact sum of them). `durations` are the raw durations per
+    (bucket, deployment, stream) for the exact nearest-rank percentiles, sorted in place when asked for.
+    """
+
+    def __init__(self, conn, params: dict) -> None:
+        cur = conn.execute(
+            "SELECT CAST((s.at - :origin) / :size AS INTEGER) AS b, COALESCE(r.deployment_id, 0) AS dep, s.route AS route,"
+            " s.stream AS st, s.template AS tpl, s.kind AS tkind, count(*) AS n, total(s.response_bytes) AS bytes,"
+            " count(s.response_bytes) AS nb, max(s.response_bytes) AS big, total(s.incomplete) AS inc,"
+            " total(s.status = 304) AS n304, total(s.status >= 400 AND s.status < 500) AS n4, total(s.status >= 500) AS n5,"
+            " count(s.status) AS ns," + PAIRED_COLUMNS + " min(s.at) AS first_at" + _FROM
+            + " GROUP BY b, dep, route, st, tpl, tkind", params)
+        names = [c[0] for c in cur.description]
+        self.rows = [dict(zip(names, row)) for row in cur.fetchall()]
+        self.durations: dict[tuple[int, int, int], list[float]] = defaultdict(list)
+        if self.rows:  # the second pass is skipped for an empty window
+            for b, dep, st, d in conn.execute(
+                "SELECT CAST((s.at - :origin) / :size AS INTEGER), COALESCE(r.deployment_id, 0), s.stream, s.duration_s" + _FROM, params):
+                self.durations[(b, dep, st)].append(d)
+
+    @staticmethod
+    def _entry(values: list[float]) -> dict:
+        values.sort()
+        n = len(values)
+        return {"n": n, 50: values[_rank(n, 50) - 1], 95: values[_rank(n, 95) - 1]}
+
+    def route_table(self) -> dict:
+        return route_rows_table([(r["tpl"], r["route"] if r["tpl"] is None else "", r["n"], r["nb"], r["bytes"], r["big"])
+                                 for r in self.rows])
+
+    def kind_table(self) -> dict:
+        kinds: dict[str, list] = {}
+        for r in self.rows:
+            acc = kinds.setdefault(r["tkind"] if r["tkind"] is not None else "unclassified", [0, 0.0, 0.0, 0.0])
+            acc[0] += r["n"]
+            acc[1] += r["pn"]
+            acc[2] += r["pre"]
+            acc[3] += r["sent"]
+        return kind_rows_table([(kind, n, pn, pre, sent) for kind, (n, pn, pre, sent) in sorted(kinds.items())])
+
+    def by_bucket(self) -> dict[tuple[int, int, int], dict]:
+        """Exact nearest-rank p50 and p95 per (bucket, deployment, stream flag)."""
+        return {key: self._entry(values) for key, values in self.durations.items()}
+
+    def window(self) -> dict[tuple[int, int, int], dict]:
+        """Exact nearest-rank p50 and p95 over the whole window per stream flag, keyed (-1, -1, stream flag)."""
+        merged: dict[int, list[float]] = defaultdict(list)
+        for (_, _, st), values in self.durations.items():
+            merged[st].extend(values)
+        return {(-1, -1, st): self._entry(values) for st, values in merged.items()}
 
 
-def _percentiles(conn, params: dict, by_bucket: bool) -> dict[tuple[int, int, int], dict[int, float | int]]:
-    """Exact nearest-rank p50 and p95 of the durations, computed from the stored rows inside SQL."""
-    part, sel = ("b, dep, st", "b, dep, st") if by_bucket else ("st", "-1 AS b, -1 AS dep, st")
+def _covered_hours(conn, params: dict) -> int:
+    """Distinct clock hours with at least one sample: one index seek per covered hour instead of a scan of every row."""
     cur = conn.execute(
-        "WITH base AS (SELECT CAST((s.at - :origin) / :size AS INTEGER) AS b, COALESCE(r.deployment_id, 0) AS dep,"
-        f" s.stream AS st, s.duration_s AS d{_FROM}),"
-        f" ranked AS (SELECT b, dep, st, d, row_number() OVER (PARTITION BY {part} ORDER BY d) AS rn,"
-        f" count(*) OVER (PARTITION BY {part}) AS cnt FROM base)"
-        f" SELECT {sel}, cnt, rn, d FROM ranked WHERE rn IN ((cnt * 50 + 99) / 100, (cnt * 95 + 99) / 100)",
-        params,
-    )
-    out: dict[tuple[int, int, int], dict] = {}
-    for b, dep, st, cnt, rn, d in cur.fetchall():
-        entry = out.setdefault((b, dep, st), {"n": cnt})
-        for pct in (50, 95):
-            if rn == _rank(cnt, pct):
-                entry[pct] = d
-    return out
+        "WITH RECURSIVE hrs(h) AS (SELECT (SELECT CAST(min(s.at) / 3600 AS INTEGER) FROM http_samples s"
+        " WHERE s.at >= :start AND s.at < :end AND (:all = 1 OR s.route != 'dashboard'))"
+        " UNION ALL SELECT (SELECT CAST(min(s.at) / 3600 AS INTEGER) FROM http_samples s"
+        " WHERE s.at >= (hrs.h + 1) * 3600 AND s.at < :end AND (:all = 1 OR s.route != 'dashboard'))"
+        " FROM hrs WHERE hrs.h IS NOT NULL) SELECT count(h) FROM hrs", params)
+    return cur.fetchone()[0]
 
 
 class _Group:
@@ -108,18 +143,23 @@ class StoreSource(CallsSections, NullSource):
     def _params(self, start: float, end: float, size: float, origin: float) -> dict:
         return {"start": start, "end": end, "size": size, "origin": origin, "all": self._all}
 
-    def _window_stats(self, conn, start: float, end: float) -> dict:
-        """Window totals and percentiles; `samples` counts are per metric, `values` are null when unknown."""
+    def _window_stats(self, conn, start: float, end: float, scan: _Scan | None = None) -> dict:
+        """Window totals and percentiles; `samples` counts are per metric, `values` are null when unknown.
+
+        `scan` is the window's scan when the caller already has it (any bucket size gives the same totals).
+        """
         span = max(end - start, 1.0)
         params = self._params(start, end, span, start)
+        scan = scan or _Scan(conn, params)
+        params = {**params, "size": span, "origin": start}
         total, builds = _Group(), defaultdict(int)
-        for row in _aggregate(conn, params):
+        for row in scan.rows:
             total.add(row)
             builds[row["dep"]] += row["n"]
-        pcts = _percentiles(conn, params, by_bucket=False)
+        pcts = scan.window()
         http, stream = pcts.get((-1, -1, 0), {"n": 0}), pcts.get((-1, -1, 1), {"n": 0})
         hours = int((end - 1) // 3600 - start // 3600) + 1
-        covered = conn.execute("SELECT count(DISTINCT CAST(s.at / 3600 AS INTEGER))" + _FROM, params).fetchone()[0]
+        covered = _covered_hours(conn, params)
         n_http, n_stream = http["n"], stream["n"]
         reads = reads_stats(conn, params)
         turns = web_turns(conn, start, end)
@@ -183,24 +223,25 @@ class StoreSource(CallsSections, NullSource):
         origin = math.floor(start / size) * size
         params = self._params(start, end, size, origin)
         with self._store.reader() as conn:
-            stats = self._window_stats(conn, start, end)
+            scan = _Scan(conn, params)
+            stats = self._window_stats(conn, start, end, scan)
             if not stats["samples"]:
                 return self._no_data(stats)
             groups: dict[tuple[int, int], _Group] = defaultdict(_Group)
-            for row in _aggregate(conn, params):
+            for row in scan.rows:
                 groups[(row["b"], row["dep"])].add(row)
-            pcts = _percentiles(conn, params, by_bucket=True)
+            pcts = scan.by_bucket()
             markers = self._markers(conn, start, end)
             process = process_charts(conn, start, end, origin, size, markers, self._bucket_name(size))
             reads, cut = reads_series(conn, params, (origin, size, start, end))
             turns = web_turns_by_point(conn, params)
-            tables = self._tables(conn, params, filters)
+            tables = self._tables(conn, params, filters, scan)
         return stats, self._charts(groups, pcts, origin, size, start, end, markers, filters, process + self._reads_chart(reads, cut, markers, size), turns), tables
 
-    def _tables(self, conn, params: dict, filters: MetricsFilter) -> list[dict]:
+    def _tables(self, conn, params: dict, filters: MetricsFilter, scan: _Scan) -> list[dict]:
         """Route and encoding tables: of the whole range, or of each compared window when A and B are given."""
         if filters.windows is None:
-            return [route_table(conn, params), kind_table(conn, params)]
+            return [scan.route_table(), scan.kind_table()]
         out = []
         for key, (lo, hi) in zip("ab", filters.windows):
             lo, hi = self._span(MetricsFilter(None, lo, hi, "day"))
