@@ -341,6 +341,14 @@ class ChatModelWebTests(ModelFixture):
         self.assertEqual(picked.status_code, 200, picked.text)
         self.assertEqual(self.client.get(f"/api/agents/agent-one/chats/{chat}").status_code, 200)
 
+    def test_create_with_a_page_leases_the_chat_to_it_and_validates_the_page(self) -> None:
+        mine = self.client.post("/api/agents/agent-one/chats", json={"page": "pane-new"}).json()["id"]
+        self.client.post("/api/agents/agent-one/chats")  # a newer chat takes the "created" hold, not the page's
+        self.client.get("/api/chats")
+        self.assertTrue(self.service._conversations("user-one", "agent-one").exists_chat(mine))
+        self.assertEqual(self.client.post("/api/agents/agent-one/chats", json={"page": "x" * 65}).status_code, 422)
+        self.assertEqual(self.client.post("/api/agents/agent-one/chats", json={"page": ""}).status_code, 422)
+
     def test_a_missing_chat_is_still_reported_unknown_when_picking_a_model(self) -> None:
         missing = f"/api/agents/agent-one/chats/{'0' * 8}-missing/model"
         self.assertEqual(self.client.put(missing, json={"model_id": "vendor/alpha"}).status_code, 404)

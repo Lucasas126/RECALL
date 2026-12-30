@@ -5,6 +5,8 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Performance: dropping a **New chat** button on the split view is faster. The chat on screen and a blank pane are loaded while you drag, and the drop only binds the new chat to that pane once the server has created it (nothing is created if the drag is cancelled, and a pane that did not warm up loads cold as before). The create request now carries an optional `page` id (`POST /api/agents/<id>/chats` body `{"page": "<id>"}`) that leases the new chat to that page in the same step, so the extra chat list request that used to follow the creation is gone. Failed or cancelled drops remove the frames they warmed.
+
 ## 0.14.1 (30 December 2026)
 
 - Performance: the admin dashboard draws its charts in one long-lived render process instead of starting a new one per chart (each start cost about 0.4 s). The process starts with the first chart, keeps vl-convert loaded, is stopped after 5 minutes without charts or 500 renders, and is killed and restarted if one render passes its time limit or the process dies; the SVG is identical and a crash stays out of the web server. `render_chart` and `render_diagram` are unchanged.

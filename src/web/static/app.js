@@ -1990,7 +1990,7 @@ function takeBootPreferences() {
 
 async function showApp(user) {
   // read before showTab("chats") below drops the hash of the agents page
-  const route = pendingRoute || location.hash;
+  let route = pendingRoute || location.hash;
   pendingRoute = "";
   const preloaded = takeBootPreferences();   // before resetStreams moves the session on
   resetStreams();
@@ -2010,9 +2010,16 @@ async function showApp(user) {
     if (IS_PANE) {
       // a pane knows its chat from the address: it needs neither the default agent nor the sidebar list, and it must not
       // write the agent preference (the page that owns the layout does)
-      const target = parseChatHash(route);
+      let target = parseChatHash(route);
       await refreshPreferences({ models: false, preloaded });
       if (session !== state.session) return;
+      if (route === SplitView.PANE_SHELL_HASH) {
+        // a blank shell warmed during a drag: everything above is loaded; the owner binds the chat once it exists. The agent
+        // preference is only read (never written), and an owner that never binds removes the frame.
+        target = await SplitView.waitBind();
+        if (session !== state.session) return;
+        route = `#${chatHash(target.agentId, target.chatId)}`;
+      }
       const agent = target && state.user.agents.some((a) => a.id === target.agentId) ? target.agentId : state.preferences.agent_id;
       await selectAgent(agent, { list: false });
       const opened = session === state.session && state.agentId && await restoreChat(route);
@@ -6171,10 +6178,12 @@ async function newChatNow({ disposable }) {
 
 // Creates a chat for the agent of the preferences and shows its row in the sidebar, without opening it. Returns
 // { chat, agentId }, or null when nothing was created (busy, no agent, another session); API errors are thrown.
-async function createNewChat({ disposable }) {
+async function createNewChat({ disposable, page = null }) {
   const session = state.session;
+  // `page` leases the new chat to that page id in the same request (see createChatForPane)
+  const body = { ...(disposable ? { disposable: true } : {}), ...(page ? { page } : {}) };
   const create = (agentId) => api(`/api/agents/${encodeURIComponent(agentId)}/chats`, {
-    method: "POST", ...(disposable ? { body: JSON.stringify({ disposable: true }) } : {}),
+    method: "POST", ...(Object.keys(body).length ? { body: JSON.stringify(body) } : {}),
   });
   // the preferences say which agent a new chat is for; the chat is created for the agent already open at the same time
   // (the usual case), and only when they disagree is it made again for the right one. The chat's models arrive with the
@@ -6203,18 +6212,17 @@ async function createNewChat({ disposable }) {
 }
 
 // A "New chat" button dropped on the split view: the chat is created but not opened here (a pane opens it). Its pane has not
-// loaded yet and an empty chat is pruned by any list that does not name it, so this page holds it open (a lease under an
-// id of its own) until the pane's polls take over. Returns { agentId, chatId } or null; errors show in the chat view.
+// loaded yet and an empty chat is pruned by any list that does not name it, so the create request itself leases it to an
+// id of this page's own (`page`) until the pane's polls take over: one request, no list in between. Returns
+// { agentId, chatId } or null; errors show in the chat view.
 async function createChatForPane({ disposable = false } = {}) {
   if (state.modelBusy || state.settingsBusy || !state.user) return null;
   const session = state.session;
   const endLoading = beginLoading();
   try {
-    const made = await createNewChat({ disposable });
+    const made = await createNewChat({ disposable, page: `${PAGE_ID}-new` });
     if (!made) return null;
-    const { chat, agentId } = made;
-    await api(`/api/agents/${encodeURIComponent(agentId)}/chats${chatListQuery(chat.id, false, null, `${PAGE_ID}-new`)}`);
-    return { agentId, chatId: chat.id };
+    return { agentId: made.agentId, chatId: made.chat.id };
   } catch (err) {
     if (session === state.session) addMessage("assistant").error(err);
     return null;
