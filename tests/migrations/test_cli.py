@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -60,6 +61,40 @@ class MigrateCliTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("newer RECALL", err)
             self.assertEqual(self.call("status")[0], 1)
+
+    def test_status_reports_an_unfinished_run_even_when_the_state_is_written(self):
+        from src.migrations import journal
+
+        with patch.object(journal.Transaction, "commit", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.call("run")
+        self.assertEqual(read_state(self.config).version, 1)  # the state is already current: only the journal knows
+        before = sorted(str(p) for p in self.config.rglob("*"))
+        code, out, err = self.call("status")
+        self.assertEqual(code, 1)
+        self.assertIn("did not finish", err)
+        self.assertIn("journal status: applying", err)
+        self.assertIn("migrate run", err)
+        self.assertEqual(sorted(str(p) for p in self.config.rglob("*")), before)  # read only
+        self.assertEqual(len(journal.unfinished(self.config)), 1)
+        self.assertEqual(self.call("run")[0], 0)  # the run recovers it
+        self.assertEqual(self.call("status")[0], 0)
+
+    def test_status_reports_unreadable_and_restoring_runs(self):
+        from src.migrations import journal
+
+        self.call("run")
+        folder = journal.run_folders(self.config, BACKUPS_DIR)[-1]
+        record = folder / journal.JOURNAL_DIR / journal.JOURNAL_FILE
+        record.write_text("{not json")
+        code, _, err = self.call("status")
+        self.assertEqual(code, 1)
+        self.assertIn("journal status: unreadable", err)
+        for wanted in ("preparing", "restoring"):
+            record.write_text(json.dumps({"status": wanted}))
+            code, _, err = self.call("status")
+            self.assertEqual(code, 1, wanted)
+            self.assertIn(f"journal status: {wanted}", err)
+        self.assertIn("migrate restore", err)
 
 
 if __name__ == "__main__":

@@ -60,6 +60,7 @@ class Status:
     pending: list[Migration]
     applied: list[dict]
     newer: bool  # the state on disk is newer than this code
+    unfinished: list[tuple[str, str]] = field(default_factory=list)  # `(backup name, journal status)` of runs that did not commit
 
 
 _RESERVED = (*_SKIP, STATE_FILE)
@@ -90,7 +91,11 @@ def _skipped(name: str) -> bool:
 def status(config_dir: Path, migrations: list[Migration] | None = None) -> Status:
     migrations = discover() if migrations is None else migrations
     state = read_state(config_dir)
-    return Status(state.version, len(migrations), migrations[state.version:], state.applied, state.version > len(migrations))
+    # read only, and consulted even when the state file says "up to date": the state can be written before the commit marker
+    return Status(
+        state.version, len(migrations), migrations[state.version:], state.applied, state.version > len(migrations),
+        journal.unfinished(config_dir, BACKUPS_DIR),
+    )
 
 
 def _copy_tree(source: Path, target: Path, *, exist_ok: bool = False) -> None:

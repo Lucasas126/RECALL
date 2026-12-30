@@ -58,6 +58,18 @@ def run(args) -> int:
         if args.migrate_command == "status":
             info = status(config_dir)
             print(f"state version: {info.version} (latest known: {info.latest}) in {config_dir}")
+            if info.unfinished:
+                name, run_status = info.unfinished[0]
+                more = f" ({len(info.unfinished) - 1} more unfinished)" if len(info.unfinished) > 1 else ""
+                if run_status == "restoring":
+                    action = f"finish it with `migrate restore {name}` (offline, with the previous RECALL version pinned)"
+                else:
+                    action = "start RECALL or run `migrate run` to roll it back automatically; nothing is changed by this status"
+                print(
+                    f"error: a migration run did not finish (backup {name}, journal status: {run_status}){more}; {action}. "
+                    "The state version above is not trustworthy until then.", file=sys.stderr,
+                )
+                return 1
             if info.newer:
                 print("error: the state was written by a newer RECALL; upgrade or restore a backup.", file=sys.stderr)
                 return 1
