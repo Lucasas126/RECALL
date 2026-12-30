@@ -1,0 +1,19 @@
+# Fictional user as RECALL 0.13 writes it; the hand comments below must survive a migration run.
+id: user-a
+name: User A
+language: en
+max_level: operator   # set by the administrator
+provider: {name: openrouter, api_key: USER_A_OPENROUTER_KEY}
+models:
+  chat: openrouter:example/chat-model   # my usual model
+agents: [nova, sage]
+# approval stays strict for everything
+approval_mode: normal
+terminal_backends:
+  sandbox:
+    type: ssh
+    host: sandbox.example.invalid
+    user: runner
+    key_file: id_example
+    known_hosts_file: known_hosts_example
+    kind: sandbox

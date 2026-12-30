@@ -40,6 +40,7 @@ Documentation map. The root [README](../README.md) gives the short pitch; [AGENT
 - [Associative memory internals](architecture/associative-memory.md): indexing, chunking, concurrency.
 - [Obsidian overlay](architecture/obsidian-overlay.md): safe/auto overlay design (planned).
 - [Permission levels](architecture/permissions.md): levels L0-L5, approval rules, dream limits and known gaps (implemented).
+- [State migrations](architecture/migrations.md): versioned, validated, backed-up migrations of the persisted config and data at startup.
 
 ## deployment
 

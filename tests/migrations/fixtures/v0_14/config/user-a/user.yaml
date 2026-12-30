@@ -1,0 +1,12 @@
+id: user-a
+name: User A
+language: es
+max_level: collaborator
+provider:
+  name: openrouter
+  api_key: OPENROUTER_API_KEY
+models:
+  chat: openai/gpt-4o-mini
+  stt: openai/whisper-large-v3-turbo
+  embeddings: openai/text-embedding-3-small
+agents: [nova]

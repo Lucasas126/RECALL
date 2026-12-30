@@ -1,0 +1,30 @@
+id: nova
+name: Nova
+description: ''
+chat_config:
+  stream: true
+  has_memory: true
+  reasoning: true
+  reasoning_effort: medium
+  keep_reasoning_in_memory: true
+  compaction:
+    enabled: true
+    mode: percent
+    trigger: 50
+    keep_recent: 20
+    model: claude_subscription:haiku
+  tools: true
+  mcp: {}
+  associative_memory: llm
+  associative_execution: parallel
+  recall_knowledge: true
+dream:
+  reasoning_effort: medium
+  max_tokens: 500000
+  max_minutes: 5
+  tools:
+  - folders
+  prompt: ''
+  notify_telegram: false
+  delegate: false
+folders: []
