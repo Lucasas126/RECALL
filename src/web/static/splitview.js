@@ -300,7 +300,54 @@
     return payload && payload.kind !== "new" && payload.agentId ? findPane(split, payload.agentId, payload.chatId) : -1;
   }
 
+  // The pane shell: a pane page that loads everything a pane needs (scripts, session, preferences) but no chat, and waits for
+  // the owner to bind one. The owner sends `{action: "bind", agentId, chatId}` after the chat exists; only the owner (the parent
+  // window, same origin) can bind, and only once.
+  const PANE_SHELL_HASH = "#shell";
+  const paneShellUrl = () => `/?pane=1${PANE_SHELL_HASH}`;
+  const bindMessage = (agentId, chatId) => ({ action: "bind", agentId, chatId });
+  function bindRequest(event, { origin, parent }) {
+    if (!event || event.origin !== origin || event.source !== parent) return null;
+    const data = event.data;
+    if (!data || data.type !== MESSAGE_TYPE || data.action !== "bind") return null;
+    if (typeof data.agentId !== "string" || !data.agentId || typeof data.chatId !== "string" || !data.chatId) return null;
+    return { agentId: data.agentId, chatId: data.chatId };
+  }
+
+  // Warm frames by key, plus a hold: a drop that must wait for a chat to be created takes the frames it will use out of
+  // reach of `cool` (the drag ending hides the overlay at once), and releases what it did not adopt when it is done.
+  // `remove(entry)` takes an entry off the page.
+  function createWarmStore(remove) {
+    const warm = new Map();
+    const holds = new Set();
+    const drop = (entry) => { try { remove(entry); } catch { /* already gone */ } };
+    return {
+      has: (key) => warm.has(key),
+      get: (key) => warm.get(key),
+      set: (key, entry) => { warm.set(key, entry); },
+      take(key) { const entry = warm.get(key); warm.delete(key); return entry; },
+      size: () => warm.size + [...holds].reduce((n, h) => n + h.size, 0),
+      cool() { for (const entry of warm.values()) drop(entry); warm.clear(); },
+      // moves the named entries to a hold; the returned hold gives them back one by one (`take`) or discards them (`release`)
+      hold(keys) {
+        const kept = new Map();
+        for (const key of keys) if (warm.has(key)) { kept.set(key, warm.get(key)); warm.delete(key); }
+        holds.add(kept);
+        let over = false;
+        return {
+          take(key) { const entry = kept.get(key); kept.delete(key); return entry; },
+          // hands an entry to the live store under another key (the chat now exists), for the render to adopt
+          give(from, to) { const entry = kept.get(from); if (!entry) return false; kept.delete(from); warm.set(to, entry); return true; },
+          release() { if (over) return; over = true; for (const entry of kept.values()) drop(entry); kept.clear(); holds.delete(kept); },
+        };
+      },
+      // everything, held or not (logout)
+      clear() { this.cool(); for (const kept of holds) { for (const entry of kept.values()) drop(entry); kept.clear(); } holds.clear(); },
+    };
+  }
+
   const api = {
+    PANE_SHELL_HASH, paneShellUrl, bindMessage, bindRequest, createWarmStore,
     chatPayload, newChatPayload, parsePayload, openIndexOf,
     MIN_WINDOW_WIDTH, MIN_PANE_PX, SOFT_LIMIT, CHAT_MIME, MESSAGE_TYPE,
     paneKey, paneUrl, splitEligible, dropSide, dropZone, insertX, clampBarX, maxPanes, DROP_EDGE_SHARE, DROP_EDGE_MIN_PX, DROP_EDGE_MAX_PX, DROP_REPLACE_MIN_PX, REORDER_SHARE, equalSizes, normalizeSizes, emptyState, findPane,
@@ -328,6 +375,17 @@
     api.filesCard = (card, live) => toParent({ action: "files-card", card, live: Boolean(live) });
 
     const initPane = () => {
+      // the owner binds a shell pane to its chat once the chat exists (see `bindRequest`); a bind that comes before the page asks is kept
+      let bound = null;
+      let waiter = null;
+      root.addEventListener("message", (event) => {
+        if (bound) return;
+        const request = bindRequest(event, { origin: root.location.origin, parent: root.parent });
+        if (!request) return;
+        bound = request;
+        if (waiter) { waiter(request); waiter = null; }
+      });
+      api.waitBind = () => (bound ? Promise.resolve(bound) : new Promise((resolve) => { waiter = resolve; }));
       root.addEventListener("message", (event) => {
         if (event.origin !== root.location.origin || event.source !== root.parent || event.data?.type !== MESSAGE_TYPE || event.data.action !== "layout") return;
         document.documentElement.classList.toggle("pane-rightmost", event.data.rightmost === true);
@@ -451,22 +509,42 @@
       }
       // ---- warm frames: while a chat is dragged, its pane (and the chat on screen, for the first drop) already loads in
       // hidden frames that sit in the row, so the drop adopts them instead of starting a load (a moved frame would reload)
-      const warm = new Map();              // pane key -> { wrap, frame }
-      function warmUp(agentId, chatId) {
-        const key = paneKey(agentId, chatId);
-        if (warm.has(key) || split.panes.some((p) => keyOfPane(p) === key)) return;
+      const SHELL_KEY = "\u0000shell";    // the warm blank pane of a dragged "New chat" button (no chat yet)
+      const warm = createWarmStore(({ wrap }) => wrap.remove());   // pane key -> { wrap, frame }
+      function addWarm(key, frame) {
         const wrap = document.createElement("div");
         wrap.className = "split-pane warm";
-        const frame = makeFrame({ agentId, chatId });
         wrap.append(frame);
         row.append(wrap);
         warm.set(key, { wrap, frame });
         document.documentElement.classList.add("split-warm");
       }
+      function warmUp(agentId, chatId) {
+        const key = paneKey(agentId, chatId);
+        if (warm.has(key) || split.panes.some((p) => keyOfPane(p) === key)) return;
+        addWarm(key, makeFrame({ agentId, chatId }));
+      }
+      // a blank pane: loads like any pane, shows no chat until the owner binds the chat the drop creates
+      function warmShell() {
+        if (warm.has(SHELL_KEY)) return;
+        const frame = document.createElement("iframe");
+        frame.className = "split-frame";
+        frame.src = paneShellUrl();
+        frame.title = tr("Chat");
+        addWarm(SHELL_KEY, frame);
+      }
+      // the hidden row stays laid out while any warm frame is still held by a drop that waits for its chat
+      const warmClass = () => document.documentElement.classList.toggle("split-warm", warm.size() > 0);
       function cool() {
-        for (const { wrap } of warm.values()) wrap.remove();
-        warm.clear();
-        document.documentElement.classList.remove("split-warm");
+        warm.cool();
+        warmClass();
+      }
+      const bindings = new Map();          // pane id -> { agentId, chatId } of a shell pane waiting for its chat
+      function sendBind(paneId) {
+        const want = bindings.get(paneId);
+        const node = nodes.get(paneId);
+        if (!want || !node) return;
+        try { node.frame.contentWindow?.postMessage({ type: MESSAGE_TYPE, ...bindMessage(want.agentId, want.chatId) }, root.location.origin); } catch { /* frame not ready: its ready message asks again */ }
       }
       function relabel() {
         for (const { wrap } of nodes.values()) wrap.querySelector(".split-sep")?.setAttribute("aria-label", tr("Resize panes"));
@@ -495,8 +573,7 @@
         split.panes.forEach((pane, i) => {
           let node = nodes.get(pane.id);
           if (!node) {
-            const ready = warm.get(keyOfPane(pane));
-            warm.delete(keyOfPane(pane));
+            const ready = warm.take(keyOfPane(pane));
             const wrap = ready?.wrap ?? document.createElement("div");
             wrap.className = "split-pane";
             wrap.dataset.id = String(pane.id);
@@ -640,7 +717,7 @@
 
       // Opens a chat as a new pane at the left or right end. The first drop turns the chat on screen into the first pane.
       // `anchor` is the chat that was on screen when the drag ended (a new chat is created after that and may change the page).
-      function dropChat(agentId, chatId, side, zone, anchor = null) {
+      function dropChat(agentId, chatId, side, zone, anchor = null, shell = false) {
         if (!eligible() || !state.user) return;
         if (zone && split.panes.length) {   // over open panes: replace one, or insert at the exact place
           const result = zone.mode === "insert" ? insertPane(split, { agentId, chatId }, zone.index) : replacePane(split, zone.index, agentId, chatId);
@@ -648,9 +725,16 @@
           if (result.replaced) {
             const pane = split.panes[result.index];
             const node = nodes.get(pane.id);
-            if (node) { const frame = makeFrame(pane); node.frame.replaceWith(frame); node.frame = frame; }
+            const ready = warm.take(keyOfPane(pane));
+            if (node && ready) {   // the warm pane takes the place of the old one (moving its frame would reload it)
+              ready.wrap.className = "split-pane";
+              ready.wrap.dataset.id = String(pane.id);
+              node.wrap.remove();
+              nodes.set(pane.id, { wrap: ready.wrap, frame: ready.frame });
+            } else if (node) { const frame = makeFrame(pane); node.frame.replaceWith(frame); node.frame = frame; }
           }
           sync();
+          bindShell(chatId, agentId, shell);
           if (result.added === false || result.replaced === false) focusPane(result.index);
           return;
         }
@@ -662,7 +746,16 @@
         const result = addPane(split, { agentId, chatId }, side);
         setSplit(result.split);
         sync();
+        bindShell(chatId, agentId, shell);
         if (!result.added) focusPane(result.index);
+      }
+      // a pane that was a blank shell now gets its chat (a pane that loaded the chat itself needs nothing)
+      function bindShell(chatId, agentId, shell) {
+        if (!shell) return;
+        const pane = split.panes.find((p) => p.agentId === agentId && p.chatId === chatId);
+        if (!pane) return;
+        bindings.set(pane.id, { agentId, chatId });
+        sendBind(pane.id);
       }
       // A "New chat" button dropped: the chat is created first (the agent of the preferences, as the click does), then it
       // goes where the drop was. Nothing is created when the drop cannot be used; a failed creation shows its error and
@@ -672,12 +765,23 @@
         if (!eligible() || !state.user || creatingNew) return;
         if (zone && zone.mode === "focus") return;   // a chat that does not exist yet is never open in a pane
         creatingNew = true;
+        const session = state.session;
+        const anchor = !split.panes.length && state.chatId && state.agentId ? { agentId: state.agentId, chatId: state.chatId } : null;
+        // The drag ends the moment the drop is handled (`hideDrop` cools every warm frame), but the chat is not created yet:
+        // keep the blank shell and the warm anchor frame out of its reach until the chat is bound or the drop is given up.
+        // Whatever is not adopted is removed in `finally`, whether the creation failed, was refused, or the session changed.
+        const anchorKey = anchor ? paneKey(anchor.agentId, anchor.chatId) : null;
+        const hold = warm.hold(anchorKey ? [SHELL_KEY, anchorKey] : [SHELL_KEY]);
         try {
-          const anchor = !split.panes.length && state.chatId && state.agentId ? { agentId: state.agentId, chatId: state.chatId } : null;
           const made = await createChatForPane({ disposable });
-          if (!made) return;
-          dropChat(made.agentId, made.chatId, side, zone, anchor);
+          if (!made || session !== state.session) return;
+          const key = paneKey(made.agentId, made.chatId);
+          const shell = hold.give(SHELL_KEY, key);   // the blank pane becomes the pane of the new chat
+          if (anchorKey) hold.give(anchorKey, anchorKey);
+          dropChat(made.agentId, made.chatId, side, zone, anchor, shell);
         } finally {
+          hold.release();
+          if (!dragging) cool(); else warmClass();   // adopted frames left the store; a frame the drop could not use must not stay hidden in the row
           creatingNew = false;
         }
       }
@@ -780,7 +884,7 @@
           drop.style.setProperty("--zone-w", `calc(100% / ${n + 1})`);
           relabel();
           const here = !split.panes.length && state.chatId && state.agentId ? { agentId: state.agentId, chatId: state.chatId } : null;
-          if (payload.kind === "new") { if (here) warmUp(here.agentId, here.chatId); return; }
+          if (payload.kind === "new") { if (here) warmUp(here.agentId, here.chatId); if (!creatingNew) warmShell(); return; }
           if (here && !(here.agentId === payload.agentId && here.chatId === payload.chatId)) warmUp(here.agentId, here.chatId);
           if (!(here && here.agentId === payload.agentId && here.chatId === payload.chatId)) warmUp(payload.agentId, payload.chatId);
         }, 0);
@@ -862,7 +966,7 @@
         if (index < 0) return;
         const { action } = event.data;
         const request = filesRequest(event.data);
-        if (action === "ready") { pushLayout(entry[1]); api.paneReady?.(split.panes[index]); }
+        if (action === "ready") { pushLayout(entry[1]); sendBind(entry[0]); api.paneReady?.(split.panes[index]); }
         else if (action === "viewer") {
           const view = viewerRequest(event.data, root.location.origin);
           if (view && visibleSplit()) root.openViewer?.(view);   // the pane's picture or PDF opens over the whole window, not inside the pane
@@ -893,6 +997,7 @@
           save();
         } else if (action === "chat" && typeof event.data.agentId === "string" && typeof event.data.chatId === "string") {
           split = paneChatChanged(split, index, event.data.agentId, event.data.chatId);
+          bindings.delete(entry[0]);   // the pane shows its chat: nothing left to bind
           decorate();
           save();
           syncFiles();
@@ -939,7 +1044,9 @@
       };
       // on logout the frames go, the saved layout stays for the next login
       api.reset = () => {
-        cool();
+        warm.clear();
+        document.documentElement.classList.remove("split-warm");
+        bindings.clear();
         for (const node of nodes.values()) node.wrap.remove();
         nodes.clear();
         mounted = false;
