@@ -39,3 +39,11 @@ test("precache lists only versioned static paths", () => {
   for (const p of sandbox.SHELL) assert.ok(p === "/" || p.startsWith("/static/"), p);
   assert.equal(sandbox.versioned("/static/app.js"), "/static/app.js?v=1.2.3-abc");
 });
+
+test("every script and stylesheet the page loads is in the precache list", () => {
+  const html = fs.readFileSync(path.join(__dirname, "../../../src/web/static/index.html"), "utf8");
+  const used = [...html.matchAll(/<script[^>]*\ssrc="(\/static\/[^"?]+)/g)].map((m) => m[1]);
+  used.push(...[...html.matchAll(/<link[^>]*rel="stylesheet"[^>]*href="(\/static\/[^"?]+)/g)].map((m) => m[1]));
+  assert.ok(used.includes("/static/dashboard.js"));
+  for (const p of used) assert.ok(sandbox.SHELL.includes(p), `${p} is missing from SHELL`);
+});

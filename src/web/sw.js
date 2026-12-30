@@ -26,6 +26,7 @@ const SHELL = [
   "/static/attachments.js",
   "/static/splitview.js",
   "/static/turnrail.js",
+  "/static/dashboard.js",
   "/static/app.js",
   "/static/appearance.js",
   "/static/settings-search.js",
