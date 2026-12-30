@@ -28,10 +28,10 @@ function load({ answer } = {}) {
     api: async (url) => { calls.push(url); return answer(url); },
     refreshTaskCard: (card) => context.paintTaskGit(card, { running: card._running }),
     showTaskError: (_, err) => errors.push(err.message),
-    FilePanel: { openGitProject: async (...args) => { opened.push(args); return true; } },
+    FilePanel: { openGitProjectOutcome: async (...args) => { opened.push(args); return { ok: true }; } },
   });
   context.globalThis = context;
-  vm.runInContext(`${pure}\n${dom}\nObject.assign(this, { taskGitState, paintTaskGit, taskGitLoad, taskGitOpen, taskGitToggle, taskGitInvalidateAll });`, context);
+  vm.runInContext(`${pure}\n${dom}\nObject.assign(this, { taskGitState, paintTaskGit, taskGitLoad, taskGitOpen, taskGitToggle, taskGitInvalidateAll, taskGitReason, taskGitBusy });`, context);
   const parts = Object.fromEntries(["gitLine", "gitIcon", "gitText", "gitSha", "gitBadge", "gitExtra", "gitNote", "gitOpen"].map((k) => [k, node()]));
   const card = { _parts: parts, _taskId: "t1", isConnected: true, open: true, _running: false };
   context.taskCards.add(card);
@@ -141,9 +141,9 @@ test("the button opens nothing when the refreshed answer is refused, and says so
   assert.equal(first.opened.length, 0);
   const second = load({ answer: async () => ({ id: "t1", git: ok }) });
   second.taskRecords.set("t1", { id: "t1", git: ok, parent: { agent_id: "example_agent" } });
-  second.context.FilePanel.openGitProject = async () => false;
+  second.context.FilePanel.openGitProjectOutcome = async () => ({ ok: false, reason: "root" });
   await second.context.taskGitOpen(second.card, {});
-  assert.deepEqual(second.errors, ["The Git viewer cannot show this project here."]);
+  assert.deepEqual(second.errors, ["This agent has no access to the folder of the project."]);
 });
 
 const pendingGit = (folders, extra = {}) => ({ state: "pending", origin: "observed", backend: "atlas", extra_folders: [], pending: true, folders, ...extra });
@@ -306,4 +306,52 @@ test("a moved deciding signal (rev) asks again for the same folder count, once",
   await settle();
   assert.equal(calls.length, 2);
   assert.equal(parts.gitText.textContent, "proj on main");
+});
+
+test("every refusal reason has its own actionable text, never the generic rejection", () => {
+  const { context } = load();
+  const reasons = ["agent", "root", "project", "hidden", "panel", "timeout", "failed", "invalid"];
+  const texts = reasons.map((reason) => context.taskGitReason(reason));
+  assert.equal(new Set(texts).size, reasons.length);
+  for (const text of texts) assert.notEqual(text, "The Git viewer cannot show this project here.");
+  assert.equal(context.taskGitReason("something new"), context.taskGitReason("failed"));
+});
+
+test("busy state: aria-busy, disabled, spinner class, restored after", () => {
+  const { context } = load();
+  const attrs = {};
+  const button = { disabled: false, classList: { toggle(c, on) { attrs[c] = on; } }, setAttribute(k, v) { attrs[k] = v; }, removeAttribute(k) { delete attrs[k]; } };
+  context.taskGitBusy(button, true);
+  assert.deepEqual([button.disabled, attrs["aria-busy"], attrs.busy], [true, "true", true]);
+  context.taskGitBusy(button, false);
+  assert.deepEqual([button.disabled, attrs["aria-busy"], attrs.busy], [false, undefined, false]);
+});
+
+test("a second click while the first opening runs does nothing, and the button is restored", async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const { context, card, parts, taskRecords, calls, opened } = load({ answer: async () => { await gate; return { id: "t1", git: ok }; } });
+  taskRecords.set("t1", { id: "t1", git: ok, parent: { agent_id: "example_agent" } });
+  const attrs = {};
+  parts.gitOpen.classList = { toggle(c, on) { attrs[c] = on; } };
+  parts.gitOpen.setAttribute = (k, v) => { attrs[k] = v; };
+  parts.gitOpen.removeAttribute = (k) => { delete attrs[k]; };
+  const first = context.taskGitOpen(card, {});
+  assert.equal(attrs["aria-busy"], "true");
+  await context.taskGitOpen(card, {});
+  assert.equal(calls.length, 1);
+  release();
+  await first;
+  assert.equal(opened.length, 1);
+  assert.equal(attrs["aria-busy"], undefined);
+  assert.equal(card._gitOpening, false);
+});
+
+test("a failing viewer shows its reason and frees the button", async () => {
+  const { context, card, taskRecords, errors } = load({ answer: async () => ({ id: "t1", git: ok }) });
+  taskRecords.set("t1", { id: "t1", git: ok, parent: { agent_id: "example_agent" } });
+  context.FilePanel.openGitProjectOutcome = async () => ({ ok: false, reason: "timeout" });
+  await context.taskGitOpen(card, {});
+  assert.deepEqual(errors, ["The Git viewer did not answer. Try again."]);
+  assert.equal(card._gitOpening, false);
 });
