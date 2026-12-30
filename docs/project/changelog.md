@@ -6,6 +6,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 ## Unreleased
 
 - Performance: dropping a **New chat** button on the split view is faster. The chat on screen and a blank pane are loaded while you drag, and the drop only binds the new chat to that pane once the server has created it (nothing is created if the drag is cancelled, and a pane that did not warm up loads cold as before). The create request now carries an optional `page` id (`POST /api/agents/<id>/chats` body `{"page": "<id>"}`) that leases the new chat to that page in the same step, so the extra chat list request that used to follow the creation is gone. Failed or cancelled drops remove the frames they warmed.
+- Fix: in the split view, the Git button of a running subagent (tray and task card) opens the Git viewer's Changes in the shared files panel instead of failing with a generic message. The pane asks the page that owns the layout, which checks that the request comes from one of its panes for that same agent. The button shows a spinner and is disabled and marked busy until the answer arrives, and a failure says why (agent not on screen, no access to the folder, project not readable, viewer did not answer in time) in the user's language.
 
 ## 0.14.1 (30 December 2026)
 

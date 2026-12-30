@@ -342,3 +342,51 @@ test("viewerRequest: only plain, same-origin, bounded pictures and PDFs from a p
   assert.equal(ok({ kind: "image", images: [img("/a.png")], index: 5 }).index, 0);   // an index out of range is clamped
   assert.equal(ok({ kind: "image", images: [img("/a.png", 7)], index: 0 }).images[0].name, "");
 });
+
+// ---- a pane asks the layout owner to show a Git project (task Git button inside a split pane)
+test("git-open requests from a pane are validated", () => {
+  const T = sv.MESSAGE_TYPE;
+  const good = { type: T, action: "git-open", id: "r1", agent: "nova", root: "backend:atlas", path: "proj", section: "changes" };
+  assert.deepEqual(sv.gitRequest(good), { id: "r1", agent: "nova", root: "backend:atlas", path: "proj", section: "changes" });
+  assert.deepEqual(sv.gitRequest({ ...good, path: "", section: "bogus", extra: 1 }), { id: "r1", agent: "nova", root: "backend:atlas", path: "", section: "files" });
+  for (const bad of [{ type: "x" }, { action: "files-card" }, { id: "" }, { id: 5 }, { agent: "" }, { root: "mind_palace" }, { root: "backend:" }, { path: 3 }, { path: "a".repeat(5000) }]) {
+    assert.equal(sv.gitRequest({ ...good, ...bad }), null, JSON.stringify(bad));
+  }
+});
+
+test("the owner answers a git-open: pane identity, visible split, then the panel's outcome", async () => {
+  const request = { id: "r1", agent: "nova", root: "backend:atlas", path: "proj", section: "changes" };
+  const calls = [];
+  const panel = { openGitProjectOutcome: async (...args) => { calls.push(args); return { ok: true }; } };
+  assert.deepEqual(await sv.answerGit(request, { agentId: "nova" }, true, panel), { ok: true });
+  assert.deepEqual(calls, [["nova", "backend:atlas", "proj", { section: "changes" }]]);
+  assert.deepEqual(await sv.answerGit(request, { agentId: "other" }, true, panel), { ok: false, reason: "agent" });
+  assert.deepEqual(await sv.answerGit(request, { agentId: "nova" }, false, panel), { ok: false, reason: "hidden" });
+  assert.deepEqual(await sv.answerGit(request, { agentId: "nova" }, true, null), { ok: false, reason: "panel" });
+  const refused = { openGitProjectOutcome: async () => ({ ok: false, reason: "root" }) };
+  assert.deepEqual(await sv.answerGit(request, { agentId: "nova" }, true, refused), { ok: false, reason: "root" });
+  const broken = { openGitProjectOutcome: async () => { throw new Error("secret detail"); } };
+  assert.deepEqual(await sv.answerGit(request, { agentId: "nova" }, true, broken), { ok: false, reason: "failed" });
+  assert.equal(calls.length, 1);
+});
+
+test("the pane's git calls: result by id, unknown or late answers ignored, timeout", async () => {
+  const sent = [];
+  const timers = [];
+  const calls = sv.gitCalls((m) => sent.push(m), { timeoutMs: 1000, setTimer: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimer() {} });
+  const first = calls.open({ agent: "nova", root: "backend:atlas", path: "proj", section: "changes" });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].action, "git-open");
+  assert.equal(timers[0].ms, 1000);
+  calls.receive({ type: sv.MESSAGE_TYPE, action: "git-result", id: "nope", ok: true });
+  calls.receive({ type: sv.MESSAGE_TYPE, action: "git-result", id: sent[0].id, ok: false, reason: "root" });
+  assert.deepEqual(await first, { ok: false, reason: "root" });
+  calls.receive({ type: sv.MESSAGE_TYPE, action: "git-result", id: sent[0].id, ok: true });   // late duplicate: nothing pending
+  const second = calls.open({ agent: "nova", root: "backend:atlas", path: "p", section: "changes" });
+  assert.notEqual(sent[1].id, sent[0].id);
+  timers[1].fn();
+  assert.deepEqual(await second, { ok: false, reason: "timeout" });
+  calls.receive({ type: sv.MESSAGE_TYPE, action: "git-result", id: sent[1].id, ok: true });   // answer after the timeout is dropped
+  assert.deepEqual(calls.open({ agent: "", root: "x", path: "", section: "changes" }) instanceof Promise, true);
+  assert.deepEqual(await calls.open({ agent: "", root: "x", path: "", section: "changes" }), { ok: false, reason: "invalid" });
+});

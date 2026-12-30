@@ -22,10 +22,10 @@ function fakeElement() {
   });
 }
 
-function load(agentId, { fail = false, hold = null } = {}) {
+function load(agentId, { fail = false, hold = null, pane = false, splitView = undefined } = {}) {
   const elements = new Map();
   const document = {
-    readyState: "complete", documentElement: fakeElement(),
+    readyState: "complete", documentElement: pane ? Object.assign(fakeElement(), { classList: { contains: (c) => c === "pane", toggle() {}, add() {}, remove() {} } }) : fakeElement(),
     getElementById: (id) => { if (!elements.has(id)) elements.set(id, fakeElement()); return elements.get(id); },
     createElement: () => fakeElement(), createElementNS: () => fakeElement(), createTextNode: () => fakeElement(),
     querySelector: () => fakeElement(), querySelectorAll: () => [], addEventListener() {},
@@ -45,7 +45,7 @@ function load(agentId, { fail = false, hold = null } = {}) {
     if (hold && String(url).startsWith("/api/files/git/project") && decodeURIComponent(url).includes(hold.path)) return hold.gate.then(() => answer(String(url)));
     return answer(String(url));
   };
-  const context = vm.createContext({ document, window, console, fetch, getComputedStyle: () => ({ getPropertyValue: () => "400" }), module: { exports: {} }, state: { agentId }, URLSearchParams, encodeURIComponent });
+  const context = vm.createContext({ document, window, console, fetch, getComputedStyle: () => ({ getPropertyValue: () => "400" }), module: { exports: {} }, SplitView: splitView, state: { agentId }, URLSearchParams, encodeURIComponent });
   context.globalThis = context;
   const projects = readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", "gitprojects.js"), "utf8");
   const lib = (name) => readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", name), "utf8");
@@ -115,4 +115,27 @@ test("a stale discovery does not switch to Changes after another project was ope
   const status = decoded(page).filter((u) => u.startsWith("/api/files/git/status"));
   assert.equal(status.length, 1);
   assert.ok(status[0].includes("path=proj"));
+});
+
+test("outcome reasons: wrong agent, unknown root and a standalone page keep working", async () => {
+  const page = load("example_agent");
+  assert.deepEqual({ ...(await page.api.openGitProjectOutcome("example_agent", "backend:atlas", "proj", { section: "changes" })) }, { ok: true });
+  assert.deepEqual({ ...(await page.api.openGitProjectOutcome("nova", "backend:atlas", "proj")) }, { ok: false, reason: "agent" });
+  assert.deepEqual({ ...(await page.api.openGitProjectOutcome("example_agent", "backend:other", "proj")) }, { ok: false, reason: "root" });
+  assert.deepEqual({ ...(await page.api.openGitProjectOutcome("", "backend:atlas", "proj")) }, { ok: false, reason: "invalid" });
+});
+
+test("a split pane forwards the project to the owner and returns its answer", async () => {
+  const asked = [];
+  const splitView = { gitOpen: async (request) => { asked.push(request); return { ok: true }; } };
+  const page = load("example_agent", { pane: true, splitView });
+  assert.equal(await page.api.openGitProject("example_agent", "backend:atlas", "proj", { section: "changes" }), true);
+  assert.deepEqual(JSON.parse(JSON.stringify(asked)), [{ agent: "example_agent", root: "backend:atlas", path: "proj", section: "changes" }]);
+  assert.equal(page.urls.length, 0, "the pane reads nothing itself");
+  const refused = load("example_agent", { pane: true, splitView: { gitOpen: async () => ({ ok: false, reason: "timeout" }) } });
+  assert.deepEqual({ ...(await refused.api.openGitProjectOutcome("example_agent", "backend:atlas", "proj")) }, { ok: false, reason: "timeout" });
+  assert.equal(await refused.api.openGitProject("example_agent", "backend:atlas", "proj"), false);
+  const none = load("example_agent", { pane: true });
+  assert.deepEqual({ ...(await none.api.openGitProjectOutcome("example_agent", "backend:atlas", "proj")) }, { ok: false, reason: "panel" });
+  assert.deepEqual({ ...(await page.api.openGitProjectOutcome("", "backend:atlas", "proj")) }, { ok: false, reason: "invalid" });
 });

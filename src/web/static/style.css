@@ -516,6 +516,10 @@ details.action pre { margin: 0; padding: 10px 12px; background: var(--code-bg); 
 .task-actions button .icon, .task-tray-actions button .icon { width: 14px; height: 14px; }
 .task-actions .task-git-open[hidden] { display: none; }
 .task-actions .task-git-open:disabled { cursor: not-allowed; opacity: .65; }
+.task-actions .task-git-open.busy, .task-tray-actions .task-git-open.busy { cursor: progress; opacity: 1; }
+.task-git-open.busy .icon { display: none; }
+.task-git-open.busy::before { content: ""; width: 14px; height: 14px; box-sizing: border-box; border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%; animation: dash-spin .8s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .task-git-open.busy::before { animation-duration: 2.4s; } }
 .task-steer-form[hidden], .task-actions button[hidden], .task-result-block[hidden], .task-error[hidden] { display: none; }
 .task-steer-input { flex: 1 1 auto; min-width: 0; padding: 4px 8px; font: inherit; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); }
 .task-error { margin-top: 6px; color: var(--danger); }
