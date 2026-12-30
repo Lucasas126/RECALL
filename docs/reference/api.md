@@ -145,7 +145,7 @@ folder tools and the memory tools cannot list or write them.
 ## Disposable chats
 
 `POST /api/agents/<agent_id>/chats` accepts an optional JSON body `{"disposable": true}` (or
-the query `?disposable=true`); without it a normal chat is created. Chat summaries (list,
+the query `?disposable=true`); without it a normal chat is created. The body can also carry `"page": "<id>"` (1 to 64 characters, the same id as the list's `page`): the new chat is then leased to that page in the same step that creates it, as if that page had listed it with `keep`, so it is not pruned before the page opens it. Chat summaries (list,
 create, `GET .../chats/<chat_id>`, rename) include `"disposable": bool` and `"expires_at"`:
 the ISO time a disposable chat will be deleted (last activity plus the user's
 `disposable_retention_days`, default 30), `null` for normal chats. They also carry

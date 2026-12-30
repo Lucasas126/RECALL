@@ -203,6 +203,7 @@ class ChatCompactionIn(BaseModel):
 
 class ChatCreateIn(BaseModel):
     disposable: bool = Field(default=False, strict=True)
+    page: Optional[str] = Field(default=None, min_length=1, max_length=64)  # lease the new chat to this page id (see the chat list's `page`)
 
 
 class ChatDisposableIn(BaseModel):
@@ -864,7 +865,8 @@ def create_app(
     ):
         # optional JSON body or query flag; no body keeps creating a normal chat
         wanted = disposable if disposable is not None else (body.disposable if body is not None else False)
-        return service.create_chat(owner, agent_id, disposable=wanted)
+        page = body.page if body is not None else None
+        return service.create_chat(owner, agent_id, disposable=wanted, page=page)
 
     @app.post("/api/agents/{agent_id}/chats/{chat_id}/disposable")
     def set_chat_disposable(
