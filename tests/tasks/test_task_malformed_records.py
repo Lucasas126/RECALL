@@ -60,7 +60,8 @@ class MalformedTaskRecordTests(unittest.TestCase):
         text = "\n".join(logs.output)
         self.assertNotIn(SECRET, text)
         for name in BAD:
-            self.assertEqual(text.count(f"{name}.json"), 1, name)
+            self.assertNotIn(f"{name}.json", text)  # the event is fixed: no file name, no contents
+        self.assertEqual(text.count("tasks.record.corrupt"), len(BAD))  # once per file, not once per listing
 
     def test_repaired_file_is_read_again(self):
         self.store.list("user-a")
@@ -90,8 +91,7 @@ class MigrationMalformedTests(unittest.TestCase):
             self.assertEqual(migration.apply(ctx), {"task_files_changed": 1})
         text = "\n".join(logs.output)
         self.assertNotIn(SECRET, text)
-        for name in ("aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc", "dddddddddddd", "eeeeeeeeeeee"):  # not objects / unreadable
-            self.assertIn(f"{name}.json", text)
+        self.assertEqual(text.count("migrations.task_record.skipped"), len(BAD))  # one fixed event per skipped file
         self.assertEqual(ctx.read_json(folder / f"{HELD['id']}.json")["wake"]["state"], "pending")
         for name, raw in BAD.items():
             self.assertEqual((folder / f"{name}.json").read_bytes(), raw)

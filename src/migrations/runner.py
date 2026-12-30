@@ -8,6 +8,7 @@ and a crash never leaves a half-written file). The previous tree is copied to `.
 from __future__ import annotations
 
 import functools
+import logging
 import re
 import shutil
 import tempfile
@@ -25,6 +26,7 @@ from src.migrations.state import STATE_FILE, State, now_iso, read_state, write_s
 from src.migrations.validate import validate_config
 from src.utils.files import exclusive_file_lock
 from src.utils.logger import get_logger
+from src.utils.logjson import log_event
 from src.utils.version import app_version
 
 logger = get_logger("migrations")
@@ -154,7 +156,7 @@ def _remove_stale_staging(config_dir: Path) -> None:
         try:
             journal.remove_marked_tree(entry, STAGING_MARKER)
         except OSError as exc:
-            logger.warning("Could not remove the stale staging folder %s (%s); it is retried at the next run.", entry.name, describe_os_error(exc))
+            log_event(logger, logging.WARNING, "migrations.staging.cleanup_failed", error_type=type(exc).__name__)  # retried at the next run
 
 
 def _check_links(config_dir: Path, data_dir: Path) -> None:
@@ -217,12 +219,9 @@ def _run(
             reserved=_RESERVED,
         )  # under the lock, before the state is read and before every shortcut
         if done is not None:
-            logger.warning(
-                "Rolled back the unfinished migration run %s (journal status %s): %d file(s) restored, %d removed.",
-                done.run, done.status, len(done.restored), len(done.removed),
-            )
-            for warning in _rotate_backups(config_dir):  # keeps a loop of failing attempts bounded
-                logger.warning("%s", warning)
+            log_event(logger, logging.WARNING, "migrations.rollback.recovered", count=len(done.restored) + len(done.removed))
+            for _warning in _rotate_backups(config_dir):  # keeps a loop of failing attempts bounded
+                log_event(logger, logging.WARNING, "migrations.backups.rotation_failed")
     state = read_state(config_dir)
     if state.version > latest:
         raise MigrationError(
@@ -238,7 +237,7 @@ def _run(
         _refuse_partial_restore(config_dir, data_dir)
         if not dry_run:
             write_state(config_dir, State(latest, [], True))
-            logger.info("Fresh install: state stamped at version %d.", latest)
+            log_event(logger, logging.INFO, "migrations.state.stamped_fresh", version=str(latest))
         return RunResult(0, latest, fresh=True, dry_run=dry_run)
 
     _check_links(config_dir, data_dir)  # under the lock, before any staging, backup or swap
@@ -274,7 +273,7 @@ def _run(
                 ) from exc
             result.applied.append({"id": migration.id, "summary": summary})
             applied.append({"id": migration.id, "at": now_iso(), "app_version": app_version()})
-            logger.info("Migration %s done on the staging copy: %s", migration.id, summary)
+            log_event(logger, logging.INFO, "migrations.migration.applied")
         problems = validate(staging, data_dir)
         if problems:
             raise MigrationError(
@@ -336,11 +335,11 @@ def _run(
                 ) from exc
         for warning in _rotate_backups(config_dir):
             text = f"The migration is committed (state version {latest}) and stays in effect. {warning}"
-            logger.warning("%s", text)
+            log_event(logger, logging.WARNING, "migrations.backups.rotation_failed")
             result.warnings.append(text)
         return result
     except MigrationError as exc:
-        logger.error("%s", exc)
+        log_event(logger, logging.ERROR, "migrations.run.failed")  # the error text reaches the caller, not the log
         raise
     finally:
         if holder is not None:
@@ -382,7 +381,7 @@ def migrate_at_startup() -> None:
     try:
         result = run_pending(CONFIG_DIR, DATA_DIR)
     except MigrationError as exc:
-        logger.error("Refusing to start: %s", exc)
+        log_event(logger, logging.ERROR, "migrations.startup.refused")
         raise SystemExit(f"RECALL cannot start: {exc}") from exc
     if result.applied:
-        logger.info("State migrated from version %d to %d.", result.from_version, result.to_version)
+        log_event(logger, logging.INFO, "migrations.state.migrated", version=str(result.to_version))

@@ -328,7 +328,7 @@ class TaskStore:
         signature = (stat.st_mtime_ns, stat.st_size)
         if self._skipped.get(path) != signature:
             self._skipped[path] = signature
-            logger.warning("skipping malformed task record %s", path.name)  # the name only: never the contents
+            log_event(logger, logging.WARNING, "tasks.record.corrupt")  # never the name or the contents
 
     def _read(self, path: Path, *, task: bool = True) -> dict | None:
         try:

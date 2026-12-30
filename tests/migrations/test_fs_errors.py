@@ -255,7 +255,7 @@ class RotationFailureTests(FsBase):
         self.assertIn("committed", warning)
         self.assertIn("no space left", warning)
         self.assertNotIn("rolled back", warning.lower().replace("not rolled back", ""))
-        self.assertTrue(any("committed" in line for line in logs.output))
+        self.assertTrue(any("migrations.backups.rotation_failed" in line for line in logs.output))
 
     def test_a_half_deleted_backup_never_looks_unfinished_and_is_cleaned_later(self):
         self.committed_runs(3)
