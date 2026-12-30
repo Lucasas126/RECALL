@@ -8679,6 +8679,7 @@ function taskTrayRows(records, agentId, chatId, nowMs) {
       awaitingApproval: taskDisplayStatus(task).startsWith("awaiting_approval"),
       startedMs: Date.parse(task.started_at) || null,
       canOpenChat: Boolean(task.child?.chat_id),
+      hasGit: Boolean(task.git),   // a folder was observed; the project itself is read only when the button is pressed
     }));
 }
 
@@ -9179,6 +9180,7 @@ function renderTaskTray() {
       item.querySelector(".task-tray-time").textContent = taskTrayTime(row);
       item.querySelector(".process-meta").textContent = row.model;  // the model is stored a moment after the task starts
       item.querySelector(".task-open").hidden = !row.canOpenChat;  // the worker chat appears a moment after the task starts
+      item.querySelector(".task-git-open").hidden = !row.hasGit;  // the first observed folder comes after the first tool call
     }
     return;
   }
@@ -9190,7 +9192,13 @@ function renderTaskTray() {
     const button = (text, className, handler, icon) => {
       const node = element("button", { type: "button", className, textContent: text });
       node.addEventListener("click", handler);
-      if (icon) taskButtonIcon(node, icon, text);
+      if (icon) {   // icon + label; a narrow tray hides the label (CSS), so the name stays in the tooltip and for screen readers
+        node.replaceChildren();
+        node.insertAdjacentHTML("beforeend", icon);
+        node.append(element("span", { className: "task-tray-label", textContent: text }));
+        node.title = text;
+        node.setAttribute("aria-label", text);
+      }
       return node;
     };
     const field = element("input", { type: "text", className: "task-steer-input", maxLength: 2000, placeholder: tr("Tell the worker what to change") });
@@ -9211,16 +9219,42 @@ function renderTaskTray() {
     }, ICONS.pencil);
     const open = button(tr("Open chat"), "secondary task-open", () => openTaskChat(row.id), ICONS.chat);
     open.hidden = !row.canOpenChat;
+    const git = button(tr("Open in the Git viewer"), "secondary task-git-open", () => taskTrayGitOpen(row.id, git, error), ICONS.gitBranch);
+    git.hidden = !row.hasGit;
     const time = element("span", { className: "process-time task-tray-time", textContent: taskTrayTime(row) });
     const item = element("li", { className: "task-tray-row" },
       element("span", { className: "task-tray-title", textContent: row.title, title: row.goal }),
       element("span", { className: "process-meta", textContent: row.model }),
       time,
-      element("span", { className: "task-tray-actions" }, stop, steer, open),
+      element("span", { className: "task-tray-actions" }, git, open, steer, stop),
       form, error);
     item.dataset.taskId = row.id;
     return item;
   }));
+}
+
+// The tray's Git button: the same route and checks as a card's (`GET /api/tasks/<id>/git?refresh`), read only on the click
+// and never kept; a refused, missing or failed project shows the reason under the row instead of opening anything.
+async function taskTrayGitOpen(id, node, box) {
+  node.disabled = true;
+  box.hidden = true;
+  const scope = `${state.agentId}:${state.chatId}`;
+  try {
+    const data = await api(taskUrl(id, "/git") + "?refresh=true");
+    if (`${state.agentId}:${state.chatId}` !== scope) return;   // the user moved to another chat meanwhile
+    const git = data?.git;
+    const record = taskRecords.get(id);
+    if (!git || git.state !== "ok" || !record) {
+      const reason = { pending: "Looking for the project…", not_git: "Not a Git project", no_access: "No access to this folder", protected: "Protected folder" }[git?.state];
+      throw new Error(tr(reason || "Could not read the Git project"));
+    }
+    const opened = await globalThis.FilePanel?.openGitProject?.(record.parent?.agent_id, `backend:${git.backend}`, git.project, { section: "changes" });
+    if (opened === false) throw new Error(tr("The Git viewer cannot show this project here."));
+  } catch (err) {
+    showTaskError(box, err);
+  } finally {
+    node.disabled = false;
+  }
 }
 
 setInterval(() => { if (!document.hidden && !$("tasks-tray").hidden) renderTaskTray(); }, 1000);  // the clocks tick between polls

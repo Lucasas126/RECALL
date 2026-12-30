@@ -45,6 +45,13 @@ class TaskTrayStaticTests(unittest.TestCase):
         css = (STATIC / "style.css").read_text(encoding="utf-8")
         self.assertRegex(css, r"#approval-pending \{ align-self: center; margin: 6px 0 12px;")
 
+    def test_git_button_and_icon_only_when_narrow(self) -> None:
+        self.assertIn('item.querySelector(".task-git-open").hidden = !row.hasGit', APP_JS)
+        self.assertIn('async function taskTrayGitOpen(id, node, box)', APP_JS)
+        self.assertIn('taskUrl(id, "/git") + "?refresh=true"', APP_JS)
+        self.assertRegex(STYLE_CSS, r"#tasks-tray \{ container-type: inline-size; \}")
+        self.assertRegex(STYLE_CSS, r"@container \(max-width: 560px\) \{[^@]*\.task-tray-actions \.task-tray-label \{ display: none; \}")
+
     def test_texts_are_translated(self) -> None:
         catalog = messages("es")
         for text in ("1 subagent running", "{count} subagents running"):
