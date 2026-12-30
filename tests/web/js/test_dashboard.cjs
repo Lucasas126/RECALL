@@ -15,6 +15,7 @@ const spec = {
 test("the url carries range, theme and the optional user", () => {
   assert.equal(D.dashboardUrl("tokens", { range: "7d", user: "" }, "dark"), "/api/admin/dashboard/tokens?range=7d&theme=dark");
   assert.match(D.dashboardUrl("errors", { range: "1y", user: "user-b" }, "light"), /user=user-b/);
+  assert.equal(D.dashboardUrl("tokens", { range: "7d", variant: "model" }, "dark"), "/api/admin/dashboard/tokens?range=7d&theme=dark&variant=model");
 });
 
 test("cells show a gap as an en dash and group thousands", () => {
