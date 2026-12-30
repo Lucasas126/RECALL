@@ -224,8 +224,8 @@ def _basis_note(acc: Acc) -> str:
     return "" if not (acc.rw_n and acc.px_n) else "; bases differ"
 
 
-def cache_section(win, data: Pairs) -> dict:
-    """KPIs, charts and tables of the cache part of the Tokens section."""
+def cache_section(win, data: Pairs, variant: str = "provider") -> dict:
+    """KPIs, charts and tables of the cache part of the Tokens section; only the `variant` pair of reuse and retention charts is built."""
     t = data.total
     lay = win.layout
     reuse_why = "no successful call reported both input and cache read tokens"
@@ -266,8 +266,7 @@ def cache_section(win, data: Pairs) -> dict:
                 out.append(s)
         return out
 
-    reuse_prov, reuse_pair = provider_series("reuse"), pair_series("reuse")
-    ret_prov, ret_pair = provider_series("retention"), pair_series("retention")
+    by_model = variant == "model"
     cap = "; only the top models by tokens, the rest as Other" if data.folded else ""
 
     def line(cid, title, series, why, subtitle):
@@ -275,15 +274,19 @@ def cache_section(win, data: Pairs) -> dict:
                           empty_reason=None if series else why, **win.common)
 
     hist = [[label, int(getattr(t, f"bin{i}"))] for label, i in BINS]
+    if by_model:
+        reuse = line("cache_reuse_model", "Cache reuse by provider and model", pair_series("reuse"), reuse_why,
+                     "Includes providers that report no retention figures" + cap)
+        retention = line("cache_retention_model", "Estimated cache retention by provider and model", pair_series("retention"), ret_why,
+                         "Comparable calls only; points with no comparable call are gaps, never 0" + cap)
+    else:
+        reuse = line("cache_reuse_provider", "Cache reuse by provider", provider_series("reuse"), reuse_why,
+                     "Cache read over input, weighted, successful calls that reported both (chat replies and task workers)")
+        retention = line("cache_retention_provider", "Estimated cache retention by provider", provider_series("retention"), ret_why,
+                         "Sum of min(read, previous) over sum of previous, comparable calls only; each provider has its own basis")
     charts = [
-        line("cache_reuse_provider", "Cache reuse by provider", reuse_prov, reuse_why,
-             "Cache read over input, weighted, successful calls that reported both (chat replies and task workers)"),
-        line("cache_reuse_model", "Cache reuse by provider and model", reuse_pair, reuse_why,
-             "Includes providers that report no retention figures" + cap),
-        line("cache_retention_provider", "Estimated cache retention by provider", ret_prov, ret_why,
-             "Sum of min(read, previous) over sum of previous, comparable calls only; each provider has its own basis"),
-        line("cache_retention_model", "Estimated cache retention by provider and model", ret_pair, ret_why,
-             "Comparable calls only; points with no comparable call are gaps, never 0" + cap),
+        reuse,
+        retention,
         make_chart("cache_retention_histogram", "Retention of comparable calls", "bar", "category", "count",
                    [{"key": "calls", "label": "Comparable calls", "points": hist}] if t.comparable else [],
                    x_label="Share of the previous cache kept", y_label="Calls", empty_reason=None if t.comparable else ret_why,

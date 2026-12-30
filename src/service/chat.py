@@ -12,7 +12,7 @@ from collections import deque
 from collections.abc import Collection
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FutureTimeout
 from contextlib import ExitStack, closing, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from queue import SimpleQueue
@@ -31,7 +31,7 @@ from src.agent.default_soul import default_soul
 from src.observability.dashboard import build_section
 from src.observability.model_calls import bind, calls_as, observed
 from src.observability.records import CallFunction, TurnChannel, TurnOutcome
-from src.observability.source import MetricsFilter, MetricsSource, NullSource
+from src.observability.source import VARIANTS, MetricsFilter, MetricsSource, NullSource
 from src.observability.turns import record_turn, turns_enabled
 from src.config.agents import AgentConfigError, AgentStore
 from src.config.levels_help import levels_catalog
@@ -4145,13 +4145,17 @@ class ChatService:
     def admin_dashboard(
         self, admin_id: str, section: str, *, user: str | None = None, range_key: str = "30d", theme: str = "",
         start: str = "", end: str = "", a_start: str = "", a_end: str = "", b_start: str = "", b_end: str = "", overlay: bool = False,
+        variant: str = "provider",
     ) -> dict:
         """One section of the admin dashboard (data and drawn charts); administrators only.
 
-        `start` and `end` (ISO, UTC when no offset) replace the named range: both or none.
+        `start` and `end` (ISO, UTC when no offset) replace the named range: both or none. `variant` ("provider" or
+        "model") picks the breakdown of the Tokens charts that come in pairs; only that one is built and drawn.
         """
         self._require_administrator(admin_id)
         try:
+            if variant not in VARIANTS:
+                raise ValueError(f"unknown variant {variant!r}: use one of {', '.join(VARIANTS)}")
             if bool(start) != bool(end):
                 raise ValueError("start and end go together")
             if start:
@@ -4166,9 +4170,9 @@ class ChatService:
                     windows = tuple((_utc_instant(x), _utc_instant(y)) for x, y in ((a_start, a_end), (b_start, b_end)))
                     if any(y <= x for x, y in windows):
                         raise ValueError("the window must end after it starts")
-                filters = MetricsFilter(user=user or None, start=lo, end=hi, bucket="day", windows=windows, overlay=overlay)
+                filters = MetricsFilter(user=user or None, start=lo, end=hi, bucket="day", windows=windows, overlay=overlay, variant=variant)
             else:
-                filters = MetricsFilter.for_range(range_key, user)
+                filters = replace(MetricsFilter.for_range(range_key, user), variant=variant)
             return build_section(self.metrics_source, section, filters, theme)
         except ValueError as exc:
             raise InputError("Invalid dashboard request: {detail}", detail=str(exc)) from exc

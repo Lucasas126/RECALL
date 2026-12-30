@@ -9,6 +9,7 @@ from src.observability.charts import empty_chart
 
 NO_DATA: Final = "no data recorded yet"
 SECTIONS: Final = ("overview", "tokens", "performance", "errors", "system", "deployments", "network")
+VARIANTS: Final = ("provider", "model")
 RANGES: Final = {"7d": (7, "day"), "30d": (30, "day"), "90d": (90, "week"), "1y": (365, "week")}
 
 
@@ -22,6 +23,7 @@ class MetricsFilter:
     bucket: str
     windows: tuple[tuple[datetime, datetime], tuple[datetime, datetime]] | None = None  # network: windows A and B inside start..end
     overlay: bool = False  # draw B over A by relative time instead of the absolute timeline
+    variant: str = "provider"  # tokens: which breakdown the token and cache charts carry, "provider" or "model"
 
     @classmethod
     def for_range(cls, range_key: str, user: str | None = None, now: datetime | None = None) -> "MetricsFilter":
