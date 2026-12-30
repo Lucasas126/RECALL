@@ -9188,7 +9188,7 @@ async function taskGitOpen(card, box) {
   } finally {
     card._gitOpening = false;
     if (button) taskGitBusy(button, false);
-    if (card._parts) paintTaskGit(card, { running: card._running });
+    if (card._parts) refreshTaskCard(card);
   }
 }
 

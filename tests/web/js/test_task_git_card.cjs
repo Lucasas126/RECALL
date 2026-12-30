@@ -26,7 +26,7 @@ function load({ answer } = {}) {
     tr: (template, values = {}) => template.replace(/\{(\w+)\}/g, (_, k) => values[k]),
     taskUrl: (id, suffix = "") => `/api/tasks/${id}${suffix}`,
     api: async (url) => { calls.push(url); return answer(url); },
-    refreshTaskCard: (card) => context.paintTaskGit(card, { running: card._running }),
+    refreshTaskCard: (card) => context.paintTaskGit(card, { running: taskRecords.get(card._taskId)?.status === "running" }),
     showTaskError: (_, err) => errors.push(err.message),
     FilePanel: { openGitProjectOutcome: async (...args) => { opened.push(args); return { ok: true }; } },
   });
@@ -354,4 +354,16 @@ test("a failing viewer shows its reason and frees the button", async () => {
   await context.taskGitOpen(card, {});
   assert.deepEqual(errors, ["The Git viewer did not answer. Try again."]);
   assert.equal(card._gitOpening, false);
+});
+
+test("after the click completes the running warning stays and the error stays shown", async () => {
+  const { context, card, parts, taskRecords, errors } = load({ answer: async () => ({ id: "t1", git: ok }) });
+  taskRecords.set("t1", { id: "t1", status: "running", git: ok, parent: { agent_id: "example_agent" } });
+  context.paintTaskGit(card, { running: true });
+  assert.equal(parts.gitNote.hidden, false);
+  context.FilePanel.openGitProjectOutcome = async () => ({ ok: false, reason: "root" });
+  await context.taskGitOpen(card, {});
+  assert.equal(parts.gitNote.hidden, false, "the note of a running task is not hidden by the repaint");
+  assert.equal(errors.length, 1);
+  assert.equal(parts.gitOpen.disabled, false);
 });
