@@ -47,10 +47,12 @@ function harness({ autoMs } = {}) {
     pending.push(() => resolve(etag ? { status: 304, etag } : { status: 200, etag: `"e${requests.length}"`, body: body(url) }));
   });
   let usersCalls = 0;
+  const aborts = [];
+  const holdUsers = { on: false, release: null };
   const dash = D.mount({
     $, tr: (text) => text, sanitizeSvg: (svg) => svg, theme: () => "light", timers,
     conditional: respond,
-    users: async () => { usersCalls += 1; return [{ id: "user-a", name: "User A" }]; },
+    users: (signal) => { usersCalls += 1; aborts.push(signal); return new Promise((resolve, reject) => { signal.addEventListener("abort", () => reject(new Error("aborted"))); if (!holdUsers.on) resolve([{ id: "user-a", name: "User A" }]); else holdUsers.release = () => resolve([{ id: "user-a", name: "User A" }]); }); },
   });
   const flush = async () => { for (let i = 0; i < 10; i += 1) await Promise.resolve(); };
   const answer = async () => { while (pending.length) pending.shift()(); await flush(); };
@@ -64,16 +66,16 @@ function harness({ autoMs } = {}) {
     clockState.now = end;
   };
   const emit = (target, type) => { for (const fn of target[type] || []) fn({}); };
-  return { control, $, dash, doc, requests, answer, flush, tick, usersCalls: () => usersCalls, docListeners, winListeners, clockState, restore: () => { delete global.document; globalThis.addEventListener = oldAdd; }, emit };
+  return { control, aborts, holdUsers, $, dash, doc, requests, answer, flush, tick, usersCalls: () => usersCalls, docListeners, winListeners, clockState, restore: () => { delete global.document; globalThis.addEventListener = oldAdd; }, emit };
 }
 
-test("opening loads the section once, the users once and arms the 5 minute timer", async () => {
+test("opening loads the section once, the users once and arms the 1 minute timer", async () => {
   const h = harness();
   h.dash.show();
   await h.answer();
   assert.equal(h.requests.length, 1);
   assert.equal(h.usersCalls(), 1);
-  await h.tick(299000);
+  await h.tick(59000);
   assert.equal(h.requests.length, 1);
   await h.tick(1000);
   assert.equal(h.requests.length, 2);
@@ -102,9 +104,9 @@ test("the network section and its ticks never ask for users; going back does", a
   network.fire("click");
   await h.answer();
   const before = h.usersCalls();
-  await h.tick(300000);
+  await h.tick(60000);
   await h.answer();
-  await h.tick(300000);
+  await h.tick(60000);
   await h.answer();
   assert.equal(h.usersCalls(), before, "ticks on the network section fetch no users");
   assert.ok(h.requests.filter((u) => u.includes("/network")).length >= 3);
@@ -150,7 +152,7 @@ test("the selector: manual stops ticks, a choice re-arms, and it survives a sect
   const auto = h.$("dashboard-auto");
   assert.equal(auto.children.length, 8);
   assert.equal(auto.children.filter((o) => o.selected).length, 1);
-  assert.equal(auto.children.find((o) => o.selected).value, "300000");
+  assert.equal(auto.children.find((o) => o.selected).value, "60000");
   auto.fire("change", { target: { value: "0" } });
   await h.tick(7200000);
   assert.equal(h.requests.length, 1);
@@ -170,11 +172,11 @@ test("manual refresh and filter changes reset the timer and abort the load in fl
   const h = harness();
   h.dash.show();
   await h.answer();
-  await h.tick(200000);
+  await h.tick(40000);
   h.$("dashboard-refresh").fire("click");
   await h.answer();
   assert.equal(h.requests.length, 2);
-  await h.tick(299000);
+  await h.tick(59000);
   assert.equal(h.requests.length, 2, "the countdown restarted at the manual load");
   h.$("dashboard-range").fire("change", { target: { value: "7d" } });
   h.$("dashboard-range").fire("change", { target: { value: "90d" } });
@@ -190,7 +192,7 @@ test("an unchanged answer is not painted again", async () => {
   await h.answer();
   const body = h.$("dashboard-body");
   const first = body.children[body.children.length - 1];
-  await h.tick(300000);
+  await h.tick(60000);
   await h.answer();
   assert.equal(body.children[body.children.length - 1], first, "the same nodes stay in place");
   h.restore();
@@ -201,11 +203,11 @@ test("a failed tick shows its error and the next tick still runs", async () => {
   h.dash.show();
   await h.answer();
   h.control.fail = true;
-  await h.tick(300000);
+  await h.tick(60000);
   await h.answer();
   assert.equal(h.$("dashboard-error").textContent, "server down");
   h.control.fail = false;
-  await h.tick(300000);
+  await h.tick(60000);
   await h.answer();
   assert.equal(h.requests.length, 3);
   assert.equal(h.$("dashboard-error").textContent, "");
@@ -235,5 +237,50 @@ test("closing aborts a slow request without reporting an error", async () => {
   h.dash.hide();
   await h.answer();
   assert.equal(h.$("dashboard-error").textContent, "");
+  h.restore();
+});
+
+test("hiding the page aborts the users request and returning asks again once", async () => {
+  const h = harness();
+  h.holdUsers.on = true;
+  h.dash.show();
+  await h.answer();
+  assert.equal(h.usersCalls(), 1);
+  h.doc.hidden = true; h.emit(h.docListeners, "visibilitychange");
+  assert.equal(h.aborts[0].aborted, true);
+  h.holdUsers.on = false;
+  h.doc.hidden = false; h.emit(h.docListeners, "visibilitychange");
+  await h.answer();
+  assert.equal(h.usersCalls(), 2);
+  h.emit(h.docListeners, "visibilitychange");
+  assert.equal(h.usersCalls(), 2, "loaded users are not asked again");
+  h.restore();
+});
+
+test("pagehide aborts the users request", async () => {
+  const h = harness();
+  h.holdUsers.on = true;
+  h.dash.show();
+  h.emit(h.winListeners, "pagehide");
+  assert.equal(h.aborts[0].aborted, true);
+  h.restore();
+});
+
+test("opening or relabelling while hidden requests nothing until the page is visible", async () => {
+  const h = harness();
+  h.doc.hidden = true;
+  h.dash.show();
+  h.dash.relabel();
+  await h.answer();
+  assert.equal(h.requests.length, 0);
+  assert.equal(h.usersCalls(), 0);
+  await h.tick(3600000);
+  assert.equal(h.requests.length, 0);
+  h.doc.hidden = false; h.emit(h.docListeners, "visibilitychange");
+  await h.answer();
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.usersCalls(), 1);
+  await h.tick(60000);
+  assert.equal(h.requests.length, 2);
   h.restore();
 });

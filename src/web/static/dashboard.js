@@ -135,7 +135,7 @@
 
   // refresh choices of the selector: milliseconds (0 is manual) and the label; the units read the same in every language
   const AUTO_CHOICES = [[0, "Manual"], [10000, "10 s"], [30000, "30 s"], [60000, "1 min"], [300000, "5 min"], [900000, "15 min"], [1800000, "30 min"], [3600000, "1 h"]];
-  const AUTO_DEFAULT = 300000;
+  const AUTO_DEFAULT = 60000;
 
   // Timing of the automatic refresh, free of the DOM so it is unit-tested with fake timers. `run(kind, signal)` loads and paints
   // and must not throw (it reports its own errors); `kind` is "auto" for a tick, anything else for a load the user asked for.
@@ -163,6 +163,8 @@
     function start(kind) {
       disarm();
       abort();
+      // opened while hidden: nothing is requested now, sync() runs it when the page is visible
+      if (open && !isVisible()) { paused = kind; return Promise.resolve(); }
       const mine = sequence;
       controller = new AbortController();
       flight = { kind };
@@ -316,7 +318,7 @@
       }
       $("dashboard-title").textContent = tr(SECTIONS.find(([key]) => key === id)[1]);
       syncFilters();
-      if (section !== "network" && userList === null && !usersFlight) fetchUsers();
+      wantUsers();
       view.scrollTop = 0;
       load("switch");
     }
@@ -346,7 +348,13 @@
       for (const item of userList || []) if (item.id) user.append(option(item.id, item.name || item.id, item.id === filters.user));
       $("dashboard-range").replaceChildren(...RANGES.map(([id, label]) => option(id, tr(label), id === filters.range)));
       paintAuto();
-      if (!view.hidden && section !== "network" && userList === null && !usersFlight) fetchUsers();
+      wantUsers();
+    }
+
+    const pageLive = () => !document.hidden && !pageGone;
+    // the users are fetched only for a section that uses them, while the dashboard is open and the page visible; sync retries on return
+    function wantUsers() {
+      if (!view.hidden && pageLive() && section !== "network" && userList === null && !usersFlight) fetchUsers();
     }
 
     async function fetchUsers() {
@@ -770,14 +778,16 @@
     }
 
     const refresher = createRefresher({
-      run, isVisible: () => !document.hidden && !pageGone, intervalMs: auto,
+      run, isVisible: () => pageLive(), intervalMs: auto,
       now: timers.now, setTimer: timers.setTimer, clearTimer: timers.clearTimer,
     });
     const load = (kind = "same") => refresher.start(kind);
 
     // tab hidden, window minimised or page leaving: whatever is in flight stops and no timer runs until it is visible again
     function visibility() {
+      if (!pageLive()) { usersFlight?.abort(); usersFlight = null; }
       refresher.sync();
+      wantUsers();
       if (!refresher.running && view.hidden === false) { busy(false); $("dashboard-status").textContent = ""; }
     }
     document.addEventListener("visibilitychange", visibility);

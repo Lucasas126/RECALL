@@ -199,7 +199,7 @@ test("the conditional cache is bounded and drops the least recently used URL", a
   assert.ok(D.CACHE_LIMIT >= 8 && D.CACHE_LIMIT <= 64);
 });
 
-test("the choices are manual, 10 s, 30 s, 1 min, 5 min, 15 min, 30 min, 1 h with 5 min as default", () => {
+test("the choices are manual, 10 s, 30 s, 1 min, 5 min, 15 min, 30 min, 1 h with 1 min as default", () => {
   assert.deepEqual(D.AUTO_CHOICES.map(([ms]) => ms), [0, 10000, 30000, 60000, 300000, 900000, 1800000, 3600000]);
-  assert.equal(D.AUTO_DEFAULT, 300000);
+  assert.equal(D.AUTO_DEFAULT, 60000);
 });
