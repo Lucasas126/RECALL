@@ -54,6 +54,17 @@ class DashboardStaticTests(unittest.TestCase):
         self.assertIn("If-None-Match", APP_JS)  # conditional GET lives where fetch does
         self.assertEqual(DASH_JS.count("fetchNetwork("), 2)  # defined and called only from run(): nothing fetched before the tab opens
 
+    def test_auto_refresh_selector_is_labelled_translated_and_fits_phones(self) -> None:
+        self.assertEqual(len(re.findall(r'\bid="dashboard-auto"', INDEX_HTML)), 1)
+        self.assertIn('id="dashboard-auto-label"', INDEX_HTML)
+        catalog = messages("es")
+        for text in ("Auto refresh", "Manual"):
+            self.assertIn(text, catalog)
+        self.assertIn('"dashboard-auto-label", "Auto refresh"', APP_JS)
+        self.assertIn("pagehide", DASH_JS)
+        self.assertIn("visibilitychange", DASH_JS)
+        self.assertRegex(STYLE_CSS, r"\.dash-filters label \{ flex: 1 1 30%; min-width: 0; \}")
+
     def test_sections_live_in_the_sidebar(self) -> None:
         side = INDEX_HTML[INDEX_HTML.index('<aside id="sidebar">'):INDEX_HTML.index('<div class="sidebar-footer">')]
         self.assertIn('id="dashboard-nav"', side)
