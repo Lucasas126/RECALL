@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES
 from starlette.middleware.sessions import SessionMiddleware
 
+from src.utils.charts_render import close_render_worker
 from src.config.agents import AgentConflict, MaxLevelConflict, UnknownApprovalRule
 from src.config.levels import LevelField
 from src.config.favorites import FavoriteModelId, FavoritesError
@@ -454,6 +455,7 @@ def create_app(
         yield
         if observability is not None:
             observability.stop()
+        close_render_worker()
         service.close()
 
     app = FastAPI(title="RECALL", lifespan=lifespan)
@@ -1318,10 +1320,11 @@ def create_app(
     @app.get("/api/admin/dashboard/{section}")
     def admin_dashboard(
         section: str, request: Request, user: str = "", range: str = "30d", theme: str = "", start: str = "", end: str = "",
-        a_start: str = "", a_end: str = "", b_start: str = "", b_end: str = "", overlay: bool = False, user_id: str = Depends(current_user),
+        a_start: str = "", a_end: str = "", b_start: str = "", b_end: str = "", overlay: bool = False, variant: str = "provider",
+        user_id: str = Depends(current_user),
     ):
         body = service.admin_dashboard(user_id, section, user=user or None, range_key=range, theme=theme, start=start, end=end,
-                                       a_start=a_start, a_end=a_end, b_start=b_start, b_end=b_end, overlay=overlay)
+                                       a_start=a_start, a_end=a_end, b_start=b_start, b_end=b_end, overlay=overlay, variant=variant)
         # the filters carry the request instant; the data is cut to the minute, so the tag ignores them
         return _etag_response(request, body, ignore=("filters",))
 

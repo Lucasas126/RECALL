@@ -53,6 +53,11 @@ def route_table(conn, params: dict, window: str | None = None) -> dict:
         "SELECT s.template, CASE WHEN s.template IS NULL THEN s.route ELSE '' END, count(*), count(s.response_bytes),"
         " total(s.response_bytes), max(s.response_bytes)" + HTTP_FROM + " GROUP BY 1, 2", params,
     ).fetchall()
+    return route_rows_table(rows, window)
+
+
+def route_rows_table(rows: list[tuple], window: str | None = None) -> dict:
+    """The route table from (template, route when no template else '', n, with size, bytes, largest) rows; they may repeat a key."""
     merged: dict[str, list] = defaultdict(lambda: [0, 0, 0.0, None])
     for template, route, n, nb, total, big in rows:
         acc = merged[_route_label(template, route)]
@@ -77,6 +82,11 @@ def kind_table(conn, params: dict, window: str | None = None) -> dict:
     rows = conn.execute(
         "SELECT COALESCE(s.kind, 'unclassified'), count(*)," + PAIRED_COLUMNS.rstrip(",") + HTTP_FROM + " GROUP BY 1 ORDER BY 1", params,
     ).fetchall()
+    return kind_rows_table(rows, window)
+
+
+def kind_rows_table(rows: list[tuple], window: str | None = None) -> dict:
+    """The encoding table from (kind, n, paired n, bytes before, bytes sent) rows, one per kind and sorted by kind."""
     out = [[kind, n, int(pn), format_number(pre, "bytes") if pn else None, format_number(sent, "bytes") if pn else None,
             None if ratio(sent, pre) is None else format_number(ratio(sent, pre), "ratio")] for kind, n, pn, pre, sent in rows]
     return _table("net_kinds", "Bytes before and after encoding by traffic kind", KIND_COLUMNS, out, window)

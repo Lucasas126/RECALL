@@ -19,7 +19,7 @@ WIDTH = 420
 HEIGHT = 320
 LABEL_SIZE = 13
 TITLE_SIZE = 15
-CACHE_SIZE = 64
+CACHE_SIZE = 128  # Network and Tokens draw 13 charts each: 2 themes x 2 sections = 52 for one window, so 64 is lost as soon as the range changes. About 14 KB per SVG, under 2 MB
 FONT = "Inter"  # the app UI font, bundled as TTF in utils/chart_fonts (vl-convert cannot read WOFF2)
 _MARK = {"line": "line", "stacked_area": "area", "stacked_bar": "bar", "bar": "bar"}
 _AXIS_FORMAT = {"percent": ".0f", "tokens": "~s", "bytes": "~s", "count": "~s", "ms": "~s", "rate": ",.2~f", "ratio": ",.2~f"}

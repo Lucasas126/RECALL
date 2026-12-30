@@ -43,6 +43,7 @@
       if (filters.overlay) query.set("overlay", "true");
     }
     if (filters.user) query.set("user", filters.user);
+    if (filters.variant) query.set("variant", filters.variant);
     return `/api/admin/dashboard/${encodeURIComponent(section)}?${query}`;
   }
 
@@ -726,8 +727,9 @@
     }
 
     // ---- Tokens: function view, a Provider / Model toggle for the token and cache charts, and the prompt-cache section
-    let tokenMode = "provider";      // "provider" (default) or "model": which breakdown the token and cache charts show
-    let lastTokens = null;
+    // "provider" (default) or "model": which breakdown the token and cache charts show. The server draws only that one, so a
+    // change asks for the other variant (the cached copy and the 304 answer keep it quick); it lasts while this instance lives.
+    let tokenMode = "provider";
 
     // one short line under each figure (the count it rests on); the full explanations are in the details below the cards
     const CACHE_NOTES = {
@@ -772,7 +774,12 @@
         const button = el("button", "", tr(label));
         button.type = "button";
         button.setAttribute("aria-pressed", String(id === tokenMode));
-        button.addEventListener("click", () => { tokenMode = id; paintTokens(lastTokens); });
+        button.addEventListener("click", () => {
+          if (tokenMode === id) return;
+          tokenMode = id;
+          for (const other of group.children) other.setAttribute("aria-pressed", String(other === button));
+          load("same");    // the charts of the old variant stay, dimmed, until the other arrives
+        });
         group.append(button);
       }
       return group;
@@ -811,7 +818,6 @@
     }
 
     function paintTokens(data) {
-      lastTokens = data;
       const byId = new Map(data.charts.map((chart) => [chart.spec.id, chart]));
       const body = $("dashboard-body");
       if (!byId.has("cache_retention_histogram")) return paint(data, true);
@@ -820,7 +826,7 @@
       const tokenKpis = data.kpis.filter((kpi) => !isCache(kpi));
       const cacheKpis = new Map(data.kpis.filter(isCache).map((kpi) => [kpi.id, kpi]));
       const pick = (...ids) => ids.map((id) => cacheKpis.get(id)).filter(Boolean);
-      const modeId = (provider, model) => (tokenMode === "model" ? model : provider);
+      const modeId = (provider, model) => (byId.has(model) ? model : provider);   // the server sent one of the two
       const charts = (...ids) => ids.map((id) => byId.get(id)).filter(Boolean);
       const grid = (list) => { const g = el("div", "dash-grid"); g.append(...list.map(chartCard)); return g; };
 
@@ -917,7 +923,7 @@
         syncFilters();
         const got = asked === "network"
           ? await fetchNetwork(signal)
-          : { compare: null, data: await cachedJson(cache, dashboardUrl(asked, filters, theme()), conditional, signal) };
+          : { compare: null, data: await cachedJson(cache, dashboardUrl(asked, asked === "tokens" ? { ...filters, variant: tokenMode } : filters, theme()), conditional, signal) };
         if (signal.aborted) return;
         busy(false);
         $("dashboard-status").textContent = "";

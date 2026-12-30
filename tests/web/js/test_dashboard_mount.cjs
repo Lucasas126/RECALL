@@ -38,8 +38,8 @@ function harness({ autoMs } = {}) {
     setTimer: (fn, ms) => { const id = clockState.next++; clockState.timers.set(id, { fn, at: clockState.now + ms }); return id; },
     clearTimer: (id) => clockState.timers.delete(id),
   };
-  const body = (url) => ({ kpis: [], charts: [], tables: [], url });
-  const control = { fail: false };
+  const control = { fail: false, body: null };
+  const body = (url) => (control.body ? control.body(url) : { kpis: [], charts: [], tables: [], url });
   const respond = (url, etag, signal) => new Promise((resolve, reject) => {
     requests.push(url);
     if (control.fail) { pending.push(() => reject(new Error("server down"))); return; }
@@ -68,6 +68,55 @@ function harness({ autoMs } = {}) {
   const emit = (target, type) => { for (const fn of target[type] || []) fn({}); };
   return { control, aborts, holdUsers, $, dash, doc, requests, answer, flush, tick, usersCalls: () => usersCalls, docListeners, winListeners, clockState, restore: () => { delete global.document; globalThis.addEventListener = oldAdd; }, emit };
 }
+
+// a Tokens body the way the server sends it: only the chosen variant of each pair, plus the histogram that marks the cache section
+function tokensBody(url) {
+  const model = /variant=model/.test(url);
+  const ids = ["tokens_area", model ? "tokens_provider_model" : "tokens_provider", "tokens_io", "tokens_share", "tokens_unknown",
+    model ? "cache_retention_model" : "cache_retention_provider", "cache_retention_histogram", model ? "cache_reuse_model" : "cache_reuse_provider"];
+  return { kpis: [], tables: [], url, charts: ids.map((id) => ({ spec: { id, title: id, series: [], markers: [], empty_reason: "none" }, svg: "<svg></svg>" })) };
+}
+
+function toggleButtons(h) {
+  const find = (node) => (node.tag === "button" && node.attrs && "aria-pressed" in node.attrs ? [node] : (node.children || []).flatMap(find));
+  return find(h.$("dashboard-body"));
+}
+
+test("the Provider / Model toggle asks the server for the other variant, once, and keeps the choice on later ticks", async () => {
+  const h = harness();
+  h.control.body = tokensBody;
+  h.dash.show();
+  h.$("dashboard-nav").children.find((b) => b.dataset.section === "tokens").fire("click");
+  await h.answer();
+  assert.match(h.requests.at(-1), /dashboard\/tokens\?.*variant=provider/);
+  let [provider, model] = toggleButtons(h);
+  assert.equal(provider.attrs["aria-pressed"], "true");
+  const before = h.requests.length;
+  provider.fire("click");
+  await h.answer();
+  assert.equal(h.requests.length, before, "the active variant is not requested again");
+  model.fire("click");
+  assert.equal(model.attrs["aria-pressed"], "true");
+  assert.equal(provider.attrs["aria-pressed"], "false");
+  await h.answer();
+  assert.equal(h.requests.length, before + 1);
+  assert.match(h.requests.at(-1), /variant=model/);
+  [provider, model] = toggleButtons(h);
+  assert.equal(model.attrs["aria-pressed"], "true", "painted from the model variant");
+  await h.tick(60000);
+  await h.answer();
+  assert.match(h.requests.at(-1), /variant=model/, "the auto refresh keeps the chosen variant");
+  assert.equal(h.requests.filter((u) => /dashboard\/tokens/.test(u)).every((u) => /variant=/.test(u)), true);
+  h.restore();
+});
+
+test("the other sections never send a variant", async () => {
+  const h = harness();
+  h.dash.show();
+  await h.answer();
+  assert.doesNotMatch(h.requests[0], /variant/);
+  h.restore();
+});
 
 test("opening loads the section once, the users once and arms the 1 minute timer", async () => {
   const h = harness();

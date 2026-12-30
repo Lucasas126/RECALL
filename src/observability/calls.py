@@ -231,12 +231,12 @@ class CallsSections:
             unknown = [lay.series(n, _label(n), lambda k, n=n: win.by_fn[k][n].unknown if n in win.by_fn[k] else 0)
                        for n in sorted({f for per in win.by_fn.values() for f in per})]
             pairs = Pairs(win)
-            cache = cache_section(win, pairs)
+            cache = cache_section(win, pairs, filters.variant)
             return {"kpis": self._tokens_kpis(win) + cache["kpis"], "tables": cache["tables"], "charts": [
                 self._tokens_by_function(win, "tokens_area"),
+                tokens_by_pair_chart(win, pairs) if filters.variant == "model" else
                 make_chart("tokens_provider", "Tokens by provider", "line", "time", "tokens", self._token_series(win, win.by_prov, provs),
                            subtitle="Input plus output", **win.common),
-                tokens_by_pair_chart(win, pairs),
                 make_chart("tokens_io", "Input, output, cache and reasoning", "line", "time", "tokens", io,
                            subtitle="Cached is part of input, reasoning of output: not stacked", **win.common),
                 make_chart("tokens_share", "Share by function", "stacked_area", "time", "percent",
