@@ -78,8 +78,13 @@ class Source:
 
     def resolve(self, rel_path: str) -> Path:
         """Resolve a path relative to the source root, rejecting anything that escapes it."""
-        target = (self.root / rel_path).resolve()
         root = self._real_root()
+        if os.name != "nt" and rel_path.isprintable() and rel_path not in ("", ".", "..") and "/" not in rel_path:
+            # a plain name directly under the resolved root (every chat file): one lstat instead of walking the whole path
+            candidate = root / rel_path
+            if not candidate.is_symlink():
+                return candidate
+        target = (self.root / rel_path).resolve()
         if target != root and root not in target.parents:
             raise ValueError(f"path escapes source '{self.name}': {rel_path!r}")
         return target

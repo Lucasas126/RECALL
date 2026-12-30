@@ -321,8 +321,8 @@ class TaskStore:
     def get(self, user_id: str, task_id: str) -> dict | None:
         return self._read(self._path(user_id, task_id))
 
-    def list(self, user_id: str) -> list[dict]:
-        """Every record of the user, oldest first."""
+    def list(self, user_id: str, *, copy_records: bool = True) -> list[dict]:
+        """Every record of the user, oldest first. With `copy_records=False` the records are the cached ones: read only."""
         # records are re-read only when their file changed (mtime, size): the poller lists every couple of seconds
         records, seen = [], {}
         with self._cache_guard:
@@ -343,7 +343,7 @@ class TaskStore:
                 if record is None:
                     continue
                 seen[path.name] = (signature, record)
-                records.append(copy.deepcopy(record))  # callers mutate what they get
+                records.append(copy.deepcopy(record) if copy_records else record)  # callers mutate what they get
             self._cache[user_id] = seen
         return sorted(records, key=lambda record: record["created_at"])
 
@@ -2347,26 +2347,31 @@ class TaskManager:
         return self.view(self._record(user_id, task_id, None), full=True)
 
     def parent_activity(self, user_id: str, agent_id: str) -> dict[str, dict[str, int]]:
-        """Per parent chat of the agent, in one read of the store: `running` tasks and `arriving` results.
+        """Per parent chat of the agent, in one read of the store: `running` tasks and `arriving` results."""
+        return self.parent_activity_all(user_id).get(agent_id, {})
 
-        A result is arriving while its wake is pending or claimed."""
+    def parent_activity_all(self, user_id: str) -> dict[str, dict[str, dict[str, int]]]:
+        """Per agent, then per parent chat: `running` tasks and `arriving` results, from one read of the store.
+
+        A result is arriving while its wake is pending or claimed. The dead-task sweep needs the store lock, so it
+        runs only when some task is not final; a store of finished tasks is read without taking it."""
         if not self.store.folder(user_id, create=False).is_dir():
             return {}
-        with self.store.lock(user_id):
-            self._fail_dead(user_id)
-            records = self.store.list(user_id)
-        out: dict[str, dict[str, int]] = {}
+        records = self.store.list(user_id, copy_records=False)  # only counted below
+        if any(record["status"] not in FINAL_STATES for record in records):
+            with self.store.lock(user_id):
+                self._fail_dead(user_id)
+                records = self.store.list(user_id, copy_records=False)
+        out: dict[str, dict[str, dict[str, int]]] = {}
         for record in records:
             parent = record["parent"]
-            if parent["agent_id"] != agent_id:
-                continue
             if record["status"] not in FINAL_STATES:
                 key = "running"
             elif (record.get("wake") or {}).get("state") in ("pending", "held", "claimed"):  # `held`: legacy
                 key = "arriving"
             else:
                 continue
-            counts = out.setdefault(parent["chat_id"], {"running": 0, "arriving": 0})
+            counts = out.setdefault(parent["agent_id"], {}).setdefault(parent["chat_id"], {"running": 0, "arriving": 0})
             counts[key] += 1
         return out
 

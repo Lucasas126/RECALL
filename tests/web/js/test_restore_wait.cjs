@@ -11,10 +11,10 @@ const grab = (start, end) => app.slice(app.indexOf(start), app.indexOf(end, app.
 
 test("the page opens the restored chat without awaiting the chat list", () => {
   const show = grab("async function showApp(user)", '$("login-form")');
-  const owner = show.slice(show.indexOf("await refreshPreferences();"));
+  const owner = show.slice(show.indexOf("await refreshPreferences({ preloaded });"));
   assert.match(owner, /await selectAgent\(state\.preferences\.agent_id, \{ list: false \}\)/);
   assert.match(owner, /refreshChats\(\)\.catch\(\(\) => \{\}\)/, "the list loads in the background; the next poll recovers a failure");
-  assert.ok(owner.indexOf("refreshChats()") < owner.indexOf("restoreChat(route)"), "the list request starts before the chat is restored");
+  assert.ok(owner.indexOf("restoreChat(route)") < owner.indexOf("refreshChats()"), "the chat request goes out before the list");
   assert.ok(!/await refreshChats/.test(owner));
 });
 

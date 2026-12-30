@@ -244,6 +244,8 @@ class RouteGroupTests(unittest.TestCase):
             "/api/admin/users": RouteGroup.ADMIN,
             "/api/models/favorites/{model_id:path}": RouteGroup.MODELS,
             "/api/login": RouteGroup.AUTH,
+            "/api/events": RouteGroup.ACCOUNT,
+            "/api/events/chats": RouteGroup.CHATS,
             "/api/versions-new": RouteGroup.OTHER,
             "/unknown/{x}": RouteGroup.OTHER,
         }
@@ -368,6 +370,8 @@ EXPECTED_GROUPS = {
     "/api/mcp/{server_id}/token": RouteGroup.MCP,
     "/api/mcp/{server_id}/tools": RouteGroup.MCP,
     "/api/me": RouteGroup.ACCOUNT,
+    "/api/events": RouteGroup.ACCOUNT,
+    "/api/events/chats": RouteGroup.CHATS,
     "/api/me/avatar": RouteGroup.ACCOUNT,
     "/api/model-profiles": RouteGroup.MODELS,
     "/api/model-profiles/active": RouteGroup.MODELS,
@@ -396,6 +400,8 @@ EXPECTED_GROUPS = {
     "/openapi.json": RouteGroup.OTHER,
     "/redoc": RouteGroup.OTHER,
     "/static": RouteGroup.STATIC,
+    "/static/index.html": RouteGroup.STATIC,
+    "/static/style.css": RouteGroup.STATIC,
     "/sw.js": RouteGroup.PAGE,
 }
 

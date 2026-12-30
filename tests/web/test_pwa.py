@@ -7,6 +7,7 @@ import os
 import re
 import time
 import unittest
+import unittest.mock
 from base64 import b64decode, b64encode
 from pathlib import Path
 
@@ -149,3 +150,54 @@ class SessionCookieTests(PwaFixture):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VersionedStaticTests(PwaFixture):
+    def stamp(self) -> str:
+        return web_app.static_stamp(web_app._STATIC)
+
+    def test_index_links_versioned_static_urls(self) -> None:
+        for path in ("/", "/static/index.html"):
+            html = self.client.get(path).text
+            self.assertIn(f'src="/static/app.js?v={self.stamp()}"', html)
+            self.assertIn(f'href="/static/style.css?v={self.stamp()}"', html)
+            self.assertIn(f'href="/static/icons/manifest.webmanifest?v={self.stamp()}"', html)
+            self.assertNotRegex(html, r'(?:href|src)="/static/[^"?]*"')
+
+    def test_index_stays_revalidated(self) -> None:
+        self.assertEqual(self.client.get("/").headers["cache-control"], "no-cache")
+
+    def test_stylesheet_versions_its_fonts(self) -> None:
+        css = self.client.get(f"/static/style.css?v={self.stamp()}")
+        self.assertIn(f"/static/fonts/inter.woff2?v={self.stamp()}", css.text)
+        self.assertNotRegex(css.text, r'url\("/static/[^"?]*"\)')
+
+    def test_current_version_is_immutable(self) -> None:
+        for path in ("/static/app.js", "/static/style.css", "/static/fonts/inter.woff2"):
+            response = self.client.get(f"{path}?v={self.stamp()}")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers["cache-control"], "public, max-age=31536000, immutable")
+
+    def test_unversioned_and_old_versions_still_served_and_revalidated(self) -> None:
+        for url in ("/static/app.js", "/static/app.js?v=0.0.0-old"):
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers["cache-control"], "no-cache")
+
+    def test_api_is_untouched(self) -> None:
+        response = self.client.get(f"/api/version?v={self.stamp()}")
+        self.assertNotIn("immutable", response.headers.get("cache-control", ""))
+
+    def test_service_worker_precaches_versioned_urls_and_stays_uncached(self) -> None:
+        response = self.client.get("/sw.js")
+        self.assertEqual(response.headers["cache-control"], "no-cache")
+        self.assertIn(f'const VERSION = "{self.stamp()}"', response.text)
+        self.assertIn("?v=${VERSION}", response.text)
+        self.assertIn('cache: "reload"', response.text)  # only the page itself is fetched fresh
+        self.assertIn("NEVER_PREFIXES", response.text)
+
+    def test_source_checkout_stamp_changes_with_an_edit(self) -> None:
+        from src.web import assets
+        with unittest.mock.patch.object(assets, "app_build", return_value=None), \
+                unittest.mock.patch.object(assets, "_tree_hash", side_effect=["aaaa", "bbbb"]):
+            self.assertNotEqual(assets.static_stamp(SW.parent), assets.static_stamp(SW.parent))

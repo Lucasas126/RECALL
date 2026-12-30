@@ -192,6 +192,11 @@ original `messages` request is unchanged; closing a viewer does not cancel the r
 when no reply is running, meaning the saved chat is complete; `404` unknown chat; `401` not logged in. The replay is
 dropped when the reply ends, so after `204` read `GET .../chats/<chat_id>`.
 
+On the `messages`, `queue/send` and `stream` streams the final `done` event carries `{"stored": {...}}` (the data is `""` when
+the stored state could not be read): `chat` (`turns`, `active`), `messages` (the user turns of the last 25 shown ones, each
+`{index, role: "user", source?}` with its stored `index`) and `window` (as in `GET .../chats/<chat_id>`). The web page edits and
+live-syncs from it instead of reading the chat again after every reply.
+
 The web stream emits `turn_metadata` (`{"provider": "chatgpt_subscription", "model": "chatgpt_subscription:example"}`)
 before the first text/reasoning or interrupted snapshot carrying that turn's resolved model. Reasoning and text
 SSE payloads remain strings. Stored assistant turns expose `provider` and `model` when recorded; clients must
@@ -261,6 +266,21 @@ data: ""
 ```
 
 Pending approvals are visible both ways: replayed as `approval` events and listed by `GET .../approvals`.
+
+## Event stream and chat subscriptions
+
+`GET /api/events` is the person's one change stream (session required, async, no thread held while idle). `event: change` carries `{"kinds": [...]}` (`chats`, `agents`, `invitations`, `preferences`, `tasks`, `processes`), coalesced, and a `: keepalive` comment every 20 s. It never carries titles or text. When a chat's dots change (a reply starts or ends, a chat is read, an approval opens or closes) the same event also carries `"rows": [{"agent_id", "chat_id", "unread"?, "pending_approvals"?, "active"?}]`, the new values for those rows (merged per chat, at most 200 held per connection); only the people who reach that agent receive them, and the stream is per person. The page applies the rows at once and still refetches the list after its usual short delay; a client that ignores `rows` (or a server that sends none) works as before.
+
+`GET /api/events?chats=1` additionally lets the page follow up to 4 chats (one per visible pane) on the same connection, so a split view needs one stream per tab instead of one per pane:
+
+1. The stream starts with `event: ready`, data `{"handle": "<opaque>"}`. The handle belongs to this connection, to this person only, and dies with it. Keep it out of URLs and logs.
+2. `POST /api/events/chats` with `{"handle", "generation", "slots": [{"slot": 0-3, "agent_id", "chat_id"}]}` replaces the whole set (an empty list stops watching). `204` on success. `generation` is an integer the page increases with every request (start at 1); a request not newer than the current one is refused, so a late answer cannot undo a newer choice. Any chat the person cannot reach (not their agent, not a member of the space, unknown chat) refuses the whole request with `404` and changes nothing; an unknown, closed or foreign handle or an old generation is `409` (`stale_watch`); more than 4 slots, a slot outside 0-3 or a bad body is `422`, a repeated slot `400`. Two slots may point at the same chat.
+3. Each change arrives as `event: chat`, data `{"notices": [{"slot", "generation", "kinds": [...]}]}` with kinds among `renamed`, `deleted`, `queue`, `turn`, `reply_started`, `reply_done` (the same kinds as `GET .../chats/<chat_id>/events`). Kinds that happen close together coalesce per slot, but `queue` always stays a separate kind from `turn`, so a page can tell a queue edit from a stored turn. A notice names the slot, never the chat; ignore notices whose generation is older than the last one you posted. Pending notices of a slot are dropped when its chat is replaced, so nothing of the old chat arrives under the new one.
+4. If the person loses access (leaves the space, the agent is unshared) the next change on that chat sends `{"slot", "generation", "gone": true}` once and the slot is released.
+
+The web page opens `?chats=1` once per visible tab and subscribes the chats it shows (the panes of a split, else the open chat); a pane iframe has no stream of its own and gets its notices from its parent by `postMessage` (same origin, checked source). A page that sees no `ready` within 5 s treats the server as older and opens `GET .../chats/<chat_id>/events` per chat.
+
+Reply and token streams (`/messages`, `/stream`) stay separate connections. `GET .../chats/<chat_id>/events` keeps working unchanged. A person may hold 16 streams; opening more closes the oldest.
 
 ## Terminal approvals
 

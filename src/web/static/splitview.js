@@ -862,7 +862,7 @@
         if (index < 0) return;
         const { action } = event.data;
         const request = filesRequest(event.data);
-        if (action === "ready") pushLayout(entry[1]);
+        if (action === "ready") { pushLayout(entry[1]); api.paneReady?.(split.panes[index]); }
         else if (action === "viewer") {
           const view = viewerRequest(event.data, root.location.origin);
           if (view && visibleSplit()) root.openViewer?.(view);   // the pane's picture or PDF opens over the whole window, not inside the pane
@@ -912,6 +912,20 @@
       // a chat opened from outside the sidebar (the agent editor): in a split view it replaces the focused pane
       api.showInFocusedPane = (agentId, chatId) => { if (!visibleSplit()) return false; showInFocused(agentId, chatId); return true; };
       api.pushLayout = () => pushLayout();
+      // a notice for every pane (the page's change stream is the owner's alone): same origin only
+      api.broadcast = (message) => {
+        nodes.forEach((node) => {
+          try { node.frame.contentWindow?.postMessage({ type: MESSAGE_TYPE, ...message }, root.location.origin); } catch { /* frame not ready */ }
+        });
+      };
+      // a message for the pane that shows this chat (same origin only)
+      api.relay = (agentId, chatId, message) => {
+        const pane = split.panes.find((p) => p.agentId === agentId && p.chatId === chatId);
+        const node = pane && nodes.get(pane.id);
+        if (!node) return;
+        try { node.frame.contentWindow?.postMessage({ type: MESSAGE_TYPE, ...message }, root.location.origin); } catch { /* frame not ready */ }
+      };
+      api.visible = visibleSplit;
       api.decorate = decorate;
       api.relabel = relabel;
       // after login: bring back the panes of this user (only agents they still have)
