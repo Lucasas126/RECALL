@@ -222,6 +222,37 @@
     return null;
   }
 
+  // What a pane may ask the top page to show in its full-window viewer: a picture or a PDF as a plain {kind, src, name} or
+  // {kind, images, index}. Only same-origin addresses and data: pictures / PDFs pass; anything else is dropped.
+  const VIEWER_MAX_IMAGES = 100;
+  const VIEWER_DATA = { image: /^data:image\/(png|jpe?g|gif|webp|avif|bmp|svg\+xml)[;,]/i, pdf: /^data:application\/pdf[;,]/i };
+  function viewerSource(value, kind, origin) {
+    if (typeof value !== "string" || !value || value.length > 64 * 1024 * 1024) return null;
+    if (VIEWER_DATA[kind].test(value)) return value;
+    if (/^data:/i.test(value) || value.startsWith("//")) return null;
+    try {
+      const url = new URL(value, origin);
+      return (url.protocol === "http:" || url.protocol === "https:" || url.protocol === "blob:") && url.origin === origin ? value : null;
+    } catch { return null; }
+  }
+  function viewerRequest(data, origin) {
+    if (!data || data.type !== MESSAGE_TYPE || data.action !== "viewer") return null;
+    const name = (value) => (typeof value === "string" ? value.slice(0, 255) : "");
+    if (data.kind === "pdf") {
+      const src = viewerSource(data.src, "pdf", origin);
+      return src ? { kind: "pdf", src, name: name(data.name) } : null;
+    }
+    if (data.kind !== "image" || !Array.isArray(data.images) || !data.images.length || data.images.length > VIEWER_MAX_IMAGES) return null;
+    const images = [];
+    for (const item of data.images) {
+      const src = item && viewerSource(item.src, "image", origin);
+      if (!src) return null;
+      images.push({ src, name: name(item.name) });
+    }
+    const index = Number.isInteger(data.index) && data.index >= 0 && data.index < images.length ? data.index : 0;
+    return { kind: "image", images, index };
+  }
+
   function loadSplit(storage, userId) {
     try {
       const raw = JSON.parse(storage.getItem(STORE_PREFIX + userId));
@@ -274,7 +305,7 @@
     MIN_WINDOW_WIDTH, MIN_PANE_PX, SOFT_LIMIT, CHAT_MIME, MESSAGE_TYPE,
     paneKey, paneUrl, splitEligible, dropSide, dropZone, insertX, clampBarX, maxPanes, DROP_EDGE_SHARE, DROP_EDGE_MIN_PX, DROP_EDGE_MAX_PX, DROP_REPLACE_MIN_PX, REORDER_SHARE, equalSizes, normalizeSizes, emptyState, findPane,
     addPane, insertPane, replacePane, removePane, movePane, reorderTarget, replaceFocused, paneChatChanged, resizeSizes, loadSplit, saveSplit,
-    rowMarks, distinctAgents, rightmostIndex, layoutMessage, filesRequest,
+    rowMarks, distinctAgents, rightmostIndex, layoutMessage, filesRequest, viewerRequest,
   };
 
   // ------------------------------------------------------------------ DOM
@@ -832,7 +863,10 @@
         const { action } = event.data;
         const request = filesRequest(event.data);
         if (action === "ready") pushLayout(entry[1]);
-        else if (request) {
+        else if (action === "viewer") {
+          const view = viewerRequest(event.data, root.location.origin);
+          if (view && visibleSplit()) root.openViewer?.(view);   // the pane's picture or PDF opens over the whole window, not inside the pane
+        } else if (request) {
           if (!visibleSplit()) return;
           if (request.action === "toggle") root.FilePanel?.toggleShared?.();
           else if (request.action === "open") root.FilePanel?.openCard?.(request.card);

@@ -321,3 +321,24 @@ test("a created chat lands where the drop was: replace, insert, or beside the ch
   const first = sv.addPane({ panes: [{ agentId: "a", chatId: "1", size: 1 }], focus: "a/1" }, { agentId: "a", chatId: "new3" }, "left");
   assert.deepEqual(first.split.panes.map((p) => p.chatId), ["new3", "1"]);
 });
+
+test("viewerRequest: only plain, same-origin, bounded pictures and PDFs from a pane pass", () => {
+  const T = sv.MESSAGE_TYPE, O = "http://localhost:8000";
+  const ok = (d) => sv.viewerRequest({ type: T, action: "viewer", ...d }, O);
+  const img = (src, name = "n") => ({ src, name });
+  assert.deepEqual(ok({ kind: "image", images: [img("data:image/png;base64,AAAA"), img(O + "/api/x.png")], index: 1 }),
+    { kind: "image", images: [img("data:image/png;base64,AAAA"), img(O + "/api/x.png")], index: 1 });
+  assert.deepEqual(ok({ kind: "pdf", src: "data:application/pdf;base64,AAAA", name: "a.pdf" }), { kind: "pdf", src: "data:application/pdf;base64,AAAA", name: "a.pdf" });
+  assert.equal(sv.viewerRequest({ type: "other", action: "viewer", kind: "pdf", src: "/a.pdf" }, O), null);
+  assert.equal(sv.viewerRequest({ type: T, action: "focus" }, O), null);
+  assert.equal(ok({ kind: "image", images: [img("https://example.org/x.png")], index: 0 }), null);   // another origin
+  assert.equal(ok({ kind: "image", images: [img("javascript:alert(1)")], index: 0 }), null);
+  assert.equal(ok({ kind: "image", images: [img("data:text/html;base64,AAAA")], index: 0 }), null);
+  assert.equal(ok({ kind: "pdf", src: "//example.org/a.pdf", name: "a" }), null);
+  assert.equal(ok({ kind: "video", src: "/a" }), null);
+  assert.equal(ok({ kind: "image", images: [], index: 0 }), null);
+  assert.equal(ok({ kind: "image", images: Array.from({ length: 101 }, () => img("/a.png")), index: 0 }), null);
+  assert.equal(ok({ kind: "image", images: [img(1)], index: 0 }), null);
+  assert.equal(ok({ kind: "image", images: [img("/a.png")], index: 5 }).index, 0);   // an index out of range is clamped
+  assert.equal(ok({ kind: "image", images: [img("/a.png", 7)], index: 0 }).images[0].name, "");
+});
