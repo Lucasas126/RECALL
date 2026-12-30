@@ -52,7 +52,7 @@ class DashboardStaticTests(unittest.TestCase):
         for label in re.findall(r'\["[a-z]+:\d+", "([^"]+)"\]', DASH_JS):
             self.assertIn(label, catalog, label)
         self.assertIn("If-None-Match", APP_JS)  # conditional GET lives where fetch does
-        self.assertEqual(DASH_JS.count("loadNetwork("), 2)  # defined and called only from load(): nothing fetched before the tab opens
+        self.assertEqual(DASH_JS.count("fetchNetwork("), 2)  # defined and called only from run(): nothing fetched before the tab opens
 
     def test_sections_live_in_the_sidebar(self) -> None:
         side = INDEX_HTML[INDEX_HTML.index('<aside id="sidebar">'):INDEX_HTML.index('<div class="sidebar-footer">')]

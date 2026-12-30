@@ -1199,7 +1199,7 @@ function translateInterface() {
     
     ["model-zdr-warning", "ZDR is not required for your next selection. Providers may retain your prompts and replies. Your OpenRouter account may still enforce ZDR."],
     ["tab-chats", "Chats"], ["tab-agents", "Agents"], ["tab-dashboard", "Dashboard"],
-    ["dashboard-user-label", "User"], ["dashboard-range-label", "Period"],
+    ["dashboard-user-label", "User"], ["dashboard-range-label", "Period"], ["dashboard-auto-label", "Auto refresh"],
     ["agent-hidden-label", "Hidden"],
     ["agent-share-legend", "Share"], ["agent-share-invite", "Invite"], ["agent-leave", "Leave"], ["agent-unshare", "Unshare"],
     ["agent-share-hint", "Invite another user by their user id. They get access to this agent and all its chats."],
@@ -2317,18 +2317,19 @@ function showTab(tab) {
 let dashboardInstance = null;
 function dashboardView() {
   dashboardInstance ??= globalThis.Dashboard.mount({
-    $, tr, api,
+    $, tr,
     sanitizeSvg: (svg) => DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: true } }),
-    // conditional GET for the network section: a 304 means the copy kept by dashboard.js is current
-    conditional: async (url, etag) => {
-      const res = await fetch(url, { headers: { "Accept-Language": state.preferences?.language ?? "en", ...(etag ? { "If-None-Match": etag } : {}) } });
+    // conditional GET of every section: a 304 means the copy kept by dashboard.js is current; `signal` aborts a refresh that is no longer wanted
+    conditional: async (url, etag, signal) => {
+      const session = state.session;
+      const res = await fetch(url, { signal, headers: { "Accept-Language": state.preferences?.language ?? "en", ...(etag ? { "If-None-Match": etag } : {}) } });
       if (res.status === 304) return { status: 304, etag };
-      if (res.status === 401) { showLogin(); throw new Error(tr("not logged in")); }
+      if (res.status === 401) { if (session === state.session) showLogin(); throw new Error(tr("not logged in")); }
       if (!res.ok) throw httpError(await res.json().catch(() => ({})), res.status);
       return { status: res.status, etag: res.headers.get("ETag"), body: await res.json() };
     },
     theme: effectiveTheme,
-    users: () => api("/api/admin/users"),
+    users: (signal) => api("/api/admin/users", { signal }),
   });
   return dashboardInstance;
 }

@@ -112,17 +112,96 @@
     return { available: true, from: formatValue(a, unit), to: formatValue(b, unit), deltaText, percentText, verdict, samples };
   }
 
-  // GET with If-None-Match: a 304 returns the JSON kept for that URL. `conditional(url, etag)` resolves
-  // {status, etag, body}; the cache is a Map url -> {etag, body}.
-  async function cachedJson(cache, url, conditional) {
+  // GET with If-None-Match: a 304 returns the JSON kept for that URL. `conditional(url, etag, signal)` resolves
+  // {status, etag, body}; the cache is a Map url -> {etag, body} that keeps at most `limit` URLs (the least recently used goes first),
+  // because the windows of the network section move every minute and each minute is a new URL.
+  const CACHE_LIMIT = 24;
+  async function cachedJson(cache, url, conditional, signal, limit = CACHE_LIMIT) {
     const held = cache.get(url);
-    const res = await conditional(url, held?.etag);
+    const res = await conditional(url, held?.etag, signal);
     if (res.status === 304) {
       if (!held) throw new Error("304 without a cached copy");
+      cache.delete(url);
+      cache.set(url, held);
       return held.body;
     }
-    if (res.etag) cache.set(url, { etag: res.etag, body: res.body });
+    if (res.etag) {
+      cache.delete(url);
+      cache.set(url, { etag: res.etag, body: res.body });
+      while (cache.size > limit) cache.delete(cache.keys().next().value);
+    }
     return res.body;
+  }
+
+  // refresh choices of the selector: milliseconds (0 is manual) and the label; the units read the same in every language
+  const AUTO_CHOICES = [[0, "Manual"], [10000, "10 s"], [30000, "30 s"], [60000, "1 min"], [300000, "5 min"], [900000, "15 min"], [1800000, "30 min"], [3600000, "1 h"]];
+  const AUTO_DEFAULT = 300000;
+
+  // Timing of the automatic refresh, free of the DOM so it is unit-tested with fake timers. `run(kind, signal)` loads and paints
+  // and must not throw (it reports its own errors); `kind` is "auto" for a tick, anything else for a load the user asked for.
+  // One load at a time: a new one aborts the previous. The next tick is armed only when a load ends, so ticks never overlap or pile up.
+  // The page counts as "live" while it is open and visible; leaving that state aborts the load in flight, and coming back
+  // runs at most one load (the interrupted one, or one tick when the data is older than the interval).
+  function createRefresher({ run, onError, isVisible, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, intervalMs = 0 }) {
+    let interval = intervalMs, timer = null, controller = null, flight = null, open = false, paused = false, lastRun = null, sequence = 0;
+
+    const live = () => open && isVisible();
+    const disarm = () => { if (timer !== null) { clearTimer(timer); timer = null; } };
+    function arm() {
+      disarm();
+      if (!live() || !interval || flight || lastRun === null) return;
+      timer = setTimer(() => { timer = null; if (live() && !flight) start("auto"); }, Math.max(0, lastRun + interval - now()));
+    }
+    function abort() {
+      sequence += 1;
+      controller?.abort();
+      controller = null;
+      const interrupted = flight;
+      flight = null;
+      return interrupted;
+    }
+    function start(kind) {
+      disarm();
+      abort();
+      const mine = sequence;
+      controller = new AbortController();
+      flight = { kind };
+      let done;
+      try { done = Promise.resolve(run(kind, controller.signal)); } catch (error) { done = Promise.reject(error); }
+      return done.then(() => undefined, (error) => { if (mine === sequence) onError?.(error); }).then(() => {
+        if (mine !== sequence) return;   // aborted or replaced: the newer load or the pause owns the state
+        flight = null;
+        controller = null;
+        lastRun = now();
+        arm();
+      });
+    }
+    return {
+      start,
+      // a new interval counts from now, not from the last load
+      setInterval(ms) { interval = ms; if (lastRun !== null) lastRun = now(); arm(); },
+      open() { open = true; paused = false; },
+      close() { open = false; paused = false; disarm(); abort(); },
+      // call when visibility or the page lifecycle changes
+      sync() {
+        if (!open) return;
+        if (!isVisible()) {
+          if (paused) return;
+          paused = true;
+          disarm();
+          const interrupted = abort();
+          if (interrupted) paused = interrupted.kind;
+          return;
+        }
+        if (!paused) return;
+        const resumed = paused;
+        paused = false;
+        if (resumed !== true) start(resumed);
+        else if (interval && lastRun !== null && now() - lastRun >= interval) start("auto");
+        else arm();
+      },
+      get running() { return flight !== null; },
+    };
   }
 
   const KIND_WORDS = { first: "First run", deploy: "Deployment", rollback: "Rollback", restart: "Restart", unproven: "Unproven build" };
@@ -145,7 +224,7 @@
     return { available: true, text: kpi.text };
   }
 
-  const api = { kpiDisplay, SECTIONS, KIND_WORDS, markerRows, RANGES, NET_WINDOWS, NET_PERIODS, SECTION_ICONS, NET_KPIS, NET_CHARTS, dashboardUrl, formatCell, resolveWindow, compareUrl, spanOf, formatValue, kpiView, cachedJson };
+  const api = { kpiDisplay, SECTIONS, KIND_WORDS, markerRows, RANGES, NET_WINDOWS, NET_PERIODS, SECTION_ICONS, NET_KPIS, NET_CHARTS, dashboardUrl, createRefresher, AUTO_CHOICES, AUTO_DEFAULT, CACHE_LIMIT, formatCell, resolveWindow, compareUrl, spanOf, formatValue, kpiView, cachedJson };
 
   // Subtitle clauses that carry a number: the pattern reads the server's English text, the template is the translated sentence.
   api.SUBTITLE_CLAUSES = [
@@ -184,11 +263,15 @@
     return lines.length ? lines : [""];
   };
 
-  api.mount = function mount({ $, tr, api: request, conditional, sanitizeSvg, theme, users }) {
+  api.mount = function mount({ $, tr, conditional, sanitizeSvg, theme, users, timers = {} }) {
     const view = $("dashboard-view");
     const filters = { range: "30d", user: "" };
     let section = "overview";
-    let ticket = 0;
+    let auto = AUTO_DEFAULT;                 // chosen refresh interval in ms (0: manual), kept while this instance lives
+    let userList = null;                     // the users of the filter, fetched while the dashboard is open and a section uses them
+    let usersFlight = null;
+    let painted = null;                      // what the body shows: section and a key of the data, to skip a repaint of identical data
+    let pageGone = false;                    // pagehide until pageshow
     const cache = new Map();                 // url -> {etag, body} for the conditional requests of the network section
     const net = { spans: {}, period: "last:7", compare: false, a: "prev:7", b: "last:7", overlay: false, markers: new Map() };   // chosen windows and the deployments seen so far (at -> label)
 
@@ -233,6 +316,7 @@
       }
       $("dashboard-title").textContent = tr(SECTIONS.find(([key]) => key === id)[1]);
       syncFilters();
+      if (section !== "network" && userList === null && !usersFlight) fetchUsers();
       view.scrollTop = 0;
       load("switch");
     }
@@ -255,17 +339,30 @@
       $("dashboard-loading").hidden = !on;
     }
 
-    let filtersTicket = 0;
-    async function paintFilters() {
-      const mineFilters = ++filtersTicket;
+    // the user filter and the period are drawn from what is known; the users are fetched only when a section that uses them is shown
+    function paintFilters() {
       const user = $("dashboard-user");
       user.replaceChildren(option("", tr("All users"), !filters.user));
+      for (const item of userList || []) if (item.id) user.append(option(item.id, item.name || item.id, item.id === filters.user));
+      $("dashboard-range").replaceChildren(...RANGES.map(([id, label]) => option(id, tr(label), id === filters.range)));
+      paintAuto();
+      if (!view.hidden && section !== "network" && userList === null && !usersFlight) fetchUsers();
+    }
+
+    async function fetchUsers() {
+      const controller = new AbortController();
+      usersFlight = controller;
       let list = [];
-      try { list = await users(); } catch { list = []; }
-      if (mineFilters !== filtersTicket) return;
-      for (const item of list) if (item.id) user.append(option(item.id, item.name || item.id, item.id === filters.user));
-      const range = $("dashboard-range");
-      range.replaceChildren(...RANGES.map(([id, label]) => option(id, tr(label), id === filters.range)));
+      try { list = await users(controller.signal); } catch { list = []; }
+      if (usersFlight !== controller) return;
+      usersFlight = null;
+      userList = list;
+      paintFilters();
+    }
+
+    function paintAuto() {
+      const select = $("dashboard-auto");
+      select.replaceChildren(...AUTO_CHOICES.map(([ms, label]) => option(String(ms), ms ? label : tr(label), ms === auto)));
     }
 
     function kpiCard(kpi) {
@@ -580,19 +677,15 @@
       body.append(foot);
     }
 
-    async function loadNetwork(mine) {
+    // what a section needs from the server, as [paintFunction, data] after the conditional reads
+    async function fetchNetwork(signal) {
       const now = Date.now();
-      const get = (url) => cachedJson(cache, url, conditional);
+      const get = (url) => cachedJson(cache, url, conditional, signal);
       if (!net.compare) {
         // one period, one request: the timeline never asks for the comparison
         const [start, end] = resolveWindow(net.period, now);
         net.spans = { period: [start, end] };
-        const data = await get(dashboardUrl("network", { start, end }, theme()));
-        if (mine !== ticket) return;
-        busy(false);
-        $("dashboard-status").textContent = "";
-        paintNetwork(null, data);
-        return;
+        return { compare: null, data: await get(dashboardUrl("network", { start, end }, theme())) };
       }
       const a = resolveWindow(net.a, now), b = resolveWindow(net.b, now);
       net.spans = { a, b };
@@ -600,10 +693,7 @@
       const [compare, data] = await Promise.all([
         get(compareUrl(a, b)), get(dashboardUrl("network", { start, end, a, b, overlay: net.overlay }, theme())),
       ]);
-      if (mine !== ticket) return;
-      busy(false);
-      $("dashboard-status").textContent = "";
-      paintNetwork(compare, data);
+      return { compare, data };
     }
 
     function paint(data) {
@@ -632,37 +722,92 @@
       user.closest("label").hidden = network;   // its samples carry no user: the filter does not apply
     }
 
-    // kind "switch": a new section, placeholders at once; anything else keeps the old content, dimmed, until the answer comes
-    async function load(kind = "same") {
-      const mine = ++ticket;
-      $("dashboard-error").textContent = "";
-      $("dashboard-status").textContent = tr("Loading…");
-      if (kind === "switch") { skeleton(); busy(true, true); } else busy(true);
+    // the request instant of the server is in `filters`; the rest of the body is what the page shows
+    const dataKey = (value) => JSON.stringify(value, (key, item) => (key === "filters" ? undefined : item));
+
+    // the user is working inside the body (a focused control or a selection): a refresh by the timer leaves it alone
+    function userIsInside(body) {
+      if (body.contains(document.activeElement) && document.activeElement !== body) return true;
+      const selection = document.getSelection?.();
+      return Boolean(selection && !selection.isCollapsed && selection.anchorNode && body.contains(selection.anchorNode));
+    }
+
+    // kind "switch": a new section, placeholders at once; "auto": the timer, nothing dims or announces; anything else keeps the old
+    // content, dimmed, until the answer comes
+    async function run(kind, signal) {
+      const quiet = kind === "auto";
+      if (!quiet) {
+        $("dashboard-error").textContent = "";
+        $("dashboard-status").textContent = tr("Loading…");
+        if (kind === "switch") { skeleton(); busy(true, true); painted = null; } else busy(true);
+      }
+      const asked = section;
       try {
         syncFilters();
-        if (section === "network") return await loadNetwork(mine);
-        const data = await request(dashboardUrl(section, filters, theme()));
-        if (mine !== ticket) return;
+        const got = asked === "network"
+          ? await fetchNetwork(signal)
+          : { compare: null, data: await cachedJson(cache, dashboardUrl(asked, filters, theme()), conditional, signal) };
+        if (signal.aborted) return;
         busy(false);
         $("dashboard-status").textContent = "";
-        paint(data);
+        $("dashboard-error").textContent = "";
+        const key = `${asked}\n${dataKey([got, net.spans])}`;
+        const body = $("dashboard-body");
+        if (quiet && painted === key) return;                  // nothing changed: the page stays as it is
+        if (quiet && userIsInside(body)) return;               // the next tick tries again
+        const top = view.scrollTop;
+        if (asked === "network") paintNetwork(got.compare, got.data); else paint(got.data);
+        painted = key;
+        if (quiet) view.scrollTop = top;
       } catch (err) {
-        if (mine !== ticket) return;
+        if (signal.aborted) return;
         busy(false);
         if (kind === "switch") $("dashboard-body").replaceChildren();
         $("dashboard-status").textContent = "";
         $("dashboard-error").textContent = err.message;
+        if (kind === "switch") painted = null;
       }
     }
 
+    const refresher = createRefresher({
+      run, isVisible: () => !document.hidden && !pageGone, intervalMs: auto,
+      now: timers.now, setTimer: timers.setTimer, clearTimer: timers.clearTimer,
+    });
+    const load = (kind = "same") => refresher.start(kind);
+
+    // tab hidden, window minimised or page leaving: whatever is in flight stops and no timer runs until it is visible again
+    function visibility() {
+      refresher.sync();
+      if (!refresher.running && view.hidden === false) { busy(false); $("dashboard-status").textContent = ""; }
+    }
+    document.addEventListener("visibilitychange", visibility);
+    globalThis.addEventListener?.("pagehide", () => { pageGone = true; visibility(); });
+    globalThis.addEventListener?.("pageshow", () => { pageGone = false; visibility(); });
+
     $("dashboard-user").addEventListener("change", (event) => { filters.user = event.target.value; load(); });
     $("dashboard-range").addEventListener("change", (event) => { filters.range = event.target.value; load(); });
-    $("dashboard-refresh").addEventListener("click", load);
+    $("dashboard-refresh").addEventListener("click", () => load("same"));
+    $("dashboard-auto").addEventListener("change", (event) => { auto = Number(event.target.value); refresher.setInterval(auto); });
 
     return {
-      show() { view.hidden = false; paintNav(); paintFilters(); view.scrollTop = 0; load("switch"); },
-      hide() { view.hidden = true; ticket += 1; busy(false); },
-      relabel() { paintNav(); paintFilters(); },
+      show() {
+        view.hidden = false;
+        refresher.open();
+        paintNav();
+        paintFilters();
+        view.scrollTop = 0;
+        load("switch");
+      },
+      hide() {
+        view.hidden = true;
+        refresher.close();
+        usersFlight?.abort();
+        usersFlight = null;
+        userList = null;
+        busy(false);
+      },
+      // a language change: nothing is fetched while the dashboard is closed
+      relabel() { paintNav(); if (!view.hidden) paintFilters(); },
     };
   };
 
