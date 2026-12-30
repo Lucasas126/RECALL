@@ -9,14 +9,14 @@ import time
 from queue import Empty
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import AsyncIterator, Iterator, Literal, Optional
+from typing import AsyncIterator, Callable, Iterator, Literal, Optional
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES
 from starlette.middleware.sessions import SessionMiddleware
 
 from src.config.agents import AgentConflict, MaxLevelConflict, UnknownApprovalRule
@@ -38,6 +38,7 @@ from src.service.chat import (
     ServiceError,
     UnknownAgent,
     UnknownInvitation,
+    StaleWatch,
     UnknownChat,
     UnknownQueueItem,
     UnknownTask,
@@ -58,18 +59,27 @@ from src.terminal.approvals import ApprovalForbidden, ApprovalNotFound
 from src.utils.uploads import UploadTooLarge
 from src.utils.i18n import InputError, error_code, error_message, message, messages
 from src.utils.version import app_build, app_version, version_info
+from src.web.assets import static_stamp, version_css, version_html
+from src.web.static_cache import (
+    GZIP_LEVEL, GZIP_MIN_BYTES, CachedStaticFiles, PrecompressedAwareGZipMiddleware, StaticCache, make_entry, respond,
+)
 from src.config.settings import WEB_SESSION_SECRET_ENV
 from src.observability.http_counters import HttpCounterMiddleware
 from src.observability.network import StoreSource
 from src.observability.runtime import ObservabilityRuntime
 from src.observability.source import NullSource
 from src.service.files import FileGrants
+from src.service.live import MAX_CHAT_SLOTS
 from src.web.files_api import SID_KEY as FILES_SID_KEY, build_router as build_files_router
 
 logger = get_logger("web")
 
 _STATIC = Path(__file__).parent / "static"
 _SESSION_KEY = "user_id"
+_GZIP_MIN_BYTES = GZIP_MIN_BYTES
+_GZIP_LEVEL = GZIP_LEVEL
+# Starlette's defaults already skip text/event-stream, audio, video, zip and common images; add what it lacks.
+_NO_GZIP_CONTENT_TYPES = (*DEFAULT_EXCLUDED_CONTENT_TYPES, "application/pdf", "application/x-ndjson", "font/*")
 _SESSION_RENEWED_KEY = "renewed_at"
 VOICE_TRANSCRIPTION_MAX_BYTES = 10 * 1024 * 1024  # the web UI's own limit for one recording
 SESSION_MAX_AGE = 60 * 60 * 24 * 30  # a session lasts 30 days from the last renewal
@@ -223,6 +233,19 @@ class ApprovalIn(BaseModel):
     scope: Literal["once", "session", "agent"] = "once"  # what an approval is remembered for; ignored for a deny
 
 
+class ChatWatchSlotIn(BaseModel):
+    slot: int = Field(ge=0, lt=MAX_CHAT_SLOTS)
+    agent_id: str = Field(min_length=1, max_length=64)
+    chat_id: str = Field(min_length=1, max_length=64)
+
+
+class ChatWatchIn(BaseModel):
+    """Which chats an open `/api/events?chats=1` stream follows; replaces the previous set (a higher generation wins)."""
+    handle: str = Field(min_length=1, max_length=64)
+    generation: int = Field(ge=1)
+    slots: list[ChatWatchSlotIn] = Field(max_length=MAX_CHAT_SLOTS)
+
+
 class MaxLevelIn(BaseModel):
     max_level: LevelField
 
@@ -291,6 +314,7 @@ def _sse(event: str, data, generation_id: str = "") -> str:
     return f"{event_id}event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
+REPLY_OUTCOME_LIMIT = 25  # shown turns the end of a reply reports (the web page's first window of a chat)
 CHANGES_HEARTBEAT_SECONDS = 20.0  # a comment line this often keeps proxies from closing an idle stream
 _CHANGES_POLL_SECONDS = 2.0  # how often the stream looks again, so a closed connection is noticed and unsubscribed
 
@@ -311,6 +335,35 @@ def _changes_stream(queue, unsubscribe, heartbeat: float = CHANGES_HEARTBEAT_SEC
                 continue
             idle = 0.0
             yield _sse("change", {"kind": kind})
+    finally:
+        unsubscribe()
+
+
+async def _user_events_stream(stream, unsubscribe, request: Request, heartbeat: float = CHANGES_HEARTBEAT_SECONDS):
+    """A person's change notices as SSE with keepalives; no thread is held while idle.
+
+    `event: change` carries `{kinds}` (lists, preferences...) and, when a chat's dots changed, `{rows}`: one
+    `{agent_id, chat_id, unread?, pending_approvals?, active?}` per chat for the page to apply before its list refetch. A stream opened to watch chats first says `event: ready`
+    with its opaque `{handle}`, then sends `event: chat` with `{notices}` (slot, generation, kinds or gone), never ids."""
+    try:
+        yield ": open\n\n"
+        if stream.handle:
+            yield _sse("ready", {"handle": stream.handle})
+        while True:
+            kinds, closed = await stream.next(heartbeat)
+            if closed:
+                return
+            notices = stream.drain_chats()
+            rows = stream.drain_rows()
+            if kinds or rows:
+                yield _sse("change", {"kinds": kinds, "rows": rows} if rows else {"kinds": kinds})
+            if notices:
+                yield _sse("chat", {"notices": notices})
+            if kinds or rows or notices:
+                continue
+            if await request.is_disconnected():
+                return
+            yield ": keepalive\n\n"
     finally:
         unsubscribe()
 
@@ -336,8 +389,13 @@ def _chat_replaced_stream(chat: dict, stream: Iterator[str]) -> Iterator[str]:
     yield from stream
 
 
-def _event_stream(events, language: str, user_id: str, agent_id: str, chat_id: str) -> Iterator[str]:
-    """Format a reply's events as SSE; failures are reported in-band and `done` always closes the stream."""
+def _event_stream(
+    events, language: str, user_id: str, agent_id: str, chat_id: str, outcome: Optional[Callable[[], dict]] = None,
+) -> Iterator[str]:
+    """Format a reply's events as SSE; failures are reported in-band and `done` always closes the stream.
+
+    `outcome` (the stored state of the chat once the reply ended) rides on `done`, so the page does not read the chat
+    again to learn it; when it cannot be computed `done` carries nothing and the page reads the chat as before."""
     generation_id = ""
     turn_metadata = None
     try:
@@ -361,7 +419,13 @@ def _event_stream(events, language: str, user_id: str, agent_id: str, chat_id: s
     except Exception as e:  # the response has started: report the failure in-band
         log_event(logger, logging.ERROR, "web.reply.failed", user_id=user_id, exc_info=True)
         yield _sse("error", _error_payload(language, e), generation_id)
-    yield _sse("done", "", generation_id)
+    stored = ""
+    if outcome is not None:
+        try:
+            stored = {"stored": outcome()}
+        except Exception:
+            logger.warning("could not read the stored state of %s/%s/%s for the end of the reply", user_id, agent_id, chat_id, exc_info=True)
+    yield _sse("done", stored, generation_id)
 
 
 def create_app(
@@ -405,6 +469,16 @@ def create_app(
         same_site="lax",  # "strict" would drop the cookie when arriving from an outside link
         https_only=False,
         max_age=SESSION_MAX_AGE,
+    )
+
+    # Outermost, so it also covers static files and JSON. Event streams (text/event-stream, every live stream of
+    # the API) and already-compressed media are skipped; Range (206) answers are never touched. Frontend files served
+    # from the in-memory cache (src/web/static_cache.py) carry their own gzip copy and pass through.
+    app.add_middleware(
+        PrecompressedAwareGZipMiddleware,
+        minimum_size=_GZIP_MIN_BYTES,
+        compresslevel=_GZIP_LEVEL,
+        exclude_content_types=_NO_GZIP_CONTENT_TYPES,
     )
 
     def current_user(request: Request) -> str:
@@ -465,6 +539,10 @@ def create_app(
     @app.exception_handler(NoAvatar)
     def _not_found(request: Request, exc: ServiceError):
         return localized_error(request, 404, exc)
+
+    @app.exception_handler(StaleWatch)
+    def _stale_watch(request: Request, exc: StaleWatch):
+        return localized_error(request, 409, exc)
 
     @app.exception_handler(ApprovalForbidden)
     @app.exception_handler(NotAdministrator)
@@ -538,7 +616,10 @@ def create_app(
     @app.middleware("http")
     async def no_cache(request: Request, call_next):
         response = await call_next(request)
-        if not request.url.path.startswith("/api/"):
+        path = request.url.path
+        if path.startswith("/static/") and request.query_params.get("v") == static_stamp(_STATIC):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"  # URL carries the current stamp
+        elif not path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-cache"  # always revalidate the frontend
         return response
 
@@ -975,7 +1056,10 @@ def create_app(
             )
             chat_id = replaced["id"]
 
-        stream = _event_stream(events, language, owner, agent_id, chat_id)
+        stream = _event_stream(
+            events, language, owner, agent_id, chat_id,
+            lambda: service.reply_outcome(owner, agent_id, chat_id, limit=REPLY_OUTCOME_LIMIT),
+        )
         if replaced is not None:
             stream = _chat_replaced_stream(replaced, stream)
         return StreamingResponse(
@@ -1164,6 +1248,22 @@ def create_app(
             _changes_stream(queue, unsubscribe), media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
+
+    @app.get("/api/events")
+    async def user_events(request: Request, chats: bool = False, user_id: str = Depends(current_user)):
+        stream = service.user_changes.subscribe(user_id, watch_chats=chats)
+        return StreamingResponse(
+            _user_events_stream(stream, lambda: service.user_changes.unsubscribe(user_id, stream), request),
+            media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @app.post("/api/events/chats", status_code=204)
+    def watch_chats(body: ChatWatchIn, user_id: str = Depends(current_user)):
+        slots = {item.slot: (item.agent_id, item.chat_id) for item in body.slots}
+        if len(slots) != len(body.slots):
+            raise ValueError("duplicate chat slot")
+        service.watch_chats(user_id, body.handle, body.generation, slots)
+        return Response(status_code=204)
 
     @app.get("/api/agents/{agent_id}/chats/{chat_id}/processes")
     def list_processes(agent_id: str, chat_id: str, owner: str = Depends(agent_owner)):
@@ -1365,16 +1465,43 @@ def create_app(
 
     # ------------------------------------------------------------------ frontend
 
+    static_cache = StaticCache()
+
+    def _cached(request: Request, key: str, path: Path, media_type: str, rewrite):
+        """The file at `path` after `rewrite(text, stamp)`, built and gzipped once per stamp and file state."""
+        stamp = static_stamp(_STATIC)
+        info = path.stat()
+
+        def build():
+            text = path.read_text(encoding="utf-8")
+            return make_entry(rewrite(text, stamp).encode("utf-8"), stamp, mtime_ns=info.st_mtime_ns, size=info.st_size)
+
+        entry = static_cache.get(key, stamp, build, mtime_ns=info.st_mtime_ns, size=info.st_size)
+        return respond(request, entry, media_type)
+
     @app.get("/")
-    def index():
-        return FileResponse(_STATIC / "index.html")
+    def index(request: Request):
+        return _versioned_page(request)
+
+    @app.get("/static/index.html", include_in_schema=False)
+    def index_file(request: Request):
+        return _versioned_page(request)
+
+    @app.get("/static/style.css", include_in_schema=False)
+    def stylesheet(request: Request):
+        """The stylesheet with its font and art URLs versioned like the page's, so those stay cached as well."""
+        return _cached(request, "style.css", _STATIC / "style.css", "text/css; charset=utf-8", version_css)
+
+    def _versioned_page(request: Request) -> Response:
+        return _cached(request, "index.html", _STATIC / "index.html", "text/html; charset=utf-8", version_html)
 
     @app.get("/sw.js", include_in_schema=False)
-    def service_worker():
+    def service_worker(request: Request):
         """The service worker, from the root so its scope is the whole app; the cache name carries the version."""
-        stamp = re.sub(r"[^A-Za-z0-9._-]", "-", "-".join(filter(None, (app_version(), app_build()))))
-        source = (_STATIC.parent / "sw.js").read_text(encoding="utf-8").replace("__RECALL_VERSION__", stamp)
-        return Response(source, media_type="application/javascript", headers={"Cache-Control": "no-cache"})
+        return _cached(
+            request, "sw.js", _STATIC.parent / "sw.js", "application/javascript; charset=utf-8",
+            lambda text, stamp: text.replace("__RECALL_VERSION__", stamp),
+        )
 
     # Browsers ask for these two at the site root even when the page does not link them.
     @app.get("/favicon.ico", include_in_schema=False)
@@ -1385,7 +1512,9 @@ def create_app(
     def apple_touch_icon():
         return FileResponse(_STATIC / "icons" / "apple-touch-icon-180.png")
 
-    app.mount("/static", StaticFiles(directory=_STATIC), name="static")
+    app.mount(
+        "/static", CachedStaticFiles(directory=_STATIC, cache=static_cache, stamp=lambda: static_stamp(_STATIC)), name="static",
+    )
     if observability is not None:
         # added after every other middleware, so it is the outermost layer and sees every exchange
         app.add_middleware(HttpCounterMiddleware, recorder=observability, run_id=observability.run_id, replies=observability.replies)

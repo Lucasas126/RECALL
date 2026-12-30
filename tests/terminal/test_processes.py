@@ -105,6 +105,42 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(fresh.recover("user-a"), 1)
         self.assertEqual(fresh.get("user-a", orphan["id"])["state"], "lost")
 
+    def test_start_hook_runs_once_per_process_and_unsubscribes(self) -> None:
+        started, finished = [], []
+        stop_start = self.registry.subscribe_start(started.append)
+        self.registry.subscribe_finish(finished.append)
+        first = self.start("print(1)")
+        self.registry.wait("user-a", first["id"], 20)
+        self.assertEqual([r["id"] for r in started], [first["id"]])
+        self.assertEqual(started[0]["state"], "running")
+        stop_start()
+        stop_start()  # idempotent
+        second = self.start("print(2)")
+        self.registry.wait("user-a", second["id"], 20)
+        self.assertEqual([r["id"] for r in started], [first["id"]])
+        deadline = time.monotonic() + 5
+        while len(finished) < 2 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(len(finished), 2)
+
+    def test_a_failing_start_hook_does_not_fail_the_start_and_a_refused_start_calls_none(self) -> None:
+        calls = []
+        self.registry.subscribe_start(lambda record: 1 / 0)
+        self.registry.subscribe_start(calls.append)
+        record = self.start("import time; time.sleep(30)")
+        self.assertEqual(len(calls), 1)
+        self.start("import time; time.sleep(30)")
+        with self.assertRaises(ProcessError):
+            self.start("import time; time.sleep(30)")  # over the per-chat limit
+        self.assertEqual(len(calls), 2)
+        stopped = []
+        self.registry.subscribe_finish(stopped.append)
+        self.registry.stop("user-a", record["id"])
+        deadline = time.monotonic() + 5
+        while not stopped and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual([r["state"] for r in stopped], ["stopped"])
+
 
 if __name__ == "__main__":
     unittest.main()

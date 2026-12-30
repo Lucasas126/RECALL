@@ -77,6 +77,7 @@ class ProcessRegistry:
         # path -> (file signature, decoded record); `list` decodes a file only when its signature changed
         self._list_cache: dict[str, tuple[tuple, dict]] = {}
         self._list_cache_lock = threading.Lock()
+        self._on_start: list = []  # callbacks(record) when a process starts
         self._on_finish: list = []  # callbacks(record) when a process ends (the wake hook of step d)
         self._on_seen: list = []  # callbacks(record) when the agent has been shown a process that already ended
 
@@ -122,15 +123,30 @@ class ProcessRegistry:
         self._prune_list_cache(str(folder) + os.sep, seen)
         return sorted(records, key=lambda r: r.get("started", 0))
 
-    def _read_listed(self, path: Path) -> dict | None:
-        """The record in `path` (a copy), decoded again only if the file changed since the last read."""
+    def running(self, user_id: str) -> list[dict]:
+        """The records still `running`, copied; the others are not copied (a long history is cheap to scan)."""
+        folder = self.folder(user_id, create=False)
+        records = []
+        seen: set[str] = set()
+        for path in sorted(folder.glob("p*.json")) if folder.is_dir() else []:
+            record = self._read_listed(path, clone=False)
+            if record is None:
+                continue
+            seen.add(str(path))
+            if record.get("state") == RUNNING:
+                records.append(_clone(record))
+        self._prune_list_cache(str(folder) + os.sep, seen)
+        return records
+
+    def _read_listed(self, path: Path, *, clone: bool = True) -> dict | None:
+        """The record in `path` (a copy unless `clone=False`: then read only), decoded again only if the file changed."""
         key = str(path)
         try:
             info = path.stat()  # follows links like the open below; only used to recognise an unchanged file
             with self._list_cache_lock:
                 cached = self._list_cache.get(key)
             if cached is not None and cached[0] == self._signature(info):
-                return _clone(cached[1])  # cached values are never modified, so cloning needs no lock
+                return _clone(cached[1]) if clone else cached[1]  # cached values are never modified, so cloning needs no lock
             with open(path, encoding="utf-8") as handle:
                 signature = self._signature(os.fstat(handle.fileno()))  # the signature of the content actually read
                 record = json.loads(handle.read())
@@ -156,8 +172,18 @@ class ProcessRegistry:
             for key in [k for k in self._list_cache if k.startswith(prefix) and k not in seen]:
                 del self._list_cache[key]
 
-    def subscribe_finish(self, callback) -> None:
-        self._on_finish.append(callback)
+    def subscribe_start(self, callback) -> Callable[[], None]:
+        """Call `callback(record)` when a process starts (on the starting thread; it must not block); returns the unsubscribe."""
+        return self._subscribe(self._on_start, callback)
+
+    def subscribe_finish(self, callback) -> Callable[[], None]:
+        """Call `callback(record)` when a process ends, whether it exited, was stopped, timed out or was lost to a kill."""
+        return self._subscribe(self._on_finish, callback)
+
+    @staticmethod
+    def _subscribe(callbacks: list, callback) -> Callable[[], None]:
+        callbacks.append(callback)
+        return lambda: callbacks.remove(callback) if callback in callbacks else None
 
     def subscribe_seen(self, callback) -> None:
         self._on_seen.append(callback)
@@ -216,6 +242,11 @@ class ProcessRegistry:
         live.reader = threading.Thread(target=self._pump, args=(record, live), daemon=True, name=f"proc-{process_id}-out")
         live.reader.start()
         threading.Thread(target=self._watch, args=(record, live), daemon=True, name=f"proc-{process_id}-watch").start()
+        for callback in list(self._on_start):
+            try:
+                callback(dict(record))
+            except Exception:  # a hook must never fail the start
+                logger.exception("process start hook failed")
         return dict(record)
 
     def _pump(self, record: dict, live: _Live) -> None:

@@ -50,7 +50,7 @@ const state = {
   compaction: null,
   chatModelRevision: 0,
   chatInfo: null,  // summary of the open chat (disposable flag and expiry)
-  preferences: null, preferencesRequest: 0, settingsBusy: false, settingsOriginal: null,
+  preferences: null, preferencesAt: 0, preferencesRequest: 0, settingsBusy: false, settingsOriginal: null,
   translations: null, toolGroupCatalog: [], levels: null, adminUsers: [],
   mcpServers: [], mcpTools: new Map(), connectionsPoll: null,
   showHiddenChats: false,
@@ -1661,6 +1661,7 @@ function notifyAudioPlayer({ getCtor, sounds, setTimer, clearTimer, idleMs = 300
 
 function showLogin() {
   globalThis.SplitView?.reset?.();
+  userEvents?.stop();
   resetStreams();
   state.user = null;
   state.agentId = null;
@@ -1977,10 +1978,21 @@ function clearLastChat(storage, userId) {
 }
 // ---- end last open chat
 
+// The preferences request of the page load starts together with /api/me instead of after it. Only the first showApp
+// (the one /api/me confirms) may take it, and only while no login or logout ran since it started: otherwise the
+// preferences are read again, as for any later login.
+let bootPreferences = null;
+function takeBootPreferences() {
+  const boot = bootPreferences;
+  bootPreferences = null;
+  return boot && boot.session === state.session ? boot.request : null;
+}
+
 async function showApp(user) {
   // read before showTab("chats") below drops the hash of the agents page
   const route = pendingRoute || location.hash;
   pendingRoute = "";
+  const preloaded = takeBootPreferences();   // before resetStreams moves the session on
   resetStreams();
   state.user = user;
   const session = state.session;
@@ -1993,15 +2005,13 @@ async function showApp(user) {
   state.showHiddenChats = readShowHidden(localStorage, "showHiddenChats", false);
   state.showHiddenAgents = readShowHidden(localStorage, "showHiddenAgents", true);
   renderShowHiddenButton();
-  refreshSubscriptionUsage();
-  if (!IS_PANE) requestModelProfiles();   // a pane asks after its chat is drawn: the chat is what the owner is waiting for
   showTab("chats");
   try {
     if (IS_PANE) {
       // a pane knows its chat from the address: it needs neither the default agent nor the sidebar list, and it must not
       // write the agent preference (the page that owns the layout does)
       const target = parseChatHash(route);
-      await refreshPreferences({ models: false });
+      await refreshPreferences({ models: false, preloaded });
       if (session !== state.session) return;
       const agent = target && state.user.agents.some((a) => a.id === target.agentId) ? target.agentId : state.preferences.agent_id;
       await selectAgent(agent, { list: false });
@@ -2015,13 +2025,18 @@ async function showApp(user) {
       requestModelProfiles();
       return;
     }
-    await refreshPreferences();
+    await refreshPreferences({ preloaded });
     if (session !== state.session) return;
-    // the sidebar list loads in the background: a chat to restore never waits for it, and a failed request is left to the
-    // next poll
     await selectAgent(state.preferences.agent_id, { list: false });
-    if (session === state.session) refreshChats().catch(() => {});
-    if (!IS_PANE && session === state.session && state.agentId && !(await restoreChat(route))) {
+    // The chat request goes out first. What the owner is not waiting for (the sidebar list, whose failure is left to the
+    // next poll, the subscription usage and the model profiles) starts right after it, never before and never awaited.
+    const restoring = session === state.session && state.agentId ? restoreChat(route) : null;
+    if (session === state.session) {
+      refreshChats().catch(() => {});
+      refreshSubscriptionUsage();
+      requestModelProfiles();
+    }
+    if (restoring && !(await restoring)) {
       // no chat to reopen: a new chat opens with the default agent, not the last selected one
       const agentId = defaultAgentId(state.preferences, state.user.agents);
       if (agentId && agentId !== state.agentId) {
@@ -3913,6 +3928,7 @@ $("agent-unshare").addEventListener("click", async () => {
 
 function applyPreferences(preferences) {
   state.preferences = preferences;
+  state.preferencesAt = Date.now();
   syncAppearance(preferences);
   // application-wide size limits (settings.yaml) arrive with the preferences
   if (preferences.limits) $("agent-prompt").maxLength = preferences.limits.soul_chars;
@@ -3972,11 +3988,19 @@ async function refreshChatModels(session, preferencesRequest) {
 }
 
 // `models: false` leaves the open chat's models alone (opening another chat reads the new chat's own with the chat itself).
-async function refreshPreferences({ models = true } = {}) {
+// The preferences are read on load, after every save and when a chat starts; a send within this time of the last read
+// does not read them again (the server applies the stored ones either way: this only feeds the language header).
+const PREFERENCES_FRESH_MS = 120000;
+function preferencesFresh(preferences, at, now) {
+  return Boolean(preferences) && at > 0 && now - at < PREFERENCES_FRESH_MS;
+}
+
+// `preloaded`: the request the page load already started (see takeBootPreferences); it replaces the read, never adds one.
+async function refreshPreferences({ models = true, preloaded = null } = {}) {
   if (state.settingsBusy && state.preferences) return state.preferences;
   const session = state.session;
   const request = ++state.preferencesRequest;
-  const preferences = await api("/api/preferences", { cache: "no-store" });
+  const preferences = await (preloaded ?? api("/api/preferences", { cache: "no-store" }));
   await applyServerPreferences(preferences, session, request, models);
   return preferences;
 }
@@ -5485,7 +5509,29 @@ globalThis.addEventListener("focus", async () => {
 
 // the open chat is being read: clear the server's unread mark (a reply that ends while it is open is read too)
 function markChatRead(agentId, chatId) {
+  patchChatRows([{ agent_id: agentId, chat_id: chatId, unread: false }]);   // the dot goes at once; the next list reconciles
   api(`/api/agents/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(chatId)}/read`, { method: "POST" }).catch(() => {});
+}
+
+// Applies dot patches (`{agent_id, chat_id, unread?, pending_approvals?, active?}`) to the rows already listed and redraws
+// the list with no request. A chat not in the list is left to the refresh that follows every notice. Only these three fields
+// are taken, so an unknown or odd patch from another server version changes nothing else.
+function patchChatRows(rows) {
+  const chats = state.navChats;
+  if (!Array.isArray(chats) || !Array.isArray(rows) || !rows.length) return;
+  let changed = false;
+  const next = chats.map((chat) => {
+    const row = rows.find((r) => r?.agent_id === chat.agent_id && r?.chat_id === chat.id);
+    if (!row) return chat;
+    const patch = {};
+    if (typeof row.unread === "boolean" && row.unread !== Boolean(chat.unread)) patch.unread = row.unread;
+    if (Number.isInteger(row.pending_approvals) && row.pending_approvals >= 0 && row.pending_approvals !== chat.pending_approvals) patch.pending_approvals = row.pending_approvals;
+    if (typeof row.active === "boolean" && row.active !== Boolean(chat.active)) patch.active = row.active;
+    if (!Object.keys(patch).length) return chat;
+    changed = true;
+    return { ...chat, ...patch };
+  });
+  if (changed) renderChatList(next);
 }
 
 // The side panel is collapsed on a phone, so the row dots are out of sight: the menu buttons repeat the strongest one
@@ -8138,10 +8184,12 @@ function startEdit(el) {
   field.setSelectionRange(field.value.length, field.value.length);
 }
 
-// Once a reply is stored, give the bubbles added live their stored index so they can be edited too.
+// Once a reply is stored, give the bubbles added live their stored index so they can be edited too. The end of the
+// reply (`done`) already carries what is needed (`request.stored`: user turns with their index, the window, the turn
+// count), so the chat is read again only when it did not come. Returns true when the stored user turns matched the bubbles.
 async function syncEditIndexes(request) {
-  const data = await api(chatsUrl(`/${request.chatId}${chatQuery(state.view?.historyLimit)}`));
-  if (!isCurrent(request) || isGenerating(request.agentId, request.chatId)) return;
+  const data = request.stored ?? await api(chatsUrl(`/${request.chatId}${chatQuery(state.view?.historyLimit)}`));
+  if (!isCurrent(request) || isGenerating(request.agentId, request.chatId)) return false;
   // pair user bubbles with the stored user messages in order; the assistant bubbles are left out of the count on
   // purpose: a stopped, steered or failed reply can leave more or fewer of them than stored turns, and a mismatch
   // there used to leave every edit button without its index until the page was reloaded
@@ -8150,10 +8198,11 @@ async function syncEditIndexes(request) {
   // the window leaves out the START of the chat only: when it holds fewer messages than are drawn (a reply added since),
   // the last ones still pair up, so count from the end
   const skip = Math.max(0, bubbles.length - stored.length);
-  if (stored.length > bubbles.length || (data.window?.hidden === 0 && skip !== 0)) return;
+  if (stored.length > bubbles.length || (data.window?.hidden === 0 && skip !== 0)) return false;
   bubbles.slice(skip).forEach((el, position) => {
     if (stored[position].index != null) setEditable(el, stored[position].index);
   });
+  return true;
 }
 
 // 12345 -> "12.345": token counts are easier to read with thousands dots
@@ -8888,6 +8937,8 @@ const taskCards = new Set();
 let taskListed = null;          // chat key of the last fetched task list
 let taskPollTimer = null;
 let taskPollRunning = false;
+let taskPollLast = 0;
+let taskPollIdle = false;   // the pending timer is an idle look (never one that follows running work)
 let taskPollAgain = false;
 let wakeAttaching = false;
 
@@ -9311,8 +9362,8 @@ function renderProcesses(processes) {
 const PROCESS_IDLE_POLL_MS = 12000;
 async function pollProcesses(force = false) {
   const { agentId, chatId, session } = state;
-  if (!state.user || !agentId || !chatId || document.hidden || processPanel.busy || chatPruned(agentId, chatId)) return;
-  if (!force && !processPanel.ids.length && !isGenerating(agentId, chatId) && Date.now() - processPanel.last < PROCESS_IDLE_POLL_MS) return;
+  if (!state.user || !agentId || !chatId || document.hidden || processPanel.busy || browserOffline() || chatPruned(agentId, chatId)) return;
+  if (!force && !processPanel.ids.length && !isGenerating(agentId, chatId) && Date.now() - processPanel.last < idleLookDelay(userEventsHealthy(), PROCESS_IDLE_POLL_MS)) return;
   processPanel.busy = true;
   processPanel.last = Date.now();
   try {
@@ -9364,8 +9415,14 @@ function ensureTaskPolling() {
 }
 
 async function taskPoll() {
+  if (browserOffline()) {  // nothing to ask; the network's return catches up
+    taskPollIdle = true;
+    taskPollTimer = setTimeout(idleTaskPoll, TASK_IDLE_POLL_MS);
+    return;
+  }
   taskPollRunning = true;
   taskPollAgain = false;
+  taskPollLast = Date.now();
   const { agentId, chatId, session } = state;
   let again = false;
   try {
@@ -9390,9 +9447,18 @@ async function taskPoll() {
   }
   taskPollRunning = false;
   // nothing runs: keep a slow look so a task the server revives meanwhile (`task_send` on a finished one) shows up
-  const delay = nextTaskPollDelay({ again, pollAgain: taskPollAgain, open: Boolean(state.user && state.agentId && state.chatId) });
+  const delay = nextTaskPollDelay({ again, pollAgain: taskPollAgain, open: Boolean(state.user && state.agentId && state.chatId) }, idleLookDelay(userEventsHealthy(), TASK_IDLE_POLL_MS));
   // an idle look is skipped while the tab is hidden; `visibilitychange` polls at once when it comes back
+  taskPollIdle = !again && !taskPollAgain;
   taskPollTimer = delay === null ? null : setTimeout(again || taskPollAgain ? taskPoll : idleTaskPoll, delay);
+}
+
+// The stream stopped being healthy while a slow idle look was waiting: bring it back to the original cadence.
+function rearmIdleTaskPoll() {
+  if (!taskPollIdle || taskPollRunning || taskPollTimer === null || !state.user) return;
+  const wait = Math.max(0, taskPollLast + TASK_IDLE_POLL_MS - Date.now());
+  clearTimeout(taskPollTimer);
+  taskPollTimer = setTimeout(idleTaskPoll, wait);
 }
 
 function idleTaskPoll() {
@@ -10106,6 +10172,8 @@ async function answerApproval(entry, decision, scope = "once") {
   if (entry.state.phase !== "pending") return;
   applyApproval(entry, { type: "submit", decision });
   const { agent_id: agentId, chat_id: chatId, id } = entry.data;
+  const listed = (state.navChats ?? []).find((chat) => chat.agent_id === agentId && chat.id === chatId);
+  if (listed?.pending_approvals > 0) patchChatRows([{ agent_id: agentId, chat_id: chatId, pending_approvals: listed.pending_approvals - 1 }]);   // optimistic; the server's patch and list follow
   try {
     const result = await api(
       `/api/agents/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(chatId)}/approvals/${encodeURIComponent(id)}`,
@@ -12020,6 +12088,14 @@ async function dispatchMessage(content, attachments, edit = null) {
       if (!isGenerating(request.agentId, request.chatId)) {
         if (isCurrent(request)) restoreComposerFocus();
         try {
+          // first, so a change notice for our own turns that arrives while the list reloads finds them already seen
+          const matched = isCurrent(request) && !request.reloadAfter ? await syncEditIndexes(request) : false;
+          // the turns of our own reply are already seen: their change notice must not reload the chat. Only when the stored
+          // user turns matched what is drawn (a message written meanwhile by someone else did not) and no other run took
+          // over; otherwise the next notice or poll reloads as before
+          if (matched && request.stored && !request.stored.chat.active && isCurrent(request)) {
+            rememberLiveSummary(request.agentId, request.chatId, request.stored.chat);
+          }
           await refreshChats();
           if (isCurrent(request)) {
             if (request.reloadAfter) {
@@ -12028,7 +12104,6 @@ async function dispatchMessage(content, attachments, edit = null) {
               renderMessages(reloaded.messages, reloaded.window, state.view?.historyLimit, true);
               syncApprovals(request.agentId, request.chatId);
             }
-            else await syncEditIndexes(request);
             void refreshMessageQueue();
           }
         } catch (err) {
@@ -12305,7 +12380,7 @@ async function streamReply(content, attachments, request, editIndex = null, reco
   attachments = await uploadDataFiles(attachments, request.agentId, request.chatId, (text) => request.reply?.working?.(text));
   // Serialize acceptance, not generation, so rapid sends reach the service in order.
   const res = await queueAcceptance(request, async () => {
-    await refreshPreferences();
+    if (!preferencesFresh(state.preferences, state.preferencesAt, Date.now())) await refreshPreferences();
     if (!sameSession(request)) throw new DOMException("Session changed", "AbortError");
     return fetch(`/api/agents/${request.agentId}/chats/${request.chatId}/messages`, {
       method: "POST",
@@ -12569,6 +12644,7 @@ function handleEvent(raw, request) {
     reply.settleMemory();
     setMessageTime(reply.el, payload?.ts || new Date().toISOString());
     request.done = true;
+    request.stored = payload?.stored ?? null;
     if (state.preferences?.auto_fold_steps !== false) {
       // a reader not at the bottom keeps the groups in view open; the redraw from saved history just after keeps the same ones open
       const open = !request.errored && isCurrent(request) ? reply.foldSteps?.({ box: $("messages"), atBottom: stuckToBottom }) ?? [] : null;
@@ -14498,8 +14574,12 @@ registerRow("dream-schedule-row", {
 
 // ------------------------------------------------------------------ boot
 
-if (!IS_PANE) api("/api/version").then((info) => { state.versionInfo = info; renderVersion(); }, () => {});   // the update banner is the owner's
+// /api/me and the preferences go out together: the chat is requested as soon as both are back. The version check is the
+// owner's (update banner) and goes out after them.
+bootPreferences = { session: state.session, request: api("/api/preferences", { cache: "no-store" }) };
+bootPreferences.request.catch(() => {});   // a failure surfaces where showApp awaits it; a 401 already showed the login
 api("/api/me").then(showApp, showLogin);
+if (!IS_PANE) api("/api/version").then((info) => { state.versionInfo = info; renderVersion(); }, () => {});
 
 
 // ---- resizable side panel: drag the edge (or use the arrow keys); the width is remembered in this browser
@@ -15635,17 +15715,509 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !$("context-usage-body").hidden) { setContextOpen(false); $("context-usage-toggle").focus(); }
 });
 
+// ---- the person's change stream (`GET /api/events`): a push notice for the chat list, invitations, agents and preferences.
+// Only the top-level visible page opens it; split panes get the same notices and the health from it by postMessage (same
+// origin), so a split costs one stream. While it is open and healthy the list polls below slow down; closed, broken,
+// unsupported or hidden, they return to their original intervals, so a missed notice costs at most the old delay.
+const USER_EVENTS_URL = "/api/events?chats=1";   // `chats=1`: the same stream also follows the chats on screen (see createChatWatch)
+const USER_EVENTS_READY_MS = 5000;         // a stream that says nothing of `ready` this long comes from a server without chat subscriptions
+const USER_EVENT_KINDS = ["chats", "agents", "invitations", "preferences", "tasks", "processes"];
+const USER_EVENTS_DEBOUNCE_MS = 200;
+const USER_EVENTS_MIN_GAP_MS = 1000;       // between two flushes: a busy reply must not turn into a request storm
+const USER_EVENTS_BACKOFF_MS = [2000, 5000, 15000, 30000, 60000, 120000];
+const USER_EVENTS_STABLE_MS = 30000;       // a stream that lived this long was healthy: its end starts the backoff over
+const CHAT_WATCH_URL = "/api/events/chats";
+const USER_EVENTS_PANE_FRESH_MS = 20000;   // a pane trusts the owner's "healthy" this long
+const CHAT_LIST_PUSH_POLL_MS = 30000;
+const INVITATIONS_PUSH_POLL_MS = 60000;
+const IDLE_PUSH_POLL_MS = 30000;           // the idle looks at tasks and processes while the stream is healthy
+const READ_AGAIN_GAP_MS = 1500;            // a notice right after a read of the same thing adds nothing
+
+// Delay of an idle look (pure): slow with a healthy stream, the original one otherwise. Looks that follow running work
+// keep their own cadence and never use this.
+function idleLookDelay(healthy, originalMs) {
+  return healthy ? Math.max(originalMs, IDLE_PUSH_POLL_MS) : originalMs;
+}
+
+// A notice that arrives right after the same read (a reconnect catch-up next to a tab coming back) is not read twice.
+function readRecently(last, now) {
+  return now - last < READ_AGAIN_GAP_MS;
+}
+
+// No look while the browser says it is offline: it would only fail, and the return of the network catches up once.
+function browserOffline() {
+  return typeof navigator !== "undefined" && navigator.onLine === false;
+}
+
+// Reconnect delay after the `failures`-th failure in a row: a bounded step with +-50% jitter.
+function userEventsBackoff(failures, random) {
+  const base = USER_EVENTS_BACKOFF_MS[Math.min(Math.max(failures, 1), USER_EVENTS_BACKOFF_MS.length) - 1];
+  return Math.round(base * (0.5 + random()));
+}
+
+// Whether a list poll runs at this tick (pure): the original rhythm without a healthy stream, a slow one with it.
+function listPollDue({ pane, tick, healthy, now, last, healthyMs }) {
+  if (healthy) return now - last >= healthyMs;
+  return !pane || tick % PANE_LIST_EVERY === 0;
+}
+
+// What a batch of notices makes this page refresh (pure). A pane only keeps its chat's title and dot and its settings.
+// Nothing is dropped: what would disturb an edit (a rename in the list or the header, open or saving settings) goes to
+// `deferred` and runs when the edit ends.
+function userEventActions(kinds, { pane, settingsBusy, editingTitle }) {
+  const wanted = new Set(kinds.filter((kind) => USER_EVENT_KINDS.includes(kind)));
+  const actions = { chats: false, agents: false, invitations: !pane && wanted.has("invitations"), preferences: false, tasks: wanted.has("tasks"), processes: wanted.has("processes"), deferred: [] };
+  // the agents refresh ends with a chat list read of its own: asking for both would read the list twice
+  const agents = !pane && wanted.has("agents");
+  const lists = agents ? ["agents"] : wanted.has("chats") ? ["chats"] : [];
+  if (editingTitle) actions.deferred.push(...lists);
+  else for (const kind of lists) actions[kind] = true;
+  if (wanted.has("preferences")) {
+    if (settingsBusy) actions.deferred.push("preferences");
+    else actions.preferences = true;
+  }
+  return actions;
+}
+
+// A message from the page that owns the layout to a pane (pure): `{healthy, kinds}`, or null for anything else.
+function paneEventsMessage(event, { origin, parent }) {
+  const data = event?.data;
+  if (event?.origin !== origin || event.source !== parent || data?.type !== "recall-split" || data.action !== "events") return null;
+  return {
+    healthy: data.healthy === true,
+    kinds: Array.isArray(data.kinds) ? data.kinds.filter((kind) => USER_EVENT_KINDS.includes(kind)) : [],
+    rows: Array.isArray(data.rows) ? data.rows.filter((row) => row && typeof row.agent_id === "string" && typeof row.chat_id === "string") : [],
+  };
+}
+
+// ---- the chats on screen, over the same stream: one `POST /api/events/chats` names up to four chats (one per slot) under a
+// generation number; their notices come back on the stream as `{slot, generation, kinds | gone}`. The ids never travel on the
+// stream: a notice is resolved here through the generation it carries. A chat is "confirmed" once the server accepted it;
+// until then (and whenever it is not) the page polls at the normal fast rate.
+const CHAT_WATCH_SLOTS = 4;
+const CHAT_WATCH_BLOCK_MS = 30000;         // a chat the server refused is not asked for again this long
+const CHAT_WATCH_HISTORY = 8;              // generations kept to resolve late notices
+const CHAT_NOTICE_KINDS = ["renamed", "deleted", "queue", "turn", "reply_started", "reply_done"];
+
+const watchKey = (chat) => `${chat.agentId}/${chat.chatId}`;
+
+// The chats to subscribe (pure): each once, at most CHAT_WATCH_SLOTS, the focused one always kept, order unchanged.
+function watchedChats(chats, focusKey) {
+  const seen = new Set();
+  const unique = chats.filter((chat) => !seen.has(watchKey(chat)) && seen.add(watchKey(chat)));
+  if (unique.length <= CHAT_WATCH_SLOTS) return unique;
+  const keep = new Set(unique.filter((chat) => watchKey(chat) === focusKey));
+  for (const chat of unique) if (keep.size < CHAT_WATCH_SLOTS) keep.add(chat);
+  return unique.filter((chat) => keep.has(chat));
+}
+
+// What a notice makes a page do (pure): read the queue and/or check the chat. A queue change never hides a turn and the reverse.
+function chatNoticeActions(kinds) {
+  const known = kinds.filter((kind) => CHAT_NOTICE_KINDS.includes(kind) || kind === "gone");
+  return { queue: known.includes("queue"), check: known.some((kind) => kind !== "queue") };
+}
+
+// The subscription's lifecycle with everything it touches passed in.
+// env = { wanted() -> {chats, focus}, post(body) -> Promise<{status}>, now, random,
+//         onNotice(chat, kinds), onConfirmed([{chat, recovered}]), onLost([chat]), onBroken() }
+// `recovered`: the chat was unwatched for a while (stream gap, refused, access lost): the page reads what it may have missed.
+function createChatWatch(env) {
+  let handle = null;
+  let epoch = 0;                    // one per connection: answers and notices of an older one are ignored
+  let generation = 0;
+  let running = null;               // the epoch whose reconcile loop is running
+  let dirty = false;
+  let applied = [];                 // what the server holds for this handle
+  let confirmedKeys = new Set();
+  let failures = 0;
+  let retryAt = 0;
+  const history = new Map();        // generation -> chats by slot
+  const parked = new Map();         // key -> when it may be asked for again
+  const recover = new Set();
+
+  const same = (a, b) => a.length === b.length && a.every((chat, i) => watchKey(chat) === watchKey(b[i]));
+  const wanted = () => {
+    const { chats, focus } = env.wanted();
+    return watchedChats(chats, focus).filter((chat) => !(parked.get(watchKey(chat)) > env.now()));
+  };
+  const refusal = (status) => status === 404 || status === 400 || status === 422;
+
+  async function post(chats) {
+    generation += 1;
+    history.set(generation, chats);
+    for (const old of [...history.keys()]) if (old <= generation - CHAT_WATCH_HISTORY) history.delete(old);
+    const mine = epoch;
+    let status = 0;
+    try { status = (await env.post({ handle, generation, slots: chats.map((chat, slot) => ({ slot, agent_id: chat.agentId, chat_id: chat.chatId })) })).status; } catch { /* a network failure is a failed post */ }
+    return mine === epoch ? status : null;   // null: the connection changed meanwhile
+  }
+  function adopt(list) {
+    const before = confirmedKeys;
+    applied = list;
+    confirmedKeys = new Set(list.map(watchKey));
+    failures = 0;
+    const items = list.filter((chat) => !before.has(watchKey(chat))).map((chat) => ({ chat, recovered: recover.delete(watchKey(chat)) }));
+    if (items.length) env.onConfirmed(items);
+  }
+  function failed() {
+    failures += 1;
+    retryAt = env.now() + userEventsBackoff(failures, env.random);
+  }
+  async function reconcile() {
+    const list = wanted();
+    if (same(list, applied)) return;
+    const status = await post(list);
+    if (status === null) return;
+    if (status === 204) return adopt(list);
+    if (status === 409) return env.onBroken();
+    if (!refusal(status) || !list.length) return failed();
+    // one chat the server refuses must not take the others down: add them one at a time, park the refused
+    const accepted = [];
+    const refused = [];
+    for (const chat of list) {
+      const one = list.length === 1 ? status : await post([...accepted, chat]);
+      if (one === null) return;
+      if (one === 204) accepted.push(chat);
+      else if (refusal(one)) { refused.push(chat); parked.set(watchKey(chat), env.now() + CHAT_WATCH_BLOCK_MS); recover.add(watchKey(chat)); }
+      else return failed();
+    }
+    if (!accepted.length && applied.length) {   // release what the server still holds for the earlier layout
+      const released = await post([]);
+      if (released === null) return;
+      if (released !== 204) return failed();
+    }
+    adopt(accepted);
+    env.onLost(refused);
+  }
+  const lose = (keys) => {
+    const chats = applied.filter((chat) => keys.has(watchKey(chat)));
+    for (const key of keys) { confirmedKeys.delete(key); recover.add(key); }
+    if (chats.length) env.onLost(chats);
+    return chats;
+  };
+
+  return {
+    async sync() {
+      if (!handle) return;
+      if (running === epoch) { dirty = true; return; }
+      if (env.now() < retryAt) return;
+      const mine = epoch;
+      running = mine;
+      try {
+        do { dirty = false; await reconcile(); } while (dirty && mine === epoch);
+      } finally { if (running === mine) running = null; }
+    },
+    setHandle(next) {
+      epoch += 1;
+      handle = next;
+      generation = 0;
+      applied = [];
+      confirmedKeys = new Set();
+      history.clear();
+      parked.clear();
+      failures = retryAt = 0;
+      return this.sync();
+    },
+    clear() {   // the connection is gone: nothing is confirmed, and what each chat missed is read when it is watched again
+      lose(new Set(confirmedKeys));
+      epoch += 1;
+      handle = null;
+      applied = [];
+      history.clear();
+      parked.clear();
+    },
+    notices(list) {
+      for (const notice of list) {
+        const chat = history.get(notice?.generation)?.[notice?.slot];
+        if (!chat || !confirmedKeys.has(watchKey(chat))) continue;   // a chat no longer on screen, or a generation never posted
+        if (notice.gone === true) {   // access was lost: revalidate the chat and ask for it again later
+          const key = watchKey(chat);
+          lose(new Set([key]));
+          applied = applied.filter((one) => watchKey(one) !== key);
+          parked.set(key, env.now() + CHAT_WATCH_BLOCK_MS);
+          env.onNotice(chat, ["gone"]);
+          continue;
+        }
+        const kinds = Array.isArray(notice.kinds) ? notice.kinds.filter((kind) => CHAT_NOTICE_KINDS.includes(kind)) : [];
+        if (kinds.length) env.onNotice(chat, kinds);
+      }
+    },
+    confirmed: (key) => confirmedKeys.has(key),
+    epoch: () => epoch,
+  };
+}
+
+// A message from the page that owns the layout about the chat a pane shows (pure), or null for anything else: same origin,
+// that parent window, this person. `chat-live`: the chat is (not) followed by the stream; `chat-notice`: what changed in it.
+function paneChatMessage(event, { origin, parent, user }) {
+  const data = event?.data;
+  if (event?.origin !== origin || event.source !== parent || data?.type !== "recall-split") return null;
+  if (data.action !== "chat-notice" && data.action !== "chat-live") return null;
+  if (!user || data.user !== user || !Number.isInteger(data.conn)) return null;
+  if (typeof data.agentId !== "string" || !data.agentId || typeof data.chatId !== "string" || !data.chatId) return null;
+  const base = { action: data.action, conn: data.conn, agentId: data.agentId, chatId: data.chatId };
+  if (data.action === "chat-live") {
+    return { ...base, live: data.live === true, ...(data.recovered === true ? { recovered: true } : {}), ...(data.legacy === true ? { legacy: true } : {}) };
+  }
+  const kinds = Array.isArray(data.kinds) ? data.kinds.filter((kind) => CHAT_NOTICE_KINDS.includes(kind) || kind === "gone") : [];
+  return kinds.length ? { ...base, kinds } : null;
+}
+
+// The stream's lifecycle with everything it touches passed in (tests drive it with a fake EventSource and clock):
+// env = { wanted() -> session key or null, open(url) -> EventSource, now, setTimeout, clearTimeout, random, onChange(kinds), onHealth(healthy),
+//         optional: onReady(handle), onChat(notices), onDown() (the connection ended), onLegacy() (no `ready`: an older server) }
+function createUserEvents(env) {
+  let source = null;
+  let key = null;
+  let healthy = false;
+  let failures = 0;
+  let retryAt = 0;
+  let openedAt = 0;
+  let everOpened = false;
+  let catchUp = false;
+  let timer = null;
+  let readyTimer = null;
+  let lastFlush = -Infinity;
+  const pending = new Set();
+
+  const setHealthy = (value) => {
+    if (healthy === value) return;
+    healthy = value;
+    env.onHealth(value);
+  };
+  const close = () => {
+    const old = source;
+    source = null;
+    env.clearTimeout(readyTimer);
+    readyTimer = null;
+    setHealthy(false);
+    old?.close();
+    if (old) env.onDown?.();
+  };
+  const reset = () => {  // logout or another session: nothing carries over
+    close();
+    env.clearTimeout(timer);
+    timer = null;
+    pending.clear();
+    key = null;
+    failures = retryAt = 0;
+    everOpened = catchUp = false;
+  };
+  const flush = () => {
+    timer = null;
+    const kinds = [...pending];
+    pending.clear();
+    if (env.wanted() !== key) return;  // the session changed or the page went away since: these notices are not for now
+    lastFlush = env.now();
+    if (kinds.length) env.onChange(kinds, key);
+  };
+  const queue = (kinds) => {
+    for (const kind of kinds) if (USER_EVENT_KINDS.includes(kind)) pending.add(kind);
+    if (!pending.size || timer !== null) return;
+    timer = env.setTimeout(flush, Math.max(USER_EVENTS_DEBOUNCE_MS, lastFlush + USER_EVENTS_MIN_GAP_MS - env.now()));
+  };
+  const failed = (failedSource) => {
+    if (source !== failedSource) return;
+    if (healthy && env.now() - openedAt >= USER_EVENTS_STABLE_MS) failures = 0;
+    close();
+    failures += 1;
+    retryAt = env.now() + userEventsBackoff(failures, env.random);
+    catchUp = everOpened;  // what changed while it was down is read once when it is back
+  };
+  const open = () => {
+    const opened = env.open(USER_EVENTS_URL);
+    source = opened;
+    opened.onopen = () => {
+      if (source !== opened) return;
+      openedAt = env.now();
+      setHealthy(true);
+      if (catchUp) { catchUp = false; queue(USER_EVENT_KINDS); }  // everything that could have changed while it was away
+      everOpened = true;
+      env.clearTimeout(readyTimer);
+      readyTimer = env.setTimeout(() => { if (source === opened) env.onLegacy?.(); }, USER_EVENTS_READY_MS);
+    };
+    opened.addEventListener("ready", (event) => {
+      if (source !== opened) return;
+      let handle = null;
+      try { handle = JSON.parse(event.data)?.handle; } catch { /* a malformed notice is ignored */ }
+      if (typeof handle !== "string" || !handle) return;
+      env.clearTimeout(readyTimer);
+      readyTimer = null;
+      env.onReady?.(handle);
+    });
+    opened.addEventListener("chat", (event) => {
+      if (source !== opened) return;
+      let notices = [];
+      try { notices = JSON.parse(event.data)?.notices ?? []; } catch { /* a malformed notice is ignored */ }
+      if (Array.isArray(notices)) env.onChat?.(notices);
+    });
+    opened.addEventListener("change", (event) => {
+      if (source !== opened) return;
+      let kinds = [];
+      try { kinds = JSON.parse(event.data)?.kinds ?? []; } catch { /* a malformed notice is ignored */ }
+      let rows = [];
+      try { rows = JSON.parse(event.data)?.rows ?? []; } catch { /* a malformed notice is ignored */ }
+      if (Array.isArray(rows) && rows.length) env.onRows?.(rows);   // dot patches apply at once; the debounced list refresh still follows
+      if (Array.isArray(kinds)) queue(kinds);
+    });
+    opened.onerror = () => failed(opened);
+  };
+  return {
+    healthy: () => healthy,
+    // Brings the stream in line with the page: call at ticks and on visibility changes.
+    sync() {
+      const wanted = env.wanted();
+      if (key !== null && wanted !== null && wanted !== key) reset();  // another session
+      if (source && wanted === null) {  // hidden, offline, logged out or unsupported: no stream; coming back reads what was missed
+        close();
+        catchUp = everOpened;
+      }
+      if (wanted === null) return;
+      if (source || env.now() < retryAt) return;
+      key = wanted;
+      open();
+    },
+    stop: reset,
+    recycle() { if (source) failed(source); },   // this connection cannot be used (its subscription was refused as stale): start over with backoff
+    online() { retryAt = 0; },  // the network is back: no reason to wait out the backoff
+  };
+}
+
 // the chat list shows which chats are working, waiting for an approval or have an unread answer: keep it current
 // A split-view pane looks every PANE_LIST_EVERY-th tick (it only needs its own chat's title and dot; the page that owns
 // the layout draws the list): every pane polling at the full rate made N times the work for the same answer.
 const PANE_LIST_EVERY = 5;
 let chatListTick = 0;
+let chatListAt = 0;
+let invitationsAt = 0;
+let deferredEvents = null;   // { session, kinds }: notices held back while a title or the settings are being edited
+const paneEvents = { healthy: false, at: 0 };
+const userEvents = IS_PANE ? null : createUserEvents({
+  wanted: () => (state.user && !document.hidden && navigator.onLine !== false && typeof EventSource !== "undefined" ? state.session : null),
+  open: (url) => new EventSource(url),
+  now: () => Date.now(),
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (id) => clearTimeout(id),
+  random: () => Math.random(),
+  onRows: (rows) => { patchChatRows(rows); globalThis.SplitView?.broadcast?.({ action: "events", healthy: true, kinds: [], rows }); },
+  onChange: (kinds, session) => { globalThis.SplitView?.broadcast?.({ action: "events", healthy: true, kinds }); runUserEvents(kinds, session); },
+  onHealth: (healthy) => { if (!healthy) globalThis.SplitView?.broadcast?.({ action: "events", healthy: false, kinds: [] }); },
+  onReady: (handle) => { chatsLegacy = false; void chatWatch.setHandle(handle); },
+  onChat: (notices) => chatWatch.notices(notices),
+  onDown: () => chatWatch.clear(),
+  onLegacy: () => { chatsLegacy = true; for (const pane of globalThis.SplitView?.state?.().panes ?? []) relayChatLive(pane); },   // no `ready` in time: a server without chat subscriptions
+});
+let chatsLegacy = false;      // the stream is open but never offered chat subscriptions: every page keeps its own per-chat stream
+const chatWatch = IS_PANE ? null : createChatWatch({
+  wanted: watchLayout,
+  post: async (body) => {
+    const res = await fetch(CHAT_WATCH_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    return { status: res.status };
+  },
+  now: () => Date.now(),
+  random: () => Math.random(),
+  onNotice: dispatchChatNotice,
+  onConfirmed: (items) => { for (const { chat, recovered } of items) chatConfirmed(chat, recovered); },
+  onLost: (chats) => { for (const chat of chats) relayChatLive(chat); },
+  onBroken: () => userEvents.recycle(),
+});
+
+// The chats this top-level page asks the server to follow: the panes of a visible split (the page's own chat is hidden
+// behind them and is not followed), otherwise the page's own chat.
+function watchLayout() {
+  const split = globalThis.SplitView;
+  if (split?.visible?.()) {
+    const panes = split.state().panes;
+    return { chats: panes.map((pane) => ({ agentId: pane.agentId, chatId: pane.chatId })), focus: split.state().focus };
+  }
+  const own = state.user && state.agentId && state.chatId && !chatPruned(state.agentId, state.chatId) ? [{ agentId: state.agentId, chatId: state.chatId }] : [];
+  return { chats: own, focus: null };
+}
+
+const isOwnChat = (chat) => !globalThis.SplitView?.visible?.() && chat.agentId === state.agentId && chat.chatId === state.chatId;
+
+// Tells the pane showing `chat` (or all, for no chat) whether the stream follows it now.
+function relayChatLive(chat, recovered = false) {
+  if (!state.user) return;
+  const split = globalThis.SplitView;
+  const base = { action: "chat-live", user: state.user.id, conn: chatWatch.epoch(), legacy: chatsLegacy };
+  split?.relay?.(chat.agentId, chat.chatId, { ...base, agentId: chat.agentId, chatId: chat.chatId, live: chatWatch.confirmed(watchKey(chat)), recovered });
+}
+
+if (!IS_PANE && globalThis.SplitView) globalThis.SplitView.paneReady = (pane) => { if (pane) relayChatLive(pane); };   // a frame that loads after the subscription was confirmed hears of it
+
+function chatConfirmed(chat, recovered) {
+  if (isOwnChat(chat)) chatLiveChanged(recovered);
+  else relayChatLive(chat, recovered);
+}
+
+function dispatchChatNotice(chat, kinds) {
+  if (isOwnChat(chat)) { applyChatNotice(kinds); return; }
+  if (!state.user) return;
+  globalThis.SplitView?.relay?.(chat.agentId, chat.chatId, { action: "chat-notice", user: state.user.id, conn: chatWatch.epoch(), agentId: chat.agentId, chatId: chat.chatId, kinds });
+}
+
+function userEventsHealthy() {
+  if (IS_PANE) return paneEvents.healthy && Date.now() - paneEvents.at < USER_EVENTS_PANE_FRESH_MS;
+  return userEvents.healthy();
+}
+
+const editingChatTitle = () => Boolean(document.querySelector("#chat-list .rename-input")) || !$("chat-title-input").hidden;
+
+// Runs a batch of notices for `session`: a batch that arrives after the session changed (logout, another login) is dropped.
+function runUserEvents(kinds, session = state.session) {
+  if (!state.user || document.hidden || session !== state.session) return;
+  const actions = userEventActions(kinds, { pane: IS_PANE, settingsBusy: Boolean(state.settingsOriginal) || state.settingsBusy, editingTitle: editingChatTitle() });
+  if (actions.deferred.length) deferredEvents = { session, kinds: [...new Set([...(deferredEvents?.session === session ? deferredEvents.kinds : []), ...actions.deferred])] };
+  if (actions.chats) { chatListAt = Date.now(); refreshChats().catch(() => {}); }
+  if (actions.invitations) { invitationsAt = Date.now(); refreshInvitations(); }
+  if (actions.agents) void refreshAgentsAfterTool();
+  if (actions.preferences) refreshPreferences({ models: false }).catch(() => {});
+  // the open chat's own views: their existing refreshes, once, and not again right after a read of the same thing
+  if (actions.tasks && !readRecently(taskPollLast, Date.now())) ensureTaskPolling();
+  if (actions.processes && !readRecently(processPanel.last, Date.now())) void pollProcesses(true);
+}
+
+if (IS_PANE) {
+  window.addEventListener("message", (event) => {
+    const chatMessage = paneChatMessage(event, { origin: window.location.origin, parent: window.parent, user: state.user?.id });
+    if (chatMessage) { paneChatReceived(chatMessage); return; }
+    const message = paneEventsMessage(event, { origin: window.location.origin, parent: window.parent });
+    if (!message) return;
+    paneEvents.healthy = message.healthy;
+    paneEvents.at = Date.now();
+    patchChatRows(message.rows);
+    const session = state.session;
+    if (message.kinds.length) setTimeout(() => runUserEvents(message.kinds, session), Math.random() * 300);  // panes do not all ask at once
+  });
+}
+
+document.addEventListener("visibilitychange", () => userEvents?.sync());
+window.addEventListener("offline", () => userEvents?.sync());   // the stream is closed at once, not left to time out
+window.addEventListener("online", () => { userEvents?.online(); userEvents?.sync(); });
+
 setInterval(() => {
   chatListTick += 1;
-  if (IS_PANE && chatListTick % PANE_LIST_EVERY !== 0) return;
-  if (document.hidden || !state.user || document.querySelector("#chat-list .rename-input") || !$("chat-title-input").hidden) return;
-  refreshChats().catch(() => {});
-  if (!IS_PANE) refreshInvitations();   // the invitations are the owner page's
+  userEvents?.sync();
+  const healthy = userEventsHealthy();
+  if (!IS_PANE && healthy) globalThis.SplitView?.broadcast?.({ action: "events", healthy: true, kinds: [] });  // keeps the panes' trust fresh
+  if (!healthy) rearmIdleTaskPoll();
+  if (browserOffline() || document.hidden || !state.user || document.querySelector("#chat-list .rename-input") || !$("chat-title-input").hidden) return;
+  const now = Date.now();
+  if (deferredEvents) {
+    const held = deferredEvents;
+    deferredEvents = null;
+    runUserEvents(held.kinds, held.session);   // held back again if the settings are still open
+  }
+  if (listPollDue({ pane: IS_PANE, tick: chatListTick, healthy, now, last: chatListAt, healthyMs: CHAT_LIST_PUSH_POLL_MS })) {
+    chatListAt = now;
+    refreshChats().catch(() => {});
+  }
+  // the invitations are the owner page's
+  if (!IS_PANE && listPollDue({ pane: false, tick: chatListTick, healthy, now, last: invitationsAt, healthyMs: INVITATIONS_PUSH_POLL_MS })) {
+    invitationsAt = now;
+    refreshInvitations();
+  }
 }, 4000);
 
 // Any open chat: what another member of a shared agent, or the same person on another device or tab, sends and the
@@ -15669,10 +16241,51 @@ function liveSyncClose() {
   liveSync.sourceKey = null;
 }
 
-// Keeps the stream matching the open chat: one while the tab is visible, none otherwise.
+// The open chat is followed by the person's one event stream (see createChatWatch): this page's own chat when it owns the
+// view, the pane's chat through its parent. Only a server without chat subscriptions keeps the per-chat stream below.
+const paneChat = { conn: 0, live: false, legacy: false, key: null };
+
+function chatLive() {
+  if (liveSync.source) return true;
+  if (!state.agentId || !state.chatId) return false;
+  const key = chatKey(state.agentId, state.chatId);
+  return IS_PANE ? paneChat.live && paneChat.key === key : chatWatch.confirmed(key);
+}
+
+// The chat just became followed (or followed again): read what the connection may not have told.
+function chatLiveChanged(recovered) {
+  void refreshMessageQueue();
+  if (recovered || Date.now() - liveSync.last > LIVE_SYNC_MS) void liveSyncCheck(true);
+}
+
+// What a batch of notices for the open chat makes this page do: a queue change and a stored turn in one batch do both.
+function applyChatNotice(kinds) {
+  const actions = chatNoticeActions(kinds);
+  if (actions.queue) void refreshMessageQueue();
+  if (actions.check) void liveSyncCheck(true);
+}
+
+// A pane hears from its parent whether (and what) its chat is followed. Older connections' messages are ignored.
+function paneChatReceived(message) {
+  if (message.conn < paneChat.conn) return;
+  paneChat.conn = message.conn;
+  const key = chatKey(message.agentId, message.chatId);
+  if (message.action === "chat-live") {
+    paneChat.legacy = message.legacy === true;
+    paneChat.live = message.live === true;
+    paneChat.key = key;
+    if (!message.live && !message.legacy) return;
+    if (message.live && key === chatKey(state.agentId, state.chatId)) chatLiveChanged(message.recovered === true);
+    return;
+  }
+  if (paneChat.key !== key || key !== chatKey(state.agentId, state.chatId)) return;   // `gone` arrives after the chat stopped being live
+  applyChatNotice(message.kinds);
+}
+
+// Keeps the per-chat stream only where the server has no chat subscriptions.
 function liveSyncStream() {
-  // every open chat: other members of a shared agent, or the same person on another device or tab
-  const key = state.user && state.chatId && !document.hidden && !chatPruned(state.agentId, state.chatId) ? chatKey(state.agentId, state.chatId) : null;
+  const legacy = IS_PANE ? paneChat.legacy : chatsLegacy;
+  const key = legacy && state.user && state.chatId && !document.hidden && (IS_PANE || !globalThis.SplitView?.visible?.()) && !chatPruned(state.agentId, state.chatId) ? chatKey(state.agentId, state.chatId) : null;
   if (liveSync.sourceKey !== key) liveSyncClose();
   if (!key || liveSync.source || Date.now() < liveSync.retryAt || typeof EventSource === "undefined") return;
   const agentId = state.agentId;
@@ -15704,10 +16317,14 @@ function rememberLiveSummary(agentId, chatId, chat) {
 
 async function liveSyncCheck(pushed = false) {
   if (document.hidden || !state.user || !state.chatId || state.modelBusy || liveSync.busy) return;
+  if (!IS_PANE && globalThis.SplitView?.visible?.()) return;   // the page's own chat is hidden behind the columns: its panes look after theirs
   if (chatPruned(state.agentId, state.chatId)) return;
   const agentId = state.agentId;
   const chatId = state.chatId;
-  if (!pushed && Date.now() - liveSync.last < liveSyncDelay(Boolean(liveSync.source))) return;
+  if (!pushed && Date.now() - liveSync.last < liveSyncDelay(chatLive())) return;
+  // this page's own reply is running: its reader owns the view and the answer would be dropped below; the end of the reply
+  // settles the summary (rememberLiveSummary) and a change after it still comes as its own notice or poll
+  if (isGenerating(agentId, chatId)) return;
   const key = chatKey(agentId, chatId);
   const session = state.session;
   liveSync.busy = true;
@@ -15729,6 +16346,7 @@ async function liveSyncCheck(pushed = false) {
 
 setInterval(() => {
   liveSyncStream();
+  void chatWatch?.sync();   // the chats on screen may have changed (opened, replaced, a pane moved on)
   liveSyncCheck();
 }, LIVE_SYNC_MS);
 document.addEventListener("visibilitychange", () => { if (document.hidden) liveSyncClose(); });
