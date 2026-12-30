@@ -122,3 +122,25 @@ test("collectMessageImages: DOM order, linked images skipped, other messages not
   assert.deepEqual([...api.collectMessageImages(message)].map((i) => i.src), ["a", "c"]);
   assert.equal(api.collectMessageImages(null).length, 0);
 });
+
+test("in a split pane the viewer is delegated to the top page, never opened in the pane", () => {
+  const sent = [];
+  let modal = 0;
+  const dialog = { open: false, showModal() { modal += 1; } };
+  const context = vm.createContext({
+    $: (id) => (id === "viewer-dialog" ? dialog : { hidden: false, replaceChildren() {} }), element: () => ({}),
+    IS_PANE: true, SplitView: { toParent: (m) => sent.push(m) },
+    URL, fetch: async () => ({ blob: async () => ({}) }),
+  });
+  vm.runInContext(`let viewerUrl = null; let viewerPanzoom = null; let viewerKind = "image"; let viewerImages = []; let viewerIndex = 0;
+function destroyViewerPanzoom() {} function showViewerImage() {} function updateViewerControls() {}
+${grab("openViewer")}
+this.openViewer = openViewer;`, context);
+  context.openViewer({ kind: "image", src: "a", name: "n", images: [{ src: "a", name: "n" }, { src: "b", name: "m" }], index: 1 });
+  context.openViewer({ kind: "pdf", src: "p", name: "d.pdf" });
+  assert.equal(modal, 0);
+  assert.deepEqual(JSON.parse(JSON.stringify(sent)), [
+    { action: "viewer", kind: "image", images: [{ src: "a", name: "n" }, { src: "b", name: "m" }], index: 1 },
+    { action: "viewer", kind: "pdf", src: "p", name: "d.pdf" },
+  ]);
+});

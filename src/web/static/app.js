@@ -7595,6 +7595,15 @@ function stepViewer(delta) {
 }
 
 async function openViewer({ kind, src, name, images = null, index = 0 }) {
+  if (IS_PANE) {  // a modal covers only its own page: the page that owns the layout shows the viewer over the whole window
+    const abs = (value) => { try { return new URL(value, location.href).href; } catch { return value; } };
+    if (kind === "pdf") SplitView.toParent({ action: "viewer", kind: "pdf", src: abs(src), name: name || "" });
+    else {
+      const list = images && images.length ? images : [{ src, name }];
+      SplitView.toParent({ action: "viewer", kind: "image", images: list.map((item) => ({ src: abs(item.src), name: item.name || "" })), index });
+    }
+    return;
+  }
   const dialog = $("viewer-dialog");
   const body = $("viewer-body");
   viewerKind = kind === "pdf" ? "pdf" : "image";
