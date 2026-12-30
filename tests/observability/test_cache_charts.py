@@ -1,10 +1,17 @@
 import json
+import tempfile
+import time
 import unittest
+from dataclasses import replace
+from pathlib import Path
 
 from src.observability.charts import validate_chart
 from src.observability.dashboard import build_section
 from src.observability.records import CacheBasis, CacheClass, CacheStep, CallFunction, CallOutcome, ModelCallRecord, ModelProvider
+from src.observability.network import StoreSource
+from src.observability.store import ObservabilityStore, RunIdentity
 from tests.observability.test_calls import CallsFixture, T0
+from tests.permissions.test_permission_ui_api import UiApiFixture
 
 P = ModelProvider
 RW, PX = CacheBasis.READ_WRITE, CacheBasis.INPUT_PROXY
@@ -22,8 +29,8 @@ def comp(run, at, prov, model, cached, prior, basis=RW, tin=1000, **kw):
 
 
 class CacheFixture(CallsFixture):
-    def data(self, filters=None):
-        return self.section("tokens", filters)
+    def data(self, filters=None, variant="model"):
+        return self.section("tokens", replace(filters or self.filters, variant=variant))
 
     @staticmethod
     def row(data, table, provider, model):
@@ -189,7 +196,6 @@ class BoundsAndFilterTests(CacheFixture):
     def test_user_filter_and_time_window(self):
         run = self.run_for()
         self.insert(chat(run, T0, P.OPENROUTER, "a", cached=500, user="user-a"), chat(run, T0 + 1, P.OPENROUTER, "b", cached=100, user="user-b"))
-        from dataclasses import replace
         data = self.data(replace(self.filters, user="user-b"))
         self.assertEqual([r[1] for r in next(t for t in data["tables"] if t["id"] == "cache_breakdown")["rows"]], ["b"])
         self.assertAlmostEqual(self.kpi(data, "cache_reuse")["value"], 10.0)
@@ -197,16 +203,27 @@ class BoundsAndFilterTests(CacheFixture):
     def test_everything_validates_and_is_json(self):
         run = self.run_for()
         self.insert(comp(run, T0, P.CLAUDE_SUBSCRIPTION, "s", cached=500, prior=1000), chat(run, T0 + 5, P.OPENROUTER, "m", cached=3))
-        data = build_section(self.source, "tokens", self.filters)
-        json.dumps(data)
-        for c in data["charts"]:
-            validate_chart(c["spec"])
-        self.assertIn("tokens_provider", [c["spec"]["id"] for c in data["charts"]])
-        self.assertIn("tokens_provider_model", [c["spec"]["id"] for c in data["charts"]])
+        for variant in ("provider", "model"):
+            data = build_section(self.source, "tokens", replace(self.filters, variant=variant))
+            json.dumps(data)
+            for c in data["charts"]:
+                validate_chart(c["spec"])
 
+    def test_only_the_asked_variant_of_each_pair_is_built(self):
+        run = self.run_for()
+        self.insert(comp(run, T0, P.CLAUDE_SUBSCRIPTION, "s", cached=500, prior=1000), chat(run, T0 + 5, P.OPENROUTER, "m", cached=3))
+        pairs = {"provider": ("tokens_provider", "cache_reuse_provider", "cache_retention_provider"),
+                 "model": ("tokens_provider_model", "cache_reuse_model", "cache_retention_model")}
+        for variant, other in (("provider", "model"), ("model", "provider")):
+            ids = [c["id"] for c in self.data(variant=variant)["charts"]]
+            with self.subTest(variant):
+                self.assertEqual(len(ids), 8)
+                self.assertTrue(set(pairs[variant]) <= set(ids))
+                self.assertFalse(set(pairs[other]) & set(ids))
+        self.assertEqual(self.data(variant="provider")["kpis"], self.data(variant="model")["kpis"])
+        self.assertEqual(self.data(variant="provider")["tables"], self.data(variant="model")["tables"])
+        self.assertEqual([c["id"] for c in self.section("tokens")["charts"]], [c["id"] for c in self.data(variant="provider")["charts"]])
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class SpanishTextTests(CacheFixture):
@@ -238,3 +255,46 @@ class SpanishTextTests(CacheFixture):
             if w not in es:  # the browser translates the whole text first, then clause by clause
                 missing += [c for c in clauses if c not in es]
         self.assertEqual(sorted(missing), [])
+
+
+class VariantApiTests(UiApiFixture):
+    """The `variant` parameter of the Tokens section through the web API, on a real store."""
+
+    def setUp(self):
+        super().setUp()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = ObservabilityStore(Path(tmp.name) / "o.db")
+        ident = RunIdentity.create("web", "1.0.0", "aaaaaaa")
+        self.store.start_run(ident)
+        now = time.time()
+        self.store.insert_model_calls([chat(ident.run_id, now - 3600 + i, P.OPENROUTER, f"m{i % 2}", cached=100) for i in range(6)])
+        self.service.metrics_source = StoreSource(self.store)
+        self.url = "/api/admin/dashboard/tokens?range=7d"
+
+    def ids(self, res):
+        return [c["spec"]["id"] for c in res.json()["charts"]]
+
+    def test_default_is_provider_and_each_variant_carries_only_its_charts(self):
+        default, provider, model = (self.admin.get(self.url + q) for q in ("", "&variant=provider", "&variant=model"))
+        self.assertEqual(self.ids(default), self.ids(provider))
+        self.assertIn("tokens_provider", self.ids(provider))
+        self.assertNotIn("tokens_provider_model", self.ids(provider))
+        self.assertIn("tokens_provider_model", self.ids(model))
+        self.assertNotIn("cache_reuse_provider", self.ids(model))
+
+    def test_the_tag_differs_per_variant_and_a_matching_tag_gives_304(self):
+        provider, model = (self.admin.get(self.url + q) for q in ("&variant=provider", "&variant=model"))
+        self.assertNotEqual(provider.headers["ETag"], model.headers["ETag"])
+        for res, q in ((provider, "&variant=provider"), (model, "&variant=model")):
+            self.assertEqual(self.admin.get(self.url + q, headers={"If-None-Match": res.headers["ETag"]}).status_code, 304)
+        self.assertEqual(self.admin.get(self.url + "&variant=model", headers={"If-None-Match": provider.headers["ETag"]}).status_code, 200)
+
+    def test_an_unknown_variant_is_a_client_error(self):
+        for value in ("nope", "", "Model"):
+            self.assertEqual(self.admin.get(f"{self.url}&variant={value}").status_code, 400, value)
+        self.assertEqual(self.operator.get(self.url + "&variant=model").status_code, 403)
+
+
+if __name__ == "__main__":
+    unittest.main()
