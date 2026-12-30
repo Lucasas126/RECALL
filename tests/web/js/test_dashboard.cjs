@@ -184,3 +184,10 @@ test("a subtitle with a number is translated clause by clause with the number as
   assert.throws(() => D.translateText("Unknown words; 2 calls without usage not counted", tr), /Missing translation/);
   assert.throws(() => D.translateText("Plain unknown", tr), /Missing translation/);
 });
+
+test("every section has an icon and the network timeline offers single periods", () => {
+  for (const [id] of D.SECTIONS) assert.ok(D.SECTION_ICONS[id], id);
+  assert.deepEqual(D.NET_PERIODS.map(([id]) => id), ["last:1", "last:7", "last:30", "last:90"]);
+  const url = D.dashboardUrl("network", { start: "2026-12-01T00:00:00.000Z", end: "2026-12-08T00:00:00.000Z" }, "dark");
+  assert.doesNotMatch(url, /a_start|overlay/);
+});

@@ -54,6 +54,14 @@ class DashboardStaticTests(unittest.TestCase):
         self.assertIn("If-None-Match", APP_JS)  # conditional GET lives where fetch does
         self.assertEqual(DASH_JS.count("loadNetwork("), 2)  # defined and called only from load(): nothing fetched before the tab opens
 
+    def test_sections_live_in_the_sidebar(self) -> None:
+        side = INDEX_HTML[INDEX_HTML.index('<aside id="sidebar">'):INDEX_HTML.index('<div class="sidebar-footer">')]
+        self.assertIn('id="dashboard-nav"', side)
+        self.assertIn("#dashboard-nav button", APP_JS)   # choosing a section closes the phone drawer
+        self.assertIn("prefers-reduced-motion", STYLE_CSS[STYLE_CSS.index(".dash-spinner"):])
+        self.assertIn('aria-busy', DASH_JS)
+        self.assertEqual(DASH_JS.count("get(compareUrl(a, b))"), 1)  # only the compare mode asks for the comparison
+
     def test_phone_friendly_markers_and_drawer(self) -> None:
         # the dashboard tab closes the sidebar drawer on a phone, or the charts stay hidden behind it
         self.assertIn('$("tab-dashboard").addEventListener("click", () => { showTab("dashboard"); setNav(false); });', APP_JS)

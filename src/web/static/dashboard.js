@@ -225,7 +225,13 @@
     function select(id) {
       if (id === section && !view.hidden) return;
       section = id;
-      paintNav();
+      // the buttons stay in place (only their state changes): the sidebar handler that closes the phone drawer still finds the clicked one
+      for (const button of $("dashboard-nav").children) {
+        const on = button.dataset.section === id;
+        button.classList.toggle("active", on);
+        if (on) button.setAttribute("aria-current", "page"); else button.removeAttribute("aria-current");
+      }
+      $("dashboard-title").textContent = tr(SECTIONS.find(([key]) => key === id)[1]);
       syncFilters();
       view.scrollTop = 0;
       load("switch");
