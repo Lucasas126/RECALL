@@ -47,7 +47,8 @@ class AutomationsApiTests(base.AsyncFixture):
         first = self.client.get("/api/automations/events").json()
         self.assertEqual(first["events"], [])
         ended = datetime.now().astimezone()
-        task = {"id": "abc123abc123", "user_id": USER, "status": "done", "created_at": (ended - timedelta(seconds=30)).isoformat(timespec="seconds"),
+        task = {"id": "abc123abc123", "user_id": USER, "parent": {"agent_id": "nova", "chat_id": "chat-a"},
+                "child": {"agent_id": "nova", "chat_id": None}, "status": "done", "created_at": (ended - timedelta(seconds=30)).isoformat(timespec="seconds"),
                 "ended_at": ended.isoformat(timespec="seconds"), "result": {"text": "secret result"}}  # the fields every real writer sets
         self.service._tasks.store.save(task)
         self.service._automations.store.update(USER, record["id"], lambda r: r["history"].append({"at": "x", "outcome": "started", "task": task["id"]}))
