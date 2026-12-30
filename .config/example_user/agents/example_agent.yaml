@@ -8,7 +8,6 @@ chat_config:
   # tool_groups: [memory_read, memory_edit, web, self, identity]  # the default when unset; see docs/reference/agent-yaml.md
 # the personality lives in data/example_user/example_agent/SOUL.md (edit it in the web UI's Soul & memory tab)
 dream:                 # background self-review sessions (see docs/user-guide/dream.md); manual only by default
-  enabled: false
   every_hours: null
   daily_at: null       # e.g. "04:00" (local time); set only one of every_hours, daily_at, cron
   cron: null           # e.g. "0 22 * * thu" (five fields, local time)

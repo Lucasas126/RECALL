@@ -270,32 +270,43 @@ class WebWiringTests(unittest.TestCase):
 
 
 class TelegramWiringTests(unittest.TestCase):
-    def test_entrypoint_starts_and_stops_the_runtime(self):
+    """The entry point is wired with mocks only: the real migration would rewrite the tree of the working directory."""
+
+    def _run(self, runtime, order):
         import run_telegram
 
-        runtime = mock.Mock()
         app = mock.Mock()
         app.run_polling.side_effect = KeyboardInterrupt
+        order.attach_mock(app.run_polling, "polling")
         with mock.patch.object(run_telegram, "get_secret", return_value="t"), \
                 mock.patch.object(run_telegram, "setup_logging"), \
+                mock.patch.object(run_telegram, "migrate_at_startup") as migrate, \
                 mock.patch.object(run_telegram, "open_runtime", return_value=runtime) as opened, \
                 mock.patch.object(run_telegram, "build_application", return_value=app):
-            with self.assertRaises(KeyboardInterrupt):
+            order.attach_mock(migrate, "migrate")
+            order.attach_mock(opened, "open_runtime")
+            try:
                 run_telegram.main()
+            except KeyboardInterrupt:
+                pass
+        return opened, migrate
+
+    def test_entrypoint_starts_and_stops_the_runtime(self):
+        runtime = mock.Mock()
+        order = mock.Mock()
+        opened, migrate = self._run(runtime, order)
         self.assertEqual(opened.call_args.args[0], "telegram")
+        migrate.assert_called_once_with()
+        names = [c[0] for c in order.mock_calls if c[0] in ("migrate", "open_runtime")]
+        self.assertEqual(names, ["migrate", "open_runtime"])
         runtime.start.assert_called_once()
         runtime.stop.assert_called_once()
 
     def test_entrypoint_with_metrics_off_touches_nothing(self):
-        import run_telegram
-
-        app = mock.Mock()
-        with mock.patch.object(run_telegram, "get_secret", return_value="t"), \
-                mock.patch.object(run_telegram, "setup_logging"), \
-                mock.patch.object(run_telegram, "open_runtime", return_value=None), \
-                mock.patch.object(run_telegram, "build_application", return_value=app):
-            run_telegram.main()
-        app.run_polling.assert_called_once()
+        order = mock.Mock()
+        opened, migrate = self._run(None, order)
+        migrate.assert_called_once_with()
+        self.assertTrue(any(c[0] == "polling" for c in order.mock_calls))
 
 
 if __name__ == "__main__":
