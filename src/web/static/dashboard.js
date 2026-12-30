@@ -190,7 +190,7 @@
     let section = "overview";
     let ticket = 0;
     const cache = new Map();                 // url -> {etag, body} for the conditional requests of the network section
-    const net = { period: "last:7", compare: false, a: "prev:7", b: "last:7", overlay: false, markers: new Map() };   // chosen windows and the deployments seen so far (at -> label)
+    const net = { spans: {}, period: "last:7", compare: false, a: "prev:7", b: "last:7", overlay: false, markers: new Map() };   // chosen windows and the deployments seen so far (at -> label)
 
     function el(tag, className, text) {
       const node = document.createElement(tag);
@@ -243,12 +243,14 @@
       const kpis = el("div", "dash-kpis dash-skeleton");
       for (let i = 0; i < 4; i += 1) kpis.append(el("div", "dash-kpi dash-skel-box"));
       const grid = el("div", "dash-grid dash-skeleton");
-      for (let i = 0; i < 4; i += 1) grid.append(el("div", "dash-card dash-skel-chart"));
+      for (let i = 0; i < 4; i += 1) grid.append(el("div", "dash-skel-chart"));
       body.append(kpis, grid);
+      body.setAttribute("aria-busy", "true");
     }
 
-    function busy(on) {
-      $("dashboard-stage").classList.toggle("loading", on);
+    // `placeholders`: the body is the skeleton, so it is not dimmed; the spinner is shown over it either way
+    function busy(on, placeholders = false) {
+      $("dashboard-stage").classList.toggle("loading", on && !placeholders);
       $("dashboard-body").setAttribute("aria-busy", String(on));
       $("dashboard-loading").hidden = !on;
     }
@@ -454,12 +456,17 @@
       return list;
     }
 
+    const spanTime = (iso) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
     function windowSelect(key, labelText) {
       const label = el("label");
       const select = el("select");
       for (const [id, text] of windowOptions(key)) select.append(option(id, text, id === net[key]));
       select.addEventListener("change", () => { net[key] = select.value; load("same"); });
       label.append(el("span", "", labelText), select);
+      // the exact span requested, in local time: the end is exclusive, as in the request
+      const span = net.spans[key];
+      if (span) label.append(el("small", "dash-net-span", `${spanTime(span[0])} \u2192 ${spanTime(span[1])}`));
       return label;
     }
 
@@ -505,12 +512,17 @@
 
     function netBarHead() {
       const bar = el("div", "dash-net-bar");
-      const toggle = el("label", "dash-net-toggle");
+      // same column shape as the period selects (a caption line, then the control): the checkbox row is as tall as a select and sits level with it
+      const toggle = el("div", "dash-net-toggle");
+      const spacer = el("span", "", "\u00a0");
+      spacer.setAttribute("aria-hidden", "true");
+      const row = el("label", "dash-net-check");
       const box = el("input");
       box.type = "checkbox";
       box.checked = net.compare;
       box.addEventListener("change", () => { net.compare = box.checked; load("same"); });
-      toggle.append(box, el("span", "", tr("Compare two periods")));
+      row.append(box, el("span", "", tr("Compare two periods")));
+      toggle.append(spacer, row);
       netBar(bar);
       if (net.compare) {
         const mode = el("label");
@@ -574,6 +586,7 @@
       if (!net.compare) {
         // one period, one request: the timeline never asks for the comparison
         const [start, end] = resolveWindow(net.period, now);
+        net.spans = { period: [start, end] };
         const data = await get(dashboardUrl("network", { start, end }, theme()));
         if (mine !== ticket) return;
         busy(false);
@@ -582,6 +595,7 @@
         return;
       }
       const a = resolveWindow(net.a, now), b = resolveWindow(net.b, now);
+      net.spans = { a, b };
       const [start, end] = spanOf(a, b);
       const [compare, data] = await Promise.all([
         get(compareUrl(a, b)), get(dashboardUrl("network", { start, end, a, b, overlay: net.overlay }, theme())),
@@ -623,7 +637,7 @@
       const mine = ++ticket;
       $("dashboard-error").textContent = "";
       $("dashboard-status").textContent = tr("Loading…");
-      if (kind === "switch") { skeleton(); busy(false); } else busy(true);
+      if (kind === "switch") { skeleton(); busy(true, true); } else busy(true);
       try {
         syncFilters();
         if (section === "network") return await loadNetwork(mine);

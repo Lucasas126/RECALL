@@ -62,6 +62,14 @@ class DashboardStaticTests(unittest.TestCase):
         self.assertIn('aria-busy', DASH_JS)
         self.assertEqual(DASH_JS.count("get(compareUrl(a, b))"), 1)  # only the compare mode asks for the comparison
 
+    def test_switch_placeholders_and_resolved_dates(self) -> None:
+        self.assertIn('busy(true, true)', DASH_JS)   # a section switch is busy while the placeholders show
+        self.assertIn('el("div", "dash-skel-chart")', DASH_JS)   # not a .dash-card: the grid would strip its look
+        self.assertRegex(STYLE_CSS, r"\.dash-skel-chart \{ min-height: 2\d\d")
+        self.assertIn("prefers-reduced-motion: reduce) { .dash-spinner { animation: none; }", STYLE_CSS)
+        self.assertIn("dash-net-span", DASH_JS)
+        self.assertIn("net.spans = { a, b };", DASH_JS)   # the dates shown are the ones sent in the request
+
     def test_phone_friendly_markers_and_drawer(self) -> None:
         # the dashboard tab closes the sidebar drawer on a phone, or the charts stay hidden behind it
         self.assertIn('$("tab-dashboard").addEventListener("click", () => { showTab("dashboard"); setNav(false); });', APP_JS)
