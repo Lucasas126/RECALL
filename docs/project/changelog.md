@@ -5,6 +5,10 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Dashboard: the Network tab loads much faster on long windows. Its numbers are unchanged (window percentiles are still exact nearest rank): the section now reads the HTTP samples twice instead of about sixteen times, and the covered-hours count uses the time index instead of a scan.
+
+- Dashboard: the Tokens tab draws only the Provider or the Model variant of its three chart pairs (tokens, cache reuse, estimated retention) instead of all of them. The new `variant` parameter (`provider` default, or `model`) of the dashboard endpoint selects it; the toggle asks for the other variant, which is cached in the page and answered with 304 when unchanged. Looks and refresh behaviour are the same.
+
 ## 0.14.1 (30 December 2026)
 
 - Web: in split view, opening an image or PDF now uses the whole window rather than just the current pane.
