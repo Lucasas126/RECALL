@@ -78,12 +78,27 @@ PRUNE_EVERY_SECONDS = 3600  # at most once per hour per user
 
 
 def _usable_record(record: object) -> bool:
-    """The fields every read of a record relies on (listing sorts by `created_at`); `wake` may be absent in old records."""
+    """The fields every read of a record relies on: text `id`, `status` and `created_at` (listing sorts by it), a
+    `parent` with text `agent_id` and `chat_id`, a `child` with a text `agent_id` (its `chat_id` is text or null).
+    `wake` may be absent or null in old records. Migration 0003 keeps a frozen copy of this contract."""
+    if not isinstance(record, dict) or not all(isinstance(record.get(key), str) for key in ("id", "status", "created_at")):
+        return False
+    parent, child = record.get("parent"), record.get("child")
     return (
-        isinstance(record, dict)
-        and all(isinstance(record.get(key), str) for key in ("id", "status", "created_at"))
+        isinstance(parent, dict) and all(isinstance(parent.get(key), str) for key in ("agent_id", "chat_id"))
+        and isinstance(child, dict) and isinstance(child.get("agent_id"), str) and isinstance(child.get("chat_id"), (str, type(None)))
         and (record.get("wake") is None or isinstance(record["wake"], dict))
     )
+
+
+def _normalized(record: dict) -> dict:
+    """A record as the manager reads it: a null `wake` is an absent one, and the retired wake state `held` (a record
+    that came back after migration 0003 ran, for example a late-mounted data folder) is `pending` everywhere."""
+    if "wake" in record and record["wake"] is None:
+        del record["wake"]
+    elif isinstance(record.get("wake"), dict) and record["wake"].get("state") == "held":
+        record["wake"] = {**record["wake"], "state": "pending"}
+    return record
 
 
 def _now() -> str:
@@ -342,7 +357,7 @@ class TaskStore:
             self._warn_skipped(path)
             return None
         self._skipped.pop(path, None)
-        return record
+        return _normalized(record) if task else record
 
     def get(self, user_id: str, task_id: str) -> dict | None:
         return self._read(self._path(user_id, task_id))
@@ -1440,7 +1455,7 @@ class TaskManager:
             else:
                 record.pop("closeout", None)
             if status == "cancelled":  # the one who stopped it knows: no wake (a deleted parent leaves an orphan)
-                if record["wake"].get("state") == "pending":
+                if (record.get("wake") or {}).get("state") == "pending":
                     record["wake"] = {"state": "orphaned" if reason == "parent_deleted" else "none"}
             won.append(record)
 
@@ -1474,7 +1489,7 @@ class TaskManager:
         except Exception:
             log_event(logger, logging.DEBUG, "tasks.agent.release_failed", exc_info=True)
         parent_agent = live.parent_agent or live.agent_id
-        if won and won[0]["wake"].get("state") == "pending" and self.serves(live.user_id, parent_agent, live.parent_chat):
+        if won and (won[0].get("wake") or {}).get("state") == "pending" and self.serves(live.user_id, parent_agent, live.parent_chat):
             self._schedule_wake(live.user_id, parent_agent, live.parent_chat)  # else the process of the chat's origin claims it
         if won and (won[0].get("report") or {}).get("state") == "pending":
             self._deliver_report(live.user_id, live.task_id)

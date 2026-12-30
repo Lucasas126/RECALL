@@ -12,7 +12,10 @@ from src.migrations.context import MigrationContext
 from src.migrations.errors import MigrationError
 
 
-REAL_TASK = {"id": "a1b2c3d4e5f6", "status": "done", "created_at": "2026-01-01T10:00:00+00:00"}  # fields every writer sets
+REAL_TASK = {  # fields every writer sets
+    "id": "a1b2c3d4e5f6", "status": "done", "created_at": "2026-01-01T10:00:00+00:00",
+    "parent": {"agent_id": "nova", "chat_id": "c1"}, "child": {"agent_id": "nova", "chat_id": None},
+}
 
 
 def _migration(name: str):
@@ -184,6 +187,8 @@ class FirstMigrationsTests(unittest.TestCase):
             "aaaaaaaaaaaa": '{"id": "aaaaaaaaaaaa", "status": "done", "wake": {"state": "held"}}',  # no created_at
             "bbbbbbbbbbbb": '{"id": "bbbbbbbbbbbb", "status": 7, "created_at": "x", "wake": {"state": "held"}}',
             "cccccccccccc": '[{"wake": {"state": "held"}}]',
+            "dddddddddddd": json.dumps({**REAL_TASK, "id": "dddddddddddd", "parent": {"agent_id": "nova"}, "wake": {"state": "held"}}),  # no chat
+            "eeeeeeeeeeee": json.dumps({**REAL_TASK, "id": "eeeeeeeeeeee", "parent": None, "wake": {"state": "held"}}),
         }
         for name, text in bad.items():
             (folder / f"{name}.json").write_text(text)
@@ -199,7 +204,7 @@ class FirstMigrationsTests(unittest.TestCase):
         listed = {r["id"]: r for r in store.list("user-a")}
         self.assertEqual(set(listed), {"0f1e2d3c4b5a", "123456789abc", "fedcba987654"})
         self.assertEqual(listed["0f1e2d3c4b5a"]["wake"], {"state": "pending"})
-        self.assertIsNone(listed["123456789abc"]["wake"])
+        self.assertNotIn("wake", listed["123456789abc"])  # null reads as absent
         self.assertEqual(store.get("user-a", "fedcba987654")["wake"], {"state": "pending"})
 
 
