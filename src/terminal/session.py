@@ -11,9 +11,9 @@ from typing import Callable
 from src.config.models import AgentTerminalConfig, TerminalSettings
 from src.providers.cancellation import GenerationCancelled
 from src.terminal.audit import audit_writable, write_audit
-from src.terminal.backends import Backend, LocalBackend, Result
+from src.terminal.backends import Backend, LocalBackend, Result, SshBackend
 from src.terminal.context import current_run
-from src.terminal.observe import observed_folder
+from src.terminal.observe import hint_folder, is_explicit_cwd, observed_folder
 from src.terminal import powershell
 from src.terminal.policy import Assessment, assess
 from src.terminal.protected import ProtectedPaths, build_protected
@@ -430,9 +430,32 @@ class TerminalSession:
         run = current_run()
         if run is None or run.task is None or run.observe is None:
             return
-        folder = observed_folder(self.workdir, tool, cwd, path)
+        folder = observed_folder(self.workdir, tool, cwd, path, ssh=isinstance(self.backend, SshBackend))
         if folder is not None:
             run.observe(self.name, folder)
+
+    def signal(self, tool: str, *, cwd: str | None = None, path: str = "", command: str = "", ok: bool = True, ran: bool = True, shell: str = "bash") -> None:
+        """Tell the task what an action that RAN says about where the work is (see task_git.SIGNALS). A failed edit or command is never an edit or a hint; an explicit folder counts once the command ran.
+
+        A successful file write or patch is an `edit` of the folder of its path; an explicit working folder is a `cwd`; a
+        literal `cd` / `git -C` at the start of a Bash command that succeeded is a `hint`. The command text is read here
+        and never kept: only the folder goes on.
+        """
+        run = current_run()
+        if run is None or run.task is None or run.observe is None or not ran:
+            return
+        ssh = isinstance(self.backend, SshBackend)
+        if tool in ("sandbox_write", "sandbox_patch"):
+            kinds = [("edit", observed_folder(self.workdir, tool, None, path, ssh=ssh))] if ok else []
+        else:
+            kinds = []
+            if is_explicit_cwd(cwd):
+                kinds.append(("cwd", observed_folder(self.workdir, tool, cwd, "", ssh=ssh)))
+            if ok and shell == "bash" and command:
+                kinds.append(("hint", hint_folder(self.workdir, cwd, command, ssh=ssh)))
+        for kind, folder in kinds:
+            if folder is not None:
+                run.observe(self.name, folder, kind)
 
     def run(
         self, tool: str, display: str, command: str, *, cwd: str | None = None, timeout: int | float | None = None,
@@ -452,6 +475,7 @@ class TerminalSession:
         )
         if denial is not None:
             return None, denial
+        requested = cwd  # what the model asked for: the folder `authorize` fills in for a call without one is not a statement
         cwd, ruling, verdict, decision = allowed
         started = time.monotonic()
         if shell == "powershell":
@@ -461,6 +485,9 @@ class TerminalSession:
         else:
             result = self.backend.run(command, cwd, self.timeout_for(timeout), stdin)
         elapsed = time.monotonic() - started
+        if tool == "terminal":  # an executed call; a command that failed or timed out says nothing about where the work is
+            self.signal(tool, cwd=requested, command=command, shell=shell, ran=result.exit_code is not None and not result.cancelled,
+                        ok=result.exit_code == 0 and not result.timed_out and not result.cancelled)
         result.approval = self.approval_note(decision, ruling)
         self._audit(tool, display, cwd, decision, result.exit_code, elapsed, timed_out=result.timed_out, verdict=verdict.level,
                     ruling=ruling, cancelled=result.cancelled, shell=shell)
