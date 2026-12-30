@@ -9107,7 +9107,7 @@ function paintTaskGit(card, view) {
   parts.gitOpen.replaceChildren();
   parts.gitOpen.insertAdjacentHTML("beforeend", git.refused ? ICONS.lock : ICONS.gitBranch);
   parts.gitOpen.append(failed ? tr("Try again") : tr("Open in the Git viewer"));
-  parts.gitOpen.disabled = !git.canOpen && !failed;
+  parts.gitOpen.disabled = (!git.canOpen && !failed) || Boolean(card._gitOpening);
   parts.gitOpen.title = failed ? tr("Could not read the Git project") : git.refused ? tr(git.refused) : git.state === "pending" ? tr("Looking for the project…") : tr("Uncommitted changes in the folder may include other work.");
   // one read per expansion, per observed count (`folders`) and per move of the deciding signal (`rev`): a change asks again and drops the old detail
   if (ask) taskGitLoad(card, false, key).catch(() => {});
@@ -9140,17 +9140,55 @@ async function taskGitLoad(card, refresh, key = null) {
   }
 }
 
+// The reason the Git viewer did not open, as an actionable sentence (never the generic rejection).
+const TASK_GIT_REASONS = {
+  agent: "The chat of this agent is no longer on screen. Open it and try again.",
+  root: "This agent has no access to the folder of the project.",
+  project: "The project could not be read. Try again.",
+  hidden: "The split view is not showing. Open the chat and try again.",
+  panel: "The files panel is not available here. Open the chat in its own window.",
+  timeout: "The Git viewer did not answer. Try again.",
+  failed: "The Git viewer could not open the project. Try again.",
+  invalid: "The project of this task is not complete yet. Try again in a moment.",
+};
+function taskGitReason(reason) {
+  return tr(TASK_GIT_REASONS[reason] || TASK_GIT_REASONS.failed);
+}
+
+// A busy button: disabled, announced as busy and drawn with the CSS spinner (no animation of the icon itself).
+function taskGitBusy(node, on) {
+  node.disabled = on;
+  node.classList.toggle("busy", on);
+  if (on) node.setAttribute("aria-busy", "true");
+  else node.removeAttribute("aria-busy");
+}
+
+// Show the project in the viewer through the panel (or, in a split pane, the owner's panel): a reason as text when it cannot.
+async function taskGitShow(agent, git) {
+  const panel = globalThis.FilePanel;
+  if (!panel?.openGitProjectOutcome) throw new Error(taskGitReason("panel"));
+  const outcome = await panel.openGitProjectOutcome(agent, `backend:${git.backend}`, git.project, { section: "changes" });
+  if (!outcome?.ok) throw new Error(taskGitReason(outcome?.reason));
+}
+
 async function taskGitOpen(card, box) {
+  if (card._gitOpening) return;
+  card._gitOpening = true;
+  const button = card._parts?.gitOpen;
+  if (button) taskGitBusy(button, true);
   const id = card._taskId;
   try {
     const data = await taskGitLoad(card, true);
     const git = data?.git;
     const record = taskRecords.get(id);
     if (!git || git.state !== "ok" || !record || card._taskId !== id) return;
-    const opened = await globalThis.FilePanel?.openGitProject?.(record.parent?.agent_id, `backend:${git.backend}`, git.project, { section: "changes" });
-    if (opened === false) showTaskError(box, new Error(tr("The Git viewer cannot show this project here.")));
+    await taskGitShow(record.parent?.agent_id, git);
   } catch (err) {
     showTaskError(box, err);
+  } finally {
+    card._gitOpening = false;
+    if (button) taskGitBusy(button, false);
+    if (card._parts) paintTaskGit(card, { running: card._running });
   }
 }
 
@@ -9286,8 +9324,11 @@ function renderTaskTray() {
 
 // The tray's Git button: the same route and checks as a card's (`GET /api/tasks/<id>/git?refresh`), read only on the click
 // and never kept; a refused, missing or failed project shows the reason under the row instead of opening anything.
+const taskTrayGitBusy = new Set();
 async function taskTrayGitOpen(id, node, box) {
-  node.disabled = true;
+  if (taskTrayGitBusy.has(id)) return;
+  taskTrayGitBusy.add(id);
+  taskGitBusy(node, true);
   box.hidden = true;
   const scope = `${state.agentId}:${state.chatId}`;
   try {
@@ -9299,12 +9340,12 @@ async function taskTrayGitOpen(id, node, box) {
       const reason = { pending: "Looking for the project…", not_git: "Not a Git project", no_access: "No access to this folder", protected: "Protected folder" }[git?.state];
       throw new Error(tr(reason || "Could not read the Git project"));
     }
-    const opened = await globalThis.FilePanel?.openGitProject?.(record.parent?.agent_id, `backend:${git.backend}`, git.project, { section: "changes" });
-    if (opened === false) throw new Error(tr("The Git viewer cannot show this project here."));
+    await taskGitShow(record.parent?.agent_id, git);
   } catch (err) {
     showTaskError(box, err);
   } finally {
-    node.disabled = false;
+    taskTrayGitBusy.delete(id);
+    taskGitBusy(node, false);
   }
 }
 

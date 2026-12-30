@@ -12,7 +12,7 @@ const dom = source.slice(source.indexOf("function taskGitScope"), source.indexOf
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
 function node() {
-  return { hidden: false, textContent: "", title: "", disabled: false, html: "", innerHTML: "", replaceChildren() { this.html = ""; this.text = ""; }, insertAdjacentHTML(_, h) { this.html += h; }, append(t) { this.text = (this.text || "") + t; } };
+  return { hidden: false, textContent: "", title: "", disabled: false, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {}, html: "", innerHTML: "", replaceChildren() { this.html = ""; this.text = ""; }, insertAdjacentHTML(_, h) { this.html += h; }, append(t) { this.text = (this.text || "") + t; } };
 }
 
 function load({ answer } = {}) {

@@ -5,6 +5,8 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Fix: in the split view, the Git button of a running subagent (tray and task card) opens the Git viewer's Changes in the shared files panel instead of failing with a generic message. The pane asks the page that owns the layout, which checks that the request comes from one of its panes for that same agent. The button shows a spinner and is disabled and marked busy until the answer arrives, and a failure says why (agent not on screen, no access to the folder, project not readable, viewer did not answer in time) in the user's language.
+
 ## 0.14.1 (30 December 2026)
 
 - Performance: the admin dashboard draws its charts in one long-lived render process instead of starting a new one per chart (each start cost about 0.4 s). The process starts with the first chart, keeps vl-convert loaded, is stopped after 5 minutes without charts or 500 renders, and is killed and restarted if one render passes its time limit or the process dies; the SVG is identical and a crash stays out of the web server. `render_chart` and `render_diagram` are unchanged.
