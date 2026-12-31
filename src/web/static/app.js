@@ -2111,12 +2111,50 @@ function showUpdateBanner(worker) {
   };
   $("update-dismiss").onclick = () => { banner.hidden = true; };
 }
-function watchForUpdates(registration) {
-  const offer = (worker) => { if (worker && navigator.serviceWorker.controller) showUpdateBanner(worker); };
+// The stamp this page was loaded with: the ?v= of its own script URL (src/web/assets.py). Read while the script runs.
+function pageStamp() {
+  try {
+    return new URL(document.currentScript.src).searchParams.get("v") || null;
+  } catch (err) {
+    return null;
+  }
+}
+// The VERSION a worker was built with (it answers GET_VERSION over a MessageChannel), or null when it does not answer.
+function workerVersion(worker, timeoutMs = 1500) {
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    const timer = setTimeout(() => resolve(null), timeoutMs);
+    channel.port1.onmessage = (event) => {
+      clearTimeout(timer);
+      resolve((event.data && event.data.version) || null);
+    };
+    try {
+      worker.postMessage({ type: "GET_VERSION" }, [channel.port2]);
+    } catch (err) {
+      clearTimeout(timer);
+      resolve(null);
+    }
+  });
+}
+// A waiting worker of the version this page already runs (a deploy whose old worker still controls another tab): the
+// page is current, so it takes over silently, without a banner and without reloading.
+async function offerUpdate(worker, stamp) {
+  if (!worker || !navigator.serviceWorker.controller) return;
+  const version = await workerVersion(worker);
+  if (version && stamp && version === stamp) worker.postMessage({ type: "SKIP_WAITING" });
+  else showUpdateBanner(worker);
+}
+function watchForUpdates(registration, stamp) {
+  const offer = (worker) => { offerUpdate(worker, stamp); };
   offer(registration.waiting);
   registration.addEventListener("updatefound", () => {
     const worker = registration.installing;
     worker?.addEventListener("statechange", () => { if (worker.state === "installed") offer(worker); });
+  });
+  // a worker of this page's version took control: nothing newer is pending any more
+  navigator.serviceWorker.addEventListener("controllerchange", async () => {
+    const controller = navigator.serviceWorker.controller;
+    if (controller && stamp && (await workerVersion(controller)) === stamp) $("update-banner").hidden = true;
   });
   let last = Date.now();
   const check = () => {
@@ -2129,7 +2167,8 @@ function watchForUpdates(registration) {
 }
 function registerServiceWorker() {
   if (!("serviceWorker" in navigator) || IS_PANE) return;   // the page that owns the pane registers it
-  navigator.serviceWorker.register("/sw.js", { scope: "/" }).then(watchForUpdates)
+  const stamp = pageStamp();
+  navigator.serviceWorker.register("/sw.js", { scope: "/" }).then((registration) => watchForUpdates(registration, stamp))
     .catch((err) => console.warn("service worker not registered", err));
 }
 // Logging out also empties the worker's caches, so nothing stays on a shared device.
