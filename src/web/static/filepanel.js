@@ -264,7 +264,7 @@ function tabDropIndex(centers, x) {
           const agent = card.agent || "";
           tab = {
             id: `fp${++counter}`, key: tabKey(card), root: card.root, path: normalizePath(card.path),
-            name: card.name || baseName(card.path) || card.path, kind: card.kind || null, agent, dot: false, preview,
+            name: card.name || baseName(card.path) || card.path, kind: card.kind || null, agent, dot: false, preview, line: null,
           };
           if (isDiffCard(card)) tab.diff = { ...card.diff };
           const old = preview ? store.tabs.findIndex((other) => other.preview && other.agent === agent) : -1;
@@ -274,6 +274,7 @@ function tabDropIndex(centers, x) {
             if (store.active === replaced) store.active = tab.id;
           } else store.tabs.push(tab);
         } else if (!preview && tab.preview) tab.preview = false;
+        if (Number.isInteger(card.line) && card.line >= 1) tab.line = card.line;   // the line a link points at; a plain open keeps the one it has
         if (focus) store.focus(tab.id);
         store.save();
         return { tab, created, replaced };
@@ -494,6 +495,7 @@ function tabDropIndex(centers, x) {
       roots: (agent) => request("roots", { agent }).then((r) => r.json()),
       list: (agent, rootId, path) => request("list", { agent, root: rootId, path }).then((r) => r.json()),
       info: (agent, rootId, path) => request("info", { agent, root: rootId, path }).then((r) => r.json()),
+      resolve: (agent, rootId, path) => request("resolve", { agent, root: rootId, path }).then((r) => r.json()),
       contentUrl: (agent, rootId, path, extra = {}) => url("content", { agent, root: rootId, path, ...extra }),
       pdfPageUrl: (agent, rootId, path, page, width) => url("pdf-page", { agent, root: rootId, path, page, width }),
       // saved Git projects: the list reads local storage only; the project and the save run a fresh discovery (and may ask for the approval)
@@ -542,8 +544,38 @@ function tabDropIndex(centers, x) {
     return { top: padTop + Math.floor(at / lineHeight) * lineHeight, height: lineHeight };
   }
 
+  // The offsets [start, end) of line `line` (1-based) inside `text`, without its line break; null when the line does not exist
+  // (not a positive integer, past the last line, or an empty text). Used to highlight the line a link points at.
+  function lineSpan(text, line) {
+    if (!Number.isInteger(line) || line < 1) return null;
+    let start = 0;
+    for (let n = 1; n < line; n++) {
+      const next = text.indexOf("\n", start);
+      if (next < 0) return null;
+      start = next + 1;
+    }
+    if (start >= text.length) return null;
+    const end = text.indexOf("\n", start);
+    return { start, end: end < 0 ? text.length : end };
+  }
+  // The text node and offset of character `offset` of the text of `node` (its descendants in order). `after` picks the later node
+  // when the point sits on the border of two (the start of a line, right after a line break).
+  function textPoint(node, offset, after) {
+    let left = offset;
+    const walk = (n) => {
+      if (n.nodeType === 3) {
+        if (after ? left < n.data.length : left <= n.data.length) return { node: n, offset: left };
+        left -= n.data.length;
+        return null;
+      }
+      for (const child of n.childNodes || []) { const found = walk(child); if (found) return found; }
+      return null;
+    };
+    return walk(node);
+  }
+
   const api = {
-    hoverLineBox, parseCsv, normalizePath, joinPath, parentPath, breadcrumbs, collapseCrumbs, SORT_CHOICES, sameSort, fileIconName, pickAgent, baseName, formatSize, formatDate, sortEntries, guessKind, orderRoots, isLockedRoot,
+    lineSpan, hoverLineBox, parseCsv, normalizePath, joinPath, parentPath, breadcrumbs, collapseCrumbs, SORT_CHOICES, sameSort, fileIconName, pickAgent, baseName, formatSize, formatDate, sortEntries, guessKind, orderRoots, isLockedRoot,
     isPlainEscape, originMatches, nextOpenRow, tabDropIndex, createOpenGesture, GESTURE_SLOP_PX, codeLanguageFor, extension, tabKey, HISTORY_CAP, historyNew, historyPush, historyStep, historyCan, sameStop, createTabStore, createFilesClient, FilesError, CSV_MAX_ROWS, TEXT_MAX_CHARS,
   };
 
@@ -722,7 +754,7 @@ function tabDropIndex(centers, x) {
       }
     }
     function createExplorer(opts) {
-      const explorer = { agent: null, roots: [], root: null, path: "", entries: [], truncated: false, state: "idle", error: "", token: 0, sortBy: "name", desc: false, hist: historyNew() };
+      const explorer = { agent: null, roots: [], root: null, notice: "", failure: null, path: "", entries: [], truncated: false, state: "idle", error: "", token: 0, sortBy: "name", desc: false, hist: historyNew() };
       let navButtons = null;
       const gitProjects = root.GitProjects ? root.GitProjects.createGitProjects({ client, t, onChange: () => renderExplorer() }) : null;
       let statusRefresh = null;
@@ -785,6 +817,8 @@ function tabDropIndex(centers, x) {
       }
       async function loadList(rootId, path, { remember = true } = {}) {
         const token = ++explorer.token;
+        explorer.notice = "";
+        explorer.failure = null;
         explorer.root = rootId;
         explorer.path = normalizePath(path);
         gitProjects?.navigated(rootId, explorer.path);
@@ -804,6 +838,7 @@ function tabDropIndex(centers, x) {
           if (token !== explorer.token) return;
           explorer.state = "error";
           explorer.error = error.code === "declined" ? t("Browsing was not allowed.") : error.message;
+          explorer.failure = { status: error.status, code: error.code };
           explorer.entries = [];
         }
         renderExplorer();
@@ -893,6 +928,11 @@ function tabDropIndex(centers, x) {
           bar.append(sortButton);
         }
         nodes.push(bar);
+        if (explorer.notice) {
+          const notice = el("p", "fp-note fp-notice", explorer.notice);
+          notice.setAttribute("role", "status");
+          nodes.push(notice);
+        }
         const gitNode = gitSection();
         if (gitNode) nodes.push(gitNode);
         const list = el("div", "fp-list");
@@ -972,6 +1012,36 @@ function tabDropIndex(centers, x) {
         if (explorer.agent !== agent) return "agent";
         if (!explorer.roots.some((r) => r.id === rootId)) return "root";
         return (await openProject(rootId, path, section)) ? true : "project";
+      }
+      // The id of the root a link names: a source of that name wins over a terminal backend of the same name (the order of fetch_file).
+      // The roots are read first when the explorer shows another agent or none yet. Resolves {ok: true, rootId} or {ok: false, reason}.
+      async function pickRoot(agent, token) {
+        if (!agent) return { ok: false, reason: "panel" };
+        if (explorer.agent !== agent || explorer.state !== "ready") await loadRoots(agent);
+        if (explorer.agent !== agent) return { ok: false, reason: "agent" };
+        const found = explorer.roots.find((r) => r.kind === "source" && r.id === token) || explorer.roots.find((r) => r.kind === "backend" && (r.id === `backend:${token}` || r.id === token));
+        if (found) return { ok: true, rootId: found.id };
+        return { ok: false, reason: explorer.roots.length || explorer.state === "ready" ? "root" : "failed", message: explorer.error };
+      }
+      // Show folder `path` of `rootId` for `agent` (a link to a folder, or the parent of a file that is gone). A folder that does not exist
+      // is replaced by its nearest existing parent. `notice` (or, when parents had to be walked up, "<missingName> no longer exists")
+      // stays visible under the bar until the next navigation. Resolves {ok: true, up} (`up`: a parent is shown instead) or
+      // {ok: false, reason: root | agent | declined | protected | failed, message}.
+      async function showFolder(agent, rootId, path, { notice = "", missingName = "" } = {}) {
+        if (!agent || explorer.agent !== agent || !explorer.roots.some((r) => r.id === rootId)) return { ok: false, reason: "agent" };
+        let target = normalizePath(path), up = false;
+        for (;;) {
+          await loadList(rootId, target, { remember: false });
+          if (explorer.state === "ready") break;
+          const failure = explorer.failure;
+          if (failure?.status === 404 && target) { target = parentPath(target); up = true; continue; }
+          const reason = failure?.code === "declined" ? "declined" : failure?.status === 403 ? "protected" : failure?.status === 404 ? "missing" : "failed";
+          return { ok: false, reason, message: explorer.error };
+        }
+        record(here());
+        const message = notice || (up && missingName ? t("{name} no longer exists", { name: missingName }) : "");
+        if (message) { explorer.notice = message; renderExplorer(); }
+        return { ok: true, up };
       }
       // ---- saved Git projects (state and rules in gitprojects.js; this is only the drawing and the wiring)
       let focusKey = "";
@@ -1293,7 +1363,7 @@ function tabDropIndex(centers, x) {
       // a step of the history: back to a folder (no new stop is recorded) or to a tab
       const go = (stop) => loadList(stop.root, stop.path, { remember: false });
       return {
-        state: explorer, ensure, openProjectFor, render: renderExplorer, syncRefresh, dispose: () => { statusRefresh?.dispose(); gitCommit?.dispose(); }, record, here, syncNav, go, validStop, restoreOrigin, originHolds,
+        state: explorer, ensure, openProjectFor, pickRoot, showFolder, render: renderExplorer, syncRefresh, dispose: () => { statusRefresh?.dispose(); gitCommit?.dispose(); }, record, here, syncNav, go, validStop, restoreOrigin, originHolds,
         history: () => explorer.hist, setHistory: (h) => { explorer.hist = h; syncNav(); },
       };
     }
@@ -1779,6 +1849,7 @@ function tabDropIndex(centers, x) {
     async function renderDocument(tab, entry) {
       entry.dispose?.();
       entry.dispose = null;
+      entry.showLine = null;
       const target = entry.docBody;
       target.replaceChildren(note(t("Loading…")));
       target.setAttribute("aria-busy", "true");
@@ -1791,6 +1862,7 @@ function tabDropIndex(centers, x) {
         const view = await viewerFor(tab, info, entry, stamp);
         if (entry.closed) { entry.dispose?.(); entry.dispose = null; return; }
         target.replaceChildren(view);
+        if (tab.line) entry.showLine?.(tab.line, { scroll: true });
       } catch (error) {
         if (entry.closed) return;
         target.replaceChildren(note(error.code === "declined" ? t("Browsing was not allowed.") : error.message, true));
@@ -1855,6 +1927,54 @@ function tabDropIndex(centers, x) {
       pre.addEventListener("pointerleave", () => { last = null; hide(); });
       pre.addEventListener("scroll", () => { last = null; hide(); });
     }
+    // The line a link points at: a persistent mark over it (unlike the hover tint) and the line scrolled into view. The box is measured
+    // from the rendered text, so a wrapped line is marked as a whole, and it follows the size of the viewer (wrapping, panel width).
+    // `entry.showLine(line, {scroll})` sets it (a line that does not exist clears it: the file stays at the top).
+    function attachLineMark(pre, code, text, entry) {
+      const mark = el("div", "fp-linemark");
+      mark.setAttribute("aria-hidden", "true");
+      mark.hidden = true;
+      pre.append(mark);
+      let line = null, wantScroll = false;
+      const place = () => {
+        mark.hidden = true;
+        const span = line && lineSpan(text, line);
+        if (!span || typeof document.createRange !== "function" || !(pre.offsetHeight > 0)) return false;
+        const from = textPoint(code, span.start, true), to = textPoint(code, span.end, false);
+        if (!from || !to) return false;
+        const range = document.createRange();
+        range.setStart(from.node, from.offset);
+        range.setEnd(to.node, to.offset);
+        const rects = [...range.getClientRects()].filter((r) => r.height > 0);
+        if (!rects.length) return false;
+        const box = pre.getBoundingClientRect();
+        const lineHeight = parseFloat(window.getComputedStyle(pre).lineHeight);
+        const pad = lineHeight > rects[0].height ? (lineHeight - rects[0].height) / 2 : 0;
+        const top = Math.min(...rects.map((r) => r.top)) - pad, bottom = Math.max(...rects.map((r) => r.bottom)) + pad;
+        mark.style.top = `${top - box.top + pre.scrollTop - pre.clientTop}px`;
+        mark.style.height = `${bottom - top}px`;
+        mark.style.width = `${Math.max(pre.scrollWidth, pre.clientWidth)}px`;
+        mark.hidden = false;
+        return true;
+      };
+      const settle = () => {
+        if (!place() || !wantScroll) return;
+        wantScroll = false;
+        mark.scrollIntoView?.({ block: "center" });
+      };
+      entry.showLine = (value, { scroll = false } = {}) => {
+        line = Number.isInteger(value) && value >= 1 && lineSpan(text, value) ? value : null;
+        wantScroll = Boolean(line) && scroll;
+        settle();
+        return Boolean(line);
+      };
+      if (typeof ResizeObserver === "function") {
+        const watcher = new ResizeObserver(() => settle());   // also fires when the panel is shown, which is when a hidden box can be measured
+        watcher.observe(pre);
+        entry.dispose = () => watcher.disconnect();
+      }
+      return { place: () => { if (line) place(); } };
+    }
     function textView(tab, text, entry) {
       const wrap = el("div", "fp-textwrap");
       const clipped = text.length > TEXT_MAX_CHARS;
@@ -1877,10 +1997,12 @@ function tabDropIndex(centers, x) {
       else code.textContent = shown;
       pre.append(code);
       attachLineHover(pre, code, el);
+      const showLine = attachLineMark(pre, code, shown, entry);
       wrapButton.addEventListener("click", () => {
         const on = wrapButton.getAttribute("aria-pressed") !== "true";
         wrapButton.setAttribute("aria-pressed", String(on));
         pre.classList.toggle("wrap", on);
+        showLine.place();
       });
       wrap.append(bar, pre);
       if (clipped) wrap.append(note(t("The file is long: only the first part is shown. Download it to read the rest.")));
@@ -2101,6 +2223,82 @@ function tabDropIndex(centers, x) {
       activate("files");
       const result = await target.openProjectFor(agent, root, String(path ?? ""), { section });
       return result === true ? { ok: true } : { ok: false, reason: result };
+    };
+    // ---- addresses written by agents in chat (explorer links): `openAddress` is the one entry the chat uses. See docs/architecture/file-panel-api.md.
+    const ADDRESS_MESSAGES = {
+      invalid: "This link is not valid.", root: "Unknown location: {root}", outside: "That path is outside the folder this location shows.",
+      declined: "Browsing was not allowed.", protected: "This path is protected and cannot be opened.", agent: "These files belong to another agent.",
+      panel: "The file panel is not available.", failed: "Could not open this link.",
+    };
+    const addressFailure = (reason, values = {}, message = "") => ({ ok: false, reason, message: message || t(ADDRESS_MESSAGES[reason] || ADDRESS_MESSAGES.failed, values) });
+    // The explorer that shows `agent`'s files, made ready for it (the panel opened on its Files tab); a failure result otherwise.
+    function addressExplorer(agent) {
+      if (!panelEl) return addressFailure("panel");
+      let target = main;
+      if (shared.on) {
+        const section = shared.sections.get(agent);
+        if (!section) return addressFailure("agent");
+        target = section.explorer;
+        shared.sel.selected = agent;
+        paintSwitcher();
+      } else if (currentAgent() !== agent) return addressFailure("agent");
+      return { target };
+    }
+    // Open what a chat link names: `{ agent, root, path, folder, line }` (root: a source name or a backend name as written in the link,
+    // path: as written, maybe `~/x` or `/x` on a backend, folder: trailing slash, line: integer or null). Resolves to {ok: true} or
+    // {ok: false, reason, message}; reason is one of invalid, root, outside, missing, declined, protected, agent, panel, failed and
+    // `message` a short translated text to show next to the link. A file that is gone opens its nearest existing parent in the Explorer
+    // (with the notice there) and answers `missing`. A split pane forwards the request to the page that owns the panel.
+    api.openAddress = async (request) => {
+      const { agent, root: token, path, folder = false, line = null } = request || {};
+      if (typeof agent !== "string" || !agent || typeof token !== "string" || !token || typeof path !== "string") return addressFailure("invalid");
+      const want = { agent, root: token, path, folder: folder === true, line: Number.isInteger(line) && line >= 1 ? line : null };
+      if (IS_PANE_PAGE) {
+        const ask = splitApi()?.addressOpen;
+        return ask ? ask(want) : addressFailure("panel");
+      }
+      const found = addressExplorer(agent);
+      if (!found.target) return found;
+      const explorer = found.target;
+      setOpen(true);
+      try {
+        const picked = await explorer.pickRoot(agent, token);
+        if (!picked.ok) return addressFailure(picked.reason, { root: token }, picked.reason === "failed" ? picked.message : "");
+        let place;
+        try { place = await client.resolve(agent, picked.rootId, want.path); } catch (error) {
+          if (error.status === 400) return addressFailure(error.reason === "outside" ? "outside" : "invalid");
+          return addressFailure(error.code === "declined" ? "declined" : "failed");
+        }
+        const rootId = place.root, rel = place.path;
+        const name = baseName(rel) || token;
+        const fail = (error) => addressFailure(error.code === "declined" ? "declined" : error.status === 403 ? "protected" : "failed");
+        const showFolder = async (folderPath, options) => {
+          const shown = await explorer.showFolder(agent, rootId, folderPath, options);
+          if (shown.ok) activate("files");
+          return shown;
+        };
+        if (want.folder || !rel) {
+          const shown = await showFolder(rel);
+          return shown.ok ? { ok: true } : addressFailure(shown.reason);
+        }
+        let info;
+        try { info = await client.info(agent, rootId, rel); } catch (error) {
+          if (error.status === 404) {
+            const shown = await showFolder(parentPath(rel), { missingName: name });
+            return shown.ok ? addressFailure("missing", {}, t("{name} no longer exists", { name })) : addressFailure(shown.reason);
+          }
+          if (error.status === 400 && error.code === "is a directory") {
+            const shown = await showFolder(rel);
+            return shown.ok ? { ok: true } : addressFailure(shown.reason);
+          }
+          return fail(error);
+        }
+        const tab = openCard({ root: rootId, path: rel, name, agent, kind: info.kind, ...(want.line ? { line: want.line } : {}) });
+        if (tab && want.line) panels.get(tab.id)?.showLine?.(want.line, { scroll: true });
+        return { ok: true };
+      } catch {
+        return addressFailure("failed");
+      }
     };
     api.openGitProject = async (agent, root, path, options) => (await api.openGitProjectOutcome(agent, root, path, options)).ok;
     api.setShared = setShared;
