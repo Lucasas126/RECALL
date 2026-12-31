@@ -24,6 +24,7 @@ const SHELL = [
   "/static/gitdifftab.js",
   "/static/filepanel.js",
   "/static/attachments.js",
+  "/static/explorerlinks.js",
   "/static/splitview.js",
   "/static/turnrail.js",
   "/static/dashboard.js",

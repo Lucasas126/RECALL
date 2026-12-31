@@ -10723,10 +10723,24 @@ function addMessage(role, parent = state.view ?? $("messages"), author = null) {
   parent.append(el);
   function renderOne(target, text) {
     if (role === "assistant") {
-      renderMarkdown(target, text, true);
+      renderMarkdown(target, text, true, true);
     } else {
       target.textContent = text;
     }
+  }
+  // The list of explorer links under the reply, outside the bodies (they are re-rendered); refreshed after each render.
+  let linksFooter = null;
+  function renderLinksFooter() {
+    if (role !== "assistant") return;
+    const items = globalThis.ExplorerLinks.collect(el.querySelectorAll("a.explorer-link"));
+    if (!items.length && !linksFooter) return;
+    if (!linksFooter) {
+      linksFooter = element("div", { className: "explorer-links-footer" });
+    }
+    const draw = () => globalThis.ExplorerLinks.drawFooter(linksFooter, items, document, tr);
+    linksFooter._redraw = draw;
+    draw();
+    if (items.length && linksFooter.previousElementSibling !== bodies[bodies.length - 1]) bodies[bodies.length - 1].after(linksFooter);
   }
   function renderBody(all = false) {
     if (all) {
@@ -10735,6 +10749,7 @@ function addMessage(role, parent = state.view ?? $("messages"), author = null) {
     } else {
       renderOne(body, raw.slice(starts[starts.length - 1]));
     }
+    renderLinksFooter();
   }
   // Puts a step in the timeline at the current point: after the text so far, with fresh text below it.
   function addStep(node, keepThinking = false) {
@@ -13057,9 +13072,16 @@ function codeToHtml(text, language) {
   }
   return highlightCache.get(key);
 }
-function renderMarkdown(target, text, streaming = false) {
-  target.innerHTML = DOMPurify.sanitize(marked.parse(text ?? "", { breaks: true }));
+// DOMPurify drops `recall:` links by default; this is its own pattern with that one scheme added (explorer links).
+const MARKDOWN_URI = /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|recall):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
+// `links`: explorer links (`recall:` addresses) become clickable (a chat message, which has an agent to open them with);
+// elsewhere they show as their plain label.
+function renderMarkdown(target, text, streaming = false, links = false) {
+  target.innerHTML = DOMPurify.sanitize(marked.parse(text ?? "", { breaks: true }), { ALLOWED_URI_REGEXP: MARKDOWN_URI });
+  if (links) globalThis.ExplorerLinks.decorate(target, document, tr);
+  else globalThis.ExplorerLinks.flattenAll(target, document);
   for (const a of target.querySelectorAll("a")) {
+    if (a.classList.contains("explorer-link")) continue;
     a.target = "_blank";
     a.rel = "noopener noreferrer";
   }
@@ -13073,6 +13095,44 @@ document.addEventListener("click", (event) => {
     later: (fn, ms) => setTimeout(fn, ms),
   });
 });
+
+// ---- explorer links (explorerlinks.js parses and draws; the file panel opens them)
+const LINK_NOTICE_MS = 6000;
+async function openExplorerLink(node) {
+  const link = globalThis.ExplorerLinks.read(node);
+  if (!link) return;
+  const holder = node.closest("li") || node;
+  holder.parentNode?.querySelectorAll?.(".explorer-link-notice")?.forEach((n) => n.remove());
+  node.classList.remove("explorer-link-failed");
+  let outcome;
+  const panel = globalThis.FilePanel;
+  if (!panel?.openAddress) outcome = { ok: false, message: tr("The file panel is not available here.") };
+  else {
+    try { outcome = await panel.openAddress({ agent: state.agentId, ...link }); }
+    catch (error) { outcome = { ok: false, message: tr("Could not open it.") }; }
+  }
+  if (outcome?.ok) return;
+  node.classList.add("explorer-link-failed");
+  const notice = element("span", { className: "explorer-link-notice", textContent: outcome?.message || tr("Could not open it.") });
+  notice.setAttribute("role", "status");
+  holder.after(notice);
+  setTimeout(() => { notice.remove(); node.classList.remove("explorer-link-failed"); }, LINK_NOTICE_MS);
+}
+document.addEventListener("click", (event) => {
+  const head = event.target.closest?.("button.explorer-links-head");
+  if (head) {
+    const footer = head.closest(".explorer-links-footer");
+    globalThis.ExplorerLinks.toggleFooter(footer);
+    footer._redraw?.();
+    footer.querySelector(".explorer-links-head")?.focus();
+    return;
+  }
+  const node = event.target.closest?.("a.explorer-link, .explorer-links-item");
+  if (!node) return;
+  event.preventDefault();
+  openExplorerLink(node);
+});
+// ---- end explorer links
 
 function markdown(text) {
   const body = element("div", { className: "body" });
