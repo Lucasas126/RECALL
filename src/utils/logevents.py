@@ -320,6 +320,7 @@ CORE_EVENTS = (
 MIGRATION_EVENTS = (
     "migrations.backups.rotation_failed",
     "migrations.migration.applied",
+    "migrations.preflight.unreadable",
     "migrations.rollback.recovered",
     "migrations.run.failed",
     "migrations.staging.cleanup_failed",
