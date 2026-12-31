@@ -2300,6 +2300,8 @@ function tabDropIndex(centers, x) {
         return addressFailure("failed");
       }
     };
+    // Show a folder in the Explorer: `root` is a source name or a root id (`backend:NAME`), `path` relative to it. Same outcome as openAddress.
+    api.openFolder = (agent, root, path) => api.openAddress({ agent, root, path: String(path ?? ""), folder: true, line: null });
     api.openGitProject = async (agent, root, path, options) => (await api.openGitProjectOutcome(agent, root, path, options)).ok;
     api.setShared = setShared;
     api.toggleShared = toggleShared;

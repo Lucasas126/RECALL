@@ -23,6 +23,11 @@ Backends in `file_panel.open_backends` (default `local`, `dev`) are open; any ot
 - `GET /api/files/list?agent=&root=&path=` -> `{"root","path","entries":[{"name","type":"dir"|"file","size","mtime"}],"truncated":bool}`.
   `path` is relative (`""` is the root); directories first, then by name (case-insensitive); `mtime` is Unix seconds; a folder
   with more than `file_panel.max_entries` entries is cut and `truncated` is true.
+- `GET /api/files/resolve?agent=&root=&path=` -> `{"root","path"}`: the panel form of an address written by an agent. `root` is a source name,
+  a backend name or `backend:NAME`; a source wins over a backend of the same name. A backend path may start with `~/` or `/` and is
+  converted to the path relative to the backend's working directory (`~` and the workdir are expanded only on a local backend; on a
+  remote one they must match as written). 400 with `"code": "outside"` when the path is not under the working directory (or is a
+  drive path), 400 for an invalid path, 404 for an unknown root. Nothing is read, no approval is asked and no audit line is written.
 - `GET /api/files/info?agent=&root=&path=` -> `{"name","size","mime","kind","pages":N|null}`; `kind` is `markdown`, `text`, `code`,
   `image`, `pdf`, `csv`, `html` or `binary`; `pages` only for a PDF.
 - `GET /api/files/content?agent=&root=&path=[&download=1]` -> the raw bytes with the right `Content-Type`, `X-Content-Type-Options: nosniff`,
@@ -92,6 +97,22 @@ this entry on the agent's outbox:
   assistant turn as `media` and replayed on reload, so the card survives reopening the chat. Consumers must ignore entries
   they do not know: the Telegram bot skips cards, and code reading `media` uses `.get("modality")`.
 - Not built in a disposable chat or an automation's task.
+
+## Addresses in chat (explorer links)
+
+`FilePanel.openAddress({ agent, root, path, folder, line })` is the single entry the chat uses for links agents write
+(`[label](recall:<root>:<path>)`; parsing and rendering are the chat's). `root` is the raw token of the link (a source name, or a
+backend name), `path` as written (a backend path may start with `~/` or `/`), `folder` is true for a trailing slash, `line` an integer or
+null. It resolves to `{ok: true}` or `{ok: false, reason, message}`; `message` is a short translated text for a notice next to the link.
+Reasons: `invalid`, `root` (unknown location), `outside` (not under the backend's working directory), `missing`, `declined` (the
+approval of a backend was refused), `protected`, `agent` (the panel shows another agent), `panel`, `failed`.
+
+- Nothing is requested before the click. The root is chosen from the agent's roots (source first), the path converted with
+  `GET /api/files/resolve`, then the target is checked with `info`. An ungranted backend goes through the usual approval dialog; a link grants nothing new.
+- A file opens as a viewer tab (`openCard`), with `line` marked and scrolled into view in text and code files (a line that does not exist: the file opens at the top). A folder opens in the Explorer as a normal navigation (history entry).
+- A missing file shows its nearest existing parent in the Explorer with the notice "<name> no longer exists" and answers `missing`; a missing folder does the same with the parent and answers `ok`. A file link that names a folder shows the folder.
+- A split pane forwards the request (`address-open` / `address-result` messages, validated by `addressRequest`) to the page that owns the panel; in the shared panel the section of the agent is selected.
+- `FilePanel.openFolder(agent, root, path)` is the folder shortcut (same outcome).
 
 ## Task Git link
 

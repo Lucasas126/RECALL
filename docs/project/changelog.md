@@ -6,6 +6,8 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Web (file panel): `FilePanel.openAddress({agent, root, path, folder, line})` opens an address an agent wrote in the chat (explorer links, panel side): a file as a viewer tab, a folder in the Explorer, and `line` scrolls the text viewer to that line and keeps it marked. `~/` and absolute backend paths are converted to the panel's working-directory-relative form by the new `GET /api/files/resolve` (nothing is read, no approval asked); a path outside the working directory is refused with a message. A file or folder that is gone opens its nearest existing parent with a visible "<name> no longer exists" notice. A split pane forwards the request to the page that owns the panel. `FilePanel.openFolder(agent, root, path)` is the folder shortcut.
+
 - Web: the "A new version of RECALL is available." banner no longer shows when the page already runs the deployed version. A new worker that waits because another tab or window still uses the old one now reports its version (GET_VERSION); when it equals the page's own version it takes over silently, without a banner or a reload. A really newer worker still shows the banner.
 
 ## 0.15.1 (31 December 2026)
