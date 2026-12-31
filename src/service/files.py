@@ -18,6 +18,7 @@ from typing import Any
 
 from src.config.settings import FILE_PANEL
 from src.terminal.audit import audit_writable, write_audit
+from src.terminal.files import is_windows_path
 from src.utils.file_kinds import file_kind
 
 GRANT_TTL = 8 * 3600
@@ -84,6 +85,32 @@ def clean_path(path: str) -> str:
     if ".." in parts:
         raise FileError(400, "path must not contain '..'")
     return "/".join(parts)
+
+
+def backend_relative(session, path: str) -> str:
+    """`path` as the panel's workdir-relative form on a terminal session; FileError(400, code="outside") when it is not under it.
+
+    Relative paths already are that form. `~/x` and `/x` are compared with the working directory: both expanded on a local
+    backend, as written on any other (a remote home cannot be known here, so `~` and `/home/...` never match each other)."""
+    if not isinstance(path, str) or "\x00" in path or "\n" in path or "\r" in path or len(path) > 4096:
+        raise FileError(400, "invalid path")
+    path = path.strip()
+    if is_windows_path(path):
+        raise FileError(400, "a drive path is not inside the working directory", code="outside")
+    if not path.startswith(("/", "~")):
+        return clean_path(path)
+    base = session.workdir.strip()
+    if getattr(session, "local", False):
+        path, base = os.path.expanduser(path), os.path.expanduser(base)
+    elif path.startswith("~") and not (path == "~" or path.startswith("~/")):
+        raise FileError(400, "only your own home (~) can be used", code="outside")
+    full, base = posixpath.normpath(path), posixpath.normpath(base)
+    if full == base:
+        return ""
+    prefix = base if base.endswith("/") else base + "/"
+    if not full.startswith(prefix):
+        raise FileError(400, "the path is outside the working directory of the backend", code="outside")
+    return clean_path(full[len(prefix):])
 
 
 class FilePanel:
@@ -179,6 +206,21 @@ class FilePanel:
         entries, truncated = self._list_source(target, path) if kind == "source" else self._list_backend(target, path)
         entries.sort(key=lambda e: (e.type != "dir", e.name.lower(), e.name))
         return {"root": root, "path": path, "entries": [e.as_dict() for e in entries], "truncated": truncated}
+
+    def resolve(self, root: str, path: str) -> dict:
+        """The panel path of an address as an agent writes it: `{"root": <root id>, "path": <relative path>}`.
+
+        A source path is cleaned like any panel path. A backend path may start with `~` or `/` (as in the terminal tools) and is
+        converted to the form relative to the backend's working directory, which is what the panel lists and reads. Nothing is
+        read and no approval is asked: only the address is rewritten. A path that is not inside the working directory is
+        refused with `code: "outside"`."""
+        if root in self.sources.names():
+            return {"root": root, "path": clean_path(path)}
+        name = root[len(BACKEND_PREFIX):] if root.startswith(BACKEND_PREFIX) else root
+        session = self.sessions.get(name)
+        if session is None:
+            raise FileError(404, "unknown root")
+        return {"root": BACKEND_PREFIX + name, "path": backend_relative(session, path)}
 
     def info(self, root: str, path: str) -> dict:
         path = clean_path(path)

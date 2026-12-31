@@ -1,0 +1,179 @@
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const path = require("node:path");
+const { test } = require("node:test");
+const vm = require("node:vm");
+
+// api.openAddress({agent, root, path, folder, line}): what the chat uses for explorer links. The panel script runs against a fake DOM
+// and a fake files API (a source `notes`, a backend `atlas` whose workdir is /work).
+const lib = (name) => readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", name), "utf8");
+
+function fakeElement() {
+  const target = { hidden: true, dataset: {}, style: { removeProperty() {}, setProperty() {} }, children: [], classList: { contains: () => false, toggle() {}, add() {}, remove() {} } };
+  return new Proxy(target, {
+    get(obj, key) {
+      if (key in obj) return obj[key];
+      if (key === "querySelector") return () => fakeElement();
+      if (key === "querySelectorAll") return () => [];
+      if (key === "getBoundingClientRect") return () => ({ width: 300, height: 100, left: 0, top: 0 });
+      if (typeof key === "symbol") return undefined;
+      return () => fakeElement();
+    },
+    set(obj, key, value) { obj[key] = value; return true; },
+  });
+}
+
+const ROOTS = [{ id: "notes", label: "notes", kind: "source", open: true, granted: true }, { id: "backend:atlas", label: "atlas", kind: "backend", open: true, granted: true }, { id: "backend:notes", label: "notes", kind: "backend", open: true, granted: true }];
+// folders that exist, per root; files that exist
+const FOLDERS = { notes: ["", "docs"], "backend:atlas": ["", "src", "src/deep"] };
+const FILES = { notes: ["docs/a.md", "b.py"], "backend:atlas": ["src/x.py"] };
+
+function load(agentId, { pane = false, splitView = undefined, declined = false, protectedPath = "" } = {}) {
+  const document = {
+    readyState: "complete", documentElement: pane ? Object.assign(fakeElement(), { classList: { contains: (c) => c === "pane", toggle() {}, add() {}, remove() {} } }) : fakeElement(),
+    getElementById: () => fakeElement(), createElement: () => fakeElement(), createElementNS: () => fakeElement(), createTextNode: () => fakeElement(),
+    querySelector: () => fakeElement(), querySelectorAll: () => [], addEventListener() {},
+  };
+  const urls = [];
+  const storage = { getItem: () => null, setItem() {} };
+  const window = { localStorage: storage, sessionStorage: { getItem: () => null, setItem() {} }, matchMedia: () => ({ matches: false }), addEventListener() {}, confirm: () => true };
+  const reply = (status, body) => Promise.resolve({ ok: status < 400, status, headers: { get: () => null }, json: () => Promise.resolve(body) });
+  const fetch = (url) => {
+    const text = decodeURIComponent(String(url));
+    urls.push(text);
+    const params = new URLSearchParams(text.split("?")[1]);
+    const root = params.get("root"), p = params.get("path") || "";
+    if (text.startsWith("/api/files/roots")) return reply(200, { roots: ROOTS });
+    if (text.startsWith("/api/files/resolve")) {
+      if (root === "backend:atlas") {
+        if (p.startsWith("/work/")) return reply(200, { root, path: p.slice(6) });
+        if (p.startsWith("/") || p.startsWith("~")) return reply(400, { error: "outside", code: "outside" });
+      }
+      return reply(200, { root, path: p.replace(/\/$/, "") });
+    }
+    if (declined && root === "backend:atlas") return reply(403, { error: "approval_required", backend: "atlas" });
+    if (protectedPath && p === protectedPath) return reply(403, { error: "protected path" });
+    if (text.startsWith("/api/files/list")) return FOLDERS[root]?.includes(p) ? reply(200, { root, path: p, entries: [], truncated: false }) : reply(404, { error: "not found" });
+    if (text.startsWith("/api/files/info")) {
+      if (FOLDERS[root]?.includes(p)) return reply(400, { error: "is a directory" });
+      return FILES[root]?.includes(p) ? reply(200, { name: p.split("/").pop(), size: 3, mime: "text/plain", kind: "text", pages: null }) : reply(404, { error: "not found" });
+    }
+    return reply(200, "x");
+  };
+  const context = vm.createContext({ document, window, console, fetch, getComputedStyle: () => ({ getPropertyValue: () => "400" }), module: { exports: {} }, SplitView: splitView, state: { agentId }, URLSearchParams, encodeURIComponent });
+  context.globalThis = context;
+  context.module = undefined;
+  for (const name of ["gitprojects.js", "gitchanges.js", "gitchangesview.js"]) vm.runInContext(lib(name), context);
+  context.module = { exports: {} };
+  vm.runInContext(lib("filepanel.js"), context);
+  return { api: context.module.exports, urls };
+}
+const plain = (value) => JSON.parse(JSON.stringify(value));
+const listed = (page) => page.urls.filter((u) => u.startsWith("/api/files/list")).map((u) => new URLSearchParams(u.split("?")[1]).get("path"));
+const open = (page, extra) => page.api.openAddress({ agent: "example_agent", root: "notes", path: "docs/a.md", folder: false, line: null, ...extra });
+
+test("a file opens as a document tab with its line", async () => {
+  const page = load("example_agent");
+  assert.deepEqual(plain(await open(page, { line: 12 })), { ok: true });
+  const tab = page.api.store.tabs[0];
+  assert.equal(tab.root, "notes");
+  assert.equal(tab.path, "docs/a.md");
+  assert.equal(tab.line, 12);
+  assert.equal(tab.name, "a.md");
+});
+
+test("a source wins over a backend with the same name, and a backend is found by its bare name", async () => {
+  const page = load("example_agent");
+  await open(page, { path: "b.py" });
+  assert.equal(page.api.store.tabs[0].root, "notes");
+  assert.deepEqual(plain(await open(page, { root: "atlas", path: "src/x.py" })), { ok: true });
+  assert.equal(page.api.store.tabs[1].root, "backend:atlas");
+});
+
+test("a backend absolute path under the workdir becomes workdir-relative; one outside is refused with a reason", async () => {
+  const page = load("example_agent");
+  assert.deepEqual(plain(await open(page, { root: "atlas", path: "/work/src/x.py" })), { ok: true });
+  assert.equal(page.api.store.tabs[0].path, "src/x.py");
+  const out = plain(await open(page, { root: "atlas", path: "/etc/passwd" }));
+  assert.equal(out.ok, false);
+  assert.equal(out.reason, "outside");
+  assert.ok(out.message);
+});
+
+test("a folder opens in the Explorer, with a trailing-slash-free path, and records no tab", async () => {
+  const page = load("example_agent");
+  assert.deepEqual(plain(await open(page, { path: "docs/", folder: true })), { ok: true });
+  assert.equal(page.api.store.tabs.length, 0);
+  assert.equal(listed(page).pop(), "docs");
+});
+
+test("a missing folder shows the nearest existing parent and still succeeds", async () => {
+  const page = load("example_agent");
+  assert.deepEqual(plain(await open(page, { root: "atlas", path: "src/deep/gone/more", folder: true })), { ok: true });
+  assert.equal(listed(page).pop(), "src/deep");
+});
+
+test("a missing file opens its parent folder and answers `missing` with the notice text", async () => {
+  const page = load("example_agent");
+  const out = plain(await open(page, { path: "docs/gone.md" }));
+  assert.equal(out.ok, false);
+  assert.equal(out.reason, "missing");
+  assert.equal(out.message, "gone.md no longer exists");
+  assert.equal(listed(page).pop(), "docs");
+  assert.equal(page.api.store.tabs.length, 0);
+});
+
+test("a file link whose target is a folder shows the folder", async () => {
+  const page = load("example_agent");
+  assert.deepEqual(plain(await open(page, { path: "docs" })), { ok: true });
+  assert.equal(listed(page).pop(), "docs");
+});
+
+test("unknown root, another agent and bad arguments", async () => {
+  const page = load("example_agent");
+  assert.deepEqual(plain(await open(page, { root: "ghost" })), { ok: false, reason: "root", message: "Unknown location: ghost" });
+  assert.equal((await open(page, { agent: "nova" })).reason, "agent");
+  assert.equal((await open(page, { agent: "" })).reason, "invalid");
+  assert.equal((await open(page, { root: "" })).reason, "invalid");
+  assert.equal((await page.api.openAddress(null)).reason, "invalid");
+});
+
+test("a protected path is refused with its reason and opens nothing", async () => {
+  const page = load("example_agent", { protectedPath: "docs/a.md" });
+  const out = plain(await open(page));
+  assert.equal(out.reason, "protected");
+  assert.equal(page.api.store.tabs.length, 0);
+});
+
+test("a split pane forwards the request to the owner and returns its answer", async () => {
+  const asked = [];
+  const splitView = { addressOpen: async (request) => { asked.push(request); return { ok: false, reason: "missing", message: "x no longer exists" }; } };
+  const page = load("example_agent", { pane: true, splitView });
+  const out = plain(await open(page, { line: 3 }));
+  assert.deepEqual(out, { ok: false, reason: "missing", message: "x no longer exists" });
+  assert.deepEqual(plain(asked), [{ agent: "example_agent", root: "notes", path: "docs/a.md", folder: false, line: 3 }]);
+  assert.equal(page.urls.length, 0);
+  assert.equal((await load("example_agent", { pane: true }).api.openAddress({ agent: "example_agent", root: "notes", path: "x" })).reason, "panel");
+});
+
+test("lineSpan finds the offsets of a line and refuses lines that do not exist", () => {
+  const { lineSpan } = load("example_agent").api;
+  const text = "one\ntwo\n\nfour";
+  assert.deepEqual(plain(lineSpan(text, 1)), { start: 0, end: 3 });
+  assert.deepEqual(plain(lineSpan(text, 2)), { start: 4, end: 7 });
+  assert.deepEqual(plain(lineSpan(text, 3)), { start: 8, end: 8 });
+  assert.deepEqual(plain(lineSpan(text, 4)), { start: 9, end: 13 });
+  for (const bad of [0, -1, 5, 1.5, null, "2"]) assert.equal(lineSpan(text, bad), null);
+  assert.equal(lineSpan("", 1), null);
+  assert.equal(lineSpan("a\n", 2), null);
+});
+
+test("reopening an open file with a line keeps one tab and takes the new line; a plain open keeps the line", async () => {
+  const page = load("example_agent");
+  await open(page, { line: 2 });
+  await open(page, { line: 9 });
+  assert.equal(page.api.store.tabs.length, 1);
+  assert.equal(page.api.store.tabs[0].line, 9);
+  page.api.openCard({ root: "notes", path: "docs/a.md", agent: "example_agent" });
+  assert.equal(page.api.store.tabs[0].line, 9);
+});

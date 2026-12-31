@@ -137,6 +137,9 @@ button.fp-tabclose:not(.icon-btn):not(.link):not(.primary) { min-height: 0; padd
 .fp-text { position: relative; }
 .fp-linehover { position: absolute; left: 0; pointer-events: none; background: color-mix(in srgb, var(--text) 6%, transparent); }
 .fp-linehover[hidden] { display: none; }
+.fp-linemark { position: absolute; left: 0; pointer-events: none; background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
+.fp-linemark[hidden] { display: none; }
+.fp-notice { padding: 8px 14px; border-bottom: 1px solid var(--border, color-mix(in srgb, var(--text) 12%, transparent)); color: var(--text); background: color-mix(in srgb, var(--accent) 8%, transparent); }
 @media (hover: none) { .fp-linehover { display: none; } }
 .fp-text.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .fp-textwrap { display: flex; flex-direction: column; flex: 1; min-height: 100%; background: var(--code-bg); }

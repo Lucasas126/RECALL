@@ -227,6 +227,54 @@ class BackendTests(PanelFixture):
         self.assertEqual(self.get("content", root="backend:atlas", path=".env").status_code, 403)
 
 
+class ResolveTests(PanelFixture):
+    def setUp(self) -> None:
+        super().setUp()
+        self.sessions["user-a"] = {"atlas": FakeSession("atlas", self.tmp / "audit.jsonl", {})}
+        self.sessions["user-a"]["atlas"].workdir = "/home/example/work"
+
+    def resolve(self, root: str, path: str):
+        return self.get("resolve", root=root, path=path)
+
+    def test_source_path_is_cleaned(self) -> None:
+        self.assertEqual(self.resolve("notes", "sub//z.txt").json(), {"root": "notes", "path": "sub/z.txt"})
+        self.assertEqual(self.resolve("notes", "/etc/x").status_code, 400)
+
+    def test_backend_name_or_id_and_relative_path(self) -> None:
+        self.assertEqual(self.resolve("atlas", "a/b.txt").json(), {"root": "backend:atlas", "path": "a/b.txt"})
+        self.assertEqual(self.resolve("backend:atlas", "a/b.txt").json(), {"root": "backend:atlas", "path": "a/b.txt"})
+
+    def test_backend_absolute_path_under_the_workdir(self) -> None:
+        self.assertEqual(self.resolve("atlas", "/home/example/work/x/y.py").json(), {"root": "backend:atlas", "path": "x/y.py"})
+        self.assertEqual(self.resolve("atlas", "/home/example/work").json(), {"root": "backend:atlas", "path": ""})
+
+    def test_backend_home_path_needs_the_workdir_to_match_on_a_remote(self) -> None:
+        refused = self.resolve("atlas", "~/work/x.py")
+        self.assertEqual(refused.status_code, 400)
+        self.assertEqual(refused.json()["code"], "outside")
+        self.sessions["user-a"]["atlas"].workdir = "~/work"
+        self.assertEqual(self.resolve("atlas", "~/work/x.py").json(), {"root": "backend:atlas", "path": "x.py"})
+
+    def test_local_backend_expands_home(self) -> None:
+        session = self.sessions["user-a"]["atlas"]
+        session.local, session.workdir = True, "~/work"
+        home = os.path.expanduser("~")
+        self.assertEqual(self.resolve("atlas", "~/work/x.py").json()["path"], "x.py")
+        self.assertEqual(self.resolve("atlas", f"{home}/work/d/x.py").json()["path"], "d/x.py")
+
+    def test_outside_and_traversal_are_refused(self) -> None:
+        for path in ("/etc/passwd", "/home/example/workshop/x", "/home/example/work/../x", "~root/x", "C:\\x"):
+            response = self.resolve("atlas", path)
+            self.assertEqual(response.status_code, 400, path)
+
+    def test_unknown_root(self) -> None:
+        self.assertEqual(self.resolve("ghost", "x").status_code, 404)
+
+    def test_no_grant_is_needed_and_nothing_is_read(self) -> None:
+        self.assertEqual(self.resolve("atlas", "x").status_code, 200)
+        self.assertFalse((self.tmp / "audit.jsonl").exists())
+
+
 class UnitTests(unittest.TestCase):
     def test_clean_path(self) -> None:
         self.assertEqual(clean_path("a//b/./c/"), "a/b/c")

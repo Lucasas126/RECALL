@@ -231,6 +231,49 @@
     if (typeof root !== "string" || !/^backend:.+/.test(root) || typeof path !== "string" || path.length > GIT_PATH_MAX) return null;
     return { id, agent, root, path, section: data.section === "changes" ? "changes" : "files" };
   }
+  // A pane's request to open an address written in its chat (an explorer link) in the owner's files panel: plain values, bounded.
+  function addressRequest(data) {
+    if (!data || data.type !== MESSAGE_TYPE || data.action !== "address-open") return null;
+    const { id, agent, root, path, folder, line } = data;
+    if (typeof id !== "string" || !id || id.length > 64 || typeof agent !== "string" || !agent) return null;
+    if (typeof root !== "string" || !root || root.length > 256 || typeof path !== "string" || path.length > GIT_PATH_MAX) return null;
+    return { id, agent, root, path, folder: folder === true, line: Number.isInteger(line) && line >= 1 ? line : null };
+  }
+  // The owner's answer to a valid address request: the pane must still show that agent, the split must be on screen and the panel
+  // must exist. Resolves to {ok: true} or {ok: false, reason, message}.
+  async function answerAddress(request, pane, visible, panel) {
+    if (!pane || pane.agentId !== request.agent) return { ok: false, reason: "agent", message: "" };
+    if (!visible || !panel?.openAddress) return { ok: false, reason: "panel", message: "" };
+    try {
+      const { id: _id, ...want } = request;
+      const outcome = await panel.openAddress(want);
+      return outcome?.ok ? { ok: true } : { ok: false, reason: typeof outcome?.reason === "string" ? outcome.reason : "failed", message: typeof outcome?.message === "string" ? outcome.message : "" };
+    } catch { return { ok: false, reason: "failed", message: "" }; }
+  }
+  // The pane side: one pending call per id, answered by `address-result` or dropped by the timeout (reason `failed`).
+  function addressCalls(post, { timeoutMs = 30000, setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = (t) => clearTimeout(t) } = {}) {
+    const pending = new Map();
+    let counter = 0;
+    return {
+      open({ agent, root, path, folder, line }) {
+        if (typeof agent !== "string" || !agent || typeof root !== "string" || !root || typeof path !== "string") return Promise.resolve({ ok: false, reason: "invalid", message: "" });
+        const id = `addr-${Date.now().toString(36)}-${++counter}`;
+        return new Promise((resolve) => {
+          const timer = setTimer(() => { pending.delete(id); resolve({ ok: false, reason: "failed", message: "" }); }, timeoutMs);
+          pending.set(id, { resolve, timer });
+          post({ action: "address-open", id, agent, root, path, folder: folder === true, line: Number.isInteger(line) ? line : null });
+        });
+      },
+      receive(data) {
+        if (!data || data.type !== MESSAGE_TYPE || data.action !== "address-result" || typeof data.id !== "string") return;
+        const call = pending.get(data.id);
+        if (!call) return;
+        pending.delete(data.id);
+        clearTimer(call.timer);
+        call.resolve(data.ok === true ? { ok: true } : { ok: false, reason: typeof data.reason === "string" ? data.reason : "failed", message: typeof data.message === "string" ? data.message : "" });
+      },
+    };
+  }
   // The owner's answer to a valid request: the pane must still show that agent, the split must be on screen and the panel
   // must exist. Resolves to {ok: true} or {ok: false, reason}; the reason never carries error text.
   async function answerGit(request, pane, visible, panel) {
@@ -397,7 +440,7 @@
     MIN_WINDOW_WIDTH, MIN_PANE_PX, SOFT_LIMIT, CHAT_MIME, MESSAGE_TYPE,
     paneKey, paneUrl, splitEligible, dropSide, dropZone, insertX, clampBarX, maxPanes, DROP_EDGE_SHARE, DROP_EDGE_MIN_PX, DROP_EDGE_MAX_PX, DROP_REPLACE_MIN_PX, REORDER_SHARE, equalSizes, normalizeSizes, emptyState, findPane,
     addPane, insertPane, replacePane, removePane, movePane, reorderTarget, replaceFocused, paneChatChanged, resizeSizes, loadSplit, saveSplit,
-    rowMarks, distinctAgents, rightmostIndex, layoutMessage, filesRequest, viewerRequest, gitRequest, answerGit, gitCalls,
+    rowMarks, distinctAgents, rightmostIndex, layoutMessage, filesRequest, viewerRequest, gitRequest, answerGit, gitCalls, addressRequest, answerAddress, addressCalls,
   };
 
   // ------------------------------------------------------------------ DOM
@@ -421,6 +464,9 @@
     // the Git viewer is the owner's too: ask it to show a project and wait for its answer ({ok} or {ok: false, reason})
     const gitPending = gitCalls(toParent);
     api.gitOpen = (request) => gitPending.open(request);
+    // the same for an address written in the chat (see FilePanel.openAddress); resolves {ok} or {ok: false, reason, message}
+    const addressPending = addressCalls(toParent);
+    api.addressOpen = (request) => addressPending.open(request);
 
     const initPane = () => {
       // the owner binds a shell pane to its chat once the chat exists (see `bindRequest`); a bind that comes before the page asks is kept
@@ -437,6 +483,7 @@
       root.addEventListener("message", (event) => {
         if (event.origin !== root.location.origin || event.source !== root.parent || event.data?.type !== MESSAGE_TYPE) return;
         if (event.data.action === "git-result") { gitPending.receive(event.data); return; }
+        if (event.data.action === "address-result") { addressPending.receive(event.data); return; }
         if (event.data.action !== "layout") return;
         document.documentElement.classList.toggle("pane-rightmost", event.data.rightmost === true);
         document.documentElement.classList.toggle("pane-leftmost", event.data.leftmost === true);
@@ -1017,7 +1064,12 @@
         const { action } = event.data;
         const request = filesRequest(event.data);
         if (action === "ready") { pushLayout(entry[1]); sendBind(entry[0]); api.paneReady?.(split.panes[index]); }
-        else if (action === "git-open") {
+        else if (action === "address-open") {
+          const asked = addressRequest(event.data);
+          const reply = (result) => { try { event.source.postMessage({ type: MESSAGE_TYPE, action: "address-result", id: asked?.id ?? "", ...result }, root.location.origin); } catch { /* frame gone */ } };
+          if (!asked) reply({ ok: false, reason: "invalid", message: "" });
+          else reply(await answerAddress(asked, split.panes[index], visibleSplit(), root.FilePanel));
+        } else if (action === "git-open") {
           const asked = gitRequest(event.data);
           const reply = (result) => { try { event.source.postMessage({ type: MESSAGE_TYPE, action: "git-result", id: asked?.id ?? "", ...result }, root.location.origin); } catch { /* frame gone */ } };
           if (!asked) reply({ ok: false, reason: "invalid" });

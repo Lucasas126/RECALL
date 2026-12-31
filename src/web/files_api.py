@@ -95,6 +95,11 @@ def build_router(service, current_user: Callable, grants: FileGrants) -> APIRout
                          owner: str = Depends(owner_of)):
         return await run_in_threadpool(lambda: respond(lambda: panel(request, agent, owner).list(root, path)))
 
+    @router.get("/api/files/resolve")
+    async def resolve(request: Request, root: str = "", path: str = "", agent: str = Depends(agent_param),
+                      owner: str = Depends(owner_of)):
+        return await run_in_threadpool(lambda: respond(lambda: panel(request, agent, owner).resolve(root, path)))
+
     @router.get("/api/files/info")
     async def info(request: Request, root: str = "", path: str = "", agent: str = Depends(agent_param),
                    owner: str = Depends(owner_of)):
