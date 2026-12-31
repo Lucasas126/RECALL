@@ -123,12 +123,15 @@ The containers run from `/app`, and the relative paths in `settings.yaml`
 | `./data` (`RECALL_DATA_DIR`) | `/app/data` | per-agent `mind_palace/`, `conversations/` and the Chroma vector index (`.index/`) |
 | `./logs` (`RECALL_LOGS_DIR`) | `/app/logs` | one JSON-lines file per process (`web.jsonl`, `telegram.jsonl`) plus rotated days |
 
+Config and data files must be owned by (or readable and writable for) the container user: a leftover file the container user cannot read, such as a root-owned hand-made copy, stops the startup migration with a message that lists it. Fix it with `chown -R <uid>:<gid>` or remove the file.
+
 Back up `config` and `data`. Nothing else in the container needs to persist.
 The image never contains `.config/`, `data/`, `logs/`, `.env` or OAuth key
 files (see `.dockerignore`). To change framework settings without a new
 release, uncomment the `settings.yaml` mount in `docker-compose.yml`.
 
 Both RECALL containers share the same folders, exactly like running `web.py`
+
 and `run_telegram.py` side by side on one machine. Agent YAML and preference
 writes are serialized with file locks, which work across containers on the same
 host.

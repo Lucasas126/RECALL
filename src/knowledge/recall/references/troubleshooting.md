@@ -45,6 +45,10 @@ Values are parsed as YAML: wrap text containing `": "` in quotes. String fields 
 - Enabled MCP servers must exist in the catalog: `mcp.servers` of `settings.yaml` or `mcp_servers.yaml` in the config folder. A server missing from it is skipped, the agent still loads.
 - A folder path must exist when saving; if it disappears later (unmounted drive), the agent loads without it and the log says `folder ... not found ... skipped`.
 
+## Startup says files cannot be used by the user RECALL runs as
+
+The state migration found files it cannot read or write (often a hand-made copy owned by root in the config tree). Nothing was changed. `chown -R <uid>:<gid> <config dir>` with the uid:gid in the message, or remove the leftover files, then start again.
+
 ## Connecting an MCP server
 Three steps, each by a different person; a server gives tools only when all three are done:
 1. **Catalog** (administrator, file only): the server is listed in `mcp.servers` of `settings.yaml` or in `mcp_servers.yaml` in the config folder (picked up without a restart). stdio servers use `command`, http servers use `url`.

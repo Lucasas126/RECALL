@@ -1,7 +1,12 @@
 # changelog
 
 The notes of each release are on the GitHub Releases page. This file groups what changed by topic, starting with 0.4.0, which
+
 sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases between 5 and 15 November.
+
+## Unreleased
+
+- Migration safety: before staging or backing up anything, a migration run (startup, `migrate run` and `--dry-run`) now checks that the user RECALL runs as can read every file and folder of the config tree (skipping `.backups/`, the journal, the lock and staging folders) and read and write the task records. A leftover file owned by another user (for example a root-owned hand-made backup copy) used to make every start fail halfway in the staging copy and retry in a loop; now it stops at once with one message that lists up to 5 paths, the uid:gid and a `chown -R` hint, and nothing is created. Only runs with pending migrations walk the tree.
 
 ## 0.15.0 (31 December 2026)
 
