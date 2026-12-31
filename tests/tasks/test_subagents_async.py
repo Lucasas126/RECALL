@@ -370,23 +370,6 @@ class WakeTests(AsyncFixture):
         delivered = [task for wake in self.wakes() for task in wake["task_ids"]]
         self.assertEqual(sorted(delivered), sorted(live.task_id for live in lives))
 
-    def test_a_result_held_by_an_older_version_is_delivered(self) -> None:
-        live = self.start()
-        self.assertTrue(until(lambda: self.settled(1)))
-        self.manager.wake_debounce = 60  # keep the wake from running before the record is rewritten as legacy data
-        late = self.start(goal="find B")
-        self.assertTrue(late.done.wait(5))
-        self.manager.store.update(USER, late.task_id, lambda r: r.__setitem__("wake", {"state": "held", "at": "2026-01-01T00:00:00+00:00"}), final_ok=True)
-        self.manager.wake_debounce = 0.15
-        with self.manager._guard:
-            for timer in self.manager._timers.values():
-                timer.cancel()
-            self.manager._timers.clear()
-        self.manager.recover()
-        self.assertTrue(until(lambda: self.settled(2)))
-        self.assertEqual([w["task_ids"] for w in self.wakes()], [[live.task_id], [late.task_id]])
-        self.assertEqual(self.record(late.task_id)["wake"]["state"], "delivered")
-
     def test_wake_text_frames_the_result_as_untrusted_data(self) -> None:
         record = {
             "id": "abcdef012345", "title": 'say "hi"', "status": "timed_out", "reason": "timeout",

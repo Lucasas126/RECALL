@@ -1,0 +1,10 @@
+{
+  "language": "es",
+  "theme": "dark",
+  "accent": "gold",
+  "background_color": "#112233",
+  "background_mode": "solid",
+  "background_dark": "#101820",
+  "show_thinking": false,
+  "notify_sound": true
+}

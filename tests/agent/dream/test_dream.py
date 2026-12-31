@@ -200,18 +200,10 @@ class LockAndScheduleTests(DreamFixture):
         self.assertIsNone(next_run(DreamConfig(), None, None, now))
         self.assertIsNone(next_run(DreamConfig(every_chats=3), None, None, now))
 
-    def test_legacy_enabled_key(self) -> None:
-        """`enabled: false` with a trigger becomes manual-only, `enabled: true` is ignored, the key is gone."""
-        off = DreamConfig(**{"enabled": False, "every_hours": 6})
-        self.assertEqual((off.scheduled, off.every_hours), (False, None))
-        self.assertFalse(DreamConfig(**{"enabled": False, "cron": "0 22 * * thu"}).scheduled)
-        self.assertFalse(DreamConfig(**{"enabled": False, "every_messages": 3}).scheduled)
-        on = DreamConfig(**{"enabled": True, "daily_at": "04:00"})
-        self.assertEqual((on.scheduled, on.daily_at), (True, "04:00"))
-        self.assertFalse(DreamConfig(**{"enabled": True}).scheduled)
-        self.assertNotIn("enabled", DreamConfig(**{"enabled": False, "every_hours": 6}).model_dump())
-        agent = AgentConfig(id="a", name="A", dream={"enabled": False, "every_hours": 6})
-        self.assertNotIn("enabled", agent.model_dump(mode="json")["dream"])
+    def test_legacy_enabled_key_is_refused(self) -> None:
+        """Old files are fixed by migration 0002 (tests/migrations); the model no longer reads `enabled`."""
+        with self.assertRaises(ValidationError):
+            DreamConfig(**{"enabled": False, "every_hours": 6})
         self.assertTrue(DreamConfig(every_chats=2).scheduled)
         self.assertFalse(DreamConfig().scheduled)
         with self.assertRaises(ValidationError):

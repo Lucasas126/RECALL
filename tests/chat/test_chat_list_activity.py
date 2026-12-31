@@ -38,7 +38,8 @@ class ChatListActivityTests(SharedAgentFixture):
 
     def _task(self, owner: str, agent: str, chat: str, number: int, status: str = "done", wake: str = "delivered", alive: bool = True) -> None:
         folder = self.service._tasks.store.folder(owner)
-        record = {"id": f"{number:012x}", "user_id": owner, "parent": {"agent_id": agent, "chat_id": chat}, "status": status,
+        record = {"id": f"{number:012x}", "user_id": owner, "parent": {"agent_id": agent, "chat_id": chat},
+                  "child": {"agent_id": agent, "chat_id": None}, "status": status,
                   "created_at": f"2026-01-01T00:00:{number:02d}+00:00", "wake": {"state": wake}}
         (folder / f"{record['id']}.json").write_text(json.dumps(record), encoding="utf-8")
         if status == "running" and alive:  # an executor holds the run lock, so the dead-task sweep leaves it alone

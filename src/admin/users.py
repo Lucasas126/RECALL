@@ -11,6 +11,7 @@
     python -m src.admin set-secret NAME [--stdin]  /  secret list            (src/admin/credentials.py)
     python -m src.admin task run --user U --agent A --goal "..." [--wait]    (src/admin/tasks.py)
     python -m src.admin name-stale-chats [--user U] [--agent A] [--dry-run]  (src/admin/chat_naming.py)
+    python -m src.admin migrate status|run|backups|restore ... [--config-dir D] [--data-dir D]  (src/admin/migrate.py)
 
 Passwords are never accepted as arguments (shell history): they are typed twice with
 hidden input, or generated with --generate and printed once. Provider API keys are never
@@ -240,6 +241,9 @@ def _build_parser() -> argparse.ArgumentParser:
     from src.admin import chat_media as chat_media_commands
 
     chat_media_commands.add_parsers(sub)
+    from src.admin import migrate as migrate_commands
+
+    migrate_commands.add_parsers(sub)
     from src.admin import chat_naming as chat_naming_commands
 
     chat_naming_commands.add_parsers(sub)
@@ -355,6 +359,10 @@ def main(argv: list[str] | None = None) -> int:
         from src.admin import spaces as space_commands
 
         return space_commands.run(args)
+    if args.command == "migrate":
+        from src.admin import migrate as migrate_commands
+
+        return migrate_commands.run(args)
     if args.command == "chat-media":
         from src.admin import chat_media as chat_media_commands
 

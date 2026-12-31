@@ -1,0 +1,2615 @@
+{
+  "<chat>.approval.json": {
+    "additionalProperties": false,
+    "description": "A chat-owned approval mode that replaces the user's default for that chat.",
+    "properties": {
+      "mode": {
+        "enum": [
+          "manual",
+          "normal",
+          "smart",
+          "unrestricted"
+        ],
+        "title": "Mode",
+        "type": "string"
+      }
+    },
+    "required": [
+      "mode"
+    ],
+    "title": "ChatApprovalMode",
+    "type": "object"
+  },
+  "<chat>.compaction.json": {
+    "additionalProperties": false,
+    "description": "A chat-owned switch for automatic compaction; the file exists only while the chat has it turned off.",
+    "properties": {
+      "auto": {
+        "const": false,
+        "title": "Auto",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "auto"
+    ],
+    "title": "ChatCompactionAuto",
+    "type": "object"
+  },
+  "<chat>.effort.json": {
+    "additionalProperties": false,
+    "description": "A chat-owned reasoning effort that replaces the agent default for that chat.",
+    "properties": {
+      "effort": {
+        "enum": [
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "title": "Effort",
+        "type": "string"
+      }
+    },
+    "required": [
+      "effort"
+    ],
+    "title": "ChatReasoningEffort",
+    "type": "object"
+  },
+  "<chat>.model.json": {
+    "additionalProperties": false,
+    "description": "A persistent chat-specific model reference; `provider` records who served it when it was chosen.\n\nA bare id belongs to the user's main provider at the time it is used, so `provider` is informational\nfor bare ids; a `<provider>:` reference must name the same provider.",
+    "properties": {
+      "id": {
+        "maxLength": 256,
+        "minLength": 1,
+        "title": "Id",
+        "type": "string"
+      },
+      "provider": {
+        "default": "openrouter",
+        "enum": [
+          "openrouter",
+          "ollama",
+          "claude_subscription",
+          "chatgpt_subscription"
+        ],
+        "title": "Provider",
+        "type": "string"
+      },
+      "zdr": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Zdr"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "title": "ChatModel",
+    "type": "object"
+  },
+  "<chat>.origin.json": {
+    "additionalProperties": false,
+    "description": "Where a chat was created / belongs to (`web`, `telegram`, ...); stored in `<chat_id>.origin.json`.",
+    "properties": {
+      "origin": {
+        "title": "Origin",
+        "type": "string"
+      }
+    },
+    "required": [
+      "origin"
+    ],
+    "title": "ChatOrigin",
+    "type": "object"
+  },
+  "<chat>.task.json": {
+    "$defs": {
+      "Level": {
+        "description": "Ordered permission levels; the YAML value is the lowercase name.",
+        "enum": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "title": "Level",
+        "type": "integer"
+      }
+    },
+    "additionalProperties": false,
+    "description": "Marks the hidden chat of a subagent task (`<chat_id>.task.json`): its parentage, grant and worker prompt.\n\nA task chat is also disposable (not learned from) and is left out of chat lists, the latest chat and pruning.\nThe agent reads its restrictions from this stored mark, so they survive a rebuild and the model cannot drop them.",
+    "properties": {
+      "automation": {
+        "default": false,
+        "title": "Automation",
+        "type": "boolean"
+      },
+      "backends": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Backends",
+        "type": "array"
+      },
+      "created_at": {
+        "default": "",
+        "title": "Created At",
+        "type": "string"
+      },
+      "depth": {
+        "default": 1,
+        "title": "Depth",
+        "type": "integer"
+      },
+      "groups": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Groups",
+        "type": "array"
+      },
+      "inherit": {
+        "default": false,
+        "title": "Inherit",
+        "type": "boolean"
+      },
+      "instructions": {
+        "default": "",
+        "title": "Instructions",
+        "type": "string"
+      },
+      "kind": {
+        "default": "ephemeral",
+        "pattern": "^(ephemeral|agent)$",
+        "title": "Kind",
+        "type": "string"
+      },
+      "level": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Level"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "parent_agent_id": {
+        "title": "Parent Agent Id",
+        "type": "string"
+      },
+      "parent_chat_id": {
+        "title": "Parent Chat Id",
+        "type": "string"
+      },
+      "remember": {
+        "default": false,
+        "title": "Remember",
+        "type": "boolean"
+      },
+      "task_id": {
+        "title": "Task Id",
+        "type": "string"
+      },
+      "title": {
+        "default": "",
+        "title": "Title",
+        "type": "string"
+      },
+      "unattended": {
+        "default": false,
+        "title": "Unattended",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "task_id",
+      "parent_agent_id",
+      "parent_chat_id"
+    ],
+    "title": "ChatTask",
+    "type": "object"
+  },
+  "<chat>.title.json": {
+    "additionalProperties": false,
+    "description": "A chat title, generated by the small naming model or chosen by the user.",
+    "properties": {
+      "generated": {
+        "default": false,
+        "title": "Generated",
+        "type": "boolean"
+      },
+      "title": {
+        "maxLength": 60,
+        "minLength": 1,
+        "title": "Title",
+        "type": "string"
+      }
+    },
+    "required": [
+      "title"
+    ],
+    "title": "ChatTitle",
+    "type": "object"
+  },
+  "<data>/<user>/.tasks/<task id>.json": {
+    "$defs": {
+      "TaskWake": {
+        "additionalProperties": true,
+        "description": "The `wake` object of a task record (`<data>/<user>/.tasks/<12 hex>.json`). Task records are plain dicts in\n`src/service/tasks.py`, so this hand-kept model is the only schema they have; `test_schema_guard` checks that\nevery wake state the code writes is listed here. Keep it in step with the code, then add a migration if a state\ndisappears.",
+        "properties": {
+          "state": {
+            "enum": [
+              "none",
+              "pending",
+              "claimed",
+              "delivered",
+              "consumed",
+              "orphaned"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "TaskWake",
+        "type": "object"
+      }
+    },
+    "additionalProperties": true,
+    "description": "The persisted part of a task record that migrations and the schema guard care about (other keys are free).",
+    "properties": {
+      "id": {
+        "pattern": "^[0-9a-f]{12}$",
+        "title": "Id",
+        "type": "string"
+      },
+      "wake": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/TaskWake"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "title": "TaskRecord",
+    "type": "object"
+  },
+  "<user>/agents/<agent>.yaml": {
+    "$defs": {
+      "AgentDelegationConfig": {
+        "additionalProperties": false,
+        "description": "An agent's `delegate` tool group: switch, grantable groups, limits and timeout override.",
+        "properties": {
+          "allowed_groups": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Groups",
+            "type": "array"
+          },
+          "default_model": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Default Model"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "max_parallel": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Max Parallel"
+          },
+          "max_tokens": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Max Tokens"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/$defs/DelegationTarget"
+            },
+            "maxItems": 20,
+            "title": "Targets",
+            "type": "array"
+          },
+          "task_text_max_chars": {
+            "default": 20000,
+            "minimum": 0,
+            "title": "Task Text Max Chars",
+            "type": "integer"
+          },
+          "timeout_seconds": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Timeout Seconds"
+          }
+        },
+        "title": "AgentDelegationConfig",
+        "type": "object"
+      },
+      "AgentMcpConfig": {
+        "additionalProperties": false,
+        "description": "An agent's use of one MCP server; the server is enabled while this entry exists.",
+        "properties": {
+          "instructions": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Instructions",
+            "type": "string"
+          },
+          "read_only": {
+            "default": false,
+            "title": "Read Only",
+            "type": "boolean"
+          },
+          "tools": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Tools"
+          }
+        },
+        "title": "AgentMcpConfig",
+        "type": "object"
+      },
+      "AgentMemoryLimits": {
+        "additionalProperties": false,
+        "description": "Optional per-file overrides of the application limits.",
+        "properties": {
+          "memory_chars": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Memory Chars"
+          },
+          "soul_chars": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Soul Chars"
+          },
+          "user_chars": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "User Chars"
+          }
+        },
+        "title": "AgentMemoryLimits",
+        "type": "object"
+      },
+      "AgentTerminalBackend": {
+        "additionalProperties": false,
+        "description": "How one agent uses one of the user's backends: its working directory and timeout.",
+        "properties": {
+          "timeout_seconds": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Timeout Seconds"
+          },
+          "workdir": {
+            "default": "~",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Workdir",
+            "type": "string"
+          }
+        },
+        "title": "AgentTerminalBackend",
+        "type": "object"
+      },
+      "AgentTerminalConfig": {
+        "additionalProperties": false,
+        "description": "An agent's terminal tool group: which of the user's backends it may use, each with its own policy.",
+        "properties": {
+          "backends": {
+            "minProperties": 1,
+            "patternProperties": {
+              "^[a-z][a-z0-9_-]{0,31}$": {
+                "$ref": "#/$defs/AgentTerminalBackend"
+              }
+            },
+            "title": "Backends",
+            "type": "object"
+          },
+          "default_backend": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Default Backend"
+          },
+          "max_output_chars": {
+            "default": 20000,
+            "minimum": 1,
+            "title": "Max Output Chars",
+            "type": "integer"
+          },
+          "timeout_seconds": {
+            "default": 60,
+            "minimum": 1,
+            "title": "Timeout Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "backends"
+        ],
+        "title": "AgentTerminalConfig",
+        "type": "object"
+      },
+      "ApprovalRule": {
+        "additionalProperties": false,
+        "description": "One rule. All the match fields that are set must match; `tool: any` matches every kind of action.",
+        "properties": {
+          "backend": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9_*?\\[\\]-]{1,64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Backend"
+          },
+          "backend_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sandbox",
+                  "machine",
+                  "local"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Backend Kind"
+          },
+          "command": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Command"
+          },
+          "dangerous": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Dangerous"
+          },
+          "exact": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Exact"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Path"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason"
+          },
+          "tool": {
+            "default": "any",
+            "enum": [
+              "terminal",
+              "file_read",
+              "file_write",
+              "any"
+            ],
+            "title": "Tool",
+            "type": "string"
+          },
+          "verdict": {
+            "enum": [
+              "allow",
+              "ask",
+              "deny"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "verdict"
+        ],
+        "title": "ApprovalRule",
+        "type": "object"
+      },
+      "ApprovalRuleList": {
+        "additionalProperties": false,
+        "description": "The rules of one layer (`approval_rules:` in settings.yaml, user.yaml or an agent file).",
+        "properties": {
+          "default": {
+            "anyOf": [
+              {
+                "enum": [
+                  "allow",
+                  "ask",
+                  "deny"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Default"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/$defs/ApprovalRule"
+            },
+            "maxItems": 200,
+            "title": "Rules",
+            "type": "array"
+          }
+        },
+        "title": "ApprovalRuleList",
+        "type": "object"
+      },
+      "ChatConfig": {
+        "additionalProperties": true,
+        "properties": {
+          "allow": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Allow"
+          },
+          "associative_execution": {
+            "default": "parallel",
+            "enum": [
+              "parallel",
+              "sequential"
+            ],
+            "title": "Associative Execution",
+            "type": "string"
+          },
+          "associative_memory": {
+            "default": "llm",
+            "enum": [
+              "off",
+              "llm",
+              "question_only"
+            ],
+            "title": "Associative Memory",
+            "type": "string"
+          },
+          "compaction": {
+            "$ref": "#/$defs/CompactionConfig"
+          },
+          "deny": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Deny"
+          },
+          "has_memory": {
+            "default": true,
+            "title": "Has Memory",
+            "type": "boolean"
+          },
+          "keep_reasoning_in_memory": {
+            "default": true,
+            "title": "Keep Reasoning In Memory",
+            "type": "boolean"
+          },
+          "max_tool_hops": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Max Tool Hops"
+          },
+          "mcp": {
+            "patternProperties": {
+              "^[a-z][a-z0-9_]{0,31}$": {
+                "$ref": "#/$defs/AgentMcpConfig"
+              }
+            },
+            "title": "Mcp",
+            "type": "object"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Model"
+          },
+          "reasoning": {
+            "default": true,
+            "title": "Reasoning",
+            "type": "boolean"
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "medium",
+            "title": "Reasoning Effort"
+          },
+          "reasoning_tokens": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reasoning Tokens"
+          },
+          "recall_knowledge": {
+            "default": true,
+            "title": "Recall Knowledge",
+            "type": "boolean"
+          },
+          "stream": {
+            "default": true,
+            "title": "Stream",
+            "type": "boolean"
+          },
+          "tool_groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Tool Groups"
+          },
+          "tools": {
+            "default": true,
+            "title": "Tools",
+            "type": "boolean"
+          }
+        },
+        "title": "ChatConfig",
+        "type": "object"
+      },
+      "CompactionConfig": {
+        "additionalProperties": false,
+        "description": "An agent's context compaction: when the context passes `trigger`, a small model summarises the older part.\n\n`mode` picks the unit of `trigger` and `keep_recent`: `percent` of the chat model's context window, or `tokens`.\nThe system prompt is always kept whole; `keep_recent` is the recent tail kept verbatim.",
+        "properties": {
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "keep_recent": {
+            "default": 20,
+            "minimum": 0,
+            "title": "Keep Recent",
+            "type": "integer"
+          },
+          "mode": {
+            "default": "percent",
+            "enum": [
+              "percent",
+              "tokens"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "claude_subscription:haiku",
+            "title": "Model"
+          },
+          "trigger": {
+            "default": 50,
+            "minimum": 1,
+            "title": "Trigger",
+            "type": "integer"
+          }
+        },
+        "title": "CompactionConfig",
+        "type": "object"
+      },
+      "DelegationTarget": {
+        "additionalProperties": false,
+        "description": "An existing agent of the same user that `task_start(agent=...)` may hand a task to.",
+        "properties": {
+          "agent": {
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Agent",
+            "type": "string"
+          },
+          "remember": {
+            "default": false,
+            "title": "Remember",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "agent"
+        ],
+        "title": "DelegationTarget",
+        "type": "object"
+      },
+      "DreamConfig": {
+        "additionalProperties": false,
+        "description": "An agent's dream mode: schedule, model, limits and optional read tools of its background sessions.",
+        "properties": {
+          "cron": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cron"
+          },
+          "daily_at": {
+            "anyOf": [
+              {
+                "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Daily At"
+          },
+          "delegate": {
+            "default": false,
+            "title": "Delegate",
+            "type": "boolean"
+          },
+          "delegate_model": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Delegate Model"
+          },
+          "every_chats": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Every Chats"
+          },
+          "every_hours": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Every Hours"
+          },
+          "every_messages": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Every Messages"
+          },
+          "max_minutes": {
+            "default": 5,
+            "minimum": 1,
+            "title": "Max Minutes",
+            "type": "integer"
+          },
+          "max_tokens": {
+            "default": 500000,
+            "minimum": 0,
+            "title": "Max Tokens",
+            "type": "integer"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Model"
+          },
+          "notify_telegram": {
+            "default": false,
+            "title": "Notify Telegram",
+            "type": "boolean"
+          },
+          "prompt": {
+            "default": "",
+            "maxLength": 20000,
+            "title": "Prompt",
+            "type": "string"
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "enum": [
+                  "minimal",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "medium",
+            "title": "Reasoning Effort"
+          },
+          "tools": {
+            "items": {
+              "enum": [
+                "web",
+                "folders",
+                "terminal"
+              ],
+              "type": "string"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "title": "DreamConfig",
+        "type": "object"
+      },
+      "FolderConfig": {
+        "additionalProperties": false,
+        "description": "A user folder exposed to one agent as the source `<name>:`.",
+        "properties": {
+          "indexed": {
+            "default": true,
+            "title": "Indexed",
+            "type": "boolean"
+          },
+          "name": {
+            "pattern": "^[a-z0-9_-]{1,32}$",
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "read_only": {
+            "default": false,
+            "title": "Read Only",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "path"
+        ],
+        "title": "FolderConfig",
+        "type": "object"
+      },
+      "Level": {
+        "description": "Ordered permission levels; the YAML value is the lowercase name.",
+        "enum": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "title": "Level",
+        "type": "integer"
+      }
+    },
+    "additionalProperties": false,
+    "description": "One agent's own configuration; `id` identifies the agent and its data folder.",
+    "properties": {
+      "approval_rules": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ApprovalRuleList"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "avatar_style": {
+        "default": "circle",
+        "enum": [
+          "circle",
+          "free"
+        ],
+        "title": "Avatar Style",
+        "type": "string"
+      },
+      "chat_config": {
+        "$ref": "#/$defs/ChatConfig",
+        "default": {
+          "allow": null,
+          "associative_execution": "parallel",
+          "associative_memory": "llm",
+          "compaction": {
+            "enabled": true,
+            "keep_recent": 20,
+            "mode": "percent",
+            "model": "claude_subscription:haiku",
+            "trigger": 50
+          },
+          "deny": null,
+          "has_memory": true,
+          "keep_reasoning_in_memory": true,
+          "max_tool_hops": null,
+          "mcp": {},
+          "model": null,
+          "reasoning": true,
+          "reasoning_effort": "medium",
+          "reasoning_tokens": null,
+          "recall_knowledge": true,
+          "stream": true,
+          "tool_groups": null,
+          "tools": true
+        }
+      },
+      "delegation": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/AgentDelegationConfig"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "description": {
+        "default": "",
+        "maxLength": 500,
+        "title": "Description",
+        "type": "string"
+      },
+      "dream": {
+        "$ref": "#/$defs/DreamConfig"
+      },
+      "folders": {
+        "items": {
+          "$ref": "#/$defs/FolderConfig"
+        },
+        "maxItems": 20,
+        "title": "Folders",
+        "type": "array"
+      },
+      "hidden": {
+        "default": false,
+        "title": "Hidden",
+        "type": "boolean"
+      },
+      "id": {
+        "pattern": "^[A-Za-z0-9_-]{1,64}$",
+        "title": "Id",
+        "type": "string"
+      },
+      "level": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Level"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "memory_limits": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/AgentMemoryLimits"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "name": {
+        "maxLength": 100,
+        "minLength": 1,
+        "title": "Name",
+        "type": "string"
+      },
+      "terminal": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/AgentTerminalConfig"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      }
+    },
+    "required": [
+      "id",
+      "name"
+    ],
+    "title": "AgentConfig",
+    "type": "object"
+  },
+  "<user>/git-project-pins.json": {
+    "$defs": {
+      "_Pin": {
+        "additionalProperties": false,
+        "properties": {
+          "agent": {
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Agent",
+            "type": "string"
+          },
+          "backend": {
+            "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+            "title": "Backend",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent",
+          "backend",
+          "path"
+        ],
+        "title": "_Pin",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "pins": {
+        "items": {
+          "$ref": "#/$defs/_Pin"
+        },
+        "maxItems": 50,
+        "title": "Pins",
+        "type": "array"
+      }
+    },
+    "required": [
+      "pins"
+    ],
+    "title": "_Pins",
+    "type": "object"
+  },
+  "<user>/model-profiles.json": {
+    "$defs": {
+      "ModelProfile": {
+        "additionalProperties": false,
+        "properties": {
+          "agents": {
+            "maxProperties": 1000,
+            "patternProperties": {
+              "^[A-Za-z0-9_-]{1,64}$": {
+                "maxLength": 256,
+                "type": "string"
+              }
+            },
+            "title": "Agents",
+            "type": "object"
+          },
+          "id": {
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "models": {
+            "additionalProperties": {
+              "maxLength": 256,
+              "type": "string"
+            },
+            "propertyNames": {
+              "enum": [
+                "chat",
+                "worker_low",
+                "worker_medium",
+                "worker_high",
+                "title",
+                "approval_review",
+                "approval_explain",
+                "associative_query",
+                "compaction",
+                "dream",
+                "dream_worker",
+                "telegram_router",
+                "embeddings",
+                "transcription"
+              ]
+            },
+            "title": "Models",
+            "type": "object"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "ModelProfile",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "description": "A user's profiles: exactly one is always active. Without a stored file this is the neutral default.",
+    "properties": {
+      "active": {
+        "default": "default",
+        "pattern": "^[A-Za-z0-9_-]{1,64}$",
+        "title": "Active",
+        "type": "string"
+      },
+      "fixed": {
+        "additionalProperties": {
+          "maxLength": 256,
+          "type": "string"
+        },
+        "propertyNames": {
+          "enum": [
+            "chat",
+            "worker_low",
+            "worker_medium",
+            "worker_high",
+            "title",
+            "approval_review",
+            "approval_explain",
+            "associative_query",
+            "compaction",
+            "dream",
+            "dream_worker",
+            "telegram_router",
+            "embeddings",
+            "transcription"
+          ]
+        },
+        "title": "Fixed",
+        "type": "object"
+      },
+      "fixed_agents": {
+        "maxProperties": 1000,
+        "patternProperties": {
+          "^[A-Za-z0-9_-]{1,64}$": {
+            "maxLength": 256,
+            "type": "string"
+          }
+        },
+        "title": "Fixed Agents",
+        "type": "object"
+      },
+      "follow": {
+        "items": {
+          "enum": [
+            "chat",
+            "worker_low",
+            "worker_medium",
+            "worker_high",
+            "title",
+            "approval_review",
+            "approval_explain",
+            "associative_query",
+            "compaction",
+            "dream",
+            "dream_worker",
+            "telegram_router",
+            "embeddings",
+            "transcription"
+          ],
+          "type": "string"
+        },
+        "maxItems": 14,
+        "title": "Follow",
+        "type": "array"
+      },
+      "follow_agents": {
+        "items": {
+          "pattern": "^[A-Za-z0-9_-]{1,64}$",
+          "type": "string"
+        },
+        "maxItems": 1000,
+        "title": "Follow Agents",
+        "type": "array"
+      },
+      "profiles": {
+        "items": {
+          "$ref": "#/$defs/ModelProfile"
+        },
+        "maxItems": 64,
+        "minItems": 1,
+        "title": "Profiles",
+        "type": "array"
+      }
+    },
+    "title": "ModelProfiles",
+    "type": "object"
+  },
+  "<user>/openrouter-favorites.json": {
+    "additionalProperties": false,
+    "properties": {
+      "model_ids": {
+        "items": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "title": "Model Ids",
+        "type": "array"
+      }
+    },
+    "required": [
+      "model_ids"
+    ],
+    "title": "_Favorites",
+    "type": "object"
+  },
+  "<user>/preferences.json": {
+    "$defs": {
+      "OpenRouterLevels": {
+        "additionalProperties": false,
+        "description": "When the OpenRouter credit bar turns orange and red: by remaining percent or by remaining dollars.\n\nA threshold left out (None) follows the default of the chosen mode.",
+        "properties": {
+          "mode": {
+            "default": "dollars",
+            "enum": [
+              "percent",
+              "dollars"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "orange_below": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Orange Below"
+          },
+          "red_below": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Red Below"
+          }
+        },
+        "title": "OpenRouterLevels",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "description": "User-wide display, notification language and agent preferences (`agent_id` is the last used agent).",
+    "properties": {
+      "accent": {
+        "anyOf": [
+          {
+            "enum": [
+              "pink",
+              "blue",
+              "orange",
+              "green",
+              "violet",
+              "cyan",
+              "custom"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Accent"
+      },
+      "accent_color": {
+        "anyOf": [
+          {
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Accent Color"
+      },
+      "agent_id": {
+        "anyOf": [
+          {
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Agent Id"
+      },
+      "approval_mode": {
+        "anyOf": [
+          {
+            "enum": [
+              "manual",
+              "normal",
+              "smart",
+              "unrestricted"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Approval Mode"
+      },
+      "approval_review_prompt": {
+        "anyOf": [
+          {
+            "maxLength": 4000,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Approval Review Prompt"
+      },
+      "approval_timeout_minutes": {
+        "anyOf": [
+          {
+            "minimum": 0,
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Approval Timeout Minutes"
+      },
+      "associative_max_matches": {
+        "anyOf": [
+          {
+            "minimum": 1,
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Associative Max Matches"
+      },
+      "associative_palace_slots": {
+        "anyOf": [
+          {
+            "minimum": 0,
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Associative Palace Slots"
+      },
+      "auto_fold_steps": {
+        "default": true,
+        "title": "Auto Fold Steps",
+        "type": "boolean"
+      },
+      "avatar_style": {
+        "default": "circle",
+        "enum": [
+          "circle",
+          "free"
+        ],
+        "title": "Avatar Style",
+        "type": "string"
+      },
+      "background_dark": {
+        "anyOf": [
+          {
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Background Dark"
+      },
+      "background_light": {
+        "anyOf": [
+          {
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Background Light"
+      },
+      "compaction_trigger_percent": {
+        "anyOf": [
+          {
+            "maximum": 90,
+            "minimum": 21,
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Compaction Trigger Percent"
+      },
+      "core_agent_id": {
+        "anyOf": [
+          {
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Core Agent Id"
+      },
+      "date_order": {
+        "anyOf": [
+          {
+            "enum": [
+              "dmy",
+              "mdy",
+              "ymd"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Date Order"
+      },
+      "default_agent_id": {
+        "anyOf": [
+          {
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Default Agent Id"
+      },
+      "default_llm_model": {
+        "anyOf": [
+          {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Default Llm Model"
+      },
+      "default_stt_model": {
+        "anyOf": [
+          {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Default Stt Model"
+      },
+      "disposable_retention_days": {
+        "anyOf": [
+          {
+            "minimum": 1,
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Disposable Retention Days"
+      },
+      "dreams_show_hidden": {
+        "default": false,
+        "title": "Dreams Show Hidden",
+        "type": "boolean"
+      },
+      "early_voice_transcription": {
+        "default": false,
+        "title": "Early Voice Transcription",
+        "type": "boolean"
+      },
+      "language": {
+        "default": "en",
+        "enum": [
+          "en",
+          "es"
+        ],
+        "title": "Language",
+        "type": "string"
+      },
+      "notify_sound": {
+        "default": false,
+        "title": "Notify Sound",
+        "type": "boolean"
+      },
+      "openrouter_levels": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/OpenRouterLevels"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "orchestrator": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Orchestrator"
+      },
+      "paste_as_file_chars": {
+        "anyOf": [
+          {
+            "minimum": 0,
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Paste As File Chars"
+      },
+      "paste_as_file_lines": {
+        "anyOf": [
+          {
+            "minimum": 0,
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Paste As File Lines"
+      },
+      "show_agent_avatar": {
+        "default": true,
+        "title": "Show Agent Avatar",
+        "type": "boolean"
+      },
+      "show_thinking": {
+        "default": true,
+        "title": "Show Thinking",
+        "type": "boolean"
+      },
+      "stt_language": {
+        "anyOf": [
+          {
+            "pattern": "^[a-z]{2}(?:-[A-Z]{2})?$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Stt Language"
+      },
+      "stt_prompt": {
+        "anyOf": [
+          {
+            "maxLength": 1000,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Stt Prompt"
+      },
+      "theme": {
+        "anyOf": [
+          {
+            "enum": [
+              "light",
+              "dark"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Theme"
+      },
+      "time_format": {
+        "anyOf": [
+          {
+            "enum": [
+              "24h",
+              "12h"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Time Format"
+      },
+      "usage_show_chatgpt": {
+        "default": false,
+        "title": "Usage Show Chatgpt",
+        "type": "boolean"
+      },
+      "usage_show_claude": {
+        "default": false,
+        "title": "Usage Show Claude",
+        "type": "boolean"
+      },
+      "usage_show_openrouter": {
+        "default": false,
+        "title": "Usage Show Openrouter",
+        "type": "boolean"
+      }
+    },
+    "title": "UserPreferences",
+    "type": "object"
+  },
+  "<user>/user.yaml": {
+    "$defs": {
+      "ApprovalRule": {
+        "additionalProperties": false,
+        "description": "One rule. All the match fields that are set must match; `tool: any` matches every kind of action.",
+        "properties": {
+          "backend": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9_*?\\[\\]-]{1,64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Backend"
+          },
+          "backend_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sandbox",
+                  "machine",
+                  "local"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Backend Kind"
+          },
+          "command": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Command"
+          },
+          "dangerous": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Dangerous"
+          },
+          "exact": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Exact"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Path"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason"
+          },
+          "tool": {
+            "default": "any",
+            "enum": [
+              "terminal",
+              "file_read",
+              "file_write",
+              "any"
+            ],
+            "title": "Tool",
+            "type": "string"
+          },
+          "verdict": {
+            "enum": [
+              "allow",
+              "ask",
+              "deny"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "verdict"
+        ],
+        "title": "ApprovalRule",
+        "type": "object"
+      },
+      "ApprovalRuleList": {
+        "additionalProperties": false,
+        "description": "The rules of one layer (`approval_rules:` in settings.yaml, user.yaml or an agent file).",
+        "properties": {
+          "default": {
+            "anyOf": [
+              {
+                "enum": [
+                  "allow",
+                  "ask",
+                  "deny"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Default"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/$defs/ApprovalRule"
+            },
+            "maxItems": 200,
+            "title": "Rules",
+            "type": "array"
+          }
+        },
+        "title": "ApprovalRuleList",
+        "type": "object"
+      },
+      "ChatGPTSubscriptionConfig": {
+        "additionalProperties": false,
+        "description": "Options of the experimental ChatGPT subscription provider (the user's own ChatGPT Plus/Pro sign-in).",
+        "properties": {
+          "timeout_seconds": {
+            "default": 300,
+            "minimum": 1,
+            "title": "Timeout Seconds",
+            "type": "integer"
+          }
+        },
+        "title": "ChatGPTSubscriptionConfig",
+        "type": "object"
+      },
+      "ClaudeSubscriptionConfig": {
+        "additionalProperties": false,
+        "description": "Advanced options of the experimental Claude subscription provider (the user's own Claude Code login).",
+        "properties": {
+          "claude_code_telemetry": {
+            "default": false,
+            "title": "Claude Code Telemetry",
+            "type": "boolean"
+          },
+          "claude_config_dir": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Claude Config Dir"
+          },
+          "command": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Command"
+          },
+          "timeout_seconds": {
+            "default": 300,
+            "minimum": 1,
+            "title": "Timeout Seconds",
+            "type": "integer"
+          }
+        },
+        "title": "ClaudeSubscriptionConfig",
+        "type": "object"
+      },
+      "Level": {
+        "description": "Ordered permission levels; the YAML value is the lowercase name.",
+        "enum": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "title": "Level",
+        "type": "integer"
+      },
+      "LocalBackendConfig": {
+        "additionalProperties": false,
+        "description": "Commands run on the RECALL host itself; refused unless settings.yaml `terminal.allow_local` is true.",
+        "properties": {
+          "description": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Description",
+            "type": "string"
+          },
+          "type": {
+            "const": "local",
+            "title": "Type",
+            "type": "string"
+          },
+          "workdir": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Workdir",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "workdir"
+        ],
+        "title": "LocalBackendConfig",
+        "type": "object"
+      },
+      "ModelsConfig": {
+        "additionalProperties": false,
+        "description": "User-owned inference and indexing model defaults.",
+        "properties": {
+          "chat": {
+            "default": "openai/gpt-4o-mini",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Chat",
+            "type": "string"
+          },
+          "embeddings": {
+            "default": "openai/text-embedding-3-small",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Embeddings",
+            "type": "string"
+          },
+          "stt": {
+            "default": "openai/whisper-large-v3-turbo",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Stt",
+            "type": "string"
+          },
+          "stt_language": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z]{2}(?:-[A-Z]{2})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Stt Language"
+          },
+          "stt_prompt": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Stt Prompt"
+          }
+        },
+        "title": "ModelsConfig",
+        "type": "object"
+      },
+      "OllamaConfig": {
+        "additionalProperties": false,
+        "description": "Ollama as a provider; `host` applies whether or not it is the main provider.",
+        "properties": {
+          "host": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "pattern": "^https?://[^\\s/?#]+(?:/[^\\s?#]*)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Host"
+          }
+        },
+        "title": "OllamaConfig",
+        "type": "object"
+      },
+      "OpenRouterConfig": {
+        "additionalProperties": false,
+        "description": "OpenRouter as an additional provider; when it is the main provider, `provider.api_key` is used.",
+        "properties": {
+          "api_key": {
+            "default": "OPENROUTER_API_KEY",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+            "title": "Api Key",
+            "type": "string"
+          }
+        },
+        "title": "OpenRouterConfig",
+        "type": "object"
+      },
+      "ProviderConfig": {
+        "properties": {
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Api Key"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ProviderConfig",
+        "type": "object"
+      },
+      "SshBackendConfig": {
+        "additionalProperties": false,
+        "description": "A sandbox reached over SSH with the `ssh` binary; keys are file paths, never inline secrets.",
+        "properties": {
+          "description": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Description",
+            "type": "string"
+          },
+          "encode_commands": {
+            "default": "auto",
+            "enum": [
+              "auto",
+              "always",
+              "never"
+            ],
+            "title": "Encode Commands",
+            "type": "string"
+          },
+          "host": {
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9.:_-]*$",
+            "title": "Host",
+            "type": "string"
+          },
+          "key_file": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Key File",
+            "type": "string"
+          },
+          "kind": {
+            "default": "machine",
+            "enum": [
+              "sandbox",
+              "machine"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "known_hosts_file": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Known Hosts File",
+            "type": "string"
+          },
+          "port": {
+            "default": 22,
+            "maximum": 65535,
+            "minimum": 1,
+            "title": "Port",
+            "type": "integer"
+          },
+          "type": {
+            "const": "ssh",
+            "title": "Type",
+            "type": "string"
+          },
+          "user": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+            "title": "User",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "host",
+          "user",
+          "key_file",
+          "known_hosts_file"
+        ],
+        "title": "SshBackendConfig",
+        "type": "object"
+      }
+    },
+    "properties": {
+      "agents": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Agents",
+        "type": "array"
+      },
+      "approval_mode": {
+        "default": "normal",
+        "enum": [
+          "manual",
+          "normal",
+          "smart",
+          "unrestricted"
+        ],
+        "title": "Approval Mode",
+        "type": "string"
+      },
+      "approval_review_prompt": {
+        "default": "",
+        "maxLength": 4000,
+        "title": "Approval Review Prompt",
+        "type": "string"
+      },
+      "approval_rules": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ApprovalRuleList"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "billing_user": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Billing User"
+      },
+      "chatgpt_subscription": {
+        "$ref": "#/$defs/ChatGPTSubscriptionConfig"
+      },
+      "claude_subscription": {
+        "$ref": "#/$defs/ClaudeSubscriptionConfig"
+      },
+      "embeddings_provider": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ProviderConfig"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "id": {
+        "title": "Id",
+        "type": "string"
+      },
+      "kind": {
+        "default": "user",
+        "enum": [
+          "user",
+          "space"
+        ],
+        "title": "Kind",
+        "type": "string"
+      },
+      "language": {
+        "default": "en",
+        "pattern": "^[a-z]{2}(?:-[A-Z]{2})?$",
+        "title": "Language",
+        "type": "string"
+      },
+      "max_level": {
+        "$ref": "#/$defs/Level"
+      },
+      "members": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Members",
+        "type": "array"
+      },
+      "models": {
+        "$ref": "#/$defs/ModelsConfig"
+      },
+      "name": {
+        "title": "Name",
+        "type": "string"
+      },
+      "ollama": {
+        "$ref": "#/$defs/OllamaConfig"
+      },
+      "openrouter": {
+        "$ref": "#/$defs/OpenRouterConfig"
+      },
+      "password_hash": {
+        "anyOf": [
+          {
+            "minLength": 1,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Password Hash"
+      },
+      "provider": {
+        "$ref": "#/$defs/ProviderConfig"
+      },
+      "require_zdr": {
+        "default": false,
+        "title": "Require Zdr",
+        "type": "boolean"
+      },
+      "terminal_backends": {
+        "patternProperties": {
+          "^[a-z][a-z0-9_-]{0,31}$": {
+            "discriminator": {
+              "mapping": {
+                "local": "#/$defs/LocalBackendConfig",
+                "ssh": "#/$defs/SshBackendConfig"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/SshBackendConfig"
+              },
+              {
+                "$ref": "#/$defs/LocalBackendConfig"
+              }
+            ]
+          }
+        },
+        "title": "Terminal Backends",
+        "type": "object"
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "provider",
+      "agents",
+      "max_level"
+    ],
+    "title": "UserConfig",
+    "type": "object"
+  }
+}

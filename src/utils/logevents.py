@@ -317,15 +317,27 @@ CORE_EVENTS = (
     "sources.registry.built",
 )
 
+MIGRATION_EVENTS = (
+    "migrations.backups.rotation_failed",
+    "migrations.migration.applied",
+    "migrations.rollback.recovered",
+    "migrations.run.failed",
+    "migrations.staging.cleanup_failed",
+    "migrations.startup.refused",
+    "migrations.state.migrated",
+    "migrations.state.stamped_fresh",
+    "migrations.task_record.skipped",
+)
+
 # add further groups here and include them in EVENTS
 EVENTS = frozenset(
     PROVIDER_EVENTS + PROVIDER_EXTRA_EVENTS + MCP_EVENTS + AGENT_EVENTS + TERMINAL_EVENTS + SERVICE_EVENTS + TELEGRAM_EVENTS + DREAM_EVENTS
-    + WEB_EVENTS + CORE_EVENTS + OBSERVABILITY_EVENTS
+    + WEB_EVENTS + CORE_EVENTS + OBSERVABILITY_EVENTS + MIGRATION_EVENTS
 )
 
 # `recall.<component>` loggers; `get_logger("x")` needs "x" here
 COMPONENTS = frozenset({
-    "agent", "associative", "automations", "config", "dream", "files_send", "graph", "mcp", "media", "memory", "notify",
+    "agent", "associative", "automations", "config", "dream", "files_send", "graph", "mcp", "media", "memory", "migrations", "notify",
     "observability", "pdf", "processes", "provider-chatgpt-subscription", "provider-claude-subscription", "provider-decisions",
     "provider-ollama", "provider-openrouter", "provider-tavily", "service", "sources", "tasks", "telegram",
     "terminal", "vector-index", "web",

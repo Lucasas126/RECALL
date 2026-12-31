@@ -56,7 +56,7 @@ class AgentDefaultModelConfigTests(unittest.TestCase):
         path = self.user_dir / "agents" / "aria.yaml"
         path.write_text(
             "id: aria\nname: Aria\ndescription: Plans\nchat_config:\n  stream: false\n  reasoning_effort: high\n"
-            "dream:\n  enabled: true\n  daily_at: '03:30'\n",
+            "dream:\n  daily_at: '03:30'\n",
             encoding="utf-8",
         )
         original = self.store.load("user-a", "aria")
