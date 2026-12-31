@@ -93,6 +93,14 @@ this entry on the agent's outbox:
   they do not know: the Telegram bot skips cards, and code reading `media` uses `.get("modality")`.
 - Not built in a disposable chat or an automation's task.
 
+## Explorer links in chat
+
+Agents may write `[label](recall:<root>:<path>)` in a web reply. `<root>` is a file-panel source or a terminal backend name (a source wins over a backend of the same name); `<path>` may start with `~/` or `/` for a backend. A trailing `/` is a folder (shown in the Explorer); `#L<n>` on a file opens it at that line; spaces are written as `<recall:root:a b.md>` or `%20`. Nothing is requested while rendering: the file is checked on click.
+
+- `src/web/static/explorerlinks.js` parses the address into `{ root, path, folder, line }`, decorates the rendered link (inline, accent colour, dashed underline, icon) and draws the footer under the message ("N links in this message", one row per address without the `#L` part, folded when there are more than 3). `renderMarkdown` allows the `recall:` scheme in DOMPurify's URI pattern and nothing else new; `recall:git:...` links (a later phase) show as their label.
+- A click goes to `FilePanel.openAddress({ agent, root, path, folder, line })`, which resolves to `{ ok: true }` or `{ ok: false, reason, message }`; the message shows next to the link. A missing panel shows a notice, never an error.
+- Only chat replies make the links clickable. Search excerpts, task briefs, the dream summary, traces, reasoning and the panel's Markdown viewer show the label as plain text. Telegram shows the label plus the address as inline code.
+
 ## Task Git link
 
 The web task card opens a task's observed Git project through `FilePanel.openGitProject(agent, root, path)`, which loads the agent's roots and runs the usual discovery (`GET /api/files/git/project`) before showing the folder. The folders a task used are noted by the terminal session and resolved with `GET /api/tasks/<task_id>/git` (see the API reference); the panel adds no endpoint.

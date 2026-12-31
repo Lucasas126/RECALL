@@ -6,6 +6,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Web: explorer links in chat. An agent can write `[label](recall:<root>:<path>)` in a reply to point at a file (opens in the file panel), a folder (trailing `/`, shown in the Explorer) or a line (`#L12`). Links show inline in the accent colour with a file or folder icon, and a list of the message's links sits under it (folded when there are more than 3). Telegram shows the label and the address as inline code. The agent docs (`show_file`, the built-in `recall` skill) mention the format.
 - Web: the "A new version of RECALL is available." banner no longer shows when the page already runs the deployed version. A new worker that waits because another tab or window still uses the old one now reports its version (GET_VERSION); when it equals the page's own version it takes over silently, without a banner or a reload. A really newer worker still shows the banner.
 
 ## 0.15.1 (31 December 2026)
