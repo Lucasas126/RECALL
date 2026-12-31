@@ -39,7 +39,7 @@ class CodeBlockAssetTests(unittest.TestCase):
 
     def test_both_markdown_renderers_share_the_code_block_path(self) -> None:
         self.assertEqual(APP_JS.count("marked.parse("), 1)
-        self.assertIn("renderMarkdown(target, text, true)", APP_JS)
+        self.assertIn("renderMarkdown(target, text, true, true)", APP_JS)
         self.assertIn("renderMarkdown(body, text)", APP_JS)
 
 
