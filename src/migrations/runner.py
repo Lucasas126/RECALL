@@ -246,7 +246,7 @@ def _run(
         return RunResult(0, latest, fresh=True, dry_run=dry_run)
 
     _check_links(config_dir, data_dir)  # under the lock, before any staging, backup or swap
-    unusable = preflight.check(config_dir, data_dir, _skipped)  # only reached with migrations pending: a current install is not walked
+    unusable = preflight.check(config_dir, data_dir, _skipped, BACKUPS_DIR)  # only reached with migrations pending: a current install is not walked
     if unusable:
         log_event(logger, logging.ERROR, "migrations.preflight.unreadable", count=len(unusable))
         preflight.refuse(unusable, config_dir, data_dir)

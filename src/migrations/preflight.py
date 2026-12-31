@@ -76,9 +76,46 @@ def _task_records(data_dir: Path) -> list[str]:
     return found
 
 
-def check(config_dir: Path, data_dir: Path, skipped: Callable[[str], bool]) -> list[str]:
+def _writable_folder(path: Path) -> bool:
+    return os.access(path, os.R_OK | os.W_OK | os.X_OK, follow_symlinks=False)
+
+
+def _unwritable_folders(config_dir: Path, data_dir: Path, backups_dir: str) -> list[str]:
+    """Folders a run writes into but cannot: the config root (staging, state file), its backups folder, every user
+    folder and its `agents/` (backups and swapped files), and each `.tasks` folder (rewritten records, `.bak-m` copies)."""
+    found: list[str] = []
+    if not _writable_folder(config_dir):
+        found.append("config/.")
+    backups = config_dir / backups_dir
+    if backups.is_dir() and not backups.is_symlink() and not _writable_folder(backups):
+        found.append(f"config/{backups_dir}")
+    try:
+        users = sorted(config_dir.iterdir())
+    except OSError:
+        users = []
+    for user in users:
+        if not isolation._ID_RE.match(user.name) or user.is_symlink() or not user.is_dir():
+            continue
+        for folder in (user, user / "agents"):
+            if folder.is_dir() and not folder.is_symlink() and _readable_folder(str(folder)) and not _writable_folder(folder):
+                found.append(f"config/{folder.relative_to(config_dir)}")
+    if data_dir.is_dir():
+        try:
+            data_users = sorted(data_dir.iterdir())
+        except OSError:
+            data_users = []
+        for user in data_users:
+            folder = user / ".tasks"
+            if (isolation._ID_RE.match(user.name) and not user.is_symlink() and folder.is_dir() and not folder.is_symlink()
+                    and _readable_folder(str(folder)) and not _writable_folder(folder)):
+                found.append(f"data/{folder.relative_to(data_dir)}")
+    return found
+
+
+def check(config_dir: Path, data_dir: Path, skipped: Callable[[str], bool], backups_dir: str = ".backups") -> list[str]:
     """Labelled paths (`config/...`, `data/...`) the process cannot use; empty when all is well."""
-    return [f"config/{p}" for p in _walk(config_dir, skipped)] + [f"data/{p}" for p in _task_records(data_dir)]
+    unreadable = [f"config/{p}" for p in _walk(config_dir, skipped)] + [f"data/{p}" for p in _task_records(data_dir)]
+    return unreadable + [p for p in _unwritable_folders(config_dir, data_dir, backups_dir) if p not in unreadable]
 
 
 def refuse(found: list[str], config_dir: Path, data_dir: Path) -> None:

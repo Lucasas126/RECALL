@@ -74,6 +74,26 @@ class PreflightTests(unittest.TestCase):
         self.assertIn(f"data/user-a/.tasks/{RECORD}", text)
         self.assertIn(str(self.data), text)
 
+    def test_unwritable_folders_a_run_writes_into(self):
+        for folder, label in (
+            (self.config / "user-a" / "agents", "config/user-a/agents"),
+            (self.config / "user-a", "config/user-a"),
+            (self.data / "user-a" / ".tasks", "data/user-a/.tasks"),
+        ):
+            with self.subTest(label):
+                self.lock(folder, 0o555)
+                self.assertIn(label, self.refused())
+                folder.chmod(0o700)
+
+    def test_unwritable_config_root_and_backups(self):
+        backups = self.config / runner.BACKUPS_DIR
+        backups.mkdir()
+        self.lock(backups, 0o555)
+        self.assertIn(f"config/{runner.BACKUPS_DIR}", self.refused())
+        backups.chmod(0o700)
+        self.lock(self.config, 0o555)
+        self.assertIn("config/.", self.refused())
+
     def test_other_task_folder_files_are_not_checked(self):
         stray = self.data / "user-a" / ".tasks" / "stray.txt"
         stray.write_text("x")

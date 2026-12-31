@@ -47,7 +47,7 @@ Values are parsed as YAML: wrap text containing `": "` in quotes. String fields 
 
 ## Startup says files cannot be used by the user RECALL runs as
 
-The state migration found files it cannot read or write (often a hand-made copy owned by root in the config tree). Nothing was changed. `chown -R <uid>:<gid> <config dir>` with the uid:gid in the message, or remove the leftover files, then start again.
+The state migration found files it cannot read or write (often a hand-made copy owned by root in the config tree). No migration was run. `chown -R <uid>:<gid> <config dir>` with the uid:gid in the message, or remove the leftover files, then start again.
 
 ## Connecting an MCP server
 Three steps, each by a different person; a server gives tools only when all three are done:
