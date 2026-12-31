@@ -109,7 +109,10 @@ self.addEventListener("install", (event) => {
 });
 
 self.addEventListener("message", (event) => {
-  if (event.data && event.data.type === "SKIP_WAITING") self.skipWaiting();
+  if (!event.data) return;
+  if (event.data.type === "SKIP_WAITING") self.skipWaiting();
+  // the page asks which version this worker is, to tell a worker it already runs from a newer one
+  if (event.data.type === "GET_VERSION" && event.ports && event.ports[0]) event.ports[0].postMessage({ version: VERSION });
 });
 
 // A notification the page showed: focus the app and tell the page which chat (or the automations) to open.

@@ -92,6 +92,11 @@ class ServiceWorkerUpdateTests(PwaFixture):
         self.assertIn('event.data.type === "SKIP_WAITING"', body)
         self.assertIn("self.skipWaiting()", body)
 
+    def test_the_worker_answers_which_version_it_is(self) -> None:
+        body = self.client.get("/sw.js").text
+        self.assertIn('event.data.type === "GET_VERSION"', body)
+        self.assertIn("postMessage({ version: VERSION })", body)
+
     def test_the_page_offers_the_update_in_the_page_without_push(self) -> None:
         static = Path(__file__).resolve().parents[2] / "src" / "web" / "static"
         script = (static / "app.js").read_text(encoding="utf-8")
