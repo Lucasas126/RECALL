@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from src.migrations import delta, isolation, journal, recovery, restore
+from src.migrations import delta, isolation, journal, preflight, recovery, restore
 from src.migrations.durable import write_text
 from src.migrations.context import MigrationContext
 from src.migrations.errors import MigrationError, describe_os_error
@@ -246,6 +246,10 @@ def _run(
         return RunResult(0, latest, fresh=True, dry_run=dry_run)
 
     _check_links(config_dir, data_dir)  # under the lock, before any staging, backup or swap
+    unusable = preflight.check(config_dir, data_dir, _skipped)  # only reached with migrations pending: a current install is not walked
+    if unusable:
+        log_event(logger, logging.ERROR, "migrations.preflight.unreadable", count=len(unusable))
+        preflight.refuse(unusable, config_dir, data_dir)
     pending = migrations[state.version:]
     result = RunResult(state.version, latest, dry_run=dry_run)
     if dry_run:
