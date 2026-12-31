@@ -208,3 +208,57 @@ test("a turn without text uses the page fallback when there is one, otherwise st
   assert.equal(R.turnText(fakeBubble(["[AUDIO] Audio transcription:\n"]), () => "Voice note"), "Voice note");
   assert.equal(R.turnText(fakeBubble(["note\n[AUDIO] Audio transcription:\nheard"])), "note heard");
 });
+
+// a DOM just big enough for mount(): enough to drive the rail pointer gesture
+function railHarness({ pointerType = "mouse" } = {}) {
+  const classes = (set) => ({ add: (c) => set.add(c), remove: (c) => set.delete(c), toggle: (c, on) => (on ? set.add(c) : set.delete(c)), contains: (c) => set.has(c) });
+  class El {
+    constructor(tag) { this.tag = tag; this.children = []; this.listeners = {}; this.dataset = {}; this.style = { setProperty() {} }; this.set = new Set(); this.classList = classes(this.set); this.offsetHeight = 0; this.clientHeight = 400; this.clientWidth = 0; this.offsetWidth = 0; this.scrollTop = 0; this.scrollHeight = 0; }
+    append(...c) { this.children.push(...c); }
+    replaceChildren(...c) { this.children = c; }
+    setAttribute() {}
+    addEventListener(t, fn) { (this.listeners[t] ||= []).push(fn); }
+    fire(t, e = {}) { for (const fn of this.listeners[t] || []) fn({ target: this, ...e }); }
+    getBoundingClientRect() { return { top: 0, height: 400 }; }
+    setPointerCapture() {}
+    scrollTo() {}
+    querySelectorAll() { return []; }
+  }
+  const doc = { createElement: (t) => new El(t), addEventListener() {}, querySelector: () => null, activeElement: null };
+  const wrap = new El("div"); wrap.ownerDocument = doc;
+  const box = new El("div");
+  const cleared = [];
+  const winListeners = {};
+  const fakeRoot = { requestAnimationFrame: () => 0, getSelection: () => ({ removeAllRanges: () => cleared.push(1) }), addEventListener: (t, fn) => { (winListeners[t] ||= []).push(fn); } };
+  const src = require("node:fs").readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", "turnrail.js"), "utf8");
+  const factory = new Function("root", src.replace(/^[\s\S]*?\(function \(root\) \{/, "").replace(/\}\)\(typeof globalThis[\s\S]*$/, "").replace(/if \(typeof module[\s\S]*$/, "") + "\n return api;");
+  const api = factory(fakeRoot);
+  const handle = api.mount({ wrap, box, labels: { nav: () => "nav", mark: () => "mark", media: () => "" } });
+  const nav = wrap.children[0];
+  return { wrap, nav, cleared, winListeners, handle, down: (id = 1) => nav.fire("pointerdown", { pointerId: id, isPrimary: true, pointerType, button: 0, clientY: 100, target: { closest: () => null } }) };
+}
+
+test("a mouse press on the rail stops text selection until the gesture ends", () => {
+  for (const end of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    const h = railHarness();
+    h.down();
+    assert.equal(h.wrap.classList.contains("rail-dragging"), true);
+    assert.equal(h.cleared.length, 1, "an earlier selection is cleared");
+    h.nav.fire(end, { pointerId: 1, pointerType: "mouse" });
+    assert.equal(h.wrap.classList.contains("rail-dragging"), false, end);
+  }
+});
+
+test("a window blur ends a mouse hold on the rail", () => {
+  const h = railHarness();
+  h.down();
+  for (const fn of h.winListeners.blur) fn({});
+  assert.equal(h.wrap.classList.contains("rail-dragging"), false);
+});
+
+test("a touch press on the rail does not touch text selection", () => {
+  const h = railHarness({ pointerType: "touch" });
+  h.down();
+  assert.equal(h.wrap.classList.contains("rail-dragging"), false);
+  assert.equal(h.cleared.length, 0);
+});

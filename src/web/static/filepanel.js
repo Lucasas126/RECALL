@@ -965,12 +965,13 @@ function tabDropIndex(centers, x) {
       }
       // Open a Git project for `agent` (the roots are read first when the explorer shows another agent or none yet).
       // `section: "changes"` (the task card) lands on the local Changes of the project once it was found; any other open shows Files.
-      // Resolves to false when nothing was opened (no such root, a failed or superseded discovery).
+      // Resolves to true, or to the reason nothing was opened: agent (another one on screen), root, project (failed or superseded discovery), panel.
       async function openProjectFor(agent, rootId, path, { section = "files" } = {}) {
-        if (!agent || !gitProjects) return false;
+        if (!agent || !gitProjects) return "panel";
         if (explorer.agent !== agent || explorer.state !== "ready") await loadRoots(agent);   // also when a read started by opening the panel is still running
-        if (explorer.agent !== agent || !explorer.roots.some((r) => r.id === rootId)) return false;
-        return openProject(rootId, path, section);
+        if (explorer.agent !== agent) return "agent";
+        if (!explorer.roots.some((r) => r.id === rootId)) return "root";
+        return (await openProject(rootId, path, section)) ? true : "project";
       }
       // ---- saved Git projects (state and rules in gitprojects.js; this is only the drawing and the wiring)
       let focusKey = "";
@@ -2077,23 +2078,31 @@ function tabDropIndex(centers, x) {
     api.cardElement = cardElement;
     api.attachmentButton = attachmentButton;
     api.setOpen = setOpen;
-    // Show the Git project `path` of backend root `root` (a `backend:NAME` id) of `agent` in the files panel; resolves to
-    // false when the panel cannot show it (a pane page, an agent without that root, no panel, a failed discovery). `section: "changes"`
-    // opens its local Changes instead of Files.
-    api.openGitProject = async (agent, root, path, { section = "files" } = {}) => {
-      if (IS_PANE_PAGE || !panelEl || !agent || !root) return false;
+    // Show the Git project `path` of backend root `root` (a `backend:NAME` id) of `agent` in the files panel. A split pane forwards the
+    // request to the page that owns the panel. `openGitProjectOutcome` resolves to {ok: true} or {ok: false, reason} with the reason
+    // one of invalid, agent, root, project, panel, hidden, timeout, failed; `openGitProject` resolves to its boolean.
+    // `section: "changes"` opens its local Changes instead of Files.
+    api.openGitProjectOutcome = async (agent, root, path, { section = "files" } = {}) => {
+      if (!agent || !root) return { ok: false, reason: "invalid" };
+      if (IS_PANE_PAGE) {
+        const ask = splitApi()?.gitOpen;
+        return ask ? ask({ agent, root, path: String(path ?? ""), section }) : { ok: false, reason: "panel" };
+      }
+      if (!panelEl) return { ok: false, reason: "panel" };
       let target = main;
       if (shared.on) {
         const section = shared.sections.get(agent);
-        if (!section) return false;
+        if (!section) return { ok: false, reason: "agent" };
         target = section.explorer;
         shared.sel.selected = agent;
         paintSwitcher();
-      } else if (currentAgent() !== agent) return false;
+      } else if (currentAgent() !== agent) return { ok: false, reason: "agent" };
       setOpen(true);
       activate("files");
-      return target.openProjectFor(agent, root, String(path ?? ""), { section });
+      const result = await target.openProjectFor(agent, root, String(path ?? ""), { section });
+      return result === true ? { ok: true } : { ok: false, reason: result };
     };
+    api.openGitProject = async (agent, root, path, options) => (await api.openGitProjectOutcome(agent, root, path, options)).ok;
     api.setShared = setShared;
     api.toggleShared = toggleShared;
     api.isOpen = () => isOpen();

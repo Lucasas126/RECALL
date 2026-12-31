@@ -1990,7 +1990,7 @@ function takeBootPreferences() {
 
 async function showApp(user) {
   // read before showTab("chats") below drops the hash of the agents page
-  const route = pendingRoute || location.hash;
+  let route = pendingRoute || location.hash;
   pendingRoute = "";
   const preloaded = takeBootPreferences();   // before resetStreams moves the session on
   resetStreams();
@@ -2010,9 +2010,16 @@ async function showApp(user) {
     if (IS_PANE) {
       // a pane knows its chat from the address: it needs neither the default agent nor the sidebar list, and it must not
       // write the agent preference (the page that owns the layout does)
-      const target = parseChatHash(route);
+      let target = parseChatHash(route);
       await refreshPreferences({ models: false, preloaded });
       if (session !== state.session) return;
+      if (route === SplitView.PANE_SHELL_HASH) {
+        // a blank shell warmed during a drag: everything above is loaded; the owner binds the chat once it exists. The agent
+        // preference is only read (never written), and an owner that never binds removes the frame.
+        target = await SplitView.waitBind();
+        if (session !== state.session) return;
+        route = `#${chatHash(target.agentId, target.chatId)}`;
+      }
       const agent = target && state.user.agents.some((a) => a.id === target.agentId) ? target.agentId : state.preferences.agent_id;
       await selectAgent(agent, { list: false });
       const opened = session === state.session && state.agentId && await restoreChat(route);
@@ -6171,10 +6178,12 @@ async function newChatNow({ disposable }) {
 
 // Creates a chat for the agent of the preferences and shows its row in the sidebar, without opening it. Returns
 // { chat, agentId }, or null when nothing was created (busy, no agent, another session); API errors are thrown.
-async function createNewChat({ disposable }) {
+async function createNewChat({ disposable, page = null }) {
   const session = state.session;
+  // `page` leases the new chat to that page id in the same request (see createChatForPane)
+  const body = { ...(disposable ? { disposable: true } : {}), ...(page ? { page } : {}) };
   const create = (agentId) => api(`/api/agents/${encodeURIComponent(agentId)}/chats`, {
-    method: "POST", ...(disposable ? { body: JSON.stringify({ disposable: true }) } : {}),
+    method: "POST", ...(Object.keys(body).length ? { body: JSON.stringify(body) } : {}),
   });
   // the preferences say which agent a new chat is for; the chat is created for the agent already open at the same time
   // (the usual case), and only when they disagree is it made again for the right one. The chat's models arrive with the
@@ -6203,18 +6212,17 @@ async function createNewChat({ disposable }) {
 }
 
 // A "New chat" button dropped on the split view: the chat is created but not opened here (a pane opens it). Its pane has not
-// loaded yet and an empty chat is pruned by any list that does not name it, so this page holds it open (a lease under an
-// id of its own) until the pane's polls take over. Returns { agentId, chatId } or null; errors show in the chat view.
+// loaded yet and an empty chat is pruned by any list that does not name it, so the create request itself leases it to an
+// id of this page's own (`page`) until the pane's polls take over: one request, no list in between. Returns
+// { agentId, chatId } or null; errors show in the chat view.
 async function createChatForPane({ disposable = false } = {}) {
   if (state.modelBusy || state.settingsBusy || !state.user) return null;
   const session = state.session;
   const endLoading = beginLoading();
   try {
-    const made = await createNewChat({ disposable });
+    const made = await createNewChat({ disposable, page: `${PAGE_ID}-new` });
     if (!made) return null;
-    const { chat, agentId } = made;
-    await api(`/api/agents/${encodeURIComponent(agentId)}/chats${chatListQuery(chat.id, false, null, `${PAGE_ID}-new`)}`);
-    return { agentId, chatId: chat.id };
+    return { agentId: made.agentId, chatId: made.chat.id };
   } catch (err) {
     if (session === state.session) addMessage("assistant").error(err);
     return null;
@@ -9107,7 +9115,7 @@ function paintTaskGit(card, view) {
   parts.gitOpen.replaceChildren();
   parts.gitOpen.insertAdjacentHTML("beforeend", git.refused ? ICONS.lock : ICONS.gitBranch);
   parts.gitOpen.append(failed ? tr("Try again") : tr("Open in the Git viewer"));
-  parts.gitOpen.disabled = !git.canOpen && !failed;
+  parts.gitOpen.disabled = (!git.canOpen && !failed) || Boolean(card._gitOpening);
   parts.gitOpen.title = failed ? tr("Could not read the Git project") : git.refused ? tr(git.refused) : git.state === "pending" ? tr("Looking for the project…") : tr("Uncommitted changes in the folder may include other work.");
   // one read per expansion, per observed count (`folders`) and per move of the deciding signal (`rev`): a change asks again and drops the old detail
   if (ask) taskGitLoad(card, false, key).catch(() => {});
@@ -9140,17 +9148,55 @@ async function taskGitLoad(card, refresh, key = null) {
   }
 }
 
+// The reason the Git viewer did not open, as an actionable sentence (never the generic rejection).
+const TASK_GIT_REASONS = {
+  agent: "The chat of this agent is no longer on screen. Open it and try again.",
+  root: "This agent has no access to the folder of the project.",
+  project: "The project could not be read. Try again.",
+  hidden: "The split view is not showing. Open the chat and try again.",
+  panel: "The files panel is not available here. Open the chat in its own window.",
+  timeout: "The Git viewer did not answer. Try again.",
+  failed: "The Git viewer could not open the project. Try again.",
+  invalid: "The project of this task is not complete yet. Try again in a moment.",
+};
+function taskGitReason(reason) {
+  return tr(TASK_GIT_REASONS[reason] || TASK_GIT_REASONS.failed);
+}
+
+// A busy button: disabled, announced as busy and drawn with the CSS spinner (no animation of the icon itself).
+function taskGitBusy(node, on) {
+  node.disabled = on;
+  node.classList.toggle("busy", on);
+  if (on) node.setAttribute("aria-busy", "true");
+  else node.removeAttribute("aria-busy");
+}
+
+// Show the project in the viewer through the panel (or, in a split pane, the owner's panel): a reason as text when it cannot.
+async function taskGitShow(agent, git) {
+  const panel = globalThis.FilePanel;
+  if (!panel?.openGitProjectOutcome) throw new Error(taskGitReason("panel"));
+  const outcome = await panel.openGitProjectOutcome(agent, `backend:${git.backend}`, git.project, { section: "changes" });
+  if (!outcome?.ok) throw new Error(taskGitReason(outcome?.reason));
+}
+
 async function taskGitOpen(card, box) {
+  if (card._gitOpening) return;
+  card._gitOpening = true;
+  const button = card._parts?.gitOpen;
+  if (button) taskGitBusy(button, true);
   const id = card._taskId;
   try {
     const data = await taskGitLoad(card, true);
     const git = data?.git;
     const record = taskRecords.get(id);
     if (!git || git.state !== "ok" || !record || card._taskId !== id) return;
-    const opened = await globalThis.FilePanel?.openGitProject?.(record.parent?.agent_id, `backend:${git.backend}`, git.project, { section: "changes" });
-    if (opened === false) showTaskError(box, new Error(tr("The Git viewer cannot show this project here.")));
+    await taskGitShow(record.parent?.agent_id, git);
   } catch (err) {
     showTaskError(box, err);
+  } finally {
+    card._gitOpening = false;
+    if (button) taskGitBusy(button, false);
+    if (card._parts) refreshTaskCard(card);
   }
 }
 
@@ -9286,8 +9332,11 @@ function renderTaskTray() {
 
 // The tray's Git button: the same route and checks as a card's (`GET /api/tasks/<id>/git?refresh`), read only on the click
 // and never kept; a refused, missing or failed project shows the reason under the row instead of opening anything.
+const taskTrayGitBusy = new Set();
 async function taskTrayGitOpen(id, node, box) {
-  node.disabled = true;
+  if (taskTrayGitBusy.has(id)) return;
+  taskTrayGitBusy.add(id);
+  taskGitBusy(node, true);
   box.hidden = true;
   const scope = `${state.agentId}:${state.chatId}`;
   try {
@@ -9299,12 +9348,12 @@ async function taskTrayGitOpen(id, node, box) {
       const reason = { pending: "Looking for the project…", not_git: "Not a Git project", no_access: "No access to this folder", protected: "Protected folder" }[git?.state];
       throw new Error(tr(reason || "Could not read the Git project"));
     }
-    const opened = await globalThis.FilePanel?.openGitProject?.(record.parent?.agent_id, `backend:${git.backend}`, git.project, { section: "changes" });
-    if (opened === false) throw new Error(tr("The Git viewer cannot show this project here."));
+    await taskGitShow(record.parent?.agent_id, git);
   } catch (err) {
     showTaskError(box, err);
   } finally {
-    node.disabled = false;
+    taskTrayGitBusy.delete(id);
+    taskGitBusy(node, false);
   }
 }
 

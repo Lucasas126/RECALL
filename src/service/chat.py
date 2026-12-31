@@ -2582,18 +2582,24 @@ class ChatService:
         except Exception:
             log_event(logger, logging.WARNING, "service.tasks.chat_remove_failed", user_id=user_id, exc_info=True)
 
-    def create_chat(self, user_id: str, agent_id: str, *, disposable: bool = False, origin: str = "web") -> dict:
+    def create_chat(
+        self, user_id: str, agent_id: str, *, disposable: bool = False, origin: str = "web", page: Optional[str] = None,
+    ) -> dict:
         """Create a chat, discarding any other unused empty ones so they never pile up.
 
         A disposable chat is not learned from (no Dream review, no indexing), cannot change the agent's
         persistent state and is deleted after the user's retention period of inactivity.
-        `origin` records where the chat belongs (`web` or `telegram`).
+        `origin` records where the chat belongs (`web` or `telegram`). With `page` (a page id, as in the chat list's `page`
+        parameter) the new chat is also leased to that page, in the same locked step that creates it, so a page that is
+        about to open it (a split-view pane) needs no list request to keep it from being pruned.
         """
         slot = self._slot(user_id, agent_id)
         with slot.state:
-            return self._create_locked(user_id, agent_id, slot, disposable, origin)
+            return self._create_locked(user_id, agent_id, slot, disposable, origin, page)
 
-    def _create_locked(self, user_id: str, agent_id: str, slot: _AgentSlot, disposable: bool, origin: str) -> dict:
+    def _create_locked(
+        self, user_id: str, agent_id: str, slot: _AgentSlot, disposable: bool, origin: str, page: Optional[str] = None,
+    ) -> dict:
         """The body of `create_chat`; call with `slot.state` held."""
         conversations = self._conversations(user_id, agent_id)
         conversations.prune_empty(self._kept_chats(slot), grace=_EMPTY_CHAT_GRACE_SECONDS)
@@ -2603,6 +2609,8 @@ class ChatService:
         # a list already on its way, or another tab's, would delete it as empty: hold it as "just created". One holder
         # per agent, so the next new chat replaces it and empty chats still do not pile up.
         slot.open_leases[_CREATED_LEASE] = (chat_id, monotonic() + _OPEN_CHAT_LEASE_SECONDS)
+        if page:
+            slot.open_leases[page] = (chat_id, monotonic() + _OPEN_CHAT_LEASE_SECONDS)  # same rule as a list with `keep` and `page`
         return conversations.summary(chat_id, self._retention_days(user_id))
 
     def write_automation_report(

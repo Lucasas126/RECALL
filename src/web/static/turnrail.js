@@ -286,7 +286,7 @@
     // touch and mouse: a press anywhere on the rail only shows the held shadow. A tap on a mark jumps on release; a drag moves the chat
     // turn by turn, relative to the turn that was current when the finger went down (up = earlier, down = later).
     let held = null;            // {id, y, from, turn, onMark, moved}
-    const endHold = () => { held = null; nav.classList.remove("held"); hideTip(); setHalo(hovering ? "hover" : "off"); };
+    const endHold = () => { held = null; nav.classList.remove("held"); wrap.classList.remove("rail-dragging"); hideTip(); setHalo(hovering ? "hover" : "off"); };
     const holdTurn = (turn) => {
       const at = groupOfTurn(groups, turn);
       if (at < 0 || !marks[at]) return;
@@ -300,6 +300,10 @@
       held = { id: event.pointerId, y: event.clientY, originY: event.clientY, from: Math.max(0, current), turn: -1, mark: m ? Number(m.dataset.group) : -1, moved: false };
       nav.setPointerCapture?.(event.pointerId);
       nav.classList.add("held");
+      if (event.pointerType === "mouse") {   // a mouse drag that starts on the rail must not select the chat text it veers over; this lasts only until the gesture ends
+        root.getSelection?.()?.removeAllRanges();
+        wrap.classList.add("rail-dragging");
+      }
       setHalo("held", event.clientY);
     });
     nav.addEventListener("pointermove", (event) => {
@@ -324,6 +328,7 @@
     const cancelHold = (event) => { if (held && event.pointerId === held.id) endHold(); };
     nav.addEventListener("pointercancel", cancelHold);
     nav.addEventListener("lostpointercapture", cancelHold);
+    root.addEventListener?.("blur", () => { if (held) endHold(); });
 
     // `[` and `]`
     doc.addEventListener("keydown", (event) => {

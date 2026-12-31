@@ -15,7 +15,7 @@ const grab = (source, start, end) => source.slice(source.indexOf(start), source.
 test("a dragged chat loads in a warm frame that the drop adopts instead of moving", () => {
   const dragstart = grab(split, "function startDrag(", "list.addEventListener(\"dragend\"");
   assert.match(dragstart, /warmUp\(payload\.agentId, payload\.chatId\)/);
-  assert.match(split, /const ready = warm\.get\(keyOfPane\(pane\)\)/);
+  assert.match(split, /const ready = warm\.take\(keyOfPane\(pane\)\)/);
   assert.match(split, /if \(!ready\) row\.append\(wrap\)/, "a warm frame must not be appended again (moving an iframe reloads it)");
   const drop = grab(split, 'drop.addEventListener("drop"', "// each pane learns");
   assert.ok(drop.indexOf("dropChat(") < drop.indexOf("hideDrop()"), "the drop must take the warm frames before they are cleared");

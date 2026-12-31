@@ -90,3 +90,29 @@ class OpenChatLeaseTests(steering.SteeringFixture):
         chat = self.service.create_chat("user-one", "agent-one")["id"]
         self.service.delete_chat("user-one", "agent-one", chat)
         self.assertNotIn(chat, self.source.chats())
+
+    # a create request can name the page that will open the chat: the lease starts with the chat, no list needed
+
+    def test_create_with_page_holds_the_chat_against_a_newer_create_and_lists(self) -> None:
+        mine = self.service.create_chat("user-one", "agent-one", page="pane-new")["id"]
+        other = self.service.create_chat("user-one", "agent-one")["id"]  # replaces the "created" holder, not the page's
+        self.assertIn(mine, self._list(other))
+        self.assertIn(mine, self._list(None))
+
+    def test_create_without_page_is_unchanged(self) -> None:
+        first = self.service.create_chat("user-one", "agent-one")["id"]
+        second = self.service.create_chat("user-one", "agent-one")["id"]
+        self.assertNotIn(first, self._list(second))
+
+    def test_page_lease_lapses_and_is_replaced_by_the_next_create_of_that_page(self) -> None:
+        first = self.service.create_chat("user-one", "agent-one", page="pane-new")["id"]
+        second = self.service.create_chat("user-one", "agent-one", page="pane-new")["id"]
+        self.assertNotIn(first, self._list(second))  # one chat per page, as with `keep`
+        self.now += 121
+        self.assertNotIn(second, self._list(None))
+
+    def test_lease_is_taken_atomically_with_the_creation(self) -> None:
+        slot = self.service._slot(*self.key)
+        created = self.service.create_chat("user-one", "agent-one", page="pane-new")["id"]
+        self.assertEqual(slot.open_leases["pane-new"][0], created)
+        self.assertEqual(slot.open_leases["created"][0], created)
