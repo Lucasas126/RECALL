@@ -62,3 +62,6 @@ Same as adding: the user runs `python -m src.admin set-secret NAME` again with t
 1. `python -m src.admin agent show --user U --agent A` and confirm with the user which agent, by name.
 2. Mention that the configuration goes and the data folder `data/U/A` (memories, chats) is kept on disk.
 3. Only after an explicit yes: `python -m src.admin agent delete --user U --agent A --yes`. Never delete data folders yourself.
+
+## Link a file or folder in a web reply (explorer links)
+Instead of sending a file, point at it: in a turn that arrives through the web UI write `[label](recall:<source or backend>:<path>)`. A trailing `/` opens a folder in the Explorer, `#L12` opens a file at that line, and a path with spaces goes in `<...>` or uses `%20`. Backend paths may start with `~/` or `/` but must sit under the backend's working directory. The click checks the target and asks for the usual approvals; the link grants nothing. Outside the web UI (Telegram) write plain paths. `recall:git:...` links are not supported yet.
