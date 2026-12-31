@@ -7,6 +7,7 @@ import json
 import mimetypes
 import os
 import re
+from urllib.parse import unquote
 import secrets
 import time
 from contextlib import suppress
@@ -1140,8 +1141,21 @@ def _audio_format(mime_type: str) -> str:
     }.get(mime_type, mime_type.split("/", 1)[-1].split(";")[0])
 
 
+_RECALL_LINK = re.compile(r"\[([^\]\n]*)\]\(\s*<?(recall:[^)>\n]*?)>?\s*\)")
+
+
+def _recall_links_as_code(text: str) -> str:
+    """Explorer links (`[label](recall:root:path)`) only open in the web UI: here they read `label` plus the address as inline code."""
+    def rewrite(match: re.Match[str]) -> str:
+        label, target = match.group(1), unquote(match.group(2)[len("recall:"):])
+        address = target.replace("`", "'")
+        return f"{label} `{address}`" if label.strip() and label.strip() != address else f"`{address}`"
+    return _RECALL_LINK.sub(rewrite, text)
+
+
 def _convert_markdown(text: str) -> tuple[str, list[MessageEntity]]:
     try:
+        text = _recall_links_as_code(text)
         plain, entities = telegramify_markdown.convert(text)
         return plain, [MessageEntity(**entity.to_dict()) for entity in entities]
     except Exception:
