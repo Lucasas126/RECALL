@@ -242,8 +242,10 @@ delete the folder. Terms and limits: [Claude subscription](../user-guide/claude-
   with a scrubbed environment: no `RECALL_*`, keys or tokens, but `PATH` includes `/app/.venv/bin`, so `python -m src.admin`
   works from `/app`).
 - Runs as the non-root user `app` (uid/gid 1000).
-- Healthcheck: `GET /` on port 8000 (the static page; no login needed). The
-  Telegram service disables it because it has no HTTP server.
+- Healthcheck: `GET /health` on port 8000, with no login. It requires HTTP 200
+  and the exact plain-text body `OK` without following redirects. This checks
+  web process liveness only and is excluded from traffic metrics. The non-web
+  service disables it because it has no HTTP server.
 
 ## limitations
 
