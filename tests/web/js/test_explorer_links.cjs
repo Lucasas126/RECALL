@@ -2,6 +2,7 @@
 const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
+const { test } = require("node:test");
 const L = require(path.join(__dirname, "..", "..", "..", "src", "web", "static", "explorerlinks.js"));
 const { marked } = require(path.join(__dirname, "..", "..", "..", "src", "web", "static", "vendor", "marked.umd.js"));
 
@@ -42,13 +43,29 @@ class Node {
   set innerHTML(v) { this.html = v; }
   setAttribute(k, v) { this.attrs[k] = v; }
   getAttribute(k) { return this.attrs[k] ?? null; }
+  removeAttribute(k) { delete this.attrs[k]; }
+  remove() { this.parent.children = this.parent.children.filter((n) => n !== this); this.parent = null; }
+  get isConnected() { return this.tag === "body" || !!this.parent?.isConnected; }
+  matches(sel) {
+    if (sel === ":focus-visible") return !!this.keyboardFocus;
+    if (sel === ":hover") return !!this.hover;
+    if (sel.startsWith("[aria-describedby=")) return sel === `[aria-describedby="${this.attrs["aria-describedby"]}"]`;
+    return sel.split(", ").some((option) => {
+      const [tag, cls] = option.split(".");
+      return (!tag || tag === this.tag) && (!cls || this.classes.has(cls));
+    });
+  }
+  closest(sel) { return this.matches(sel) ? this : this.parent?.closest(sel); }
+  contains(node) { return this === node || this.all().includes(node); }
+  getBoundingClientRect() { return { left: 10, top: 20, bottom: 40, width: 40, height: 20 }; }
   append(...n) { n.forEach((x) => { x.parent = this; this.children.push(x); }); }
   prepend(...n) { n.forEach((x) => { x.parent = this; }); this.children.unshift(...n); }
-  replaceChildren(...n) { this.text = ""; this.children = []; this.append(...n); }
+  replaceChildren(...n) { this.text = ""; this.children.forEach((c) => { c.parent = null; }); this.children = []; this.append(...n); }
   get childNodes() { return this.children; }
   replaceWith(n) { const i = this.parent.children.indexOf(this); this.parent.children[i] = n; n.parent = this.parent; }
   all() { return this.children.flatMap((c) => [c, ...c.all()]); }
-  querySelectorAll(sel) { return this.all().filter((c) => (sel === "a" ? c.tag === "a" : false)); }
+  querySelectorAll(sel) { return this.all().filter((c) => c.matches(sel)); }
+  querySelector(sel) { return this.querySelectorAll(sel)[0]; }
   find(cls) { return this.all().find((c) => c.classes.has(cls)); }
 }
 const doc = { createElement: (t) => new Node(t) };
@@ -138,20 +155,112 @@ assert(!uri.test("javascript:alert(1)") && !uri.test("data:text/html,x") && !uri
 assert(app.includes("renderMarkdown(target, text, true, true)"), "chat replies must render with explorer links on");
 assert(/openAddress\(\{ agent: state\.agentId, \.\.\.link \}\)/.test(app));
 
-// the panel is absent: a notice, no crash
-const wired = app.slice(app.indexOf("async function openExplorerLink"), app.indexOf("document.addEventListener(\"click\", (event) => {\n  const head"));
-const notices = [];
-const run = new Function("globalThis", "state", "tr", "element", "setTimeout", "LINK_NOTICE_MS", wired + "; return openExplorerLink;")(
-  { ExplorerLinks: L, FilePanel: {} }, { agentId: "example_agent" }, tr,
-  (tag, props) => { const n = new Node(tag); Object.assign(n, props); notices.push(n); return n; }, () => 0, 1);
-const li = new Node("li"); const parent = new Node("ul"); parent.querySelectorAll = () => []; parent.append(li); parent.after = undefined;
-const clicked = new Node("button"); mark(clicked);
-function mark(n) { L.mark(n, L.parse("recall:notes:a.md")); }
-li.append(clicked);
-li.after = (n) => { li.notice = n; };
-clicked.closest = () => li;
-run(clicked).then(() => {
-  assert(li.notice.textContent.includes("not available"));
-  assert(clicked.classes.has("explorer-link-failed"));
-  console.log("ok");
+const wired = app.slice(app.indexOf("const EXPLORER_LINK_SELECTOR"), app.indexOf("// ---- end explorer links"));
+function mount(FilePanel = {}) {
+  const body = new Node("body");
+  const events = {};
+  const document = { body, getElementById: (id) => body.all().find((node) => node.id === id), addEventListener: (type, cb) => { events[type] = cb; } };
+  const window = { innerWidth: 400, innerHeight: 300, addEventListener() {} };
+  const element = (tag, props) => Object.assign(new Node(tag), { style: {}, offsetWidth: 120, offsetHeight: 32 }, props);
+  const { openExplorerLink, syncExplorerLinkFailures } = new Function("globalThis", "state", "tr", "element", "document", "window",
+    wired + "; return { openExplorerLink, syncExplorerLinkFailures };")({ ExplorerLinks: L, FilePanel }, { agentId: "example_agent" }, tr, element, document, window);
+  const message = new Node("div");
+  message.className = "msg assistant";
+  body.append(message);
+  const prose = new Node("p");
+  const footer = new Node("div");
+  message.append(prose, footer);
+  const draw = (href) => {
+    const inline = anchor(href);
+    prose.replaceChildren(new Node("#"), inline, new Node("#"), anchor("recall:notes:other.md"));
+    L.decorate(prose, doc, tr);
+    L.drawFooter(footer, L.collect(prose.querySelectorAll("a")), doc, tr);
+    syncExplorerLinkFailures(message);
+    return { inline, row: footer.find("explorer-links-item") };
+  };
+  const click = (node) => events.click({ target: node, preventDefault() {} });
+  return { message, prose, body, draw, openExplorerLink, events, click };
+}
+
+test("a failed click marks inline and footer links, exposes a tooltip, and leaves the sentence intact", async () => {
+  const calls = [];
+  const failureText = "No existe <example>";
+  const page = mount({ openAddress: async (args) => { calls.push(args); return { ok: false, message: failureText }; } });
+  const { inline, row } = page.draw("recall:notes:a.md#L7");
+  const before = [...page.prose.children];
+  page.events.pointerover({ target: inline, pointerType: "mouse" });
+  assert.deepStrictEqual(calls, [], "rendering and hovering must not check the target");
+  page.click(row);
+  await Promise.resolve();
+  assert.deepStrictEqual(calls, [{ agent: "example_agent", root: "notes", path: "a.md", folder: false, line: 7 }]);
+  assert.deepStrictEqual(page.prose.children, before);
+  const tip = page.message.find("explorer-link-tooltip");
+  assert.strictEqual(tip.getAttribute("role"), "tooltip");
+  assert.strictEqual(tip.textContent, failureText);
+  assert.strictEqual(tip.hidden, false, "failure immediately shows the tooltip (including touch)");
+  assert.strictEqual(page.body.find("sr-only").textContent, failureText);
+  for (const node of [inline, row]) {
+    assert(node.classes.has("explorer-link-failed"));
+    assert.strictEqual(node.getAttribute("title"), null);
+    assert.strictEqual(node.getAttribute("aria-describedby"), tip.id);
+  }
+  assert(!page.prose.children.at(-1).classes.has("explorer-link-failed"));
+
+  page.events.pointerout({ target: row, relatedTarget: tip });
+  assert(!tip.hidden, "pointer can move onto the tooltip");
+  page.events.pointerout({ target: tip, relatedTarget: page.prose });
+  assert(tip.hidden);
+  page.events.pointerover({ target: inline, pointerType: "mouse" });
+  assert(!tip.hidden);
+  page.events.pointerout({ target: inline, relatedTarget: page.prose });
+  inline.keyboardFocus = true;
+  page.events.focusin({ target: inline });
+  assert(!tip.hidden);
+  page.events.keydown({ key: "Escape", preventDefault() {}, stopPropagation() {} });
+  assert(tip.hidden);
+  assert(inline.classes.has("explorer-link-failed"), "dismissal must not clear failure state");
+});
+
+test("failure survives a redraw and a pending retry; success restores both original titles", async () => {
+  let finish;
+  const panel = { openAddress: async () => ({ ok: false, message: "Browsing was not allowed." }) };
+  const page = mount(panel);
+  const href = "recall:notes:docs/";
+  const first = page.draw(href);
+  const titles = [first.inline, first.row].map((node) => node.getAttribute("title"));
+  await page.openExplorerLink(first.inline);
+  const { inline, row } = page.draw(href);
+  assert(inline.classes.has("explorer-link-failed") && row.classes.has("explorer-link-failed"));
+  panel.openAddress = () => new Promise((resolve) => { finish = resolve; });
+  const retry = page.openExplorerLink(row);
+  assert(inline.classes.has("explorer-link-failed") && row.classes.has("explorer-link-failed"));
+  finish({ ok: true });
+  await retry;
+  for (const [i, node] of [inline, row].entries()) {
+    assert(!node.classes.has("explorer-link-failed"));
+    assert.strictEqual(node.getAttribute("aria-describedby"), null);
+    assert.strictEqual(node.getAttribute("title"), titles[i]);
+  }
+  assert.strictEqual(page.message.find("explorer-link-tooltip"), undefined);
+});
+
+test("the latest click for an address wins when attempts complete out of order", async () => {
+  const pending = [];
+  const page = mount({ openAddress: () => new Promise((resolve) => pending.push(resolve)) });
+  const { inline, row } = page.draw("recall:notes:a.md");
+  const first = page.openExplorerLink(inline);
+  const second = page.openExplorerLink(row);
+  pending[1]({ ok: true });
+  await second;
+  pending[0]({ ok: false, message: "Old failure" });
+  await first;
+  assert(!inline.classes.has("explorer-link-failed"));
+  assert(!row.classes.has("explorer-link-failed"));
+});
+
+test("a missing panel produces a tooltip rather than throwing", async () => {
+  const page = mount();
+  const { inline } = page.draw("recall:notes:a.md");
+  await page.openExplorerLink(inline);
+  assert.strictEqual(page.message.find("explorer-link-tooltip").textContent, "The file panel is not available here.");
 });

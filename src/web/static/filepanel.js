@@ -1021,26 +1021,29 @@ function tabDropIndex(centers, x) {
         if (explorer.agent !== agent) return { ok: false, reason: "agent" };
         const found = explorer.roots.find((r) => r.kind === "source" && r.id === token) || explorer.roots.find((r) => r.kind === "backend" && (r.id === `backend:${token}` || r.id === token));
         if (found) return { ok: true, rootId: found.id };
-        return { ok: false, reason: explorer.roots.length || explorer.state === "ready" ? "root" : "failed", message: explorer.error };
+        return { ok: false, reason: explorer.roots.length || explorer.state === "ready" ? "root" : "failed" };
       }
       // Show folder `path` of `rootId` for `agent` (a link to a folder, or the parent of a file that is gone). A folder that does not exist
-      // is replaced by its nearest existing parent. `notice` (or, when parents had to be walked up, "<missingName> no longer exists")
-      // stays visible under the bar until the next navigation. Resolves {ok: true, up} (`up`: a parent is shown instead) or
-      // {ok: false, reason: root | agent | declined | protected | failed, message}.
-      async function showFolder(agent, rootId, path, { notice = "", missingName = "" } = {}) {
+      // is replaced by its nearest existing parent. `missingMessage` stays under the bar until the next navigation when the
+      // original file was missing or the folder itself had to be replaced. Resolves {ok: true, up} (`up`: a parent is shown instead) or
+      // {ok: false, reason: agent | declined | protected | missing | failed}.
+      async function showFolder(agent, rootId, path, { fileMissing, missingMessage }) {
         if (!agent || explorer.agent !== agent || !explorer.roots.some((r) => r.id === rootId)) return { ok: false, reason: "agent" };
         let target = normalizePath(path), up = false;
         for (;;) {
-          await loadList(rootId, target, { remember: false });
+          const loading = loadList(rootId, target, { remember: false });
+          const token = explorer.token;
+          await loading;
+          if (token !== explorer.token) return { ok: false, reason: "failed" };
           if (explorer.state === "ready") break;
           const failure = explorer.failure;
-          if (failure?.status === 404 && target) { target = parentPath(target); up = true; continue; }
-          const reason = failure?.code === "declined" ? "declined" : failure?.status === 403 ? "protected" : failure?.status === 404 ? "missing" : "failed";
-          return { ok: false, reason, message: explorer.error };
+          const missing = failure?.status === 404 && failure.code === "not found";
+          if (missing && target) { target = parentPath(target); up = true; continue; }
+          const reason = failure?.code === "declined" ? "declined" : failure?.status === 403 ? "protected" : missing ? "missing" : "failed";
+          return { ok: false, reason };
         }
         record(here());
-        const message = notice || (up && missingName ? t("{name} no longer exists", { name: missingName }) : "");
-        if (message) { explorer.notice = message; renderExplorer(); }
+        if (fileMissing || up) { explorer.notice = missingMessage; renderExplorer(); }
         return { ok: true, up };
       }
       // ---- saved Git projects (state and rules in gitprojects.js; this is only the drawing and the wiring)
@@ -2230,7 +2233,7 @@ function tabDropIndex(centers, x) {
       declined: "Browsing was not allowed.", protected: "This path is protected and cannot be opened.", agent: "These files belong to another agent.",
       panel: "The file panel is not available.", failed: "Could not open this link.",
     };
-    const addressFailure = (reason, values = {}, message = "") => ({ ok: false, reason, message: message || t(ADDRESS_MESSAGES[reason] || ADDRESS_MESSAGES.failed, values) });
+    const addressFailure = (reason, values = {}) => ({ ok: false, reason, message: t(ADDRESS_MESSAGES[reason] || ADDRESS_MESSAGES.failed, values) });
     // The explorer that shows `agent`'s files, made ready for it (the panel opened on its Files tab); a failure result otherwise.
     function addressExplorer(agent) {
       if (!panelEl) return addressFailure("panel");
@@ -2247,8 +2250,8 @@ function tabDropIndex(centers, x) {
     // Open what a chat link names: `{ agent, root, path, folder, line }` (root: a source name or a backend name as written in the link,
     // path: as written, maybe `~/x` or `/x` on a backend, folder: trailing slash, line: integer or null). Resolves to {ok: true} or
     // {ok: false, reason, message}; reason is one of invalid, root, outside, missing, declined, protected, agent, panel, failed and
-    // `message` a short translated text to show next to the link. A file that is gone opens its nearest existing parent in the Explorer
-    // (with the notice there) and answers `missing`. A split pane forwards the request to the page that owns the panel.
+    // `message` a short translated text for the link tooltip. A missing target opens its nearest existing parent in the Explorer
+    // (with a notice there) and answers `missing`. A split pane forwards the request to the page that owns the panel.
     api.openAddress = async (request) => {
       const { agent, root: token, path, folder = false, line = null } = request || {};
       if (typeof agent !== "string" || !agent || typeof token !== "string" || !token || typeof path !== "string") return addressFailure("invalid");
@@ -2263,34 +2266,29 @@ function tabDropIndex(centers, x) {
       setOpen(true);
       try {
         const picked = await explorer.pickRoot(agent, token);
-        if (!picked.ok) return addressFailure(picked.reason, { root: token }, picked.reason === "failed" ? picked.message : "");
+        if (!picked.ok) return addressFailure(picked.reason, { root: token });
+        const fail = (error) => addressFailure(error.code === "declined" ? "declined" : error.status === 403 ? "protected" : "failed");
         let place;
         try { place = await client.resolve(agent, picked.rootId, want.path); } catch (error) {
           if (error.status === 400) return addressFailure(error.reason === "outside" ? "outside" : "invalid");
-          return addressFailure(error.code === "declined" ? "declined" : "failed");
+          return fail(error);
         }
         const rootId = place.root, rel = place.path;
         const name = baseName(rel) || token;
-        const fail = (error) => addressFailure(error.code === "declined" ? "declined" : error.status === 403 ? "protected" : "failed");
-        const showFolder = async (folderPath, options) => {
-          const shown = await explorer.showFolder(agent, rootId, folderPath, options);
-          if (shown.ok) activate("files");
-          return shown;
+        const showFolder = async (folderPath, fileMissing = false) => {
+          const message = t("{name} no longer exists", { name });
+          const shown = await explorer.showFolder(agent, rootId, folderPath, { fileMissing, missingMessage: message });
+          if (shown.ok) {
+            activate("files");
+            if (!fileMissing && !shown.up) return { ok: true };
+          } else if (shown.reason !== "missing") return addressFailure(shown.reason);
+          return { ok: false, reason: "missing", message };
         };
-        if (want.folder || !rel) {
-          const shown = await showFolder(rel);
-          return shown.ok ? { ok: true } : addressFailure(shown.reason);
-        }
+        if (want.folder || !rel) return await showFolder(rel);
         let info;
         try { info = await client.info(agent, rootId, rel); } catch (error) {
-          if (error.status === 404) {
-            const shown = await showFolder(parentPath(rel), { missingName: name });
-            return shown.ok ? addressFailure("missing", {}, t("{name} no longer exists", { name })) : addressFailure(shown.reason);
-          }
-          if (error.status === 400 && error.code === "is a directory") {
-            const shown = await showFolder(rel);
-            return shown.ok ? { ok: true } : addressFailure(shown.reason);
-          }
+          if (error.status === 404 && error.code === "not found") return await showFolder(parentPath(rel), true);
+          if (error.status === 400 && error.code === "is a directory") return await showFolder(rel);
           return fail(error);
         }
         const tab = openCard({ root: rootId, path: rel, name, agent, kind: info.kind, ...(want.line ? { line: want.line } : {}) });

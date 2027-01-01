@@ -103,7 +103,7 @@ this entry on the agent's outbox:
 Agents may write `[label](recall:<root>:<path>)` in a web reply. `<root>` is a file-panel source or a terminal backend name (a source wins over a backend of the same name); `<path>` may start with `~/` or `/` for a backend. A trailing `/` is a folder (shown in the Explorer); `#L<n>` on a file opens it at that line; spaces are written as `<recall:root:a b.md>` or `%20`. Nothing is requested while rendering: the file is checked on click.
 
 - `src/web/static/explorerlinks.js` parses the address into `{ root, path, folder, line }`, decorates the rendered link (inline, accent colour, dashed underline, icon) and draws the footer under the message ("N links in this message", one row per address without the `#L` part, folded when there are more than 3). `renderMarkdown` allows the `recall:` scheme in DOMPurify's URI pattern and nothing else new; `recall:git:...` links (a later phase) show as their label.
-- A click goes to `FilePanel.openAddress({ agent, root, path, folder, line })`, which resolves to `{ ok: true }` or `{ ok: false, reason, message }`; the message shows next to the link. A missing panel shows a notice, never an error.
+- A click goes to `FilePanel.openAddress({ agent, root, path, folder, line })`, which resolves to `{ ok: true }` or `{ ok: false, reason, message }`; a failure marks the inline link and matching footer item red. Its localized tooltip appears on failure and on hover or keyboard focus without moving the text. A successful retry restores the original style and tooltip.
 - Only chat replies make the links clickable. Search excerpts, task briefs, the dream summary, traces, reasoning and the panel's Markdown viewer show the label as plain text. Telegram shows the label plus the address as inline code.
 
 ### Panel side
@@ -111,14 +111,14 @@ Agents may write `[label](recall:<root>:<path>)` in a web reply. `<root>` is a f
 `FilePanel.openAddress({ agent, root, path, folder, line })` is the single entry the chat uses for links agents write
 (`[label](recall:<root>:<path>)`; parsing and rendering are the chat's). `root` is the raw token of the link (a source name, or a
 backend name), `path` as written (a backend path may start with `~/` or `/`), `folder` is true for a trailing slash, `line` an integer or
-null. It resolves to `{ok: true}` or `{ok: false, reason, message}`; `message` is a short translated text for a notice next to the link.
+null. It resolves to `{ok: true}` or `{ok: false, reason, message}`; `message` is a short translated text for the link tooltip.
 Reasons: `invalid`, `root` (unknown location), `outside` (not under the backend's working directory), `missing`, `declined` (the
 approval of a backend was refused), `protected`, `agent` (the panel shows another agent), `panel`, `failed`.
 
 - Nothing is requested before the click. The root is chosen from the agent's roots (source first), the path converted with
-  `GET /api/files/resolve`, then the target is checked with `info`. An ungranted backend goes through the usual approval dialog; a link grants nothing new.
+  `GET /api/files/resolve`, then the target is checked with `info` (file) or `list` (folder). An ungranted backend goes through the usual approval dialog; a link grants nothing new.
 - A file opens as a viewer tab (`openCard`), with `line` marked and scrolled into view in text and code files (a line that does not exist: the file opens at the top). A folder opens in the Explorer as a normal navigation (history entry).
-- A missing file shows its nearest existing parent in the Explorer with the notice "<name> no longer exists" and answers `missing`; a missing folder does the same with the parent and answers `ok`. A file link that names a folder shows the folder.
+- A missing file or folder shows its nearest existing parent in the Explorer with the notice "<name> no longer exists" and answers `missing`. If the file check reports a directory, the Explorer tries to show that folder.
 - A split pane forwards the request (`address-open` / `address-result` messages, validated by `addressRequest`) to the page that owns the panel; in the shared panel the section of the agent is selected.
 - `FilePanel.openFolder(agent, root, path)` is the folder shortcut (same outcome).
 

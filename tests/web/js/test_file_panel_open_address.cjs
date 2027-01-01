@@ -8,9 +8,9 @@ const vm = require("node:vm");
 // and a fake files API (a source `notes`, a backend `atlas` whose workdir is /work).
 const lib = (name) => readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", name), "utf8");
 
-function fakeElement() {
+function fakeElement(created = []) {
   const target = { hidden: true, dataset: {}, style: { removeProperty() {}, setProperty() {} }, children: [], classList: { contains: () => false, toggle() {}, add() {}, remove() {} } };
-  return new Proxy(target, {
+  const node = new Proxy(target, {
     get(obj, key) {
       if (key in obj) return obj[key];
       if (key === "querySelector") return () => fakeElement();
@@ -21,6 +21,8 @@ function fakeElement() {
     },
     set(obj, key, value) { obj[key] = value; return true; },
   });
+  created.push(node);
+  return node;
 }
 
 const ROOTS = [{ id: "notes", label: "notes", kind: "source", open: true, granted: true }, { id: "backend:atlas", label: "atlas", kind: "backend", open: true, granted: true }, { id: "backend:notes", label: "notes", kind: "backend", open: true, granted: true }];
@@ -28,15 +30,16 @@ const ROOTS = [{ id: "notes", label: "notes", kind: "source", open: true, grante
 const FOLDERS = { notes: ["", "docs"], "backend:atlas": ["", "src", "src/deep"] };
 const FILES = { notes: ["docs/a.md", "b.py"], "backend:atlas": ["src/x.py"] };
 
-function load(agentId, { pane = false, splitView = undefined, declined = false, protectedPath = "" } = {}) {
+function load(agentId, { pane = false, splitView = undefined, declined = false, protectedPath = "", unreadablePath = "" } = {}) {
+  const created = [];
   const document = {
     readyState: "complete", documentElement: pane ? Object.assign(fakeElement(), { classList: { contains: (c) => c === "pane", toggle() {}, add() {}, remove() {} } }) : fakeElement(),
-    getElementById: () => fakeElement(), createElement: () => fakeElement(), createElementNS: () => fakeElement(), createTextNode: () => fakeElement(),
+    getElementById: () => fakeElement(), createElement: () => fakeElement(created), createElementNS: () => fakeElement(), createTextNode: () => fakeElement(),
     querySelector: () => fakeElement(), querySelectorAll: () => [], addEventListener() {},
   };
   const urls = [];
   const storage = { getItem: () => null, setItem() {} };
-  const window = { localStorage: storage, sessionStorage: { getItem: () => null, setItem() {} }, matchMedia: () => ({ matches: false }), addEventListener() {}, confirm: () => true };
+  const window = { localStorage: storage, sessionStorage: { getItem: () => null, setItem() {} }, matchMedia: () => ({ matches: false }), addEventListener() {}, confirm: () => !declined };
   const reply = (status, body) => Promise.resolve({ ok: status < 400, status, headers: { get: () => null }, json: () => Promise.resolve(body) });
   const fetch = (url) => {
     const text = decodeURIComponent(String(url));
@@ -53,6 +56,7 @@ function load(agentId, { pane = false, splitView = undefined, declined = false, 
     }
     if (declined && root === "backend:atlas") return reply(403, { error: "approval_required", backend: "atlas" });
     if (protectedPath && p === protectedPath) return reply(403, { error: "protected path" });
+    if (unreadablePath && p === unreadablePath) return reply(404, { error: "cannot list" });
     if (text.startsWith("/api/files/list")) return FOLDERS[root]?.includes(p) ? reply(200, { root, path: p, entries: [], truncated: false }) : reply(404, { error: "not found" });
     if (text.startsWith("/api/files/info")) {
       if (FOLDERS[root]?.includes(p)) return reply(400, { error: "is a directory" });
@@ -66,7 +70,7 @@ function load(agentId, { pane = false, splitView = undefined, declined = false, 
   for (const name of ["gitprojects.js", "gitchanges.js", "gitchangesview.js"]) vm.runInContext(lib(name), context);
   context.module = { exports: {} };
   vm.runInContext(lib("filepanel.js"), context);
-  return { api: context.module.exports, urls };
+  return { api: context.module.exports, urls, notices: () => created.filter((n) => typeof n.className === "string" && n.className.includes("fp-notice")).map((n) => n.textContent) };
 }
 const plain = (value) => JSON.parse(JSON.stringify(value));
 const listed = (page) => page.urls.filter((u) => u.startsWith("/api/files/list")).map((u) => new URLSearchParams(u.split("?")[1]).get("path"));
@@ -94,10 +98,13 @@ test("a backend absolute path under the workdir becomes workdir-relative; one ou
   const page = load("example_agent");
   assert.deepEqual(plain(await open(page, { root: "atlas", path: "/work/src/x.py" })), { ok: true });
   assert.equal(page.api.store.tabs[0].path, "src/x.py");
-  const out = plain(await open(page, { root: "atlas", path: "/etc/passwd" }));
-  assert.equal(out.ok, false);
-  assert.equal(out.reason, "outside");
-  assert.ok(out.message);
+  for (const folder of [false, true]) {
+    const out = await open(page, { root: "atlas", path: "/outside/example", folder });
+    assert.equal(out.ok, false);
+    assert.equal(out.reason, "outside");
+    assert.ok(out.message);
+  }
+  assert(!page.urls.some((url) => /\/api\/files\/(list|info).*outside/.test(url)));
 });
 
 test("a folder opens in the Explorer, with a trailing-slash-free path, and records no tab", async () => {
@@ -107,10 +114,12 @@ test("a folder opens in the Explorer, with a trailing-slash-free path, and recor
   assert.equal(listed(page).pop(), "docs");
 });
 
-test("a missing folder shows the nearest existing parent and still succeeds", async () => {
+test("a missing folder shows the nearest existing parent with a notice and answers `missing`", async () => {
   const page = load("example_agent");
-  assert.deepEqual(plain(await open(page, { root: "atlas", path: "src/deep/gone/more", folder: true })), { ok: true });
-  assert.equal(listed(page).pop(), "src/deep");
+  const out = plain(await open(page, { root: "atlas", path: "src/deep/gone/more/", folder: true }));
+  assert.deepEqual(out, { ok: false, reason: "missing", message: "more no longer exists" });
+  assert.deepEqual(listed(page).slice(-3), ["src/deep/gone/more", "src/deep/gone", "src/deep"]);
+  assert.equal(page.notices().at(-1), out.message);
 });
 
 test("a missing file opens its parent folder and answers `missing` with the notice text", async () => {
@@ -120,6 +129,7 @@ test("a missing file opens its parent folder and answers `missing` with the noti
   assert.equal(out.reason, "missing");
   assert.equal(out.message, "gone.md no longer exists");
   assert.equal(listed(page).pop(), "docs");
+  assert.equal(page.notices().at(-1), out.message);
   assert.equal(page.api.store.tabs.length, 0);
 });
 
@@ -143,6 +153,32 @@ test("a protected path is refused with its reason and opens nothing", async () =
   const out = plain(await open(page));
   assert.equal(out.reason, "protected");
   assert.equal(page.api.store.tabs.length, 0);
+});
+
+test("protected folders and denied browsing do not fall back or write a grant", async () => {
+  const page = load("example_agent", { protectedPath: "docs/hidden" });
+  assert.deepEqual(plain(await open(page, { path: "docs/hidden/", folder: true })), {
+    ok: false, reason: "protected", message: "This path is protected and cannot be opened.",
+  });
+  assert.deepEqual(listed(page).slice(-1), ["docs/hidden"]);
+  assert.deepEqual(page.notices(), []);
+  const denied = load("example_agent", { declined: true });
+  for (const folder of [false, true]) {
+    assert.deepEqual(plain(await open(denied, { root: "atlas", path: "src/x.py", folder })), {
+      ok: false, reason: "declined", message: "Browsing was not allowed.",
+    });
+  }
+  assert(!denied.urls.some((url) => url.startsWith("/api/files/grant")));
+  assert.equal(denied.api.store.tabs.length, 0);
+});
+
+test("an unreadable folder is not mistaken for a missing folder", async () => {
+  const page = load("example_agent", { unreadablePath: "src/deep" });
+  assert.deepEqual(plain(await open(page, { root: "atlas", path: "src/deep/", folder: true })), {
+    ok: false, reason: "failed", message: "Could not open this link.",
+  });
+  assert.deepEqual(listed(page).slice(-1), ["src/deep"]);
+  assert.deepEqual(page.notices(), []);
 });
 
 test("a split pane forwards the request to the owner and returns its answer", async () => {

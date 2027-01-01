@@ -2400,10 +2400,8 @@ html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; 
 /* explorer links in chat (style B): inline, same font as the text, accent colour, dashed underline (solid on hover) */
 a.explorer-link { color: var(--accent); text-decoration: underline dashed; text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: pointer; }
 a.explorer-link:hover, a.explorer-link:focus-visible { color: var(--accent-strong); text-decoration-style: solid; }
-a.explorer-link.explorer-link-failed { color: var(--danger); }
 .explorer-link-icon { display: inline-block; vertical-align: -.15em; margin-right: .25em; line-height: 0; }
 .explorer-link-icon .icon { width: 1em; height: 1em; stroke-width: 2; }
-.explorer-link-notice { display: block; margin: 2px 0 6px; font-size: .8125rem; color: var(--danger); }
 .explorer-links-footer { margin: 6px 0 2px; font-size: .8125rem; color: var(--muted); }
 .explorer-links-footer[hidden] { display: none; }
 .explorer-links-head { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px; border: 0; background: none; color: var(--muted); font: inherit; }
@@ -2418,3 +2416,10 @@ button.explorer-links-head[aria-expanded="false"] .icon { transform: rotate(-90d
 .explorer-links-name { flex-shrink: 0; }
 .explorer-links-address { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .75rem; }
 @media (prefers-reduced-motion: reduce) { button.explorer-links-head .icon { transition: none; } }
+
+/* Failed links keep their place in the sentence; their explanation floats above the chat's scroll area. */
+a.explorer-link.explorer-link-failed,
+.explorer-links-item.explorer-link-failed,
+.explorer-links-item.explorer-link-failed :is(.icon, .explorer-links-address) { color: var(--danger); }
+.explorer-link-tooltip { position: fixed; z-index: 60; width: max-content; max-width: min(320px, calc(100vw - 16px)); box-sizing: border-box; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--raised); color: var(--text); box-shadow: var(--shadow); font: .8125rem/1.4 var(--sans); overflow-wrap: anywhere; }
+.explorer-link-tooltip[hidden] { display: none; }
