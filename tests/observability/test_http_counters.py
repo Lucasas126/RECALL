@@ -374,6 +374,7 @@ EXPECTED_GROUPS = {
     "/api/events/chats": RouteGroup.CHATS,
     "/api/me/avatar": RouteGroup.ACCOUNT,
     "/api/model-profiles": RouteGroup.MODELS,
+    "/api/task-complexity-models": RouteGroup.MODELS,
     "/api/model-profiles/active": RouteGroup.MODELS,
     "/api/models": RouteGroup.MODELS,
     "/api/models/catalog": RouteGroup.MODELS,
