@@ -23,6 +23,7 @@ chat_config:
   reasoning_effort: medium           # minimal | low | medium | high | xhigh | max
   reasoning_tokens: 20               # optional reasoning budget
   model: null                        # optional default chat model, e.g. claude_subscription:sonnet (see models and providers)
+  use_task_complexity: false         # opt into worker models for incoming named delegation
   associative_memory: llm            # off | llm | question_only (see memory)
   associative_execution: parallel    # parallel | sequential
   keep_reasoning_in_memory: true     # store the thinking in context/history
@@ -109,7 +110,9 @@ than `web` are refused. The timeout overrides the global default when set; paral
 `delegation.targets` is a list of `{agent: <id>, remember: <bool>}` entries (default `[]`, at most 20, no duplicates, never the agent itself). Each `agent` must be
 another agent of the same user: saving through the web app, the API or the admin CLI refuses unknown ones, `agent check` warns about them,
 and renaming or deleting an agent rewrites (renames) or drops it in the other agents' lists. `task_start(agent=...)` only accepts a listed agent; the task runs
-as that agent (its own SOUL and settings, its tool groups intersected with the grant) and the worker chat is stored under it. `remember: false` (default) keeps the
+as that agent (its own SOUL and settings, its tool groups intersected with the grant) and the worker chat is stored under it. The target's
+`chat_config.use_task_complexity` (default `false`) routes only incoming named delegation through the active profile's worker models.
+See [handing a task to another agent](../user-guide/delegation.md#handing-a-task-to-another-agent) for model selection and fallback. `remember: false` (default) keeps the
 task excluded from learning with memory writes blocked; `remember: true` makes it a hidden but ordinary chat the target's Dream may review, and the target keeps
 its own `memory_read`/`memory_edit`/`self` tools (not `soul_edit`/`skill_manage`). A `remember` task is refused while the target is replying elsewhere.
 

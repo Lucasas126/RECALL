@@ -70,10 +70,15 @@ with `task_start(agent="<id>")`. It is opt-in and explicit:
   in the agent editor (Tools tab, **Delegation** section, shown while the Delegate group is ticked) or in the yaml
   ([reference](../reference/agent-yaml.md#delegation)). A target must be another agent of the same user; there is no way to name another user's agent.
   If a target is renamed or deleted, the lists that name it follow (renamed) or drop it (deleted).
-- **It runs as that agent.** Its own SOUL, model, provider and settings; `instructions` and `model` are ignored. It sees `goal` and `context`
+- **It runs as that agent.** Its own SOUL and settings; `instructions` and `model` are ignored. It sees `goal` and `context`
   as a message that starts with `Task from <agent name> (<user>)`, and nothing else of the launching chat. Its tool groups are the ones the
   launcher grants in `tools` (only `web`) **that the target has itself**; the terminal only on backends both agents have, under the target's approval rules.
   MCP services are never available to a task.
+- **Model selection.** By default the target keeps its normal effective model, even if the caller supplies `complexity`. To opt in,
+  turn on **Use task complexity to select the model** in the target's **Model and reasoning** settings (`chat_config.use_task_complexity`).
+  The editor shows the effective models for low, medium and high using the saved settings. An omitted difficulty means medium; if the
+  selected worker role has no model, it falls back to `worker_medium`, then to the target's normal effective model. The selected model
+  is pinned when the task is created. This does not affect direct chats, fresh workers, automations or dreams.
 - **Where it lives.** The hidden worker chat is stored under the **target** agent (not the launcher) and the task card, the approval
   attribution and the Telegram status line show the target's name instead of "ephemeral".
 - **Memory.** By default the task is excluded from learning and the target cannot write memory, like a fresh worker. With **Can write its own memory**

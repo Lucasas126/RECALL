@@ -41,7 +41,7 @@ def agent_defaults(
         "chat_config": _specs(ChatConfig, (
             "stream", "has_memory", "reasoning", "reasoning_effort", "reasoning_tokens", "keep_reasoning_in_memory",
             "max_tool_hops", "tools", "associative_memory", "associative_execution",
-            "model", "recall_knowledge",
+            "model", "recall_knowledge", "use_task_complexity",
         )),
         "dream": _specs(DreamConfig, (
             "every_hours", "daily_at", "cron", "every_chats", "every_messages", "model", "reasoning_effort", "max_tokens",

@@ -107,8 +107,9 @@ def delegate_notice(config: ResolvedAgent) -> str | None:
     limits = task_limits(delegation)
     grantable = [group for group in delegation.allowed_groups if group in (config.tool_groups or ())]
     agents = (
-        "\n\nExisting agents you may hand a task to with `agent` (they keep their own personality, model and settings; "
-        "give them everything in `goal` and `context`, they cannot see this chat): "
+        "\n\nExisting agents you may hand a task to with `agent` (they keep their own personality and settings; "
+        "use `complexity` to describe the task, but it affects the model only if the target opted in; do not set `model`. "
+        "Give them everything in `goal` and `context`, they cannot see this chat): "
         + ", ".join(f"{t.agent}{' (writes its own memory)' if t.remember else ''}" for t in delegation.targets) + "."
         if delegation.targets else ""
     )
@@ -153,8 +154,9 @@ def _task_start_description(
 ) -> str:
     agents = (
         f" `agent` hands the task to one of the user's existing agents ({', '.join(targets)}) instead of a fresh worker: it "
-        "keeps its own personality, model and settings (`instructions`, `complexity` and `model` are ignored), sees `goal` and `context` "
-        "as a message from you, and gets only the groups in `tools` that it has itself."
+        "keeps its own personality and settings (`instructions` and `model` are ignored), sees `goal` and `context` "
+        "as a message from you, and gets only the groups in `tools` that it has itself. It keeps its usual model unless "
+        "it opted into `complexity` routing and the active profile resolves a worker model."
         if targets else ""
     )
     return _task_start_base(limits, grantable, backends) + agents
@@ -214,8 +216,8 @@ def build_delegate_tools(config: ResolvedAgent) -> list[Callable[..., str]]:
         instructions: Annotated[str, "the worker's system prompt: role, method, output format"] = "",
         tools: Annotated[Optional[list[str]], "tool groups to grant the worker; none by default"] = None,
         backends: Annotated[Optional[list[str]], "terminal backends to grant the worker (it then gets the terminal tools); every command it runs needs the user's approval; none by default"] = None,
-        complexity: Annotated[str, "difficulty of the task for a fresh worker: low, medium or high; picks the model the user set for that level; empty = medium; ignored with agent (that agent keeps its own model)"] = "",
-        model: Annotated[str, "exact model for the worker; set it ONLY when the user explicitly asked for a specific model for this task, otherwise use complexity; not together with complexity"] = "",
+        complexity: Annotated[str, "task difficulty: low, medium or high; empty = medium; selects a profile worker model for fresh workers and named targets that opted in"] = "",
+        model: Annotated[str, "exact model for the worker; set it ONLY when the user explicitly asked for a specific model for this task, otherwise use complexity; fresh workers only; not together with complexity"] = "",
         timeout_s: Annotated[int, "seconds before the task is stopped; 0 = the default limit"] = 0,
         max_tokens: Annotated[int, "optional cap of input + output tokens for this task; 0 = none (or the configured cap, which it can only lower)"] = 0,
         wait: Annotated[bool, "block until the worker ends and return its result; default: return the id at once"] = False,

@@ -752,6 +752,11 @@ def create_app(
     def list_agent_configs(user_id: str = Depends(current_user)):
         return service.list_agent_configs(user_id)
 
+    @app.get("/api/task-complexity-models")
+    def task_complexity_models(agent_id: str = "", user_id: str = Depends(current_user)):
+        owner = service.agent_owner(user_id, agent_id) if agent_id else user_id
+        return service.task_complexity_models(owner, agent_id)
+
     @app.get("/api/agents/defaults")
     def get_agent_defaults(user_id: str = Depends(current_user)):
         return service.agent_defaults(user_id)
