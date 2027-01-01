@@ -920,6 +920,7 @@ class ChatConfig(BaseModel):
     # the agent's default chat model (`<provider>:<model>` or a bare id of the main provider); None follows the
     # user's default. A model chosen inside a chat still wins over it.
     model: Optional[str] = Field(default=None, strict=True, min_length=1, max_length=256)
+    use_task_complexity: bool = Field(default=False, strict=True)  # incoming named delegation only
     # the built-in, read-only `recall` skill (how RECALL works): listed in the prompt and readable with skill_view
     recall_knowledge: bool = True
 

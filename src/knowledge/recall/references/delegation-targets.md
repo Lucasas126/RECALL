@@ -13,8 +13,11 @@ Besides fresh workers you can hand a task to another agent of the same user with
 
 ## How the target works
 
-- It is that agent: its own SOUL, model, provider and settings. `instructions` and `model` are ignored; write what it needs in
+- It is that agent: its own SOUL and settings. `instructions` and `model` are ignored; write what it needs in
   `goal` and `context`. Its message starts with `Task from <your name> (<user>)` and it sees nothing else of your chat.
+- It normally uses its usual effective model. If the target enables `chat_config.use_task_complexity` (Model and reasoning),
+  `complexity` selects its incoming task model from the active profile: the matching worker role (omitted means medium),
+  then `worker_medium`, then its normal model. The choice is pinned at creation and does not change direct chats or automations.
 - Tools: only the groups you grant in `tools` that the target has itself. Terminal: only backends both of you have, under
   its own approval rules; its approval cards show in your chat, attributed to the task. No MCP.
 - Its worker chat is hidden and stored under the target agent. Cards and Telegram lines show its name.

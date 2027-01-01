@@ -105,7 +105,7 @@ from src.service.dream import (
     STATUS_EMOJI, STATUS_SUMMARY_CHARS, DreamDependencies, DreamManager, format_local_time, md_escape,
     parse_dream_command, summary_block,
 )
-from src.agent.toolsets.delegate import TaskError
+from src.agent.toolsets.delegate import COMPLEXITIES, TaskError
 from src.service.agent_admin import AgentAdmin
 from src.service.agent_permissions import AgentPermissions
 from src.service.tasks import FINAL_STATES, TaskManager
@@ -2046,25 +2046,35 @@ class ChatService:
 
     @staticmethod
     def _worker_model(profiles: ModelProfiles, complexity: str) -> str | None:
-        """The model of the active profile for a fresh worker: its level's role, else the medium one."""
+        """The active profile's worker model for this complexity, else the medium one."""
         return profiles.model_for(f"worker_{complexity}") or profiles.model_for("worker_medium")  # type: ignore[arg-type]
 
     def worker_profile_model(self, user_id: str, complexity: str) -> str | None:
         """The active profile's model for a fresh worker of this complexity (empty = medium), None if it sets none."""
         return self._worker_model(self._profiles_for(self._user(user_id)), complexity or "medium")
 
+    def task_complexity_models(self, user_id: str, agent_id: str = "") -> dict[str, str]:
+        """Preview the saved effective routing for a target, or the defaults for a new agent."""
+        user = self._owned_agent(user_id, agent_id) if agent_id else self._user(user_id)
+        profiles = self._profiles_for(user)
+        if agent_id:
+            default = self._chat_defaults(user, self._agent_config(user_id, agent_id), profiles).chat
+        else:
+            default = profiles.model_for("chat") or user_models(user, self._preferences).chat
+        return {tier: self._worker_model(profiles, tier) or default for tier in COMPLEXITIES}
+
     def _snapshot_task_profile(
         self, user_id: str, agent_id: str, conversations: ConversationsSource, chat_id: str, *, worker: str | None,
-        inherited: ChatModel | None = None,
+        inherited: ChatModel | None = None, pin_default: bool = False,
     ) -> None:
-        """Pin a profile-derived task model so switching profiles cannot reroute it."""
+        """Pin the task model selected by the profile, or the normal default if requested."""
         user = self._user(user_id)
         profiles = self._profiles_for(user)
         model = self._worker_model(profiles, worker) if worker else None
         if model is None and inherited is not None:
             conversations.set_model(chat_id, inherited.id, zdr=inherited.zdr, main=inherited.provider)
             return
-        if model is None and profiles.affects_runtime:
+        if model is None and (profiles.affects_runtime or pin_default):
             model = self._chat_defaults(user, self._agent_config(user_id, agent_id), profiles).chat
         if model is not None:
             # Qualify a bare default so a later change of the main provider cannot reroute this task.

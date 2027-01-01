@@ -187,7 +187,9 @@ class AgentStore:
             old_path = self.path_for(user_id, agent_id)
             keep_style = "avatar_style" not in config.model_fields_set
             keep_hidden = "hidden" not in config.model_fields_set
-            if config.level is None or config.approval_rules is None or keep_style or keep_hidden:
+            # Remove omission preservation one release after the agent editor ships this field.
+            keep_complexity = "use_task_complexity" not in config.chat_config.model_fields_set
+            if config.level is None or config.approval_rules is None or keep_style or keep_hidden or keep_complexity:
                 # callers that do not know these fields (the web form) must not drop the stored level, the approval
                 # rules (hand-written ones and the ones learned from approval cards) or the picture style;
                 # `approval_rules: {rules: []}` clears
@@ -197,6 +199,9 @@ class AgentStore:
                     "approval_rules": stored.approval_rules if config.approval_rules is None else config.approval_rules,
                     "avatar_style": stored.avatar_style if keep_style else config.avatar_style,
                     "hidden": stored.hidden if keep_hidden else config.hidden,
+                    "chat_config": config.chat_config.model_copy(update={
+                        "use_task_complexity": stored.chat_config.use_task_complexity,
+                    }) if keep_complexity else config.chat_config,
                 })
             self._check_level(user, config)
             renamed = config.id != agent_id

@@ -1210,6 +1210,8 @@ function translateInterface() {
     ["agent-description-hint", "Optional. Shown in the agent list; not sent to the agent's chat model. The Telegram orchestrator reads it to pick agents: one or two sentences, what topics should this agent answer?"],
     ["agent-prompt-label", "Personality (SOUL.md)"], ["agent-behavior-label", "Chat behavior"],
     ["agent-identity-legend", "Identity"], ["agent-model-legend", "Model and reasoning"],
+    ["agent-use-task-complexity-label", "Use task complexity to select the model"],
+    ["agent-task-complexity-hint", "Only for tasks delegated to this agent. Uses the active profile's worker models when available."],
     ["agent-effort-hint", "How much the model thinks before answering. Models without effort levels ignore it."],
     ["agent-reasoning-hint", "Asks models that support it to reason before answering."],
     ["agent-keep-reasoning-hint", "Keeps the model's reasoning in the saved conversation instead of dropping it."],
@@ -1387,6 +1389,7 @@ function translateInterface() {
   $("new-disposable-chat").title = tr("New disposable chat");
   $("new-disposable-chat").setAttribute("aria-label", tr("New disposable chat"));
   renderUsageProfiles();
+  if (!$("agent-editor").hidden) refreshTaskComplexityPreview();
   if (!$("settings-section-models").hidden && $("settings-dialog").open) renderProfileSettings();
   renderShowHiddenButton();
   syncNavToggles();
@@ -2600,6 +2603,29 @@ $("agent-open-chat").addEventListener("click", async () => {
   if (state.agentId === agentId && state.chatId) SplitView.showInFocusedPane?.(agentId, state.chatId);
 });
 
+let taskComplexityPreviewRequest = 0;
+async function refreshTaskComplexityPreview() {
+  const request = ++taskComplexityPreviewRequest;
+  const session = state.session;
+  const checkbox = $("agent-use-task-complexity");
+  const preview = $("agent-task-complexity-models");
+  preview.hidden = !checkbox.checked;
+  preview.textContent = "";
+  if (preview.hidden) return;
+  preview.textContent = tr("Loading effective task models…");
+  const id = state.agentForm.originalId;
+  const current = () => request === taskComplexityPreviewRequest && session === state.session && checkbox.checked;
+  try {
+    const models = await api(`/api/task-complexity-models${id ? `?agent_id=${encodeURIComponent(id)}` : ""}`, { cache: "no-store" });
+    if (!current()) return;
+    preview.textContent = ["low", "medium", "high"].map((tier) => `${profileRoleName(`worker_${tier}`)}: ${models[tier]}`).join(" · ");
+  } catch {
+    if (current()) preview.textContent = tr("Effective task models are unavailable.");
+  }
+}
+
+$("agent-use-task-complexity").addEventListener("change", refreshTaskComplexityPreview);
+
 function fillAgentForm(agent) {
   const config = agent.chat_config;
   $("agent-form-title").textContent = tr(state.agentForm.originalId ? "Edit agent" : "New agent");
@@ -2624,6 +2650,8 @@ function fillAgentForm(agent) {
   $("agent-prompt-field").hidden = Boolean(state.agentForm.originalId);
   for (const name of DREAM_PANELS) $(`agent-tab-${name}`).hidden = !state.agentForm.originalId;
   $("agent-model").value = config.model ?? "";
+  $("agent-use-task-complexity").checked = config.use_task_complexity === true;
+  refreshTaskComplexityPreview();
   $("agent-stream").checked = config.stream;
   $("agent-memory").checked = config.has_memory;
   $("agent-reasoning").checked = config.reasoning;
@@ -3547,6 +3575,7 @@ function agentFormBody() {
     }),
     chat_config: {
       model: $("agent-model").value.trim() || null,  // null follows the user's default model
+      use_task_complexity: $("agent-use-task-complexity").checked,
       stream: $("agent-stream").checked,
       has_memory: $("agent-memory").checked,
       reasoning: $("agent-reasoning").checked,
@@ -14567,6 +14596,7 @@ registerRow("agent-delegation-model", {
   getDefault: () => agentDefault("delegation.default_model"), describe: () => tr("the model of the chat"),
   read: () => $("agent-delegation-model").value.trim() || null, write: (value) => { $("agent-delegation-model").value = value ?? ""; },
 });
+checkboxRow("agent-use-task-complexity", chatDefault("use_task_complexity"), refreshTaskComplexityPreview);
 selectRow("agent-effort", chatDefault("reasoning_effort"));
 checkboxRow("agent-reasoning", chatDefault("reasoning"));
 checkboxRow("agent-keep-reasoning", chatDefault("keep_reasoning_in_memory"));
@@ -14994,6 +15024,7 @@ async function requestModelProfiles(method = "GET", body) {
     if (!current()) return;
     const dirty = profileDraftChanged();
     profileUi.config = config;
+    if (writing && !$("agent-editor").hidden) refreshTaskComplexityPreview();
     if ($("settings-dialog").open && (profileUi.draft || !$("settings-section-models").hidden) && (method === "PUT" || !dirty)) setProfileDraft(config);
     else if (method === "PATCH" && profileUi.draft) profileUi.draft.active = config.active;  // activation is saved at once; edits stay unsaved
     if (writing) {

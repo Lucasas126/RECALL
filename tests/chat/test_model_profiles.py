@@ -137,13 +137,28 @@ class ModelProfileServiceTests(ModelFixture):
         parent = RunContext("user-one", "agent-one", self.chat, Mock(), Mock())
         worker = self.service.tasks._create_child_chat(parent, "worker_medium", [], "", "")
         target = self.service.tasks._create_child_chat(
-            parent, "target", [], "", "", target={"id": "agent-two", "remember": False},
+            parent, "target", [], "", "", target={"id": "agent-two", "remember": False}, complexity="medium",
         )
         explicit = self.service.tasks._create_child_chat(parent, "explicit", [], "", "vendor/default")
         self.save(profiles=[{"id": "other", "name": "Other"}], active="other", follow=["chat", "worker_medium"])
         self.assertEqual(self.models(worker)["model"]["id"], OTHER_MODEL)
         self.assertEqual(self.models(explicit)["model"]["id"], "vendor/default")
         self.assertEqual(self.service.get_chat_models("user-one", "agent-two", target)["model"]["id"], CHAT_MODEL)
+
+    def test_opted_in_named_task_snapshots_its_tier_or_normal_model(self) -> None:
+        parent = RunContext("user-one", "agent-one", self.chat, Mock(), Mock())
+        target = {"id": "agent-two", "remember": False, "use_task_complexity": True}
+        create = self.service.tasks._create_child_chat
+        fallback = create(parent, "fallback", [], "", "", target=target, default_model=CHAT_MODEL)
+        self.save(fixed={"chat": CHAT_MODEL, "worker_medium": OTHER_MODEL}, follow=[])
+        routed = create(parent, "routed", [], "", "vendor/default", target=target, complexity="high")
+        omitted = create(parent, "omitted", [], "", "", target=target)
+        self.save(fixed={"chat": CHAT_MODEL, "worker_medium": CHAT_MODEL}, follow=[])
+        for chat, expected in ((fallback, "openrouter:vendor/default"), (routed, OTHER_MODEL), (omitted, OTHER_MODEL)):
+            with self.subTest(chat=chat):
+                model = self.service.get_chat_models("user-one", "agent-two", chat)["model"]
+                self.assertEqual(model["id"], expected)
+                self.assertTrue(model["zdr"])
 
     def test_worker_complexity_resolution_and_pinning(self) -> None:
         low = "openrouter:vendor/low"
@@ -350,6 +365,13 @@ class ModelProfileAuxiliaryTests(unittest.TestCase):
 
     def test_personal_profile_does_not_route_shared_agent_calls(self) -> None:
         space = self.user.model_copy(update={"kind": "space", "id": "space-00000000", "billing_user": self.user.id})
+        (self.service._preferences.root / space.id).mkdir()
         with patch.object(self.service._model_profiles, "get", side_effect=AssertionError("must not consult personal profiles")):
             self.assertIsNone(self.service._profiles_for(space).model_for("approval_explain"))
             self.assertIsNone(self.service._profiles_for(space).chat_for("test-agent", None))
+            agent = AgentConfig(id="test-agent", name="Test", chat_config={"use_task_complexity": True})
+            with patch.object(self.service, "_owned_agent", return_value=space), patch.object(
+                self.service, "_agent_config", return_value=agent,
+            ):
+                preview = self.service.task_complexity_models(space.id, "test-agent")
+                self.assertEqual(preview, dict.fromkeys(("low", "medium", "high"), space.models.chat))

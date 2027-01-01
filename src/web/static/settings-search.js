@@ -302,6 +302,7 @@ const KIND_FACTOR = { field: 1, group: 1.25, tab: 0.7 };
     "agent-level": "permission role privilege access max level permiso rol privilegio acceso nivel",
     // agent: model and behaviour
     "agent-model": "llm engine default override chat modelo motor por defecto sustituir",
+    "agent-use-task-complexity": "delegation worker profile low medium high delegación trabajador perfil baja media alta",
     "agent-effort": "thinking low medium high effort reasoning level pensamiento bajo medio alto esfuerzo razonamiento nivel",
     "agent-reasoning": "thinking chain thought think reasoning model razonamiento pensamiento cadena pensar",
     "agent-keep-reasoning": "remember thoughts history thinking memory recordar pensamientos historial razonamiento memoria",

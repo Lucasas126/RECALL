@@ -13,6 +13,7 @@ from tests.tasks.test_subagents import LIMITS, SubagentFixture, mark
 from src.agent.agent import Agent
 from src.agent.profile import AgentProfile
 from src.agent.toolsets.delegate import TaskError, build_delegate_tools, delegate_notice
+from src.config.model_profiles import ModelProfiles
 from src.config.models import (
     AgentConfig, AgentDelegationConfig, AgentTerminalBackend, AgentTerminalConfig, ChatConfig, DelegationTarget,
     ModelsConfig, ResolvedAgent,
@@ -34,6 +35,7 @@ class AgentTargetFixture(SubagentFixture):
 
     groups = ["delegate", "web"]
     target_groups = ["web", "memory_read", "memory_edit", "self"]
+    use_task_complexity = False
     target_terminal: AgentTerminalConfig | None = None
     parent_terminal: AgentTerminalConfig | None = None
 
@@ -48,7 +50,9 @@ class AgentTargetFixture(SubagentFixture):
     def _agent_config_for(self, user: str, agent: str) -> AgentConfig:
         groups = self.target_groups if agent == "agent-two" else self.groups
         return AgentConfig(
-            id=agent, name=f"Name of {agent}", chat_config=ChatConfig(tools=True, tool_groups=list(groups)),
+            id=agent, name=f"Name of {agent}", chat_config=ChatConfig(
+                tools=True, tool_groups=list(groups), use_task_complexity=agent == "agent-two" and self.use_task_complexity,
+            ),
             terminal=self.target_terminal if agent == "agent-two" else self.parent_terminal,
             delegation=(
                 AgentDelegationConfig(targets=[DelegationTarget(agent="agent-one")])
@@ -217,6 +221,23 @@ class RunAsTheTargetTests(AgentTargetFixture):
         self.sources[("user-one", "agent-one")].set_model(self.chat, "llama3", main="ollama")
         record = self.finish(self.to_agent(model="other-model"))
         self.assertIsNone(self.sources[("user-one", "agent-two")].model_selection(record["child"]["chat_id"]))
+
+    def test_opt_in_routes_only_incoming_tasks_without_changing_identity_or_grants(self) -> None:
+        self.target_groups = ["memory_read"]
+        self.service.save_model_profiles("user-one", ModelProfiles(fixed={"worker_high": "ollama:routed", "worker_medium": "ollama:routed"}))
+        before = self.finish(self.to_agent(complexity="high"))
+        self.assertNotEqual(before["model"], "ollama:routed")
+        self.use_task_complexity = True
+        record = self.finish(self.to_agent(complexity="high", groups=["web"]))
+        self.assertEqual(record["status"], "done")
+        self.assertEqual(record["model"], "ollama:routed")
+        self.assertEqual(record["child"]["agent_id"], "agent-two")
+        self.assertEqual(record["grant"]["groups"], [])
+        self.assertIn("SOUL OF agent-two", self.target_calls[-1][0])
+        direct = self.parent_of("agent-two")
+        self.assertEqual(self.service.get_chat_models("user-one", "agent-two", direct.chat_id)["model_source"], "user")
+        automation = self.finish(self.manager.launch_unattended("user-one", "agent-two", "A report", trigger="automation"))
+        self.assertNotEqual(automation["model"], "ollama:routed")
 
     def test_the_groups_are_the_grant_intersected_with_the_targets_own(self) -> None:
         self.target_groups = ["memory_read"]  # no web
@@ -459,7 +480,7 @@ class ComplexityArgumentTests(unittest.TestCase):
         props = build_delegate_tools(self.config)[0].tool_spec["function"]["parameters"]["properties"]
         self.assertEqual(props["complexity"]["enum"], ["", "low", "medium", "high"])
         self.assertIn("ONLY when the user explicitly asked", props["model"]["description"])
-        self.assertIn("ignored with agent", props["complexity"]["description"])
+        self.assertIn("opted in", props["complexity"]["description"])
 
     def test_both_arguments_are_refused(self) -> None:
         self.assertEqual(self.call(complexity="low", model="ollama:x"), "error: use either complexity or model, not both")

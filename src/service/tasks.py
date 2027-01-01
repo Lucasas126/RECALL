@@ -1096,6 +1096,7 @@ class TaskManager:
         return {
             "id": config.id, "name": config.name, "groups": groups, "backends": backends, "remember": allowed[agent_id],
             "backend_configs": defined, "level": effective_agent_level(config, service._user(parent.user_id)),
+            "use_task_complexity": chat.use_task_complexity,
         }
 
     def _agent_level(self, user_id: str, agent_id: str) -> Level:
@@ -1195,8 +1196,13 @@ class TaskManager:
         )
         chat_id = conversations.create(origin=_CHILD_ORIGIN, task=mark)
         try:
-            if target is not None:  # an existing agent uses its own chat model, not the fresh-worker role
-                service._snapshot_task_profile(parent.user_id, owner_agent, conversations, chat_id, worker=None)
+            if target is not None:
+                # A named target never uses the launcher's explicit model, defaults or chat override.
+                use_complexity = target.get("use_task_complexity", False)
+                service._snapshot_task_profile(
+                    parent.user_id, owner_agent, conversations, chat_id,
+                    worker=(complexity or "medium") if use_complexity else None, pin_default=use_complexity,
+                )
                 return chat_id
             tier = complexity or "medium"
             if model.strip():  # an explicit model of the launcher
