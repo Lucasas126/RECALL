@@ -54,6 +54,7 @@ Paths are relative to the repository root. In Docker the same tree sits under `/
 | `src/web/static/app.js` | browser UI logic |
 | `src/web/static/index.html` | browser UI markup |
 | `src/web/static/style.css` | browser UI styles |
+| `src/web/static/filepanel.js` | File Explorer and document previews; HTML is sandboxed and shows that JavaScript is disabled |
 | `src/telegram/bot.py` | Telegram handlers, commands, settings panel, approvals buttons |
 
 ## Configuration (`src/config/`)
