@@ -394,6 +394,7 @@ EXPECTED_GROUPS = {
     "/api/tool-groups": RouteGroup.AGENTS,
     "/api/version": RouteGroup.VERSION,
     "/apple-touch-icon.png": RouteGroup.PAGE,
+    "/health": RouteGroup.OTHER,  # Only the GET bypasses instrumentation.
     "/docs": RouteGroup.OTHER,
     "/docs/oauth2-redirect": RouteGroup.OTHER,
     "/favicon.ico": RouteGroup.PAGE,
@@ -414,6 +415,45 @@ def real_routes(routes):
             yield route
 
 
+class RealAppHealthTests(unittest.TestCase):
+    def setUp(self):
+        from unittest.mock import MagicMock
+
+        from src.web.app import create_app
+
+        self.rec = Recorder()
+        self.runtime = MagicMock(run_id=RUN)
+        self.runtime.record.side_effect = self.rec.record
+        app = create_app(MagicMock(), dream_scheduler=False, observability=self.runtime)
+        self.client = TestClient(app, follow_redirects=False)
+        self.addCleanup(self.client.close)
+
+    def test_public_health_is_plain_ok_and_unmeasured(self):
+        response = self.client.get("/health")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, b"OK")
+        self.assertEqual(response.headers["content-type"], "text/plain; charset=utf-8")
+        self.assertEqual(self.rec.samples, [])
+        self.runtime.replies.session_key.assert_not_called()
+        self.runtime.replies.request_finished.assert_not_called()
+
+    def test_other_methods_and_paths_are_still_measured(self):
+        for method, path, status, group in (
+            ("GET", "/", 200, RouteGroup.PAGE),
+            ("POST", "/health", 405, RouteGroup.OTHER),
+            ("HEAD", "/health", 405, RouteGroup.OTHER),
+            ("GET", "/health/", 307, RouteGroup.OTHER),
+            ("GET", "/health/extra", 404, RouteGroup.OTHER),
+        ):
+            with self.subTest(method=method, path=path):
+                self.rec.samples.clear()
+                response = self.client.request(method, path)
+                self.assertEqual(response.status_code, status)
+                self.assertEqual(len(self.rec.samples), 1)
+                sample = self.rec.samples[0]
+                self.assertEqual((sample.method, sample.status, sample.route), (HttpMethod[method], status, group))
+
+
 class RealAppRouteTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -430,9 +470,9 @@ class RealAppRouteTests(unittest.TestCase):
         wrong = {p: (g.name, EXPECTED_GROUPS[p].name) for p, g in actual.items() if g != EXPECTED_GROUPS[p]}
         self.assertEqual(wrong, {})
 
-    def test_other_is_only_framework_routes(self):
+    def test_other_is_only_health_and_framework_routes(self):
         others = sorted(p for p, g in EXPECTED_GROUPS.items() if g is RouteGroup.OTHER)
-        self.assertEqual(others, ["/docs", "/docs/oauth2-redirect", "/openapi.json", "/redoc"])
+        self.assertEqual(others, ["/docs", "/docs/oauth2-redirect", "/health", "/openapi.json", "/redoc"])
 
     def test_real_requests_resolve_the_matched_template(self):
         seen = []

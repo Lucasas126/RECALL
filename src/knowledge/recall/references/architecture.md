@@ -16,6 +16,8 @@ channels:  web (src/web)  telegram (src/telegram)  cli (cli.py)
 
 ## Processes
 
+The web process answers unauthenticated `GET /health` with HTTP 200 and plain-text `OK`. This liveness check does not check dependencies or count toward network traffic metrics.
+
 | Process | Entry point | Log run name |
 | --- | --- | --- |
 | Web UI + HTTP API | `web.py` (uvicorn, host/port from `web` in `settings.yaml`) | `web` |

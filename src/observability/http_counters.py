@@ -1,4 +1,4 @@
-"""Passive ASGI counters: one HttpMeasurement per HTTP exchange, never reading, buffering or altering traffic."""
+"""Passive ASGI counters: one HttpMeasurement per measured HTTP exchange, never reading, buffering or altering traffic."""
 from __future__ import annotations
 
 import time
@@ -135,6 +135,10 @@ class HttpCounterMiddleware:
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        # Liveness probes are not user traffic; skip both counters and reply-window tracking.
+        if scope.get("method") == "GET" and scope.get("path") == "/health":
             await self.app(scope, receive, send)
             return
         started = self._monotonic()
