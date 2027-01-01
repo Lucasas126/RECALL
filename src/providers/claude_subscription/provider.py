@@ -19,6 +19,7 @@ from typing import ClassVar, Iterator
 from pydantic import PrivateAttr
 
 from src.config.model_refs import claude_model
+from src.providers.reply_retry import TransientReplyError
 from src.providers.cancellation import CancellationToken
 from src.providers.claude_subscription import native
 from src.providers.claude_subscription.admission import Admission
@@ -205,7 +206,7 @@ class ClaudeSubscriptionProvider(LLMProvider):
                     cancellation.raise_if_cancelled()
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise TimeoutError(f"Claude Code sent nothing for {timeout:g} seconds")
+                    raise TransientReplyError(f"Claude Code sent nothing for {timeout:g} seconds")
                 try:
                     event = events.get(timeout=min(remaining, 0.2))
                 except queue.Empty:

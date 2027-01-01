@@ -6,6 +6,7 @@ import threading
 from datetime import datetime
 from time import monotonic, perf_counter
 from contextlib import ExitStack, closing
+from copy import deepcopy
 from typing import Any, Callable, Iterator, Optional, Union
 
 import src.providers.openrouter  # noqa: F401  (registers the openrouter provider)
@@ -53,6 +54,7 @@ from src.providers.provider import (
 )
 from src.providers.cancellation import CancellationToken, GenerationCancelled
 from src.providers.mcp import McpManager
+from src.providers.reply_retry import retryable_model_error
 from src.providers.tavily import TavilyClient
 from src.service.mentions import reply_label
 
@@ -378,6 +380,7 @@ class Agent:
         self._summary: Optional[str] = None
         self._tool_counter = 0  # fallback tool call ids when the provider gives none
         self._steer: Optional[Callable[[], Optional[dict]]] = None  # asks for a queued user message at a safe boundary
+        self._retry_hop: int | None = None
         self._checkpointed = False  # a partial assistant turn of the running reply is on disk (the last line)
         self._round_replies: list[str] = []  # text the model wrote before each tool round of this turn
         self._round_reasoning: list[str] = []
@@ -621,7 +624,7 @@ class Agent:
         cancellation: CancellationToken | None = None,
         *, continuation: bool = False, attachments: Optional[list[dict]] = None,
         meta: Optional[dict] = None, channel: Optional[str] = None, author: Optional[str] = None, speaker: Optional[str] = None,
-        steer: Optional[Callable[[], Optional[dict]]] = None,
+        steer: Optional[Callable[[], Optional[dict]]] = None, allow_retry: bool = False,
     ) -> Union[str, Iterator[tuple[str, str | dict]]]:
         """Send a user message and return the reply, updating conversation memory.
 
@@ -634,6 +637,7 @@ class Agent:
         tool calls) for a pending user message: a dict with `text`, `attachments`, `meta`, `channel`, `author`, or None.
         A message it returns is added as its own user turn and the reply goes on (see `_steer_in`).
         """
+        self._retry_hop = None
         self._steer = steer
         if stream is None:
             stream = self.config.stream
@@ -704,7 +708,7 @@ class Agent:
         self._refresh_mcp_tools()
         self._cancellation = cancellation  # the interrupted turn records why it stopped
         if stream:
-            return self._stream(cancellation)
+            return self._stream(cancellation, allow_retry=allow_retry)
         if cancellation is not None:
             # Keep internal streaming for cancellation and partial history, regardless of channel.
             for _ in self._stream(cancellation):
@@ -769,11 +773,31 @@ class Agent:
             parts.insert(0, {"type": "text", "text": prefix})
         return parts
 
-    def _stream(self, cancellation: CancellationToken | None = None) -> Iterator[tuple[str, str | dict]]:
+    @property
+    def can_retry_reply(self) -> bool:
+        return self._retry_hop is not None
+
+    def retry_reply(self, cancellation: CancellationToken) -> Iterator[tuple[str, str | dict]]:
+        """Resume the failed model call on this live agent, without adding input or running prior tools."""
+        hop, self._retry_hop = self._retry_hop, None
+        if hop is None:
+            raise ValueError("no model call to retry")
+        self._steer = None
+        self._cancellation = cancellation
+        self._turn_started_at = perf_counter()
+        self._model_spans, self._assoc_span, self._first_token_at = [], None, None
+        effort = self.sources.conversations().reasoning_effort_selection(self.chat_id)
+        self.config.reasoning_effort = effort.effort if effort is not None else self._default_reasoning_effort
+        self._refresh_mcp_tools()
+        return self._stream(cancellation, allow_retry=True, start_hop=hop)
+
+    def _stream(
+        self, cancellation: CancellationToken | None = None, *, allow_retry: bool = False, start_hop: int = 0,
+    ) -> Iterator[tuple[str, str | dict]]:
         cancellation = cancellation or CancellationToken()
-        reply, reasoning = "", ""
+        reply, reasoning = self._partial, self._carried_reasoning
         try:
-            with closing(self._stream_reply(cancellation)) as events:
+            with closing(self._stream_reply(cancellation, allow_retry=allow_retry, start_hop=start_hop)) as events:
                 for kind, chunk in events:
                     if kind == "content" and isinstance(chunk, str):
                         reply += chunk
@@ -794,7 +818,7 @@ class Agent:
         finally:
             self._close_assoc_job()
 
-    def _stream_reply(self, cancellation: CancellationToken) -> Iterator[tuple]:
+    def _stream_reply(self, cancellation: CancellationToken, *, allow_retry: bool = False, start_hop: int = 0) -> Iterator[tuple]:
         if self._assoc_job is not None and not self._assoc_taken:
             yield ("memory", {"state": "searching"})
             if not self._assoc_parallel:  # sequential: the model starts once the search has finished
@@ -802,7 +826,7 @@ class Agent:
                     cancellation.raise_if_cancelled()
                 yield from self._take_assoc_result()
         max_hops = self.config.max_tool_hops or AGENT_MAX_TOOL_HOPS
-        for hop in range(max_hops + 1):
+        for hop in range(start_hop, max_hops + 1):
             cancellation.raise_if_cancelled()
             is_last = hop == max_hops
             if hop and (item := self._take_steer()) is not None:  # after the tools of a round, before the next call
@@ -823,6 +847,7 @@ class Agent:
                 cut_ok = threading.Event()  # set while the text written so far ends a sentence (or is empty)
                 cut_ok.set()
                 model_started_at = perf_counter()
+                timeline_before = deepcopy(self._timeline) if allow_retry else None
                 try:
                     with ExitStack() as stack:
                         if job is not None:
@@ -873,6 +898,16 @@ class Agent:
                     if job is None or not job.ready():
                         raise
                     paused = True
+                except Exception as exc:
+                    if timeline_before is not None and not cancellation.is_cancelled() and retryable_model_error(exc):
+                        # Calls emitted by the failed stream have not been executed. Persist only finished rounds,
+                        # replacing their checkpoint before the service appends the error. Keep exact live context.
+                        self._timeline = timeline_before
+                        self._flush_round()
+                        self._reset_segment()
+                        self._partial = self._carried_reasoning = ""
+                        self._retry_hop = hop
+                    raise
                 self._model_spans.append((model_started_at, perf_counter()))
                 self._report_usage(api_usage)
                 if not paused:
