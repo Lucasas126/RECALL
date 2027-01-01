@@ -1821,7 +1821,11 @@ function tabDropIndex(centers, x) {
           return csvView(text);
         }
         case "image": return imageView(tab, url);
-        case "html": return htmlView(tab, url);
+        case "html": {
+          const view = document.createDocumentFragment();
+          view.append(el("p", "fp-html-notice", t("JavaScript is disabled in this preview.")), htmlView(tab, url));
+          return view;
+        }
         case "pdf": return pdfView(tab, info, entry);
         default: return binaryView(tab, info);
       }

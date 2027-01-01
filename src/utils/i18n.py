@@ -89,6 +89,7 @@ _SPANISH = {
     "Refresh": "Actualizar",
     "Auto refresh": "Actualización automática",
     "Keep tab": "Mantener pestaña",
+    "JavaScript is disabled in this preview.": "JavaScript está desactivado en esta vista previa.",
     "The file changed. Reload to see the new diff.": "El archivo cambió. Recarga para ver el diff nuevo.",
     "Close model selector": "Cerrar selector de modelos",
     "Information": "Información",
