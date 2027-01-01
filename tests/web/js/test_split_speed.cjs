@@ -24,7 +24,7 @@ test("a dragged chat loads in a warm frame that the drop adopts instead of movin
 
 test("warm frames stay invisible and do not take events", () => {
   assert.match(css, /\.split-pane\.warm \{[^}]*visibility: hidden[^}]*pointer-events: none/);
-  assert.match(css, /html\.split-warm:not\(\.split-on\) #split-view \{[^}]*visibility: hidden/);
+  assert.match(css, /html\.split-warm:not\(\.split-on\) #split-view(?:,[^{]*)? \{[^}]*visibility: hidden/);
 });
 
 test("a pane starts from its own address and skips the owner's work", () => {

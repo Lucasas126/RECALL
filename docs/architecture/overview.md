@@ -71,6 +71,8 @@ Status: implemented.
   theme before first paint.
 - layout: a centered reading column on desktop; below 800px the sidebar becomes a drawer opened
   from the menu button, dialogs go full screen and touch devices get 44px hit areas.
+- split chats: on wide screens with a mouse, each pane is an iframe. When you switch to Agents or
+  Dashboard, mounted panes stay laid out but invisible and inert so Firefox keeps their scroll positions.
 - active agent: the chat header shows the agent's initial, name and a switcher (a transparent
   `<select>` over the banner, so the native picker is used on every device). Assistant messages
   carry the agent's name and the composer placeholder addresses it.
