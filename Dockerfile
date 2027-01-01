@@ -100,10 +100,10 @@ VOLUME ["/app/.config", "/app/data", "/app/logs"]
 USER app
 EXPOSE 8000
 
-# Cheap unauthenticated route (serves the static index.html). The Telegram
-# service disables this check in docker-compose.yml since it has no HTTP port.
+# Lightweight web liveness check. Compose disables it for the non-web service.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD python -c "import urllib.request,sys; \
-sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/', timeout=3).status < 500 else 1)"
+  CMD python -c "from http.client import HTTPConnection; import sys; \
+conn = HTTPConnection('127.0.0.1', 8000, timeout=3); conn.request('GET', '/health'); \
+response = conn.getresponse(); sys.exit(0 if response.status == 200 and response.read(3) == b'OK' else 1)"
 
 CMD ["python", "web.py"]

@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES
 from starlette.middleware.sessions import SessionMiddleware
@@ -1501,6 +1501,10 @@ def create_app(
 
         entry = static_cache.get(key, stamp, build, mtime_ns=info.st_mtime_ns, size=info.st_size)
         return respond(request, entry, media_type)
+
+    @app.get("/health", response_class=PlainTextResponse)
+    def health() -> str:
+        return "OK"
 
     @app.get("/")
     def index(request: Request):
