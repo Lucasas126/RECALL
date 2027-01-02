@@ -95,6 +95,11 @@ def build_router(service, current_user: Callable, grants: FileGrants) -> APIRout
                          owner: str = Depends(owner_of)):
         return await run_in_threadpool(lambda: respond(lambda: panel(request, agent, owner).list(root, path)))
 
+    @router.get("/api/files/resolve")
+    async def resolve(request: Request, root: str = "", path: str = "", agent: str = Depends(agent_param),
+                      owner: str = Depends(owner_of)):
+        return await run_in_threadpool(lambda: respond(lambda: panel(request, agent, owner).resolve(root, path)))
+
     @router.get("/api/files/info")
     async def info(request: Request, root: str = "", path: str = "", agent: str = Depends(agent_param),
                    owner: str = Depends(owner_of)):
@@ -149,11 +154,13 @@ def build_router(service, current_user: Callable, grants: FileGrants) -> APIRout
 
     @router.get("/api/files/git/history")
     async def git_history(request: Request, root: str = "", path: str = "", count: str = "", skip: str = "", tip: str = "",
-                          agent: str = Depends(agent_param), owner: str = Depends(owner_of)):
-        return await run_in_threadpool(lambda: respond(lambda: panel(request, agent, owner).git_history(root, path, count, skip, tip)))
+                          history_branch: str | None = None, agent: str = Depends(agent_param), owner: str = Depends(owner_of)):
+        return await run_in_threadpool(lambda: respond(lambda: panel(request, agent, owner).git_history(
+            root, path, count, skip, tip, history_branch=history_branch)))
 
     @router.get("/api/files/git/commit")
     async def git_commit(request: Request, root: str = "", path: str = "", commit: str = "", parent: str = "",
+                         history_branch: str | None = None, history_tip: str | None = None,
                          agent: str = Depends(agent_param), owner: str = Depends(owner_of)):
         """One commit's changed files; with `If-None-Match` of an earlier answer, 304 when the answer is unchanged.
 
@@ -162,7 +169,8 @@ def build_router(service, current_user: Callable, grants: FileGrants) -> APIRout
         """
         def run():
             try:
-                answer = panel(request, agent, owner).git_commit(root, path, commit, parent)
+                answer = panel(request, agent, owner).git_commit(
+                    root, path, commit, parent, history_branch=history_branch, history_tip=history_tip)
             except FileError as exc:
                 return JSONResponse(exc.body, status_code=exc.status)
             tag = f'W/"{commit_validator(answer)}"'
@@ -174,7 +182,8 @@ def build_router(service, current_user: Callable, grants: FileGrants) -> APIRout
 
     @router.get("/api/files/git/diff")
     async def git_diff(request: Request, root: str = "", path: str = "", file: str = "", kind: str = "", ref: str = "",
-                       commit: str = "", parent: str = "", agent: str = Depends(agent_param), owner: str = Depends(owner_of)):
+                       commit: str = "", parent: str = "", history_branch: str | None = None, history_tip: str | None = None,
+                       agent: str = Depends(agent_param), owner: str = Depends(owner_of)):
         """The diff of one tracked file; private content, so no response (error included) may be cached.
 
         A `commit` diff also carries a weak `ETag` over the whole filtered answer and answers a matching `If-None-Match` with 304 after
@@ -182,13 +191,14 @@ def build_router(service, current_user: Callable, grants: FileGrants) -> APIRout
         """
         def run():
             def read():
-                file_diff_request(file, kind, ref, commit, parent)  # invalid requests are refused before any backend is contacted
+                file_diff_request(file, kind, ref, commit, parent, history_branch, history_tip)
                 active = panel(request, agent, owner)
                 # the baseline comes from the diff script itself, taken before it reads the diff: an edit in between shows as a
                 # change at the next poll, never as a miss
                 if kind in FILE_STATE_KINDS:
                     return active.git_file_diff(root, path, file, kind, ref, commit, parent, baseline=True)
-                return active.git_file_diff(root, path, file, kind, ref, commit, parent), None
+                return active.git_file_diff(root, path, file, kind, ref, commit, parent,
+                                            history_branch=history_branch, history_tip=history_tip), None
             answer = respond(read)
             if isinstance(answer, tuple):
                 answer, state = answer

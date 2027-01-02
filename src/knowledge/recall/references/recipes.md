@@ -62,3 +62,8 @@ Same as adding: the user runs `python -m src.admin set-secret NAME` again with t
 1. `python -m src.admin agent show --user U --agent A` and confirm with the user which agent, by name.
 2. Mention that the configuration goes and the data folder `data/U/A` (memories, chats) is kept on disk.
 3. Only after an explicit yes: `python -m src.admin agent delete --user U --agent A --yes`. Never delete data folders yourself.
+
+## Link a file, folder or Git branch in a web reply (explorer links)
+Instead of sending a file, point at it: in a turn that arrives through the web UI write `[label](recall:<source or backend>:<path>)`. A trailing `/` opens a folder in the Explorer, `#L12` opens a file at that line, and a path with spaces goes in `<...>` or uses `%20`. Backend paths may start with `~/` or `/` but must sit under the backend's working directory. The click checks the target and asks for the usual approvals; the link grants nothing. A failed link turns red with a tooltip; a missing file or folder shows its nearest existing parent with a notice. Outside the web UI (Telegram) write plain paths.
+
+Use `[Review topic](recall:git:atlas:project@topic)` for read-only History of a named **local** branch. Give the terminal backend name and repository root (`.` if it is the backend's working directory); backend paths may also start with `~/` or `/` under that directory. Use exactly one literal `@` as the separator and encode any literal `@` or `#` in the components as `%40` or `%23`. Clicking asks for the usual browsing approval, does not fetch or change the checkout, and reports a missing branch. Files and Changes still show the actual worktree.

@@ -17,7 +17,8 @@ from dataclasses import dataclass
 from typing import Callable
 
 from src.service.git_compare import CompareHeader, CompareTooLarge, GitCompare, GitCompareError, parse_compare
-from src.service.git_history import GitHistoryError, HistoryCommit, HistoryHeader, parse_history
+from src.service.git_history import (GitHistoryError, HistoryCommit, HistoryHeader, history_head_valid, parse_history,
+                                     unpack_history_scope)
 from src.service.git_status import _B64, _COUNT, _OID, GitStatusError
 
 MAX_PARENT = 999
@@ -38,7 +39,7 @@ class CommitRequestError(ValueError):
 @dataclass(frozen=True)
 class GitCommitDetail:
     commit: HistoryCommit
-    head_oid: str
+    head_oid: str | None
     detached: bool
     parent: int | None  # 1-based index of the parent compared against, None for a root commit
     base_oid: str  # that parent, or the empty tree for a root commit
@@ -59,13 +60,20 @@ def commit_request(commit: str, parent: int | None = None) -> tuple[str, int | N
 
 
 def decode_commit(text: str, max_bytes: int, commit: str, parent: int | None = None,
-                  hide: Callable[[str], bool] | None = None, max_files: int = 5000) -> GitCommitDetail:
+                  hide: Callable[[str], bool] | None = None, max_files: int = 5000, *,
+                  history_branch: str = "", history_tip: str = "") -> GitCommitDetail:
     """The detail of `commit` against its `parent` (1-based, default 1) from a `@COMMIT 1` envelope."""
     commit, parent = commit_request(commit, parent)
     if not isinstance(text, str):
         raise _fail("envelope")
     if len(text) > ((max_bytes + 2) // 3) * 4 + ((MAX_META + 2) // 3) * 4 + 4096 + 130 * MAX_PARENT:
         raise _fail("too large")
+    try:
+        scoped_tip, text = unpack_history_scope(text, history_branch, history_tip)
+    except GitHistoryError:
+        raise _fail("scope") from None
+    if history_branch and (not history_tip or len(scoped_tip) != len(commit)):
+        raise _fail("scope")
     lines = text.split("\n")
     if len(lines) != 13 or lines[-1] != "" or lines[0] != "@COMMIT 1" or lines[9] != "@DATA" or lines[11] != "@END":
         raise _fail("envelope")
@@ -80,10 +88,8 @@ def decode_commit(text: str, max_bytes: int, commit: str, parent: int | None = N
     width = len(commit)
     if commit_oid != commit:
         raise _fail("commit")
-    if not _OID.fullmatch(head_oid) or len(head_oid) != width:
-        raise _fail("object id")
-    if detached not in ("0", "1"):
-        raise _fail("detached")
+    if not history_head_valid(head_oid, detached, commit, scoped=bool(history_branch)):
+        raise _fail("head")
     parents = parents_text.split(" ") if parents_text else []
     if len(parents) > MAX_PARENT or any(len(p) != width or not _OID.fullmatch(p) for p in parents) or len(set(parents)) != len(parents):
         raise _fail("parents")
@@ -99,7 +105,7 @@ def decode_commit(text: str, max_bytes: int, commit: str, parent: int | None = N
             raise _fail("parent")
     meta = _b64(meta_b64, MAX_META, "metadata")
     try:
-        page = parse_history(meta, HistoryHeader(head_oid, commit, 0, detached == "1"), 1)
+        page = parse_history(meta, HistoryHeader(head_oid or None, commit, 0, detached == "1"), 1)
     except GitHistoryError:
         raise _fail("metadata") from None
     if len(page.commits) != 1 or page.more or page.commits[0].oid != commit or list(page.commits[0].parents) != parents:
@@ -108,12 +114,12 @@ def decode_commit(text: str, max_bytes: int, commit: str, parent: int | None = N
         raise _fail("length")
     raw = _b64(lines[10], max_bytes, "data", int(size))
     try:
-        comparison = parse_compare(raw, CompareHeader("commit", commit, head_oid, base_oid, detached == "1"), hide, max_files)
+        comparison = parse_compare(raw, CompareHeader("commit", commit, head_oid or None, base_oid, detached == "1"), hide, max_files)
     except CompareTooLarge:
         raise
     except GitCompareError:
         raise _fail("diff") from None
-    return GitCommitDetail(page.commits[0], head_oid, detached == "1", chosen, base_oid, comparison)
+    return GitCommitDetail(page.commits[0], head_oid or None, detached == "1", chosen, base_oid, comparison)
 
 
 def _b64(data: str, limit: int, what: str, expect: int | None = None) -> bytes:

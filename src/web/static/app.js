@@ -10752,10 +10752,27 @@ function addMessage(role, parent = state.view ?? $("messages"), author = null) {
   parent.append(el);
   function renderOne(target, text) {
     if (role === "assistant") {
-      renderMarkdown(target, text, true);
+      renderMarkdown(target, text, true, true);
     } else {
       target.textContent = text;
     }
+  }
+  // The list of explorer links under the reply, outside the bodies (they are re-rendered); refreshed after each render.
+  let linksFooter = null;
+  function renderLinksFooter() {
+    if (role !== "assistant") return;
+    const items = globalThis.ExplorerLinks.collect(el.querySelectorAll("a.explorer-link"));
+    if (!items.length && !linksFooter) return;
+    if (!linksFooter) {
+      linksFooter = element("div", { className: "explorer-links-footer" });
+    }
+    const draw = () => {
+      globalThis.ExplorerLinks.drawFooter(linksFooter, items, document, tr);
+      if (items.length && linksFooter.previousElementSibling !== bodies[bodies.length - 1]) bodies[bodies.length - 1].after(linksFooter);
+      syncExplorerLinkFailures(el);
+    };
+    linksFooter._redraw = draw;
+    draw();
   }
   function renderBody(all = false) {
     if (all) {
@@ -10764,6 +10781,7 @@ function addMessage(role, parent = state.view ?? $("messages"), author = null) {
     } else {
       renderOne(body, raw.slice(starts[starts.length - 1]));
     }
+    renderLinksFooter();
   }
   // Puts a step in the timeline at the current point: after the text so far, with fresh text below it.
   function addStep(node, keepThinking = false) {
@@ -13086,9 +13104,16 @@ function codeToHtml(text, language) {
   }
   return highlightCache.get(key);
 }
-function renderMarkdown(target, text, streaming = false) {
-  target.innerHTML = DOMPurify.sanitize(marked.parse(text ?? "", { breaks: true }));
+// DOMPurify drops `recall:` links by default; this is its own pattern with that one scheme added (explorer links).
+const MARKDOWN_URI = /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|recall):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
+// `links`: explorer links (`recall:` addresses) become clickable (a chat message, which has an agent to open them with);
+// elsewhere they show as their plain label.
+function renderMarkdown(target, text, streaming = false, links = false) {
+  target.innerHTML = DOMPurify.sanitize(marked.parse(text ?? "", { breaks: true }), { ALLOWED_URI_REGEXP: MARKDOWN_URI });
+  if (links) globalThis.ExplorerLinks.decorate(target, document, tr);
+  else globalThis.ExplorerLinks.flattenAll(target, document);
   for (const a of target.querySelectorAll("a")) {
+    if (a.classList.contains("explorer-link")) continue;
     a.target = "_blank";
     a.rel = "noopener noreferrer";
   }
@@ -13102,6 +13127,153 @@ document.addEventListener("click", (event) => {
     later: (fn, ms) => setTimeout(fn, ms),
   });
 });
+
+// ---- explorer links (explorerlinks.js parses and draws; the file panel opens them)
+const EXPLORER_LINK_SELECTOR = "a.explorer-link, .explorer-links-item";
+const explorerLinkFailures = new WeakMap();   // by message, then by the same address the footer uses
+const explorerLinkTitles = new WeakMap();
+let explorerLinkTooltipId = 0;
+let activeExplorerLinkTip = null;
+let explorerLinkClickId = 0;
+let explorerLinkStatus = null;
+
+function hideExplorerLinkTip() {
+  if (!activeExplorerLinkTip) return;
+  activeExplorerLinkTip.tip.hidden = true;
+  activeExplorerLinkTip = null;
+}
+
+function showExplorerLinkTip(node) {
+  const id = node?.getAttribute("aria-describedby");
+  const tip = id && document.getElementById(id);
+  if (!tip || !node.classList.contains("explorer-link-failed")) return;
+  if (activeExplorerLinkTip?.node === node) return;
+  hideExplorerLinkTip();
+  const box = node.getBoundingClientRect();
+  if (!box.width || !box.height || box.bottom <= 0 || box.top >= window.innerHeight) return;
+  tip.hidden = false;
+  const gap = 8;
+  const below = window.innerHeight - box.bottom;
+  tip.style.left = `${Math.max(gap, Math.min(box.left, window.innerWidth - tip.offsetWidth - gap))}px`;
+  const top = below < tip.offsetHeight + gap && box.top > below ? box.top - tip.offsetHeight : box.bottom;
+  tip.style.top = `${Math.max(gap, Math.min(top, window.innerHeight - tip.offsetHeight - gap))}px`;
+  activeExplorerLinkTip = { node, tip };
+}
+
+function syncExplorerLinkFailures(message) {
+  const entries = explorerLinkFailures.get(message);
+  if (!entries) return;
+  if (activeExplorerLinkTip && !activeExplorerLinkTip.node.isConnected) hideExplorerLinkTip();
+  for (const node of message.querySelectorAll(EXPLORER_LINK_SELECTOR)) {
+    const link = globalThis.ExplorerLinks.read(node);
+    if (!link) continue;
+    const tip = entries.get(globalThis.ExplorerLinks.keyOf(link))?.tip;
+    if (tip) {
+      if (!explorerLinkTitles.has(node)) explorerLinkTitles.set(node, node.getAttribute("title"));
+      node.removeAttribute("title");
+      node.classList.add("explorer-link-failed");
+      node.setAttribute("aria-describedby", tip.id);  // the description remains available when the visual tip is hidden
+    } else if (explorerLinkTitles.has(node)) {
+      const title = explorerLinkTitles.get(node);
+      if (title !== null) node.setAttribute("title", title);
+      node.classList.remove("explorer-link-failed");
+      node.removeAttribute("aria-describedby");
+      explorerLinkTitles.delete(node);
+    }
+  }
+}
+
+async function openExplorerLink(node) {
+  const links = globalThis.ExplorerLinks;
+  const link = links.read(node);
+  const message = node.closest(".msg");
+  if (!link || !message) return;
+  let entries = explorerLinkFailures.get(message);
+  if (!entries) explorerLinkFailures.set(message, entries = new Map());
+  const key = links.keyOf(link);
+  const clickId = ++explorerLinkClickId;
+  const attempt = { tip: entries.get(key)?.tip };
+  entries.set(key, attempt);
+  hideExplorerLinkTip();
+  if (!explorerLinkStatus) {
+    explorerLinkStatus = element("div", { className: "sr-only" });
+    explorerLinkStatus.setAttribute("role", "status");
+    document.body.append(explorerLinkStatus);
+  }
+  explorerLinkStatus.textContent = "";
+  let outcome;
+  const panel = globalThis.FilePanel;
+  if (!panel?.openAddress) outcome = { ok: false, message: tr("The file panel is not available here.") };
+  else {
+    try { outcome = await panel.openAddress({ agent: state.agentId, ...link }); }
+    catch (error) { outcome = { ok: false, message: tr("Could not open it.") }; }
+  }
+  if (!message.isConnected || entries.get(key) !== attempt) return;
+  if (outcome?.ok) {
+    if (attempt.tip && activeExplorerLinkTip?.tip === attempt.tip) hideExplorerLinkTip();
+    attempt.tip?.remove();
+    entries.delete(key);
+  } else {
+    const text = outcome?.message || tr("Could not open it.");
+    if (!attempt.tip) {
+      attempt.tip = element("span", { className: "explorer-link-tooltip", id: `explorer-link-tip-${++explorerLinkTooltipId}`, hidden: true });
+      attempt.tip.setAttribute("role", "tooltip");
+      message.append(attempt.tip);
+    }
+    attempt.tip.textContent = text;
+  }
+  syncExplorerLinkFailures(message);
+  if (!outcome?.ok && explorerLinkClickId === clickId) {
+    explorerLinkStatus.textContent = attempt.tip.textContent;
+    // Activation also reveals the tooltip on touch, even if a streamed redraw replaced the clicked link.
+    const trigger = node.isConnected ? node : message.querySelector(`[aria-describedby="${attempt.tip.id}"]`);
+    showExplorerLinkTip(trigger);
+  }
+}
+
+document.addEventListener("pointerover", (event) => {
+  if (event.pointerType !== "touch") showExplorerLinkTip(event.target.closest?.(EXPLORER_LINK_SELECTOR));
+});
+document.addEventListener("pointerout", (event) => {
+  const active = activeExplorerLinkTip;
+  if (!active || !(active.node.contains(event.target) || active.tip.contains(event.target))) return;
+  if (active.node.contains(event.relatedTarget) || active.tip.contains(event.relatedTarget) || active.node.matches(":focus-visible")) return;
+  hideExplorerLinkTip();
+});
+document.addEventListener("focusin", (event) => {
+  if (event.target.matches?.(":focus-visible")) showExplorerLinkTip(event.target.closest?.(EXPLORER_LINK_SELECTOR));
+});
+document.addEventListener("focusout", (event) => {
+  if (event.target === activeExplorerLinkTip?.node && !event.target.matches(":hover") && !activeExplorerLinkTip.tip.matches(":hover")) hideExplorerLinkTip();
+});
+document.addEventListener("pointerdown", (event) => {
+  const active = activeExplorerLinkTip;
+  if (active && !active.node.contains(event.target) && !active.tip.contains(event.target)) hideExplorerLinkTip();
+}, true);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && activeExplorerLinkTip) {
+    hideExplorerLinkTip();
+    event.preventDefault();
+    event.stopPropagation();
+  }
+}, true);
+window.addEventListener("scroll", hideExplorerLinkTip, true);
+window.addEventListener("resize", hideExplorerLinkTip);
+document.addEventListener("click", (event) => {
+  const head = event.target.closest?.("button.explorer-links-head");
+  if (head) {
+    const footer = head.closest(".explorer-links-footer");
+    globalThis.ExplorerLinks.toggleFooter(footer);
+    footer._redraw?.();
+    footer.querySelector(".explorer-links-head")?.focus();
+    return;
+  }
+  const node = event.target.closest?.(EXPLORER_LINK_SELECTOR);
+  if (!node) return;
+  event.preventDefault();
+  openExplorerLink(node);
+});
+// ---- end explorer links
 
 function markdown(text) {
   const body = element("div", { className: "body" });

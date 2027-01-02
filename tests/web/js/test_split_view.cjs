@@ -390,3 +390,60 @@ test("the pane's git calls: result by id, unknown or late answers ignored, timeo
   assert.deepEqual(calls.open({ agent: "", root: "x", path: "", section: "changes" }) instanceof Promise, true);
   assert.deepEqual(await calls.open({ agent: "", root: "x", path: "", section: "changes" }), { ok: false, reason: "invalid" });
 });
+
+// ---- a pane asks the layout owner to open an address written in its chat (explorer link)
+test("address-open requests from a pane are validated", () => {
+  const good = { type: sv.MESSAGE_TYPE, action: "address-open", id: "a1", agent: "nova", root: "notes", path: "~/x/y.py", folder: false, line: 7 };
+  assert.deepEqual(sv.addressRequest(good), { id: "a1", agent: "nova", root: "notes", path: "~/x/y.py", folder: false, line: 7 });
+  assert.deepEqual(sv.addressRequest({ ...good, folder: "yes", line: 0, extra: 1 }), { id: "a1", agent: "nova", root: "notes", path: "~/x/y.py", folder: false, line: null });
+  for (const bad of [{ type: "x" }, { action: "git-open" }, { id: "" }, { agent: "" }, { root: "" }, { root: "r".repeat(300) }, { path: 3 }, { path: "a".repeat(5000) }]) {
+    assert.equal(sv.addressRequest({ ...good, ...bad }), null, JSON.stringify(bad));
+  }
+});
+
+test("the owner answers an address-open: pane identity, visible split, then the panel's outcome with its message", async () => {
+  const request = { id: "a1", agent: "nova", root: "notes", path: "x", folder: true, line: null };
+  const calls = [];
+  const panel = { openAddress: async (want) => { calls.push(want); return { ok: true }; } };
+  assert.deepEqual(await sv.answerAddress(request, { agentId: "nova" }, true, panel), { ok: true });
+  assert.deepEqual(calls, [{ agent: "nova", root: "notes", path: "x", folder: true, line: null }]);
+  assert.equal((await sv.answerAddress(request, { agentId: "other" }, true, panel)).reason, "agent");
+  assert.equal((await sv.answerAddress(request, { agentId: "nova" }, false, panel)).reason, "panel");
+  const refused = { openAddress: async () => ({ ok: false, reason: "missing", message: "x no longer exists" }) };
+  assert.deepEqual(await sv.answerAddress(request, { agentId: "nova" }, true, refused), { ok: false, reason: "missing", message: "x no longer exists" });
+  const broken = { openAddress: async () => { throw new Error("secret detail"); } };
+  assert.deepEqual(await sv.answerAddress(request, { agentId: "nova" }, true, broken), { ok: false, reason: "failed", message: "" });
+});
+
+test("the pane side matches an address-result to its call and times out", async () => {
+  const posted = [];
+  const timers = [];
+  const calls = sv.addressCalls((m) => posted.push(m), { setTimer: (fn) => { timers.push(fn); return timers.length; }, clearTimer() {} });
+  const first = calls.open({ agent: "nova", root: "notes", path: "x", folder: false, line: 3 });
+  assert.equal(posted[0].action, "address-open");
+  calls.receive({ type: sv.MESSAGE_TYPE, action: "address-result", id: posted[0].id, ok: false, reason: "missing", message: "m" });
+  assert.deepEqual(await first, { ok: false, reason: "missing", message: "m" });
+  const second = calls.open({ agent: "nova", root: "notes", path: "y" });
+  timers[1]();
+  assert.equal((await second).reason, "failed");
+  assert.equal((await calls.open({ agent: "", root: "r", path: "p" })).reason, "invalid");
+});
+
+
+test("a split pane forwards a validated branch address and the owner preserves typed errors", async () => {
+  const want = { agent: "nova", root: "atlas", path: ".", branch: "topic@one#two" };
+  let posted;
+  const calls = sv.addressCalls((m) => { posted = m; });
+  const pending = calls.open(want);
+  const message = { type: sv.MESSAGE_TYPE, ...posted };
+  const request = sv.addressRequest(message);
+  assert.deepEqual(request, { id: posted.id, ...want });
+  for (const bad of ["", "refs/heads/topic", "../topic", "topic\n"]) assert.equal(sv.addressRequest({ ...message, branch: bad }), null);
+  const error = { ok: false, reason: "reference_not_found", message: "That branch no longer exists. Choose another." };
+  const result = await sv.answerAddress(request, { agentId: "nova" }, true, { openAddress: async (address) => {
+    assert.deepEqual(address, want);
+    return error;
+  } });
+  calls.receive({ type: sv.MESSAGE_TYPE, action: "address-result", id: posted.id, ...result });
+  assert.deepEqual(await pending, error);
+});

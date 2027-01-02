@@ -23,7 +23,7 @@ function load() {
     document: { createElement: tag => new Node(tag) }, prefs: { thinkingOpen: false },
     localStorage: { setItem() {} }, tr: text => text === 'Reasoning summary' ? 'Resumen del razonamiento' : text,
     marked, DOMPurify: { sanitize(html) { sanitized++; return html; } },
-    decorateCodeBlocks() {}, codeToHtml() {},
+    decorateCodeBlocks() {}, codeToHtml() {}, MARKDOWN_URI: /./, globalThis: { ExplorerLinks: { decorate() {}, flattenAll() {} } },
   });
   const functions = ['thinkingPreview', 'thinkingPlainText', 'thinkingSegment', 'renderMarkdown'];
   vm.runInContext(functions.map(name => source.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n\\}`))[0]).join('\n'), context);

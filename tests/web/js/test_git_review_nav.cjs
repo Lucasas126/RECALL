@@ -111,3 +111,13 @@ test("glue: Esc on the diff panel, Back to a Files stop, and no global key", () 
   assert.equal(escapes.length, 0, "no document keydown for Esc or arrows");
   assert.ok(!/\.origin\b[^;\n]*(setItem|JSON\.stringify)/.test(src));
 });
+
+
+test("returning from a scoped commit diff checks both the branch name and pinned tip", () => {
+  const context = ctxOf({ view: "history", commit: "a".repeat(40), parent: 1, history_branch: "topic", history_tip: "b".repeat(40) });
+  const origin = { ...context, key: "row:diff:a.py", scroll: 5 };
+  assert.ok(fp.originMatches(origin, context));
+  assert.equal(fp.originMatches(origin, { ...context, history_branch: "other" }), false);
+  assert.equal(fp.originMatches(origin, { ...context, history_tip: "c".repeat(40) }), false);
+  assert.equal(fp.originMatches(origin, { ...context, history_branch: undefined, history_tip: undefined }), false);
+});

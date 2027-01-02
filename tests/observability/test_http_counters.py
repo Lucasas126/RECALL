@@ -354,6 +354,7 @@ EXPECTED_GROUPS = {
     "/api/files/info": RouteGroup.FILES,
     "/api/files/list": RouteGroup.FILES,
     "/api/files/pdf-page": RouteGroup.FILES,
+    "/api/files/resolve": RouteGroup.FILES,
     "/api/files/roots": RouteGroup.FILES,
     "/api/invitations": RouteGroup.ACCOUNT,
     "/api/invitations/{invitation_id}/accept": RouteGroup.ACCOUNT,

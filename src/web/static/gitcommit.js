@@ -39,7 +39,7 @@
     // on another agent or project and when disposed.
     const cache = new Map();
     let scope = "";   // root|project of the kept answers, tracked apart from `state.place` (close() wipes that one)
-    const cacheKey = (agent, place, commit, parent) => JSON.stringify([agent, place.root, place.path, commit, parent ?? null]);
+    const cacheKey = (agent, place, commit, parent) => JSON.stringify([agent, place.root, place.path, place.history_branch, place.history_tip, commit, parent ?? null]);
     const remember = (key, data, validator) => {
       cache.delete(key);
       if (!validator) return;
@@ -56,6 +56,11 @@
     // One explicit read of the chosen parent (or of a root commit). Only the latest request of the same agent, project, commit and parent may fill the state.
     async function read(parent) {
       const agent = state.agent, key = state.key, place = state.place, commit = state.commit;
+      if ((place.history_branch !== undefined || place.history_tip !== undefined) && (typeof place.history_branch !== "string" || !place.history_branch || !isFullOid(place.history_tip))) {
+        Object.assign(state, { status: "error", error: GitProjects.describeError({ reason: "invalid_tip" }, t) });
+        emit();
+        return null;
+      }
       const mine = ++token.load;
       Object.assign(state, { status: "loading", data: null, error: null, parent });
       emit();
@@ -63,7 +68,7 @@
       const ckey = cacheKey(agent, place, commit, parent);
       try {
         const kept = cache.get(ckey);
-        const reply = await client.gitCommitConditional(agent, place.root, place.path, commit, parent ?? undefined, kept ? { validator: kept.validator } : {});
+        const reply = await client.gitCommitConditional(agent, place.root, place.path, commit, parent ?? undefined, { ...(kept ? { validator: kept.validator } : {}), ...(place.history_branch !== undefined ? { history_branch: place.history_branch, history_tip: place.history_tip } : {}) });
         if (!live()) return null;
         let data;
         if (reply.notModified) {
@@ -73,7 +78,7 @@
         } else data = reply.data;
         const got = data?.commit;
         const echoed = got && got.commit === commit && (data.parent ?? null) === (parent ?? null) && Array.isArray(got.parents) && got.parents.length === state.parents.length;
-        if (!echoed) { cache.delete(ckey); throw Object.assign(new Error("answer"), { reason: "commit_unreadable", status: 502 }); }
+        if (!echoed || (data.history_branch ?? undefined) !== place.history_branch || (data.history_tip ?? undefined) !== place.history_tip) { cache.delete(ckey); throw Object.assign(new Error("answer"), { reason: "commit_unreadable", status: 502 }); }
         remember(ckey, data, reply.notModified ? reply.validator || kept.validator : reply.validator);
         Object.assign(state, { status: "ready", data, parents: got.parents });
         emit();
@@ -91,8 +96,9 @@
     async function open(rootId, path, info) {
       const commit = info?.commit;
       const parents = Array.isArray(info?.parents) ? info.parents : [];
-      const place = { root: rootId, path: GitProjects.cleanPath(path) };
-      const now = `${place.root}|${place.path}`;
+      const { history_branch, history_tip } = info || {};
+      const place = { root: rootId, path: GitProjects.cleanPath(path), ...(history_branch !== undefined || history_tip !== undefined ? { history_branch, history_tip } : {}) };
+      const now = JSON.stringify([place.root, place.path, history_branch, history_tip]);
       if (scope !== now) cache.clear();
       scope = now;
       wipe();

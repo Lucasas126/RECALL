@@ -54,6 +54,7 @@
       commit_not_found: ["missing_commit", "That commit is no longer part of this branch."],
       commit_too_large: ["too_large", "This commit has too many changes to list here."],
       commit_unreadable: ["unreadable", "The commit could not be read."],
+      invalid_history_tip: ["unreadable", "The history could not be read."],
       invalid_tip: ["unreadable", "The history could not be read."],
       invalid_skip: ["unreadable", "The history could not be read."],
       invalid_count: ["unreadable", "The history could not be read."],
@@ -61,7 +62,7 @@
       status_unreadable: ["unreadable", "The status of this project could not be read."],
       partial_clone_unsupported: ["unsupported", "Partial clones are not supported here."],
     };
-    if (byReason[reason]) return { kind: byReason[reason][0], message: t(byReason[reason][1]) };
+    if (byReason[reason]) return { kind: byReason[reason][0], reason, message: t(byReason[reason][1]) };
     if (typeof error?.status !== "number") return { kind: "offline", message: t("Could not reach the server.") };
     if (error.status === 404) return { kind: "missing", message: t("This folder no longer exists.") };
     return { kind: "other", message: error.message || t("Something went wrong.") };
@@ -75,8 +76,7 @@
     return head.branch || "";
   }
 
-  // The rows of the branch selector. A worktree can be opened; a branch with no worktree we may reach is only information
-  // (its files are not shown: browsing other refs is not built yet).
+  // Worktree rows navigate to those folders; branches without a reachable worktree open read-only History.
   function branchChoices(project, t = defaultT) {
     const worktrees = (project?.worktrees || []).map((w) => ({
       kind: "worktree",
@@ -92,12 +92,12 @@
       kind: "branch",
       label: b.name,
       current: Boolean(b.current),
-      open: false,
+      open: true,
     }));
     const notes = [];
     if (project?.hidden_worktrees > 0) notes.push(t("{n} worktrees are outside the folder you can browse or not available", { n: project.hidden_worktrees }));
     if (project?.truncated) notes.push(t("Only the first branches and worktrees are shown."));
-    const explanation = branches.length ? t("Their files cannot be shown yet.") : "";
+    const explanation = branches.length ? t("Open read-only history without switching the worktree.") : "";
     return { worktrees, branches, explanation, notes };
   }
 
@@ -138,7 +138,7 @@
     }
     // Fresh discovery of a folder (the client asks for the session approval when it is missing). The result replaces the
     // shown project only when it is still the latest request; a failure keeps the project that is on screen.
-    async function open(rootId, path) {
+    async function open(rootId, path, isLive = () => true) {
       const agent = state.agent;
       const folder = cleanPath(path);
       const token = ++tokens.open;
@@ -147,12 +147,14 @@
       try {
         const project = await client.gitProject(agent, rootId, folder);
         if (!current(agent, "open", token)) return null;
+        if (!isLive()) { state.attempt = null; emit(); return null; }
         state.active = { root: rootId, path: folder, project };
         state.attempt = null;
         emit();
         return project;
       } catch (error) {
         if (!current(agent, "open", token)) return null;
+        if (!isLive()) { state.attempt = null; emit(); return null; }
         state.attempt = { status: "error", root: rootId, path: folder, error: describeError(error, t) };
         emit();
         return null;

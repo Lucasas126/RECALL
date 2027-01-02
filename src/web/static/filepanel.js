@@ -185,7 +185,7 @@
   function tabKey(card) {
     if (isDiffCard(card)) {
       const d = card.diff;
-      return JSON.stringify(["diff", card.agent || "", card.root || "", normalizePath(card.path), String(d.file ?? ""), String(d.kind ?? ""), String(d.ref ?? ""), String(d.commit ?? ""), String(d.parent ?? "")]);
+      return JSON.stringify(["diff", card.agent || "", card.root || "", normalizePath(card.path), String(d.file ?? ""), String(d.kind ?? ""), String(d.ref ?? ""), String(d.commit ?? ""), String(d.parent ?? ""), String(d.history_branch ?? ""), String(d.history_tip ?? "")]);
     }
     return [card.agent || "", card.root || "", normalizePath(card.path)].join("|");
   }
@@ -242,7 +242,12 @@ function tabDropIndex(centers, x) {
     if (typeof d.file !== "string" || !d.file || d.file.startsWith("/") || d.file.split("/").some((part) => part === "" || part === "..")) return null;
     if (!DIFF_KINDS.includes(d.kind)) return null;
     const base = { root: item.root, path: item.path, agent: item.agent, preview: item.preview === true };
-    if (d.kind === "commit") return validCommitParent(d) ? { ...base, diff: { file: d.file, kind: "commit", mixed: false, commit: d.commit, parent: d.parent } } : null;
+    if (d.kind === "commit") {
+      const { history_branch, history_tip } = d;
+      const scoped = history_branch !== undefined || history_tip !== undefined;
+      if (!validCommitParent(d) || (scoped && (!validRef(history_branch) || typeof history_tip !== "string" || !FULL_OID.test(history_tip)))) return null;
+      return { ...base, diff: { file: d.file, kind: "commit", mixed: false, commit: d.commit, parent: d.parent, ...(scoped ? { history_branch, history_tip } : {}) } };
+    }
     if (d.kind === "branch") return validRef(d.ref) ? { ...base, diff: { file: d.file, kind: "branch", mixed: false, ref: d.ref } } : null;
     return { ...base, diff: { file: d.file, kind: d.kind, mixed: d.mixed === true } };
   }
@@ -264,7 +269,7 @@ function tabDropIndex(centers, x) {
           const agent = card.agent || "";
           tab = {
             id: `fp${++counter}`, key: tabKey(card), root: card.root, path: normalizePath(card.path),
-            name: card.name || baseName(card.path) || card.path, kind: card.kind || null, agent, dot: false, preview,
+            name: card.name || baseName(card.path) || card.path, kind: card.kind || null, agent, dot: false, preview, line: null,
           };
           if (isDiffCard(card)) tab.diff = { ...card.diff };
           const old = preview ? store.tabs.findIndex((other) => other.preview && other.agent === agent) : -1;
@@ -274,6 +279,7 @@ function tabDropIndex(centers, x) {
             if (store.active === replaced) store.active = tab.id;
           } else store.tabs.push(tab);
         } else if (!preview && tab.preview) tab.preview = false;
+        if (Number.isInteger(card.line) && card.line >= 1) tab.line = card.line;   // the line a link points at; a plain open keeps the one it has
         if (focus) store.focus(tab.id);
         store.save();
         return { tab, created, replaced };
@@ -346,7 +352,7 @@ function tabDropIndex(centers, x) {
           storage?.setItem(TABS_KEY, JSON.stringify({
             // a diff tab stores its descriptor only (never the answer, patch, old path or a translated name)
             tabs: store.tabs.map(({ root, path, name, kind, agent, preview, diff }) => (diff
-              ? { root, path, name: baseName(diff.file), kind: "diff", agent, preview: Boolean(preview), diff: diff.kind === "commit" ? { file: diff.file, kind: "commit", mixed: false, commit: diff.commit, parent: diff.parent } : diff.kind === "branch" ? { file: diff.file, kind: "branch", mixed: false, ref: diff.ref } : { file: diff.file, kind: diff.kind, mixed: Boolean(diff.mixed) } }
+              ? { root, path, name: baseName(diff.file), kind: "diff", agent, preview: Boolean(preview), diff: diff.kind === "commit" ? { file: diff.file, kind: "commit", mixed: false, commit: diff.commit, parent: diff.parent, history_branch: diff.history_branch, history_tip: diff.history_tip } : diff.kind === "branch" ? { file: diff.file, kind: "branch", mixed: false, ref: diff.ref } : { file: diff.file, kind: diff.kind, mixed: Boolean(diff.mixed) } }
               : { root, path, name, kind, agent, preview: Boolean(preview) })),
             active: store.active === "files" ? -1 : store.tabs.findIndex((tab) => tab.id === store.active),
           }));
@@ -412,7 +418,7 @@ function tabDropIndex(centers, x) {
   }
   // The row a diff tab was opened from, kept in memory only: { agent, root, repo, view, mode, ref, commit, parent, key, scroll }.
   // It is used again only while the explorer shows exactly that context (same agent, project, section, mode, branch, commit and parent).
-  const ORIGIN_FIELDS = ["agent", "root", "repo", "view", "mode", "ref", "commit", "parent"];
+  const ORIGIN_FIELDS = ["agent", "root", "repo", "view", "mode", "ref", "commit", "parent", "history_branch", "history_tip"];
   const originMatches = (origin, now) => Boolean(origin && now && origin.key && ORIGIN_FIELDS.every((f) => (origin[f] ?? null) === (now[f] ?? null)));
   // Up / Down in a list of rows that can open: the neighbour of the focused one, null at the ends or for anything else.
   function nextOpenRow(rows, current, key, mods = {}) {
@@ -494,6 +500,7 @@ function tabDropIndex(centers, x) {
       roots: (agent) => request("roots", { agent }).then((r) => r.json()),
       list: (agent, rootId, path) => request("list", { agent, root: rootId, path }).then((r) => r.json()),
       info: (agent, rootId, path) => request("info", { agent, root: rootId, path }).then((r) => r.json()),
+      resolve: (agent, rootId, path) => request("resolve", { agent, root: rootId, path }).then((r) => r.json()),
       contentUrl: (agent, rootId, path, extra = {}) => url("content", { agent, root: rootId, path, ...extra }),
       pdfPageUrl: (agent, rootId, path, page, width) => url("pdf-page", { agent, root: rootId, path, page, width }),
       // saved Git projects: the list reads local storage only; the project and the save run a fresh discovery (and may ask for the approval)
@@ -502,19 +509,19 @@ function tabDropIndex(centers, x) {
       addGitPin: (agent, rootId, path) => request("git/pins", { agent }, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ root: rootId, path }),
       }).then((r) => r.json()),
-      gitHistory: (agent, rootId, path, { skip, tip } = {}) => request("git/history", { agent, root: rootId, path, skip, tip }).then((r) => r.json()),
-      gitCommit: (agent, rootId, path, commit, parent) => request("git/commit", { agent, root: rootId, path, commit, parent }).then((r) => r.json()),
+      gitHistory: (agent, rootId, path, { skip, tip, history_branch } = {}) => request("git/history", { agent, root: rootId, path, skip, tip, history_branch }).then((r) => r.json()),
+      gitCommit: (agent, rootId, path, commit, parent, { history_branch, history_tip } = {}) => request("git/commit", { agent, root: rootId, path, commit, parent, history_branch, history_tip }).then((r) => r.json()),
       // The conditional reads of immutable-looking answers (commit detail, commit file diff): `validator` (the ETag of an earlier
       // answer of the same request) makes an unchanged answer a 304 without a body. An explicit read (the default) asks for the
       // approval like any other and retries once WITHOUT the old validator (the grant changed, so nothing kept is vouched for);
       // `ask: false` never opens the dialog. Resolves {notModified, data, validator}.
-      gitCommitConditional: (agent, rootId, path, commit, parent, opts = {}) => conditional("git/commit", { agent, root: rootId, path, commit, parent }, opts),
-      gitDiffConditional: (agent, rootId, path, { file, kind, ref, commit, parent }, opts = {}) =>
-        conditional("git/diff", { agent, root: rootId, path, file, kind, ...(kind === "branch" ? { ref } : {}), ...(kind === "commit" ? { commit, ...(parent == null ? {} : { parent }) } : {}) }, opts),
+      gitCommitConditional: (agent, rootId, path, commit, parent, { history_branch, history_tip, ...opts } = {}) => conditional("git/commit", { agent, root: rootId, path, commit, parent, history_branch, history_tip }, opts),
+      gitDiffConditional: (agent, rootId, path, { file, kind, ref, commit, parent, history_branch, history_tip }, opts = {}) =>
+        conditional("git/diff", { agent, root: rootId, path, file, kind, ...(kind === "branch" ? { ref } : {}), ...(kind === "commit" ? { commit, history_branch, history_tip, ...(parent == null ? {} : { parent }) } : {}) }, opts),
       gitCompare: (agent, rootId, path, ref) => request("git/compare", { agent, root: rootId, path, ref }).then((r) => r.json()),
       // the diff of ONE tracked file (GET only); `signal` aborts it
       // `onFileState(value)` is called with the X-Git-File-State header of a local kind's answer (the baseline of the background check)
-      gitDiff: (agent, rootId, path, { file, kind, ref, commit, parent }, { signal, onFileState } = {}) => request("git/diff", { agent, root: rootId, path, file, kind, ...(kind === "branch" ? { ref } : {}), ...(kind === "commit" ? { commit, ...(parent == null ? {} : { parent }) } : {}) }, { signal }).then((r) => { const state = r.headers?.get?.("X-Git-File-State"); if (state && onFileState) onFileState(state); return r.json(); }),
+      gitDiff: (agent, rootId, path, { file, kind, ref, commit, parent, history_branch, history_tip }, { signal, onFileState } = {}) => request("git/diff", { agent, root: rootId, path, file, kind, ...(kind === "branch" ? { ref } : {}), ...(kind === "commit" ? { commit, history_branch, history_tip, ...(parent == null ? {} : { parent }) } : {}) }, { signal }).then((r) => { const state = r.headers?.get?.("X-Git-File-State"); if (state && onFileState) onFileState(state); return r.json(); }),
       gitStatus: (agent, rootId, path) => request("git/status", { agent, root: rootId, path }).then((r) => r.json()),
       // The conditional status read of the background refresh: `validator` (the ETag of an earlier answer) makes an unchanged status
       // a 304 without a body; `file` and `kind` ask for the state of one file's diff inputs, sent on a 200 and on a 304. Never asks for
@@ -542,8 +549,38 @@ function tabDropIndex(centers, x) {
     return { top: padTop + Math.floor(at / lineHeight) * lineHeight, height: lineHeight };
   }
 
+  // The offsets [start, end) of line `line` (1-based) inside `text`, without its line break; null when the line does not exist
+  // (not a positive integer, past the last line, or an empty text). Used to highlight the line a link points at.
+  function lineSpan(text, line) {
+    if (!Number.isInteger(line) || line < 1) return null;
+    let start = 0;
+    for (let n = 1; n < line; n++) {
+      const next = text.indexOf("\n", start);
+      if (next < 0) return null;
+      start = next + 1;
+    }
+    if (start >= text.length) return null;
+    const end = text.indexOf("\n", start);
+    return { start, end: end < 0 ? text.length : end };
+  }
+  // The text node and offset of character `offset` of the text of `node` (its descendants in order). `after` picks the later node
+  // when the point sits on the border of two (the start of a line, right after a line break).
+  function textPoint(node, offset, after) {
+    let left = offset;
+    const walk = (n) => {
+      if (n.nodeType === 3) {
+        if (after ? left < n.data.length : left <= n.data.length) return { node: n, offset: left };
+        left -= n.data.length;
+        return null;
+      }
+      for (const child of n.childNodes || []) { const found = walk(child); if (found) return found; }
+      return null;
+    };
+    return walk(node);
+  }
+
   const api = {
-    hoverLineBox, parseCsv, normalizePath, joinPath, parentPath, breadcrumbs, collapseCrumbs, SORT_CHOICES, sameSort, fileIconName, pickAgent, baseName, formatSize, formatDate, sortEntries, guessKind, orderRoots, isLockedRoot,
+    lineSpan, hoverLineBox, parseCsv, normalizePath, joinPath, parentPath, breadcrumbs, collapseCrumbs, SORT_CHOICES, sameSort, fileIconName, pickAgent, baseName, formatSize, formatDate, sortEntries, guessKind, orderRoots, isLockedRoot,
     isPlainEscape, originMatches, nextOpenRow, tabDropIndex, createOpenGesture, GESTURE_SLOP_PX, codeLanguageFor, extension, tabKey, HISTORY_CAP, historyNew, historyPush, historyStep, historyCan, sameStop, createTabStore, createFilesClient, FilesError, CSV_MAX_ROWS, TEXT_MAX_CHARS,
   };
 
@@ -722,7 +759,7 @@ function tabDropIndex(centers, x) {
       }
     }
     function createExplorer(opts) {
-      const explorer = { agent: null, roots: [], root: null, path: "", entries: [], truncated: false, state: "idle", error: "", token: 0, sortBy: "name", desc: false, hist: historyNew() };
+      const explorer = { agent: null, roots: [], root: null, notice: "", failure: null, path: "", entries: [], truncated: false, state: "idle", error: "", token: 0, sortBy: "name", desc: false, hist: historyNew() };
       let navButtons = null;
       const gitProjects = root.GitProjects ? root.GitProjects.createGitProjects({ client, t, onChange: () => renderExplorer() }) : null;
       let statusRefresh = null;
@@ -738,6 +775,7 @@ function tabDropIndex(centers, x) {
       }
       const gitHistory = root.GitHistory ? root.GitHistory.createGitHistory({ client, t, onChange: () => renderExplorer() }) : null;
       const gitCommit = root.GitCommit ? root.GitCommit.createGitCommit({ client, t, onChange: () => renderExplorer() }) : null;
+      let branchOpen = 0;
       let gitView = "files";   // "files" | "changes" | "history": what an explicitly opened Git project shows under its header
       const validStop = (stop) => stop.kind !== "tab" || Boolean(store.get(stop.id));
       const here = () => (explorer.root ? { kind: "loc", root: explorer.root, path: explorer.path } : null);
@@ -775,7 +813,7 @@ function tabDropIndex(centers, x) {
           explorer.root = saved;
           if (!kept) explorer.path = "";
           if (!saved) { explorer.state = "ready"; explorer.entries = []; renderExplorer(); return; }
-          await loadList(explorer.root, explorer.path);
+          await loadList(explorer.root, explorer.path, { keepBranchOpen: true });
         } catch (error) {
           if (token !== explorer.token) return;
           explorer.state = "error";
@@ -783,12 +821,15 @@ function tabDropIndex(centers, x) {
           renderExplorer();
         }
       }
-      async function loadList(rootId, path, { remember = true } = {}) {
+      async function loadList(rootId, path, { remember = true, keepBranchOpen = false } = {}) {
+        if (!keepBranchOpen) branchOpen++;
         const token = ++explorer.token;
+        explorer.notice = "";
+        explorer.failure = null;
         explorer.root = rootId;
         explorer.path = normalizePath(path);
         gitProjects?.navigated(rootId, explorer.path);
-        if (gitChanges && gitView !== "files") { gitView = "files"; gitChanges.forget(); gitHistory?.forget(); gitCommit?.close(); }   // moving to a folder shows its files
+        if (gitView !== "files") { gitView = "files"; gitChanges?.forget(); gitHistory?.forget(); gitCommit?.close(); }   // moving to a folder shows its files
         if (remember) record(here());
         explorer.state = "loading";
         renderExplorer();
@@ -804,6 +845,7 @@ function tabDropIndex(centers, x) {
           if (token !== explorer.token) return;
           explorer.state = "error";
           explorer.error = error.code === "declined" ? t("Browsing was not allowed.") : error.message;
+          explorer.failure = { status: error.status, code: error.code };
           explorer.entries = [];
         }
         renderExplorer();
@@ -893,6 +935,11 @@ function tabDropIndex(centers, x) {
           bar.append(sortButton);
         }
         nodes.push(bar);
+        if (explorer.notice) {
+          const notice = el("p", "fp-note fp-notice", explorer.notice);
+          notice.setAttribute("role", "status");
+          nodes.push(notice);
+        }
         const gitNode = gitSection();
         if (gitNode) nodes.push(gitNode);
         const list = el("div", "fp-list");
@@ -927,7 +974,7 @@ function tabDropIndex(centers, x) {
         } else if (gitView === "history" && gitHistory && gitProjects?.state.active) {
           list.setAttribute("aria-busy", String(gitHistory.state.status === "loading"));
           const header = root.GitProjects.view(gitProjects.state, { root: explorer.root, path: explorer.path, rootInfo: explorer.roots.find((r) => r.id === explorer.root) }, t).branch;
-          list.append(root.GitHistoryView.draw({ el, icon, t }, root.GitHistory.view(gitHistory.state, t, { headerLabel: header?.label }), {
+          list.append(root.GitHistoryView.draw({ el, icon, t }, root.GitHistory.view(gitHistory.state, t, { headerLabel: gitHistory.state.place?.branch ?? header?.label }), {
             loadMore: () => { focusKey = root.GitHistoryView.MORE_KEY; gitHistory.loadMore(); },
             restart: () => { focusKey = "history:restart"; gitHistory.restart(); },
             openCommit: (row) => openCommit(row),
@@ -973,17 +1020,88 @@ function tabDropIndex(centers, x) {
         if (!explorer.roots.some((r) => r.id === rootId)) return "root";
         return (await openProject(rootId, path, section)) ? true : "project";
       }
+      // The id of the root a link names: a source of that name wins over a terminal backend of the same name (the order of fetch_file).
+      // The roots are read first when the explorer shows another agent or none yet. Resolves {ok: true, rootId} or {ok: false, reason}.
+      async function pickRoot(agent, token, { backendOnly = false } = {}) {
+        if (!agent) return { ok: false, reason: "panel" };
+        if (explorer.agent !== agent || explorer.state !== "ready") await loadRoots(agent);
+        if (explorer.agent !== agent) return { ok: false, reason: "agent" };
+        const found = (!backendOnly && explorer.roots.find((r) => r.kind === "source" && r.id === token)) || explorer.roots.find((r) => r.kind === "backend" && (r.id === `backend:${token}` || (!backendOnly && r.id === token)));
+        if (found) return { ok: true, rootId: found.id };
+        return { ok: false, reason: explorer.roots.length || explorer.state === "ready" ? "root" : "failed" };
+      }
+      // Show folder `path` of `rootId` for `agent` (a link to a folder, or the parent of a file that is gone). A folder that does not exist
+      // is replaced by its nearest existing parent. `missingMessage` stays under the bar until the next navigation when the
+      // original file was missing or the folder itself had to be replaced. Resolves {ok: true, up} (`up`: a parent is shown instead) or
+      // {ok: false, reason: agent | declined | protected | missing | failed}.
+      async function showFolder(agent, rootId, path, { fileMissing, missingMessage }) {
+        if (!agent || explorer.agent !== agent || !explorer.roots.some((r) => r.id === rootId)) return { ok: false, reason: "agent" };
+        let target = normalizePath(path), up = false;
+        for (;;) {
+          const loading = loadList(rootId, target, { remember: false });
+          const token = explorer.token;
+          await loading;
+          if (token !== explorer.token) return { ok: false, reason: "failed" };
+          if (explorer.state === "ready") break;
+          const failure = explorer.failure;
+          const missing = failure?.status === 404 && failure.code === "not found";
+          if (missing && target) { target = parentPath(target); up = true; continue; }
+          const reason = failure?.code === "declined" ? "declined" : failure?.status === 403 ? "protected" : missing ? "missing" : "failed";
+          return { ok: false, reason };
+        }
+        record(here());
+        if (fileMissing || up) { explorer.notice = missingMessage; renderExplorer(); }
+        return { ok: true, up };
+      }
       // ---- saved Git projects (state and rules in gitprojects.js; this is only the drawing and the wiring)
       let focusKey = "";
       async function openProject(rootId, path, section = "files") {   // a fresh discovery first; the folder is shown only when it succeeded
+        const mine = ++branchOpen;
         const agent = explorer.agent;
-        const project = await gitProjects.open(rootId, path);
-        if (!project) return false;
+        const current = () => mine === branchOpen && opts.agent() === agent;
+        const project = await gitProjects.open(rootId, path, current);
+        if (!project || !current()) return false;
         focusKey = "branch";
         await loadList(rootId, path);
         const active = gitProjects.state.active;
         if (section === "changes" && explorer.agent === agent && active?.root === rootId && active.path === normalizePath(path)) showSection("changes");   // not when another project or agent took over meanwhile
         return true;
+      }
+      // Chat links and branch-only picker rows both go through openAddress. Keep the click current through
+      // resolve, discovery, navigation and the first History page, not just the final network request.
+      async function openBranchHistory(agent, backend, path, branch) {
+        if (!gitProjects || !gitHistory) return addressFailure("panel");
+        const mine = ++branchOpen;
+        const live = () => mine === branchOpen && opts.agent() === agent && opts.shown();
+        try {
+          const picked = await pickRoot(agent, backend, { backendOnly: true });
+          if (!live()) return addressFailure("superseded");
+          if (!picked.ok) return addressFailure(picked.reason, { root: backend });
+          const place = await client.resolve(agent, picked.rootId, path);
+          if (!live()) return addressFailure("superseded");
+          if (place.root !== picked.rootId || typeof place.path !== "string") return addressFailure("failed");
+          const project = await gitProjects.open(place.root, place.path, live);
+          if (!live()) return addressFailure("superseded");
+          if (!project) {
+            const error = gitProjects.state.attempt?.error;
+            return error ? { ok: false, reason: error.reason || error.kind, message: error.message } : addressFailure("failed");
+          }
+          await loadList(place.root, place.path, { keepBranchOpen: true });
+          if (!live()) return addressFailure("superseded");
+          gitView = "history";
+          focusKey = "section:history";
+          const pending = gitHistory.open(place.root, place.path, branch);
+          const current = gitHistory.state.place;
+          const data = await pending;
+          if (!live() || gitView !== "history" || gitHistory.state.place !== current) return addressFailure("superseded");
+          if (data) return { ok: true };
+          const error = gitHistory.state.error;
+          return error ? { ok: false, reason: error.reason || error.kind, message: error.message } : addressFailure("failed");
+        } catch (error) {
+          if (!live()) return addressFailure("superseded");
+          if (error.status === 400) return addressFailure(error.reason === "outside" ? "outside" : "invalid");
+          return addressFailure(error.code === "declined" ? "declined" : error.status === 403 ? "protected" : "failed");
+        }
       }
       // The project's own sections: Files, Changes and History, each read only on an explicit action. Leaving one drops its answers.
       function loadHistory() {
@@ -1000,13 +1118,14 @@ function tabDropIndex(centers, x) {
       const scroller = (body) => body.closest?.("#fp-panel-files") || body.parentElement || body;
       function openCommit(row) {
         const active = gitProjects?.state.active;
-        if (!gitCommit || !active) return;
+        if (!gitCommit || !active || gitHistory.state.status !== "ready") return;
         const body = opts.mount();
         savedScroll = body ? scroller(body).scrollTop : 0;
         openedFrom = `commit:${row.id}`;
         focusKey = "commit:back";
         keepScroll = 0;
-        gitCommit.open(active.root, active.path, { commit: row.id, parents: row.parents });
+        const branch = gitHistory.state.place?.branch;
+        gitCommit.open(active.root, active.path, { commit: row.id, parents: row.parents, ...(branch != null ? { history_branch: branch, history_tip: gitHistory.state.tip } : {}) });
       }
       // The context a row of the Git lists is drawn in, to come back to it from a diff tab (see originMatches).
       function originContext() {
@@ -1015,7 +1134,7 @@ function tabDropIndex(centers, x) {
         const detail = gitView === "history" && gitCommit?.state.place ? gitCommit.state : null;
         if (gitView === "history" && !detail) return null;
         const compare = gitView === "changes" && gitChanges.state.mode === "compare";
-        return { agent: explorer.agent, root: place.root, repo: place.path, view: gitView, mode: gitView === "changes" ? gitChanges.state.mode : "", ref: compare ? gitChanges.state.ref : "", commit: detail ? detail.commit : "", parent: detail ? (detail.parent ?? null) : null };
+        return { agent: explorer.agent, root: place.root, repo: place.path, view: gitView, mode: gitView === "changes" ? gitChanges.state.mode : "", ref: compare ? gitChanges.state.ref : "", commit: detail ? detail.commit : "", parent: detail ? (detail.parent ?? null) : null, history_branch: detail?.place.history_branch, history_tip: detail?.place.history_tip };
       }
       function captureOrigin(key) {
         const context = originContext();
@@ -1075,6 +1194,7 @@ function tabDropIndex(centers, x) {
         gitCommit.setCopy(ok ? "done" : "failed");
       }
       function showSection(id) {
+        branchOpen++;
         if (id === gitView) return;
         gitView = id;
         focusKey = `section:${id}`;
@@ -1111,7 +1231,7 @@ function tabDropIndex(centers, x) {
             label: a.label, icon: a.id === "show" ? "branch" : "folder",
             onPick: () => {
               keep("actions");
-              if (a.id === "show") gitProjects.open(explorer.root, explorer.path);
+              if (a.id === "show") { branchOpen++; gitProjects.open(explorer.root, explorer.path); }
               else if (a.id === "save-here") gitProjects.save(explorer.root, explorer.path);
               else gitProjects.remove(explorer.root, explorer.path);
             },
@@ -1137,7 +1257,10 @@ function tabDropIndex(centers, x) {
               onPick: () => { keep("branch"); openProject(v.branch.root, w.path); },
             })),
             ...(branches.length ? [{ heading: t("Branches without an accessible worktree") }, { note: explanation }] : []),
-            ...branches.map((b) => ({ label: b.label, icon: "branch", info: true, describedBy: "fp-menunote", checked: b.current ? true : undefined, onPick: () => {} })),
+            ...branches.map((b) => ({ label: b.label, icon: "branch", info: !gitHistory || !b.open,
+              checked: b.label === gitHistory?.state.place?.branch ? true : undefined,
+              onPick: () => api.openAddress({ agent: explorer.agent, root: v.branch.root.slice("backend:".length), path: v.branch.path || ".", branch: b.label }),
+            })),
             ...notes.map((n) => ({ heading: n })),
           ], { label: t("Branches and worktrees") }));
           row.append(pick);
@@ -1157,6 +1280,8 @@ function tabDropIndex(centers, x) {
               nav.append(b);
             }
             section.append(nav);
+            const branch = gitHistory?.state.place?.branch;
+            if (gitView === "history" && branch != null) section.append(el("p", "fp-note", t("Read-only history: {branch}", { branch })));
           }
         }
         if (v.attempt) {
@@ -1229,7 +1354,7 @@ function tabDropIndex(centers, x) {
         const shown = gitCommit?.state;
         const got = shown?.status === "ready" ? shown.data : null;
         if (!place || !got || got.commit?.commit !== shown.commit || (got.parent ?? null) !== (shown.parent ?? null)) return null;
-        const plan = root.GitDiffTab?.commitPlan(file, { commit: shown.commit, parent: got.parent ?? null });
+        const plan = root.GitDiffTab?.commitPlan(file, { commit: shown.commit, parent: got.parent ?? null, history_branch: shown.place.history_branch, history_tip: shown.place.history_tip });
         return plan ? root.GitDiffTab.card({ agent: explorer.agent, root: place.root, repo: place.path, plan, t }) : null;
       }
       function changeOpeners(kind = "changes") {
@@ -1293,7 +1418,7 @@ function tabDropIndex(centers, x) {
       // a step of the history: back to a folder (no new stop is recorded) or to a tab
       const go = (stop) => loadList(stop.root, stop.path, { remember: false });
       return {
-        state: explorer, ensure, openProjectFor, render: renderExplorer, syncRefresh, dispose: () => { statusRefresh?.dispose(); gitCommit?.dispose(); }, record, here, syncNav, go, validStop, restoreOrigin, originHolds,
+        state: explorer, ensure, openProjectFor, openBranchHistory, pickRoot, showFolder, cancelBranchOpen: () => { branchOpen++; }, render: renderExplorer, syncRefresh, dispose: () => { branchOpen++; gitHistory?.forget(); statusRefresh?.dispose(); gitCommit?.dispose(); }, record, here, syncNav, go, validStop, restoreOrigin, originHolds,
         history: () => explorer.hist, setHistory: (h) => { explorer.hist = h; syncNav(); },
       };
     }
@@ -1314,6 +1439,7 @@ function tabDropIndex(centers, x) {
 
     function setOpen(open, { remember = true } = {}) {
       if (IS_PANE_PAGE) return;
+      if (!open) currentExplorer()?.cancelBranchOpen();
       document.documentElement.classList.toggle("filepanel-open", open);
       if (panelEl) panelEl.hidden = !open;
       if (toggle) {
@@ -1469,6 +1595,7 @@ function tabDropIndex(centers, x) {
     }
     function activate(id, { focusTab = false, remember = true } = {}) {
       if (!store.focus(id)) return;
+      if (id !== "files") currentExplorer()?.cancelBranchOpen();
       if (id === "files") ensureExplorer();  // the agent may have changed since it was last shown
       if (id !== "files" && !panels.has(id)) buildDocPanel(store.get(id));
       if (remember) rememberFocus(id);
@@ -1615,6 +1742,7 @@ function tabDropIndex(centers, x) {
         button.setAttribute("aria-label", t("Files of {name}", { name: agentName(id) }));
         button.append(agentAvatar(id));
         button.addEventListener("click", () => {
+          if (id !== shared.sel.selected) currentExplorer()?.cancelBranchOpen();
           shared.sel = { selected: id, manual: true, focus: shared.sel.focus };
           paintShared();
           if (isOpen() && store.active === "files") ensureExplorer();
@@ -1663,7 +1791,10 @@ function tabDropIndex(centers, x) {
       for (const id of [...shared.sections.keys()]) if (!list.includes(id)) { shared.sections.get(id).explorer.dispose(); shared.sections.delete(id); }
       for (const id of list) if (!shared.sections.has(id)) shared.sections.set(id, buildSection(id));
       shared.agents = list;
-      shared.sel = pickAgent(shared.sel, list, focusAgent);
+      const selection = pickAgent(shared.sel, list, focusAgent);
+      if (!was) main.cancelBranchOpen();
+      else if (selection.selected !== shared.sel.selected) currentExplorer()?.cancelBranchOpen();
+      shared.sel = selection;
       filesBody.replaceChildren(switcher, ...list.map((id) => shared.sections.get(id).mount));
       paintShared();
       if (!was) {
@@ -1779,6 +1910,7 @@ function tabDropIndex(centers, x) {
     async function renderDocument(tab, entry) {
       entry.dispose?.();
       entry.dispose = null;
+      entry.showLine = null;
       const target = entry.docBody;
       target.replaceChildren(note(t("Loading…")));
       target.setAttribute("aria-busy", "true");
@@ -1791,6 +1923,7 @@ function tabDropIndex(centers, x) {
         const view = await viewerFor(tab, info, entry, stamp);
         if (entry.closed) { entry.dispose?.(); entry.dispose = null; return; }
         target.replaceChildren(view);
+        if (tab.line) entry.showLine?.(tab.line, { scroll: true });
       } catch (error) {
         if (entry.closed) return;
         target.replaceChildren(note(error.code === "declined" ? t("Browsing was not allowed.") : error.message, true));
@@ -1859,6 +1992,54 @@ function tabDropIndex(centers, x) {
       pre.addEventListener("pointerleave", () => { last = null; hide(); });
       pre.addEventListener("scroll", () => { last = null; hide(); });
     }
+    // The line a link points at: a persistent mark over it (unlike the hover tint) and the line scrolled into view. The box is measured
+    // from the rendered text, so a wrapped line is marked as a whole, and it follows the size of the viewer (wrapping, panel width).
+    // `entry.showLine(line, {scroll})` sets it (a line that does not exist clears it: the file stays at the top).
+    function attachLineMark(pre, code, text, entry) {
+      const mark = el("div", "fp-linemark");
+      mark.setAttribute("aria-hidden", "true");
+      mark.hidden = true;
+      pre.append(mark);
+      let line = null, wantScroll = false;
+      const place = () => {
+        mark.hidden = true;
+        const span = line && lineSpan(text, line);
+        if (!span || typeof document.createRange !== "function" || !(pre.offsetHeight > 0)) return false;
+        const from = textPoint(code, span.start, true), to = textPoint(code, span.end, false);
+        if (!from || !to) return false;
+        const range = document.createRange();
+        range.setStart(from.node, from.offset);
+        range.setEnd(to.node, to.offset);
+        const rects = [...range.getClientRects()].filter((r) => r.height > 0);
+        if (!rects.length) return false;
+        const box = pre.getBoundingClientRect();
+        const lineHeight = parseFloat(window.getComputedStyle(pre).lineHeight);
+        const pad = lineHeight > rects[0].height ? (lineHeight - rects[0].height) / 2 : 0;
+        const top = Math.min(...rects.map((r) => r.top)) - pad, bottom = Math.max(...rects.map((r) => r.bottom)) + pad;
+        mark.style.top = `${top - box.top + pre.scrollTop - pre.clientTop}px`;
+        mark.style.height = `${bottom - top}px`;
+        mark.style.width = `${Math.max(pre.scrollWidth, pre.clientWidth)}px`;
+        mark.hidden = false;
+        return true;
+      };
+      const settle = () => {
+        if (!place() || !wantScroll) return;
+        wantScroll = false;
+        mark.scrollIntoView?.({ block: "center" });
+      };
+      entry.showLine = (value, { scroll = false } = {}) => {
+        line = Number.isInteger(value) && value >= 1 && lineSpan(text, value) ? value : null;
+        wantScroll = Boolean(line) && scroll;
+        settle();
+        return Boolean(line);
+      };
+      if (typeof ResizeObserver === "function") {
+        const watcher = new ResizeObserver(() => settle());   // also fires when the panel is shown, which is when a hidden box can be measured
+        watcher.observe(pre);
+        entry.dispose = () => watcher.disconnect();
+      }
+      return { place: () => { if (line) place(); } };
+    }
     function textView(tab, text, entry) {
       const wrap = el("div", "fp-textwrap");
       const clipped = text.length > TEXT_MAX_CHARS;
@@ -1881,10 +2062,12 @@ function tabDropIndex(centers, x) {
       else code.textContent = shown;
       pre.append(code);
       attachLineHover(pre, code, el);
+      const showLine = attachLineMark(pre, code, shown, entry);
       wrapButton.addEventListener("click", () => {
         const on = wrapButton.getAttribute("aria-pressed") !== "true";
         wrapButton.setAttribute("aria-pressed", String(on));
         pre.classList.toggle("wrap", on);
+        showLine.place();
       });
       wrap.append(bar, pre);
       if (clipped) wrap.append(note(t("The file is long: only the first part is shown. Download it to read the rest.")));
@@ -1995,6 +2178,7 @@ function tabDropIndex(centers, x) {
     // ---- opening documents
     function openCard(card, { focus = true, preview = false } = {}) {
       if (IS_PANE_PAGE) { splitApi()?.filesCard?.({ ...card, agent: card.agent || currentAgent() }, false); return null; }
+      if (focus) currentExplorer()?.cancelBranchOpen();
       if (!isOpen()) setOpen(true);
       const { tab, replaced } = store.open({ ...card, agent: card.agent || currentAgent() }, { focus, preview });
       if (replaced) dropPanel(replaced);
@@ -2098,14 +2282,95 @@ function tabDropIndex(centers, x) {
         const section = shared.sections.get(agent);
         if (!section) return { ok: false, reason: "agent" };
         target = section.explorer;
+        if (agent !== shared.sel.selected) currentExplorer()?.cancelBranchOpen();
         shared.sel.selected = agent;
-        paintSwitcher();
+        paintShared();
       } else if (currentAgent() !== agent) return { ok: false, reason: "agent" };
       setOpen(true);
       activate("files");
       const result = await target.openProjectFor(agent, root, String(path ?? ""), { section });
       return result === true ? { ok: true } : { ok: false, reason: result };
     };
+    // ---- addresses written by agents in chat (explorer links): `openAddress` is the one entry the chat uses. See docs/architecture/file-panel-api.md.
+    const ADDRESS_MESSAGES = {
+      invalid: "This link is not valid.", root: "Unknown location: {root}", outside: "That path is outside the folder this location shows.",
+      declined: "Browsing was not allowed.", protected: "This path is protected and cannot be opened.", agent: "These files belong to another agent.",
+      panel: "The file panel is not available.", superseded: "This link was superseded by another action.", failed: "Could not open this link.",
+    };
+    const addressFailure = (reason, values = {}) => ({ ok: false, reason, message: t(ADDRESS_MESSAGES[reason] || ADDRESS_MESSAGES.failed, values) });
+    // The explorer that shows `agent`'s files, made ready for it (the panel opened on its Files tab); a failure result otherwise.
+    function addressExplorer(agent) {
+      if (!panelEl) return addressFailure("panel");
+      let target = main;
+      if (shared.on) {
+        const section = shared.sections.get(agent);
+        if (!section) return addressFailure("agent");
+        target = section.explorer;
+        if (agent !== shared.sel.selected) currentExplorer()?.cancelBranchOpen();
+        shared.sel.selected = agent;
+        paintShared();
+      } else if (currentAgent() !== agent) return addressFailure("agent");
+      return { target };
+    }
+    // Open what a chat link names: `{ agent, root, path, folder, line }` (root: a source name or a backend name as written in the link,
+    // path: as written, maybe `~/x` or `/x` on a backend, folder: trailing slash, line: integer or null). Resolves to {ok: true} or
+    // {ok: false, reason, message}; reason is one of invalid, root, outside, missing, declined, protected, agent, panel, failed and
+    // `message` a short translated text for the link tooltip. A missing target opens its nearest existing parent in the Explorer
+    // (with a notice there) and answers `missing`. A split pane forwards the request to the page that owns the panel.
+    api.openAddress = async (request) => {
+      const { agent, root: token, path, folder = false, line = null, branch } = request || {};
+      if (typeof agent !== "string" || !agent || typeof token !== "string" || !token || typeof path !== "string") return addressFailure("invalid");
+      const want = { agent, root: token, path, ...(branch !== undefined ? { branch } : { folder: folder === true, line: Number.isInteger(line) && line >= 1 ? line : null }) };
+      if (branch !== undefined && !root.ExplorerLinks?.validBranchAddress(want)) return addressFailure("invalid");
+      if (IS_PANE_PAGE) {
+        const ask = splitApi()?.addressOpen;
+        return ask ? ask(want) : addressFailure("panel");
+      }
+      const found = addressExplorer(agent);
+      if (!found.target) return found;
+      const explorer = found.target;
+      explorer.cancelBranchOpen();
+      setOpen(true);
+      if (branch !== undefined) {
+        activate("files");
+        return explorer.openBranchHistory(agent, token, path, branch);
+      }
+      try {
+        const picked = await explorer.pickRoot(agent, token);
+        if (!picked.ok) return addressFailure(picked.reason, { root: token });
+        const fail = (error) => addressFailure(error.code === "declined" ? "declined" : error.status === 403 ? "protected" : "failed");
+        let place;
+        try { place = await client.resolve(agent, picked.rootId, want.path); } catch (error) {
+          if (error.status === 400) return addressFailure(error.reason === "outside" ? "outside" : "invalid");
+          return fail(error);
+        }
+        const rootId = place.root, rel = place.path;
+        const name = baseName(rel) || token;
+        const showFolder = async (folderPath, fileMissing = false) => {
+          const message = t("{name} no longer exists", { name });
+          const shown = await explorer.showFolder(agent, rootId, folderPath, { fileMissing, missingMessage: message });
+          if (shown.ok) {
+            activate("files");
+            if (!fileMissing && !shown.up) return { ok: true };
+          } else if (shown.reason !== "missing") return addressFailure(shown.reason);
+          return { ok: false, reason: "missing", message };
+        };
+        if (want.folder || !rel) return await showFolder(rel);
+        let info;
+        try { info = await client.info(agent, rootId, rel); } catch (error) {
+          if (error.status === 404 && error.code === "not found") return await showFolder(parentPath(rel), true);
+          if (error.status === 400 && error.code === "is a directory") return await showFolder(rel);
+          return fail(error);
+        }
+        const tab = openCard({ root: rootId, path: rel, name, agent, kind: info.kind, ...(want.line ? { line: want.line } : {}) });
+        if (tab && want.line) panels.get(tab.id)?.showLine?.(want.line, { scroll: true });
+        return { ok: true };
+      } catch {
+        return addressFailure("failed");
+      }
+    };
+    // Show a folder in the Explorer: `root` is a source name or a root id (`backend:NAME`), `path` relative to it. Same outcome as openAddress.
+    api.openFolder = (agent, root, path) => api.openAddress({ agent, root, path: String(path ?? ""), folder: true, line: null });
     api.openGitProject = async (agent, root, path, options) => (await api.openGitProjectOutcome(agent, root, path, options)).ok;
     api.setShared = setShared;
     api.toggleShared = toggleShared;

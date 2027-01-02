@@ -172,7 +172,7 @@ test("view: saved rows keep order, mark a locked backend and the folder on scree
   assert.deepEqual(v.actions.map((a) => a.id), ["show", "remove-here"]);
 });
 
-test("view: branches and worktrees; a branch without worktree is informational and never opens", async () => {
+test("view: branches and worktrees; a branch without worktree is openable in read-only History", async () => {
   const { ctl } = make({ gitProject: async () => project({ hidden_worktrees: 2, truncated: true, worktrees: [
     { path: "app", head: "a".repeat(40), branch: "main", state: "branch", current: true, locked: false },
     { path: "../wt", head: "d".repeat(40), branch: null, state: "detached", current: false, locked: true },
@@ -182,9 +182,9 @@ test("view: branches and worktrees; a branch without worktree is informational a
   assert.equal(v.branch.label, "main");
   const { worktrees, branches, notes } = v.branch.choices;
   assert.deepEqual(worktrees.map((w) => [w.label, w.open, w.current, w.locked]), [["main", true, true, false], ["Detached at ddddddd", true, false, true], ["Bare repository", false, false, false]]);
-  assert.deepEqual(branches.map((b) => [b.label, b.open]), [["topic", false]]);
+  assert.deepEqual(branches.map((b) => [b.label, b.open]), [["topic", true]]);
   assert.equal(branches[0].detail, undefined, "no repeated subtitle per row");
-  assert.match(v.branch.choices.explanation, /cannot be shown yet/, "one explanation for the whole section");
+  assert.match(v.branch.choices.explanation, /read-only history/, "one explanation for the whole section");
   assert.equal(notes.length, 2);
   assert.deepEqual(v.actions.map((a) => a.id), ["show", "save-here"], "inside the project: still can re-show it from another folder");
   const outside = gp.view(ctl.state, { root: "backend:orion", path: "other", rootInfo: { kind: "backend", open: true, granted: true } });
