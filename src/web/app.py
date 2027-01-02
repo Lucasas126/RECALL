@@ -33,6 +33,8 @@ from src.providers.catalog import CatalogUnavailable
 from src.providers.mcp import McpBusy, McpError, McpNotConnected, UnknownMcpServer
 from src.service.chat import (
     AgentBusy,
+    ReplyRetryUnavailable,
+    RetryableReplyError,
     ChatAttachment,
     UnknownVoiceTranscription,
     ChatService,
@@ -411,6 +413,7 @@ def _chat_replaced_stream(chat: dict, stream: Iterator[str]) -> Iterator[str]:
 
 def _event_stream(
     events, language: str, user_id: str, agent_id: str, chat_id: str, outcome: Optional[Callable[[], dict]] = None,
+    *, requester: str | None = None,
 ) -> Iterator[str]:
     """Format a reply's events as SSE; failures are reported in-band and `done` always closes the stream.
 
@@ -438,7 +441,15 @@ def _event_stream(
                 yield _sse("usage_data", event.data, generation_id)
     except Exception as e:  # the response has started: report the failure in-band
         log_event(logger, logging.ERROR, "web.reply.failed", user_id=user_id, exc_info=True)
-        yield _sse("error", _error_payload(language, e), generation_id)
+        if isinstance(e, RetryableReplyError):
+            generation_id = e.generation_id
+            payload = _error_payload(language, e.cause)
+            if requester == (e.author or user_id):
+                payload = payload if isinstance(payload, dict) else {"message": payload}
+                payload.update(error_id=e.error_id, retryable=True)
+        else:
+            payload = _error_payload(language, e)
+        yield _sse("error", payload, generation_id)
     stored = ""
     if outcome is not None:
         try:
@@ -611,11 +622,12 @@ def create_app(
         log_event(logger, logging.ERROR, "web.preferences.failed", error_type=type(exc).__name__)
         return localized_error(request, 500, exc)
 
+    @app.exception_handler(ReplyRetryUnavailable)
     @app.exception_handler(AgentBusy)
     @app.exception_handler(AgentConflict)
     @app.exception_handler(McpNotConnected)
     @app.exception_handler(McpBusy)
-    def _agent_conflict(request: Request, exc: AgentBusy | AgentConflict | McpNotConnected | McpBusy):
+    def _agent_conflict(request: Request, exc: AgentBusy | AgentConflict | McpNotConnected | McpBusy | ReplyRetryUnavailable):
         return localized_error(request, 409, exc)
 
     @app.exception_handler(MaxLevelConflict)
@@ -906,10 +918,10 @@ def create_app(
     @app.get("/api/agents/{agent_id}/chats/{chat_id}")
     def get_chat(
         response: Response, agent_id: str, chat_id: str, limit: Optional[int] = Query(None, ge=1),
-        before: Optional[int] = Query(None, ge=0), owner: str = Depends(agent_owner),
+        before: Optional[int] = Query(None, ge=0), owner: str = Depends(agent_owner), user_id: str = Depends(current_user),
     ):
         started = time.perf_counter()
-        chat = service.get_chat(owner, agent_id, chat_id, limit=limit, before=before)
+        chat = service.get_chat(owner, agent_id, chat_id, limit=limit, before=before, requester=user_id)
         # the time spent in the chat service, for the browser's switch timings
         response.headers["Server-Timing"] = f"chat;dur={(time.perf_counter() - started) * 1000:.1f}"
         return chat
@@ -1070,7 +1082,7 @@ def create_app(
                 recordings=body.recordings if body.edit_index is not None else None,
                 transcripts_in_text=body.transcripts_in_text and body.edit_index is not None,
                 drop_attachments=[d.model_dump() for d in body.drop_attachments] if body.edit_index is not None else None,
-                **author,
+                retry_errors=True, **author,
             )
         except UnknownChat:
             if body.edit_index is not None or not _GENERATED_CHAT_ID.match(chat_id):
@@ -1079,13 +1091,13 @@ def create_app(
             # answer in a fresh one and tell the page which chat it is now
             log_event(logger, logging.WARNING, "web.chat.missing_new_chat", user_id=owner)
             replaced, events = service.send_in_new_chat(
-                owner, agent_id, body.content, stream=True, attachments=attachments, channel="web", **author,
+                owner, agent_id, body.content, stream=True, attachments=attachments, channel="web", retry_errors=True, **author,
             )
             chat_id = replaced["id"]
 
         stream = _event_stream(
             events, language, owner, agent_id, chat_id,
-            lambda: service.reply_outcome(owner, agent_id, chat_id, limit=REPLY_OUTCOME_LIMIT),
+            lambda: service.reply_outcome(owner, agent_id, chat_id, limit=REPLY_OUTCOME_LIMIT), requester=user_id,
         )
         if replaced is not None:
             stream = _chat_replaced_stream(replaced, stream)
@@ -1257,14 +1269,28 @@ def create_app(
     def chatgpt_usage(user_id: str = Depends(current_user)):
         return service.chatgpt_usage(user_id)
 
+    @app.post("/api/agents/{agent_id}/chats/{chat_id}/errors/{error_id}/retry")
+    def retry_reply(
+        agent_id: str, chat_id: str, error_id: str, user_id: str = Depends(current_user), owner: str = Depends(agent_owner),
+    ):
+        events = service.retry_reply(owner, agent_id, chat_id, error_id, requester=user_id, retry_errors=True)
+        return StreamingResponse(
+            _event_stream(
+                events, service.language(user_id), owner, agent_id, chat_id,
+                lambda: service.reply_outcome(owner, agent_id, chat_id, limit=REPLY_OUTCOME_LIMIT), requester=user_id,
+            ),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
     @app.get("/api/agents/{agent_id}/chats/{chat_id}/stream")
     def follow_reply(agent_id: str, chat_id: str, user_id: str = Depends(current_user), owner: str = Depends(agent_owner)):
         language = service.language(user_id)
-        events = service.follow(owner, agent_id, chat_id)
+        events = service.follow(owner, agent_id, chat_id, retry_errors=True)
         if events is None:
             return Response(status_code=204)  # no reply is running: the saved chat is complete
         return StreamingResponse(
-            _event_stream(events, language, owner, agent_id, chat_id), media_type="text/event-stream",
+            _event_stream(events, language, owner, agent_id, chat_id, requester=user_id), media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 

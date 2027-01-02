@@ -409,6 +409,21 @@ class AgentBusy(ServiceError):
     code = "agent_busy"
 
 
+class ReplyRetryUnavailable(ServiceError):
+    code = "reply_retry_unavailable"
+
+
+class RetryableReplyError(Exception):
+    """A failed reply with a saved card and a live checkpoint, for opt-in stream adapters."""
+
+    def __init__(self, cause: Exception, error_id: str, author: str | None, generation_id: str) -> None:
+        super().__init__(str(cause))
+        self.cause = cause
+        self.error_id = error_id
+        self.author = author
+        self.generation_id = generation_id
+
+
 class NoAgents(UnknownAgent):
     """The user has no agents at all, so there is nothing to chat with until one is created."""
 
@@ -623,6 +638,14 @@ class _RunFeed:
                 self._subscribers.remove(queue)
 
 
+@dataclass(frozen=True)
+class _ReplyRetry:
+    error_id: str
+    author: str | None
+    revision: tuple[int, int, int]
+    agent: Agent
+
+
 @dataclass
 class _MessageRun:
     chat_id: str
@@ -647,6 +670,9 @@ class _MessageRun:
     generation_id: str = field(default_factory=lambda: uuid4().hex)
     cancellation: CancellationToken = field(default_factory=CancellationToken)
     events: _RunFeed = field(default_factory=_RunFeed)
+    retry: _ReplyRetry | None = None
+    retry_agent: Agent | None = None
+    stored_web_error: bool = False
 
 
 class _AgentSlot:
@@ -663,6 +689,7 @@ class _AgentSlot:
         self.pending: dict[str, deque[_MessageRun]] = {}
         self.active: dict[str, _MessageRun] = {}
         self.workers: dict[str, threading.Thread] = {}
+        self.retries: dict[str, _ReplyRetry] = {}
         # chat id -> timer of an open edit of a queued message: the queue waits for it (see `queue_hold`)
         self.queue_holds: dict[str, threading.Timer] = {}
         # page id -> (chat id, monotonic expiry): the chat each page (split-view pane, tab, device) polls with as `keep`
@@ -2440,6 +2467,7 @@ class ChatService:
         """Cancel the chat's active reply and drop its queued ones, keeping the chat (what a task stop uses)."""
         slot = self._slot(user_id, agent_id)
         with slot.state:
+            slot.retries.pop(chat_id, None)
             self._discard_replies(slot, chat_id, reason)
         mention = self._mention_run(user_id, agent_id, chat_id)
         if mention is not None:  # the chat shows another agent's reply to an @mention: stop that one
@@ -2891,6 +2919,7 @@ class ChatService:
 
     def get_chat(
         self, user_id: str, agent_id: str, chat_id: str, *, limit: int | None = None, before: int | None = None,
+        requester: str | None = None,
     ) -> dict:
         """A chat's summary and its user/assistant messages.
 
@@ -2931,9 +2960,18 @@ class ChatService:
         ]
         if any(m.get("role") == "error" for m in messages):
             hidden = self._dismissed_errors(conversations, chat_id)
+            retry_id = None
+            if not active and requester is not None:
+                slot = self._slot(user_id, agent_id)
+                with slot.state:
+                    retry = self._available_retry(slot, user_id, agent_id, chat_id, conversations)
+                    if retry is not None and requester == (retry.author or user_id):
+                        retry_id = retry.error_id
             for m in messages:
                 if m.get("role") == "error":
                     m["dismissed"] = m.get("error_id") in hidden
+                    if retry_id and m.get("error_id") == retry_id and not m["dismissed"]:
+                        m["retryable"] = True
         names: dict[str, str] = {}  # each author's display name, resolved once per call
         for message in messages:
             if message.get("author"):
@@ -3132,7 +3170,8 @@ class ChatService:
                     conversations.set_reasoning_effort(chat_id, effort)
                 except FileNotFoundError as exc:
                     raise UnknownChat("unknown chat: {chat_id}", chat_id=chat_id) from exc
-                slot.agents.pop(chat_id, None)
+                if chat_id not in slot.retries:
+                    slot.agents.pop(chat_id, None)
         return self.get_chat_models(user_id, agent_id, chat_id)
 
     def set_chat_model(
@@ -3172,7 +3211,8 @@ class ChatService:
                     ).chat
                     if self._reasoning_effort_supported(self._user(user_id), effective) is False:
                         conversations.set_reasoning_effort(chat_id, None)
-                slot.agents.pop(chat_id, None)
+                if chat_id not in slot.retries:
+                    slot.agents.pop(chat_id, None)
         return self.get_chat_models(user_id, agent_id, chat_id)["model"]
 
     def rename_chat(self, user_id: str, agent_id: str, chat_id: str, title: str) -> dict:
@@ -3218,7 +3258,7 @@ class ChatService:
                     conversations.delete_chat(chat_id)
                 except (FileNotFoundError, ValueError) as e:
                     raise UnknownChat("unknown chat: {chat_id}", chat_id=chat_id) from e
-                slot.agents.pop(chat_id, None)
+                self._drop_agent(slot, chat_id)
                 slot.open_leases = {holder: lease for holder, lease in slot.open_leases.items() if lease[0] != chat_id}
         self._approvals.forget_chat(user_id, agent_id, chat_id)
         self.changes.publish(user_id, agent_id, chat_id, "deleted")
@@ -3447,7 +3487,7 @@ class ChatService:
 
         The callable only reads, and the caller holds `slot.state` when it needs the answer to stay true.
         """
-        if run.channel != "web" or run.compact is not None:
+        if run.channel != "web" or run.compact is not None or run.retry is not None:
             return None
         conversations = self._conversations(user_id, agent_id)
         chat_id = run.chat_id
@@ -3522,6 +3562,7 @@ class ChatService:
         channel: Optional[str] = None, mention_meta: Optional[dict] = None,
         recordings: Optional[list[Optional[str]]] = None, transcripts_in_text: bool = False,
         author: Optional[str] = None, drop_attachments: Optional[list[dict]] = None,
+        *, retry_errors: bool = False,
     ) -> Iterator[ChatEvent]:
         """Send a user message to a chat and yield the reply as events.
 
@@ -3554,10 +3595,11 @@ class ChatService:
 
         A person's message with `@<agent_id>` (anywhere, first valid mention wins) of another agent of the same user is
         answered by that agent instead (see `_send_mention`). `mention_meta` is only set by that path and stored on the mentioned agent's turn.
+        Failures raise the original exception unless `retry_errors` opts into `RetryableReplyError` for a saved checkpoint.
         """
         return self._send(
             user_id, agent_id, chat_id, text, stream, attachments, rewind_to, internal_task, meta, channel,
-            mention_meta, recordings, transcripts_in_text, author, drop_attachments,
+            mention_meta, recordings, transcripts_in_text, author, drop_attachments, retry_errors=retry_errors,
         )
 
     def _send(
@@ -3567,17 +3609,20 @@ class ChatService:
         channel: str | None = None, mention_meta: dict | None = None,
         recordings: list[str | None] | None = None, transcripts_in_text: bool = False,
         author: str | None = None, drop_attachments: list[dict] | None = None, *, steer: bool = True, subscribe: bool = True,
+        retry_errors: bool = False,
     ) -> Iterator[ChatEvent]:
         conversations = self._conversations(user_id, agent_id)
         if not internal_task and rewind_to is None and mention_meta is None:
             target = self._mention_target(user_id, agent_id, text, author)
             if target is not None:
-                return self._send_mention(
-                    user_id, agent_id, chat_id, target[0], target[1], text,
-                    stream=stream, attachments=attachments, channel=channel,
-                )
+                with self.sending(user_id, agent_id, chat_id):
+                    return self._send_mention(
+                        user_id, agent_id, chat_id, target[0], target[1], text,
+                        stream=stream, attachments=attachments, channel=channel,
+                    )
             if rewind_to is None and (person := self._person_mention(user_id, agent_id, author, text)) is not None:
-                return self._send_to_person(user_id, agent_id, chat_id, text, author, person, attachments, channel)
+                with self.sending(user_id, agent_id, chat_id):
+                    return self._send_to_person(user_id, agent_id, chat_id, text, author, person, attachments, channel)
         if not internal_task:
             try:
                 is_task_chat = conversations.is_task_chat(chat_id)
@@ -3592,13 +3637,14 @@ class ChatService:
             return self._send_held(
                 user_id, agent_id, conversations, chat_id, text, attachments, stream, rewind_to, internal_task,
                 channel, run_meta, recordings, transcripts_in_text, author, drop_attachments, steer, subscribe,
+                retry_errors=retry_errors,
             )
 
     def _send_held(
         self, user_id: str, agent_id: str, conversations: ConversationsSource, chat_id: str, text: str,
         attachments: list[dict], stream: bool | None, rewind_to: int | None, internal_task: bool, channel: str | None,
         run_meta: dict, recordings: list[str | None] | None, transcripts_in_text: bool, author: str | None,
-        drop_attachments: list[dict] | None, steer: bool, subscribe: bool,
+        drop_attachments: list[dict] | None, steer: bool, subscribe: bool, *, retry_errors: bool = False,
     ) -> Iterator[ChatEvent]:
         run = self._prepare_message(
             user_id, agent_id, conversations, chat_id, text, attachments, stream, channel,
@@ -3624,7 +3670,7 @@ class ChatService:
                                 raise UnknownChat("unknown chat: {chat_id}", chat_id=chat_id) from e
                             slot.agents.pop(chat_id, None)  # its context still holds the removed turns
                     self._enqueue(user_id, agent_id, slot, chat_id, run, steer=steer)
-                    events = self._events(run, run.events.subscribe()) if subscribe else iter(())
+                    events = self._events(run, run.events.subscribe(), retry_errors=retry_errors) if subscribe else iter(())
                     self.changes.publish(user_id, agent_id, chat_id, "turn")
                     break
             if monotonic() > deadline:
@@ -3871,7 +3917,7 @@ class ChatService:
         slot = self._slot(user_id, agent_id)
         with slot.state:
             if chat_id not in slot.active and not slot.pending.get(chat_id):
-                slot.agents.pop(chat_id, None)
+                self._drop_agent(slot, chat_id)
 
     @staticmethod
     def _discard_replies(slot: _AgentSlot, chat_id: str, reason: str | None = None) -> bool:
@@ -4497,6 +4543,7 @@ class ChatService:
         A user message (`steer=True`) steers: it cancels the unfinished reply and the queued runs of the chat and
         continues the turn. With `steer=False` (a task wake) it only appends and cancels nothing.
         """
+        slot.retries.pop(chat_id, None)
         pending = slot.pending.setdefault(chat_id, deque())
         same_chat = list(range(len(pending)))
         active = slot.active.get(chat_id)
@@ -4926,13 +4973,17 @@ class ChatService:
         return "\n\n".join(blocks), remaining
 
     @staticmethod
-    def _events(run: _MessageRun, queue: SimpleQueue) -> Iterator[ChatEvent]:
+    def _events(run: _MessageRun, queue: SimpleQueue, *, retry_errors: bool = False) -> Iterator[ChatEvent]:
         """Yield one subscriber's events; closing it only unsubscribes, the reply keeps running."""
         try:
             while True:
                 event = queue.get()
                 if event is None:
                     return
+                if isinstance(event, RetryableReplyError):
+                    if retry_errors:
+                        raise event from event.cause
+                    raise event.cause
                 if isinstance(event, Exception):
                     raise event
                 yield event
@@ -4946,7 +4997,7 @@ class ChatService:
         queue = self.changes.subscribe(user_id, agent_id, chat_id)
         return queue, lambda: self.changes.unsubscribe(user_id, agent_id, chat_id, queue)
 
-    def follow(self, user_id: str, agent_id: str, chat_id: str) -> Iterator[ChatEvent] | None:
+    def follow(self, user_id: str, agent_id: str, chat_id: str, *, retry_errors: bool = False) -> Iterator[ChatEvent] | None:
         """Attach to the chat's running reply: replay what it produced so far, then follow it live.
 
         Returns None when no reply is running (or queued) for the chat. The iterator ends when the
@@ -4956,7 +5007,7 @@ class ChatService:
         self._require_chat(self._conversations(user_id, agent_id), chat_id)
         mention = self._mention_run(user_id, agent_id, chat_id)
         if mention is not None:
-            events = self.follow(user_id, mention[0], mention[1])
+            events = self.follow(user_id, mention[0], mention[1], retry_errors=retry_errors)
             return None if events is None else self._with_speaker(user_id, mention[0], events)
         slot = self._slot(user_id, agent_id)
         with slot.state:
@@ -4966,10 +5017,12 @@ class ChatService:
                 run = queued[-1] if queued else None
             if run is None:
                 return None
-            return self._events(run, run.events.subscribe())
+            return self._events(run, run.events.subscribe(), retry_errors=retry_errors)
 
     def _work(self, user_id: str, agent_id: str, slot: _AgentSlot, chat_id: str) -> None:
         while True:
+            failure = None
+            stored_error = None
             with slot.state:
                 pending = slot.pending.get(chat_id)
                 if not pending:
@@ -4988,19 +5041,40 @@ class ChatService:
                     self._timed_reply(user_id, agent_id, slot, run)
             except Exception as exc:  # failures are delivered to any followers of the run
                 log_event(logger, logging.ERROR, "service.reply.failed", user_id=user_id, exc_info=True)
-                self._store_reply_error(user_id, agent_id, run, exc)
-                run.events.put(exc)
+                failure = exc
             finally:
                 if run.compact is None:
                     self._mark_unread(user_id, agent_id, chat_id)
                 with slot.state:
+                    if run.retry is not None and not isinstance(failure, ReplyRetryUnavailable):
+                        try:
+                            source = self._conversations(user_id, agent_id)
+                            if any(t.get("error_id") == run.retry.error_id for t in source.undismissed_errors(chat_id)):
+                                source.dismiss_errors(chat_id, [run.retry.error_id])
+                                self.changes.publish(user_id, agent_id, chat_id, "turn")
+                        except Exception:
+                            log_event(logger, logging.WARNING, "service.chat.error_dismiss_failed", exc_info=True)
+                    if failure is not None and not isinstance(failure, ReplyRetryUnavailable):
+                        stored_error = self._store_reply_error(user_id, agent_id, run, failure)
                     slot.active.pop(chat_id, None)
+                    if (stored_error is not None and run.retry_agent is not None and not run.cancellation.is_cancelled()
+                            and slot.agents.get(chat_id) is run.retry_agent and not self._chat_busy(slot, chat_id)):
+                        try:
+                            self._remember_retry(slot, chat_id, self._conversations(user_id, agent_id),
+                                                 stored_error["error_id"], run.author)
+                        except (OSError, ValueError):
+                            log_event(logger, logging.WARNING, "service.reply.retry_checkpoint_failed", exc_info=True)
                     self.changes.publish(user_id, agent_id, chat_id, "reply_done")
                     # If a batch failed before writing its turn, leave it for a later explicit send or restart.
                     if not run.keep_queue and (not run.queue_ids or run.queue_committed) and run.cancellation.reason != "stopped":
                         self._try_drain_queue(user_id, agent_id, slot, chat_id)
+                    retry = slot.retries.get(chat_id)
+                if failure is not None:
+                    if stored_error is not None and retry is not None and retry.error_id == stored_error["error_id"]:
+                        failure = RetryableReplyError(failure, retry.error_id, retry.author, run.generation_id)
+                    run.events.put(failure)
                 run.events.put(None)
-            if run.compact is None:
+            if run.compact is None and retry is None:
                 self._compact_after_reply(slot, chat_id)
 
     def _input_pending(
@@ -5049,6 +5123,8 @@ class ChatService:
 
     def _work_reply(self, user_id: str, agent_id: str, slot: _AgentSlot, run: _MessageRun) -> None:
         chat_id = run.chat_id
+        mark = self._conversations(user_id, agent_id).task_mark(chat_id)
+        run.stored_web_error = run.channel == "web" and mark is None and not (run.meta or {}).get("mention_from")
         run.model_profiles = self._profiles_for(self._user(user_id))
         if run.queue_ids:
             if run.keep_queue:
@@ -5072,7 +5148,7 @@ class ChatService:
             permissions=self._permissions, reviewer_prompt=_ReviewerPromptPort(self), agents=self._agent_admin, automations=self._automations,
             input_pending=self._input_pending(user_id, agent_id, slot, run),
         )
-        if (mark := self._conversations(user_id, agent_id).task_mark(chat_id)) is not None:
+        if mark is not None:
             self._tasks.bind_worker(context, mark)  # a worker's approvals are asked in its parent's chat
         with run_context(context):
             for event in self._run(user_id, agent_id, slot, run):
@@ -5089,15 +5165,58 @@ class ChatService:
         """A run nobody was watching live: a queued batch, a system turn (wake, automation) or a Telegram message."""
         return bool(run.queue_ids) or run.source is not None or run.channel != "web"
 
-    def _store_reply_error(self, user_id: str, agent_id: str, run: _MessageRun, exc: Exception) -> None:
+    def _store_reply_error(self, user_id: str, agent_id: str, run: _MessageRun, exc: Exception) -> dict | None:
         """Keep the failure in the chat so its card survives a reload (code and short message only; the log has the rest)."""
         try:
-            self._conversations(user_id, agent_id).append_error(
+            error = self._conversations(user_id, agent_id).append_error(
                 run.chat_id, error_code(exc), error_message(self.language(user_id), exc), background=self._is_background(run),
             )
             self.changes.publish(user_id, agent_id, run.chat_id, "turn")
+            return error
         except Exception:  # storing the card must never hide the failure itself
             log_event(logger, logging.WARNING, "service.reply.error_store_failed", exc_info=True)
+            return None
+
+    @staticmethod
+    def _remember_retry(slot: _AgentSlot, chat_id: str, source: ConversationsSource, error_id: str, author: str | None) -> None:
+        revision = source.transcript_revision(chat_id)
+        last = source.turn(chat_id, source.turn_count(chat_id) - 1)
+        if last is not None and last.get("error_id") == error_id and source.transcript_revision(chat_id) == revision:
+            slot.retries[chat_id] = _ReplyRetry(error_id, author, revision, slot.agents[chat_id])
+
+    def _available_retry(
+        self, slot: _AgentSlot, user_id: str, agent_id: str, chat_id: str, source: ConversationsSource,
+    ) -> _ReplyRetry | None:
+        # Caller holds slot.state. Check the transcript too: another channel may have written it since the failure.
+        retry = slot.retries.get(chat_id)
+        if retry is None or self._chat_busy(slot, chat_id) or slot.sending.get(chat_id) or self._mention_run(user_id, agent_id, chat_id) is not None:
+            return None
+        try:
+            if (retry.agent is slot.agents.get(chat_id) and source.transcript_revision(chat_id) == retry.revision
+                    and slot.fingerprints.get(chat_id) == self._runtime_fingerprint(user_id, agent_id)):
+                return retry
+        except FileNotFoundError:
+            pass
+        slot.retries.pop(chat_id, None)
+        return None
+
+    def retry_reply(
+        self, user_id: str, agent_id: str, chat_id: str, error_id: str, *, requester: str, retry_errors: bool = False,
+    ) -> Iterator[ChatEvent]:
+        if self.agent_owner(requester, agent_id) != user_id:
+            raise UnknownAgent("unknown agent: {agent_id}", agent_id=agent_id)
+        source = self._conversations(user_id, agent_id)
+        self._require_chat(source, chat_id)
+        self._refuse_task_chat(source, chat_id, "this is an internal task chat: steer the task instead")
+        slot = self._slot(user_id, agent_id)
+        with slot.state:
+            retry = self._available_retry(slot, user_id, agent_id, chat_id, source)
+            if retry is None or retry.error_id != error_id or requester != (retry.author or user_id):
+                raise ReplyRetryUnavailable("This reply can no longer be retried.")
+            run = _MessageRun(chat_id, "", [], True, channel="web", author=retry.author, retry=retry)
+            events = self._events(run, run.events.subscribe(), retry_errors=retry_errors)
+            self._enqueue(user_id, agent_id, slot, chat_id, run, steer=False)
+        return events
 
     def _dismiss_seen_errors(self, conversations: ConversationsSource, chat_id: str) -> None:
         """The person sent a message: hide the error cards of the chat, except a background failure not viewed yet.
@@ -5118,8 +5237,15 @@ class ChatService:
         self._owned_agent(user_id, agent_id)
         conversations = self._conversations(user_id, agent_id)
         self._require_chat(conversations, chat_id)
-        known = {t["error_id"] for t in conversations.undismissed_errors(chat_id) if t.get("error_id")}
-        conversations.dismiss_errors(chat_id, [i for i in ids if i in known])
+        slot = self._slot(user_id, agent_id)
+        with slot.state:
+            known = {t["error_id"] for t in conversations.undismissed_errors(chat_id) if t.get("error_id")}
+            conversations.dismiss_errors(chat_id, [i for i in ids if i in known])
+            retry = slot.retries.get(chat_id)
+            if retry is not None and retry.error_id in ids:
+                slot.retries.pop(chat_id, None)
+        if known.intersection(ids):
+            self.changes.publish(user_id, agent_id, chat_id, "turn")
         return {"dismissed": len([i for i in ids if i in known])}
 
     def _mark_unread(self, user_id: str, agent_id: str, chat_id: str) -> None:
@@ -5178,6 +5304,16 @@ class ChatService:
         with slot.state:
             fingerprint = self._runtime_fingerprint(user_id, agent_id)
             agent = slot.agents.get(run.chat_id)
+            if run.retry is not None:
+                source = self._conversations(user_id, agent_id)
+                if (
+                    agent is not run.retry.agent or slot.fingerprints.get(run.chat_id) != fingerprint
+                    or slot.sending.get(run.chat_id) or self._mention_run(user_id, agent_id, run.chat_id) is not None
+                    or self.agent_owner(run.retry.author or user_id, agent_id) != user_id
+                    or not source.exists_chat(run.chat_id) or source.is_task_chat(run.chat_id)
+                    or source.transcript_revision(run.chat_id) != run.retry.revision
+                ):
+                    raise ReplyRetryUnavailable("This reply can no longer be retried.")
             if agent is not None and slot.fingerprints.get(run.chat_id) != fingerprint:
                 # another process (admin CLI, hand edit) changed the yaml or the secrets: rebuild between replies
                 stale = self._config_error_on_disk(user_id, agent_id)
@@ -5209,13 +5345,18 @@ class ChatService:
             if run.queue_ids and run.keep_queue:
                 return
             try:
-                result = agent.invoke(
-                    run.text, stream=run.stream, cancellation=run.cancellation,
-                    continuation=run.continuation, attachments=run.attachments, meta=run.meta, channel=run.channel,
-                    author=run.author,
-                    speaker=run.speaker or run.author,
-                    steer=self._steer_source(user_id, agent_id, slot, run),
-                )
+                if run.retry is not None:
+                    result = agent.retry_reply(run.cancellation)
+                else:
+                    allow_retry = isinstance(agent, Agent) and task is None and run.stored_web_error and not self._is_background(run)
+                    result = agent.invoke(
+                        run.text, stream=run.stream, cancellation=run.cancellation,
+                        continuation=run.continuation, attachments=run.attachments, meta=run.meta, channel=run.channel,
+                        author=run.author,
+                        speaker=run.speaker or run.author,
+                        steer=self._steer_source(user_id, agent_id, slot, run),
+                        **({"allow_retry": True} if allow_retry else {}),
+                    )
             finally:
                 if run.queue_ids:
                     conversations = self._conversations(user_id, agent_id)
@@ -5253,6 +5394,10 @@ class ChatService:
                 generation_id=run.generation_id,
             )
             return
+        except Exception:
+            if run.stored_web_error and isinstance(agent, Agent) and agent.can_retry_reply:
+                run.retry_agent = agent
+            raise
         if agent.last_usage:
             report = agent.last_usage
             if agent.last_latency_report:
@@ -5933,6 +6078,7 @@ class ChatService:
     @staticmethod
     def _drop_agent(slot: _AgentSlot, chat_id: str) -> None:
         """Forget a chat's cached agent (the caller holds `slot.state`)."""
+        slot.retries.pop(chat_id, None)
         slot.agents.pop(chat_id, None)
         slot.fingerprints.pop(chat_id, None)
         slot.used.pop(chat_id, None)

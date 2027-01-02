@@ -44,8 +44,8 @@ API (authenticated, scoped to the session user):
 HTTP application errors are `{"detail": "<localized message>"}`; when the error has a
 stable machine-readable code the body also has `"code"`, and the SSE `error` event of a
 reply is `{"message", "code"}` instead of a plain string. The code is optional: errors
-without one keep the plain shape, and Telegram ignores it. The web UI maps each code to
-a title, a hint and, where an action exists, a button; unknown codes fall back to the
+without one keep the plain shape, except when adding [Retry metadata](#retrying-a-failed-reply).
+Telegram ignores the code. The web UI maps each code to a title, a hint and, where an action exists, a button; unknown codes fall back to the
 message. Errors render as a dismissable card (`role="alert"`) in the transcript, not as raw
 `[error]` text.
 
@@ -202,6 +202,17 @@ The web stream emits `turn_metadata` (`{"provider": "chatgpt_subscription", "mod
 before the first text/reasoning or interrupted snapshot carrying that turn's resolved model. Reasoning and text
 SSE payloads remain strings. Stored assistant turns expose `provider` and `model` when recorded; clients must
 not infer a historical provider from the chat's current selection. Older turns may lack these fields.
+
+### retrying a failed reply
+
+`POST /api/agents/<agent_id>/chats/<chat_id>/errors/<error_id>/retry` resumes an eligible failed model
+call using the current chat model. It takes no message body and does not repeat completed tools or append a user turn.
+Only the sender can retry. If the checkpoint is no longer available, the route returns `409` (`reply_retry_unavailable`).
+
+Eligible failures add `error_id` and `retryable: true` to the SSE `error` payload seen by the sender; other errors keep
+their usual string or `{message, code}` shape. A Retry stream sends `done` even after `error`, with `stored` when readable.
+A new eligible failure replaces the old card with a new id. The chat read marks an eligible, undismissed card `retryable`
+for the sender only.
 
 ### stopping a reply
 

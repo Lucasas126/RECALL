@@ -11,6 +11,7 @@ import httpx
 
 from src.config.models import PromptCacheConfig
 from src.config.settings import PROMPT_CACHE
+from src.providers.reply_retry import TransientReplyError
 from src.providers.cancellation import CancellationToken, GenerationCancelled
 from src.providers.provider import LLMProvider, elapsed_ms, log_llm
 from src.providers.catalog import list_openrouter_models
@@ -55,6 +56,9 @@ def _raise_openrouter_error(status_code, body) -> None:
         )
     if detail and detail not in message:
         message = f"{message}: {detail}"
+    status = str(status_code or error.get("code"))
+    if status.isdecimal() and (int(status) == 408 or 500 <= int(status) < 600):
+        raise TransientReplyError(f"OpenRouter API error {status}: {message}")
     raise RuntimeError(f"openrouter API error {status_code}: {message}")
 
 

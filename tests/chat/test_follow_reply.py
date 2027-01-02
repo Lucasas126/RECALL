@@ -234,6 +234,44 @@ class FollowApiTests(steering.SteeringFixture):
         self.addCleanup(self.other.__exit__, None, None, None)
         login(self.other, "user-two")
 
+    def test_retry_uses_the_stored_id_and_existing_chat_permissions(self) -> None:
+        from src.providers.chatgpt_subscription.errors import UsageLimitReached
+
+        provider = self.providers["user-one", "agent-one"]
+        provider.invoke.side_effect = UsageLimitReached("temporary limit")
+        initial = self.client.post(f"{self.base}/messages", json={"content": "example"})
+        error, done = terminal_web._events(initial)
+        self.assertEqual((error["event"], done["event"]), ("error", "done"))
+        self.assertTrue(error["id"])
+        self.assertEqual(error["id"], done["id"])
+        self.assertTrue(error["data"]["retryable"])
+        self.assertFalse(done["data"]["stored"]["chat"]["active"])
+        card = self.client.get(self.base).json()["messages"][-1]
+        self.assertTrue(card["retryable"])
+        url = f"{self.base}/errors/{card['error_id']}/retry"
+        self.assertEqual(card["error_id"], error["data"]["error_id"])
+        second_error, second_done = terminal_web._events(self.client.post(url))
+        self.assertEqual((second_error["event"], second_done["event"]), ("error", "done"))
+        self.assertTrue(second_error["data"]["retryable"])
+        self.assertFalse(second_done["data"]["stored"]["chat"]["active"])
+        self.assertNotEqual(second_error["data"]["error_id"], card["error_id"])
+        self.assertEqual(self.client.post(url).status_code, 409)
+        url = f"{self.base}/errors/{second_error['data']['error_id']}/retry"
+        self.assertEqual(self.other.post(url).status_code, 404)
+        self.assertEqual(TestClient(create_app(self.service)).post(url).status_code, 401)
+        provider.invoke.side_effect = None
+        provider.invoke.return_value = (item for item in [("content", "completed")])
+        resumed = self.client.post(url)
+        self.assertEqual(resumed.status_code, 200)
+        self.assertIn('data: "completed"', resumed.text)
+        done = terminal_web._events(resumed)[-1]
+        self.assertEqual(done["event"], "done")
+        self.assertEqual(done["data"]["stored"]["messages"], [{"index": 0, "role": "user"}])
+        self.assertEqual(self.client.post(url).json()["code"], "reply_retry_unavailable")
+        messages = self.client.get(self.base).json()["messages"]
+        self.assertEqual([m["role"] for m in messages], ["user", "error", "error", "assistant"])
+        self.assertTrue(all(m["dismissed"] for m in messages if m["role"] == "error"))
+
     def test_no_active_run_is_204_and_unknown_chat_404(self) -> None:
         response = self.client.get(f"{self.base}/stream")
         self.assertEqual((response.status_code, response.content), (204, b""))
