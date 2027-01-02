@@ -319,6 +319,15 @@
               </div>
               <div class="setting-row">
                 <div class="setting-main">
+                  <label class="model-filter"><input id="agent-use-task-complexity" type="checkbox" aria-describedby="agent-task-complexity-hint"> <span id="agent-use-task-complexity-label">Use task complexity to select the model</span></label>
+                  <p id="agent-task-complexity-hint" class="model-note">Only for tasks delegated to this agent. Uses the active profile's worker models when available.</p>
+                  <p id="agent-task-complexity-models" class="model-note" role="status" hidden></p>
+                </div>
+                <div class="setting-control"><button type="button" class="icon-btn setting-reset">↺</button></div>
+                <p class="setting-default model-note"></p>
+              </div>
+              <div class="setting-row">
+                <div class="setting-main">
                   <label for="agent-effort" id="agent-effort-label">Reasoning effort</label>
                   <p id="agent-effort-hint" class="model-note">How much the model thinks before answering. Models without effort levels ignore it.</p>
                 </div>

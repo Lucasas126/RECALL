@@ -876,6 +876,11 @@
             "default": true,
             "title": "Tools",
             "type": "boolean"
+          },
+          "use_task_complexity": {
+            "default": false,
+            "title": "Use Task Complexity",
+            "type": "boolean"
           }
         },
         "title": "ChatConfig",
@@ -1205,7 +1210,8 @@
           "recall_knowledge": true,
           "stream": true,
           "tool_groups": null,
-          "tools": true
+          "tools": true,
+          "use_task_complexity": false
         }
       },
       "delegation": {

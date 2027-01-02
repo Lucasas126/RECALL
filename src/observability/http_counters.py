@@ -56,6 +56,7 @@ _TEMPLATE_GROUPS: dict[str, RouteGroup] = {
     "/api/files": RouteGroup.FILES,
     "/api/models": RouteGroup.MODELS,
     "/api/model-profiles": RouteGroup.MODELS,
+    "/api/task-complexity-models": RouteGroup.MODELS,
     "/api/automations": RouteGroup.AUTOMATIONS,
     "/api/tasks": RouteGroup.TASKS,
     "/api/mcp": RouteGroup.MCP,

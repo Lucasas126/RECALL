@@ -9,6 +9,8 @@ One list of ideas and planned work. Implemented behaviour is documented in the
 
 ### resilience
 
+- Remove preservation of omitted `chat_config.use_task_complexity` on agent updates one release after the agent editor ships the field. This protects the stored opt-in when an older browser saves unrelated changes.
+
 - **Remove one release after the first release that ships the state migrations** (0.14.0 has none, so the target is the release after the one that does): the preferences PATCH tolerance for old browser pages (`PreferencesPatchIn` in `src/web/app.py`: ignores `background_color`/`background_mode`, maps accent `gold` to `orange`) and the `appearance.js` localStorage cleanup of the same keys. Stored files are already migrated (0001).
 
 - **Level and tool groups in a running chat**: approval rules are re-read before every decision and apply at once, but a changed level, tool group or tool availability still applies only to new chats (the chat keeps the tools it was built with). Open: whether to rebuild the tools between turns of a running chat.

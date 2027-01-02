@@ -9,6 +9,7 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 - Web: HTML previews in the file panel now say that JavaScript is disabled. The sandbox is unchanged.
 
 - Docker: the web healthcheck uses public `GET /health` (HTTP 200, plain-text `OK`) instead of loading the page. Health probes no longer count toward traffic metrics.
+- Delegation: an agent can opt into model selection by incoming task complexity under **Model and reasoning**. The editor previews the active profile's effective low, medium and high models. Direct chats and automations are unchanged.
 
 - Web: the "A new version of RECALL is available." banner no longer shows when the page already runs the deployed version. A new worker that waits because another tab or window still uses the old one now reports its version (GET_VERSION); when it equals the page's own version it takes over silently, without a banner or a reload. A really newer worker still shows the banner.
 

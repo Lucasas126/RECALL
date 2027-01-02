@@ -34,7 +34,7 @@ Unknown keys are rejected in the agent yaml and most blocks (not in `chat_config
 
 ### `chat_config` (Agents tab: Basic, Basic > Advanced and Tools)
 
-Basic holds Identity and Model and reasoning (`model`, `reasoning_effort`, `reasoning`, `keep_reasoning_in_memory`, `reasoning_tokens`); Advanced holds `stream`, `has_memory`, `recall_knowledge`, `associative_memory`, `associative_execution`, `max_tool_hops` and `compaction`. Rows show their default and a reset button.
+Basic holds Identity and Model and reasoning. Advanced holds chat behavior, memory and compaction. Rows show defaults and reset buttons.
 
 | Field | Meaning (default) |
 | --- | --- |
@@ -43,6 +43,7 @@ Basic holds Identity and Model and reasoning (`model`, `reasoning_effort`, `reas
 | `reasoning` | request reasoning (true) |
 | `reasoning_effort` | minimal, low, medium, high, xhigh, max (medium) |
 | `reasoning_tokens` | optional reasoning budget |
+| `use_task_complexity` | use active profile worker models for incoming named delegation (false); see `references/delegation-targets.md` |
 | `keep_reasoning_in_memory` | store thinking in history (true) |
 | `max_tool_hops` | tool rounds per turn, at least 1; empty = settings value (50) |
 | `compaction` | context compaction of long chats, see the table below |
