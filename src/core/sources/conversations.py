@@ -1190,6 +1190,11 @@ class ConversationsSource(Source):
         }
         return read(chosen), window
 
+    def transcript_revision(self, chat_id: str) -> tuple[int, int, int]:
+        """Identity of the current transcript contents, including edits and cross-process appends."""
+        info = self._path(chat_id).stat()
+        return info.st_mtime_ns, info.st_size, info.st_ino
+
     def _transcript_facts(self, chat_id: str) -> tuple[str, int, str | None, float]:
         """What `summary` needs from the transcript: the first user message's text, the number of turns, the last turn's
         timestamp and the file's mtime. Reading and parsing a whole transcript for that is the cost of listing the chats,

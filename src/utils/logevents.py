@@ -181,6 +181,7 @@ SERVICE_EVENTS = (
     "service.chat.error_dismiss_failed",
     "service.reply.error_store_failed",
     "service.reply.failed",
+    "service.reply.retry_checkpoint_failed",
     "service.space.unusable",
     "service.tasks.chat_remove_failed",
     "service.transcription.done",

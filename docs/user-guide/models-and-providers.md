@@ -281,6 +281,12 @@ HTTP 409. It never interrupts or changes the model of an in-flight reply.
 Reopening/switching chats restores their own model and invalidates the cached
 context-window size when the model changes.
 
+## retrying a failed web reply
+
+For subscription quota, rate limits and temporary provider failures (timeouts, connection errors and server errors), a web chat may show **Retry** before **Choose another model** and **Dismiss**. This works in split view and on reopening the chat while its reply context is still in memory. You can change the chat model first: Retry uses the model selected when the run starts. It neither resends your message nor reruns finished tools. Fragments streamed by the failed call are not part of the retried answer.
+
+Retry is manual and only the sender can start it. A new message, dismissal, a runtime eviction or server restart can leave an error visible without Retry. Authentication, configuration and tool failures are not retried. Another eligible failure replaces the old card with a new one; success clears the retried error.
+
 ## reasoning effort per chat
 
 The composer's **Reasoning effort** selector overrides the agent's

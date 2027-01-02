@@ -40,6 +40,60 @@ class CheckpointTests(unittest.TestCase):
     def turns(self) -> list[dict]:
         return self.conversations.load(self.agent.chat_id)
 
+    def test_retry_resumes_the_model_after_completed_tools(self) -> None:
+        from src.providers.cancellation import CancellationToken
+        from src.providers.chatgpt_subscription.errors import UsageLimitReached
+
+        tool = Mock(return_value="done")
+        self.agent._tool_handlers = {"terminal": tool}
+
+        def fail():
+            yield "content", "discard this fragment"
+            raise UsageLimitReached("plan limit")
+
+        contexts = []
+        responses = iter([
+            (item for item in [("content", "Working on it"), _tool_round()]), fail(), fail(),
+            (item for item in [("content", "All done"), {}]),
+        ])
+
+        def invoke(context, *_args, **_kwargs):
+            contexts.append(list(context))
+            return next(responses)
+
+        self.provider.invoke.side_effect = invoke
+        with self.assertRaises(UsageLimitReached):
+            list(self.agent.invoke("Do it", stream=True, allow_retry=True))
+        self.assertTrue(self.agent.can_retry_reply)
+        with self.assertRaises(UsageLimitReached):
+            list(self.agent.retry_reply(CancellationToken()))
+        self.assertTrue(self.agent.can_retry_reply)
+        list(self.agent.retry_reply(CancellationToken()))
+        self.assertFalse(self.agent.can_retry_reply)
+        tool.assert_called_once()
+        self.assertEqual([turn["role"] for turn in self.turns()], ["user", "assistant", "assistant"])
+        self.assertEqual(self.turns()[1]["rounds"][0]["calls"][0]["id"], "c1")
+        self.assertNotIn("discard this fragment", str(self.turns()))
+        retry_context = contexts[-1]
+        self.assertEqual([m["role"] for m in retry_context], ["system", "user", "assistant", "tool"])
+        self.assertEqual(retry_context[-1]["content"], "done")
+
+    def test_failure_after_an_injected_message_has_no_retry_for_the_original_sender(self) -> None:
+        from src.providers.chatgpt_subscription.errors import UsageLimitReached
+
+        self.provider.invoke.side_effect = [(item for item in [("content", "first answer")]), UsageLimitReached("temporary limit")]
+        steer = Mock(side_effect=[{"text": "new input", "channel": "web", "author": "user-b"}, None])
+        with self.assertRaises(UsageLimitReached):
+            list(self.agent.invoke("original input", stream=True, allow_retry=True, steer=steer))
+        self.assertFalse(self.agent.can_retry_reply)
+        self.assertEqual([turn["role"] for turn in self.turns()], ["user", "assistant", "user"])
+
+    def test_generic_model_failure_is_not_retriable(self) -> None:
+        self.provider.invoke.side_effect = RuntimeError("unknown")
+        with self.assertRaises(RuntimeError):
+            list(self.agent.invoke("Do it", stream=True, allow_retry=True))
+        self.assertFalse(self.agent.can_retry_reply)
+
     def test_server_stop_after_a_tool_round_keeps_the_work_done(self) -> None:
         self.provider.invoke.side_effect = [_tool_round(), RuntimeError("server stopped")]
         with self.assertRaises(RuntimeError):
