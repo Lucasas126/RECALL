@@ -231,12 +231,14 @@
     if (typeof root !== "string" || !/^backend:.+/.test(root) || typeof path !== "string" || path.length > GIT_PATH_MAX) return null;
     return { id, agent, root, path, section: data.section === "changes" ? "changes" : "files" };
   }
+  const ExplorerLinks = (typeof module !== "undefined" && module.exports) ? require("./explorerlinks.js") : root.ExplorerLinks;
   // A pane's request to open an address written in its chat (an explorer link) in the owner's files panel: plain values, bounded.
   function addressRequest(data) {
     if (!data || data.type !== MESSAGE_TYPE || data.action !== "address-open") return null;
-    const { id, agent, root, path, folder, line } = data;
+    const { id, agent, root, path, folder, line, branch } = data;
     if (typeof id !== "string" || !id || id.length > 64 || typeof agent !== "string" || !agent) return null;
     if (typeof root !== "string" || !root || root.length > 256 || typeof path !== "string" || path.length > GIT_PATH_MAX) return null;
+    if (branch !== undefined) return ExplorerLinks.validBranchAddress(data) ? { id, agent, root, path, branch } : null;
     return { id, agent, root, path, folder: folder === true, line: Number.isInteger(line) && line >= 1 ? line : null };
   }
   // The owner's answer to a valid address request: the pane must still show that agent, the split must be on screen and the panel
@@ -255,13 +257,14 @@
     const pending = new Map();
     let counter = 0;
     return {
-      open({ agent, root, path, folder, line }) {
+      open({ agent, root, path, folder, line, branch }) {
         if (typeof agent !== "string" || !agent || typeof root !== "string" || !root || typeof path !== "string") return Promise.resolve({ ok: false, reason: "invalid", message: "" });
+        if (branch !== undefined && !ExplorerLinks.validBranchAddress({ root, path, branch })) return Promise.resolve({ ok: false, reason: "invalid", message: "" });
         const id = `addr-${Date.now().toString(36)}-${++counter}`;
         return new Promise((resolve) => {
           const timer = setTimer(() => { pending.delete(id); resolve({ ok: false, reason: "failed", message: "" }); }, timeoutMs);
           pending.set(id, { resolve, timer });
-          post({ action: "address-open", id, agent, root, path, folder: folder === true, line: Number.isInteger(line) ? line : null });
+          post({ action: "address-open", id, agent, root, path, ...(branch !== undefined ? { branch } : { folder: folder === true, line: Number.isInteger(line) ? line : null }) });
         });
       },
       receive(data) {
@@ -1068,7 +1071,11 @@
           const asked = addressRequest(event.data);
           const reply = (result) => { try { event.source.postMessage({ type: MESSAGE_TYPE, action: "address-result", id: asked?.id ?? "", ...result }, root.location.origin); } catch { /* frame gone */ } };
           if (!asked) reply({ ok: false, reason: "invalid", message: "" });
-          else reply(await answerAddress(asked, split.panes[index], visibleSplit(), root.FilePanel));
+          else {
+            const result = await answerAddress(asked, split.panes[index], visibleSplit(), root.FilePanel);
+            const pane = split.panes.find((p) => p.id === entry[0]);
+            reply(result.ok && (!visibleSplit() || pane?.agentId !== asked.agent) ? { ok: false, reason: "agent", message: "" } : result);
+          }
         } else if (action === "git-open") {
           const asked = gitRequest(event.data);
           const reply = (result) => { try { event.source.postMessage({ type: MESSAGE_TYPE, action: "git-result", id: asked?.id ?? "", ...result }, root.location.origin); } catch { /* frame gone */ } };

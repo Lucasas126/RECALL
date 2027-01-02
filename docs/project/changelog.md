@@ -6,6 +6,8 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Web: chat links such as `[Review topic](recall:git:atlas:project@topic)` and branch-picker rows without accessible worktrees open read-only History for that local branch, including commit details and file diffs. Files and Changes stay on the actual worktree and clear the History selection. Nothing is checked out or fetched.
+
 - Web: failed explorer links stay red in the reply and its footer. The reason appears in a floating tooltip on failure, hover, or keyboard focus. A retry that opens the target clears the failure. Missing folders, like missing files, still show the nearest existing parent with a notice in the Explorer.
 
 - Web: explorer links in chat. An agent can write `[label](recall:<root>:<path>)` in a reply to point at a file (opens in the file panel), a folder (trailing `/`, shown in the Explorer) or a line (`#L12`). Links show inline in the accent colour with a file or folder icon, and a list of the message's links sits under it (folded when there are more than 3). Telegram shows the label and the address as inline code. The agent docs (`show_file`, the built-in `recall` skill) mention the format.

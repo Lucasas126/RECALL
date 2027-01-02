@@ -694,3 +694,29 @@ test("a declined approval is an error and the controller drops its kept answers"
   await ctl.open("backend:orion", "app", hist(single, [hex(9)]));
   assert.equal(calls[2].validator, null);
 });
+
+
+test("scoped commit detail requests and retry pins stay distinct from HEAD and from another tip", async () => {
+  const calls = [];
+  const parents = [hex(9), hex(8)];
+  let stale = false, mismatch = false;
+  const ctl = make({ gitCommitConditional: async (a, r, p, id, parent, opts) => {
+    calls.push({ parent, ...opts });
+    if (stale) throw fail(409, "raw error", "stale_history");
+    const { validator, ...scope } = opts;
+    return { data: answer(id, parents, parent, undefined, mismatch ? {} : scope), notModified: false, validator: 'W/"c1"' };
+  } });
+  const row = { commit: merge, parents }, scoped = { ...row, history_branch: "topic", history_tip: hex(50) };
+  await ctl.open("backend:orion", "app", row);
+  await ctl.open("backend:orion", "app", scoped);
+  await ctl.setParent(2);
+  stale = true;
+  await ctl.retry();
+  assert.equal(ctl.state.error.kind, "stale");
+  assert.deepEqual(calls, [{ parent: 1 }, { parent: 1, history_branch: "topic", history_tip: hex(50) }, { parent: 2, history_branch: "topic", history_tip: hex(50) }, { parent: 2, validator: 'W/"c1"', history_branch: "topic", history_tip: hex(50) }]);
+  stale = false;
+  mismatch = true;
+  assert.equal(await ctl.open("backend:orion", "app", { ...scoped, history_tip: hex(51) }), null);
+  assert.equal(ctl.state.error.kind, "unreadable");
+  assert.equal(calls.at(-1).validator, undefined);
+});

@@ -20,7 +20,7 @@ assert.strictEqual(L.parse("recall:notes:100%.md"), null);  // bad percent-encod
 assert.strictEqual(L.parse("https://example.com"), null);
 assert.strictEqual(L.parse("recall:nopath"), null);
 assert.strictEqual(L.parse("recall:notes:"), null);
-assert.deepStrictEqual(L.parse("recall:git:atlas:repo@main"), { unsupported: true });
+assert.deepStrictEqual(L.parse("recall:git:atlas:repo@main"), { root: "atlas", path: "repo", branch: "main" });
 
 // what marked does with the two spellings
 const html = (md) => marked.parse(md, { breaks: true });
@@ -87,8 +87,10 @@ assert.deepStrictEqual(L.read(folder), { root: "atlas", path: "~/work/", folder:
 assert(file.attrs.title.includes("notes:Recipes/pasta.md#L7") && file.attrs.title.includes("Open in the panel"));
 assert(folder.attrs.title.includes("Show in the Explorer"));
 assert(file.children[0].classes.has("explorer-link-icon"));
-assert.strictEqual(box.children[2].tag, "span");           // a phase-2 link is its plain label
+assert(git.classes.has("explorer-link"));
+assert(git.children[0].html.includes("<circle"));
 assert.strictEqual(box.children[2].textContent, "branch");
+assert.deepStrictEqual(L.read(git), { root: "atlas", path: "repo", branch: "main" });
 assert.strictEqual(web.classes.size, 0);
 // idempotent: a second run changes nothing (one icon, same data)
 const before = file.children.length;
@@ -263,4 +265,31 @@ test("a missing panel produces a tooltip rather than throwing", async () => {
   const { inline } = page.draw("recall:notes:a.md");
   await page.openExplorerLink(inline);
   assert.strictEqual(page.message.find("explorer-link-tooltip").textContent, "The file panel is not available here.");
+});
+
+
+test("branch syntax splits one raw @ before decoding and uses typed footer identities", () => {
+  const encoded = "recall:git:atlas:repo%40old%23one@feature/two%40three%23four";
+  assert.deepStrictEqual(L.parse(encoded), { root: "atlas", path: "repo@old#one", branch: "feature/two@three#four" });
+  assert.deepStrictEqual(L.parse("recall:git:atlas:.@topic"), { root: "atlas", path: ".", branch: "topic" });
+  for (const bad of ["atlas:@topic", "atlas:.@", ":.@topic", "atlas:.%40topic", "atlas:repo@topic@other", "atlas:repo@topic#L1", "atlas:repo%00@topic", "atlas:repo@topic%0A", "atlas:repo@topic%", "atlas:repo@topic\n"]) {
+    assert.equal(L.parse(`recall:git:${bad}`), null, bad);
+  }
+  const items = L.collect([anchor(encoded), anchor(encoded.replace("%40old", "%40%6Fld")), anchor("recall:git:atlas:.@topic"), anchor("recall:atlas:topic")]);
+  assert.equal(items.length, 3);
+  assert.equal(items[0].name, "feature/two@three#four");
+  assert.notEqual(L.keyOf(items[1]), L.keyOf(items[2]));
+});
+
+
+test("a branch footer only opens on click and shares the inline failure and successful retry", async () => {
+  const calls = [];
+  const page = mount({ openAddress: async (args) => { calls.push(args); return calls.length === 1 ? { ok: false, message: "Branch not found" } : { ok: true }; } });
+  const { inline, row } = page.draw("recall:git:atlas:.@topic%23one");
+  assert.equal(calls.length, 0);
+  await page.openExplorerLink(row);
+  assert.deepEqual(calls[0], { agent: "example_agent", root: "atlas", path: ".", branch: "topic#one" });
+  for (const node of [inline, row]) assert(node.classes.has("explorer-link-failed"));
+  await page.openExplorerLink(inline);
+  for (const node of [inline, row]) assert(!node.classes.has("explorer-link-failed"));
 });

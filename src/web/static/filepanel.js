@@ -775,6 +775,7 @@ function tabDropIndex(centers, x) {
       }
       const gitHistory = root.GitHistory ? root.GitHistory.createGitHistory({ client, t, onChange: () => renderExplorer() }) : null;
       const gitCommit = root.GitCommit ? root.GitCommit.createGitCommit({ client, t, onChange: () => renderExplorer() }) : null;
+      let branchOpen = 0;
       let gitView = "files";   // "files" | "changes" | "history": what an explicitly opened Git project shows under its header
       const validStop = (stop) => stop.kind !== "tab" || Boolean(store.get(stop.id));
       const here = () => (explorer.root ? { kind: "loc", root: explorer.root, path: explorer.path } : null);
@@ -812,7 +813,7 @@ function tabDropIndex(centers, x) {
           explorer.root = saved;
           if (!kept) explorer.path = "";
           if (!saved) { explorer.state = "ready"; explorer.entries = []; renderExplorer(); return; }
-          await loadList(explorer.root, explorer.path);
+          await loadList(explorer.root, explorer.path, { keepBranchOpen: true });
         } catch (error) {
           if (token !== explorer.token) return;
           explorer.state = "error";
@@ -820,14 +821,15 @@ function tabDropIndex(centers, x) {
           renderExplorer();
         }
       }
-      async function loadList(rootId, path, { remember = true } = {}) {
+      async function loadList(rootId, path, { remember = true, keepBranchOpen = false } = {}) {
+        if (!keepBranchOpen) branchOpen++;
         const token = ++explorer.token;
         explorer.notice = "";
         explorer.failure = null;
         explorer.root = rootId;
         explorer.path = normalizePath(path);
         gitProjects?.navigated(rootId, explorer.path);
-        if (gitChanges && gitView !== "files") { gitView = "files"; gitChanges.forget(); gitHistory?.forget(); gitCommit?.close(); }   // moving to a folder shows its files
+        if (gitView !== "files") { gitView = "files"; gitChanges?.forget(); gitHistory?.forget(); gitCommit?.close(); }   // moving to a folder shows its files
         if (remember) record(here());
         explorer.state = "loading";
         renderExplorer();
@@ -972,7 +974,7 @@ function tabDropIndex(centers, x) {
         } else if (gitView === "history" && gitHistory && gitProjects?.state.active) {
           list.setAttribute("aria-busy", String(gitHistory.state.status === "loading"));
           const header = root.GitProjects.view(gitProjects.state, { root: explorer.root, path: explorer.path, rootInfo: explorer.roots.find((r) => r.id === explorer.root) }, t).branch;
-          list.append(root.GitHistoryView.draw({ el, icon, t }, root.GitHistory.view(gitHistory.state, t, { headerLabel: header?.label }), {
+          list.append(root.GitHistoryView.draw({ el, icon, t }, root.GitHistory.view(gitHistory.state, t, { headerLabel: gitHistory.state.place?.branch ?? header?.label }), {
             loadMore: () => { focusKey = root.GitHistoryView.MORE_KEY; gitHistory.loadMore(); },
             restart: () => { focusKey = "history:restart"; gitHistory.restart(); },
             openCommit: (row) => openCommit(row),
@@ -1020,11 +1022,11 @@ function tabDropIndex(centers, x) {
       }
       // The id of the root a link names: a source of that name wins over a terminal backend of the same name (the order of fetch_file).
       // The roots are read first when the explorer shows another agent or none yet. Resolves {ok: true, rootId} or {ok: false, reason}.
-      async function pickRoot(agent, token) {
+      async function pickRoot(agent, token, { backendOnly = false } = {}) {
         if (!agent) return { ok: false, reason: "panel" };
         if (explorer.agent !== agent || explorer.state !== "ready") await loadRoots(agent);
         if (explorer.agent !== agent) return { ok: false, reason: "agent" };
-        const found = explorer.roots.find((r) => r.kind === "source" && r.id === token) || explorer.roots.find((r) => r.kind === "backend" && (r.id === `backend:${token}` || r.id === token));
+        const found = (!backendOnly && explorer.roots.find((r) => r.kind === "source" && r.id === token)) || explorer.roots.find((r) => r.kind === "backend" && (r.id === `backend:${token}` || (!backendOnly && r.id === token)));
         if (found) return { ok: true, rootId: found.id };
         return { ok: false, reason: explorer.roots.length || explorer.state === "ready" ? "root" : "failed" };
       }
@@ -1054,14 +1056,52 @@ function tabDropIndex(centers, x) {
       // ---- saved Git projects (state and rules in gitprojects.js; this is only the drawing and the wiring)
       let focusKey = "";
       async function openProject(rootId, path, section = "files") {   // a fresh discovery first; the folder is shown only when it succeeded
+        const mine = ++branchOpen;
         const agent = explorer.agent;
-        const project = await gitProjects.open(rootId, path);
-        if (!project) return false;
+        const current = () => mine === branchOpen && opts.agent() === agent;
+        const project = await gitProjects.open(rootId, path, current);
+        if (!project || !current()) return false;
         focusKey = "branch";
         await loadList(rootId, path);
         const active = gitProjects.state.active;
         if (section === "changes" && explorer.agent === agent && active?.root === rootId && active.path === normalizePath(path)) showSection("changes");   // not when another project or agent took over meanwhile
         return true;
+      }
+      // Chat links and branch-only picker rows both go through openAddress. Keep the click current through
+      // resolve, discovery, navigation and the first History page, not just the final network request.
+      async function openBranchHistory(agent, backend, path, branch) {
+        if (!gitProjects || !gitHistory) return addressFailure("panel");
+        const mine = ++branchOpen;
+        const live = () => mine === branchOpen && opts.agent() === agent && opts.shown();
+        try {
+          const picked = await pickRoot(agent, backend, { backendOnly: true });
+          if (!live()) return addressFailure("superseded");
+          if (!picked.ok) return addressFailure(picked.reason, { root: backend });
+          const place = await client.resolve(agent, picked.rootId, path);
+          if (!live()) return addressFailure("superseded");
+          if (place.root !== picked.rootId || typeof place.path !== "string") return addressFailure("failed");
+          const project = await gitProjects.open(place.root, place.path, live);
+          if (!live()) return addressFailure("superseded");
+          if (!project) {
+            const error = gitProjects.state.attempt?.error;
+            return error ? { ok: false, reason: error.reason || error.kind, message: error.message } : addressFailure("failed");
+          }
+          await loadList(place.root, place.path, { keepBranchOpen: true });
+          if (!live()) return addressFailure("superseded");
+          gitView = "history";
+          focusKey = "section:history";
+          const pending = gitHistory.open(place.root, place.path, branch);
+          const current = gitHistory.state.place;
+          const data = await pending;
+          if (!live() || gitView !== "history" || gitHistory.state.place !== current) return addressFailure("superseded");
+          if (data) return { ok: true };
+          const error = gitHistory.state.error;
+          return error ? { ok: false, reason: error.reason || error.kind, message: error.message } : addressFailure("failed");
+        } catch (error) {
+          if (!live()) return addressFailure("superseded");
+          if (error.status === 400) return addressFailure(error.reason === "outside" ? "outside" : "invalid");
+          return addressFailure(error.code === "declined" ? "declined" : error.status === 403 ? "protected" : "failed");
+        }
       }
       // The project's own sections: Files, Changes and History, each read only on an explicit action. Leaving one drops its answers.
       function loadHistory() {
@@ -1078,13 +1118,14 @@ function tabDropIndex(centers, x) {
       const scroller = (body) => body.closest?.("#fp-panel-files") || body.parentElement || body;
       function openCommit(row) {
         const active = gitProjects?.state.active;
-        if (!gitCommit || !active) return;
+        if (!gitCommit || !active || gitHistory.state.status !== "ready") return;
         const body = opts.mount();
         savedScroll = body ? scroller(body).scrollTop : 0;
         openedFrom = `commit:${row.id}`;
         focusKey = "commit:back";
         keepScroll = 0;
-        gitCommit.open(active.root, active.path, { commit: row.id, parents: row.parents });
+        const branch = gitHistory.state.place?.branch;
+        gitCommit.open(active.root, active.path, { commit: row.id, parents: row.parents, ...(branch != null ? { history_branch: branch, history_tip: gitHistory.state.tip } : {}) });
       }
       // The context a row of the Git lists is drawn in, to come back to it from a diff tab (see originMatches).
       function originContext() {
@@ -1093,7 +1134,7 @@ function tabDropIndex(centers, x) {
         const detail = gitView === "history" && gitCommit?.state.place ? gitCommit.state : null;
         if (gitView === "history" && !detail) return null;
         const compare = gitView === "changes" && gitChanges.state.mode === "compare";
-        return { agent: explorer.agent, root: place.root, repo: place.path, view: gitView, mode: gitView === "changes" ? gitChanges.state.mode : "", ref: compare ? gitChanges.state.ref : "", commit: detail ? detail.commit : "", parent: detail ? (detail.parent ?? null) : null };
+        return { agent: explorer.agent, root: place.root, repo: place.path, view: gitView, mode: gitView === "changes" ? gitChanges.state.mode : "", ref: compare ? gitChanges.state.ref : "", commit: detail ? detail.commit : "", parent: detail ? (detail.parent ?? null) : null, history_branch: detail?.place.history_branch, history_tip: detail?.place.history_tip };
       }
       function captureOrigin(key) {
         const context = originContext();
@@ -1153,6 +1194,7 @@ function tabDropIndex(centers, x) {
         gitCommit.setCopy(ok ? "done" : "failed");
       }
       function showSection(id) {
+        branchOpen++;
         if (id === gitView) return;
         gitView = id;
         focusKey = `section:${id}`;
@@ -1189,7 +1231,7 @@ function tabDropIndex(centers, x) {
             label: a.label, icon: a.id === "show" ? "branch" : "folder",
             onPick: () => {
               keep("actions");
-              if (a.id === "show") gitProjects.open(explorer.root, explorer.path);
+              if (a.id === "show") { branchOpen++; gitProjects.open(explorer.root, explorer.path); }
               else if (a.id === "save-here") gitProjects.save(explorer.root, explorer.path);
               else gitProjects.remove(explorer.root, explorer.path);
             },
@@ -1215,7 +1257,10 @@ function tabDropIndex(centers, x) {
               onPick: () => { keep("branch"); openProject(v.branch.root, w.path); },
             })),
             ...(branches.length ? [{ heading: t("Branches without an accessible worktree") }, { note: explanation }] : []),
-            ...branches.map((b) => ({ label: b.label, icon: "branch", info: true, describedBy: "fp-menunote", checked: b.current ? true : undefined, onPick: () => {} })),
+            ...branches.map((b) => ({ label: b.label, icon: "branch", info: !gitHistory || !b.open,
+              checked: b.label === gitHistory?.state.place?.branch ? true : undefined,
+              onPick: () => api.openAddress({ agent: explorer.agent, root: v.branch.root.slice("backend:".length), path: v.branch.path || ".", branch: b.label }),
+            })),
             ...notes.map((n) => ({ heading: n })),
           ], { label: t("Branches and worktrees") }));
           row.append(pick);
@@ -1235,6 +1280,8 @@ function tabDropIndex(centers, x) {
               nav.append(b);
             }
             section.append(nav);
+            const branch = gitHistory?.state.place?.branch;
+            if (gitView === "history" && branch != null) section.append(el("p", "fp-note", t("Read-only history: {branch}", { branch })));
           }
         }
         if (v.attempt) {
@@ -1307,7 +1354,7 @@ function tabDropIndex(centers, x) {
         const shown = gitCommit?.state;
         const got = shown?.status === "ready" ? shown.data : null;
         if (!place || !got || got.commit?.commit !== shown.commit || (got.parent ?? null) !== (shown.parent ?? null)) return null;
-        const plan = root.GitDiffTab?.commitPlan(file, { commit: shown.commit, parent: got.parent ?? null });
+        const plan = root.GitDiffTab?.commitPlan(file, { commit: shown.commit, parent: got.parent ?? null, history_branch: shown.place.history_branch, history_tip: shown.place.history_tip });
         return plan ? root.GitDiffTab.card({ agent: explorer.agent, root: place.root, repo: place.path, plan, t }) : null;
       }
       function changeOpeners(kind = "changes") {
@@ -1371,7 +1418,7 @@ function tabDropIndex(centers, x) {
       // a step of the history: back to a folder (no new stop is recorded) or to a tab
       const go = (stop) => loadList(stop.root, stop.path, { remember: false });
       return {
-        state: explorer, ensure, openProjectFor, pickRoot, showFolder, render: renderExplorer, syncRefresh, dispose: () => { statusRefresh?.dispose(); gitCommit?.dispose(); }, record, here, syncNav, go, validStop, restoreOrigin, originHolds,
+        state: explorer, ensure, openProjectFor, openBranchHistory, pickRoot, showFolder, cancelBranchOpen: () => { branchOpen++; }, render: renderExplorer, syncRefresh, dispose: () => { branchOpen++; gitHistory?.forget(); statusRefresh?.dispose(); gitCommit?.dispose(); }, record, here, syncNav, go, validStop, restoreOrigin, originHolds,
         history: () => explorer.hist, setHistory: (h) => { explorer.hist = h; syncNav(); },
       };
     }
@@ -1392,6 +1439,7 @@ function tabDropIndex(centers, x) {
 
     function setOpen(open, { remember = true } = {}) {
       if (IS_PANE_PAGE) return;
+      if (!open) currentExplorer()?.cancelBranchOpen();
       document.documentElement.classList.toggle("filepanel-open", open);
       if (panelEl) panelEl.hidden = !open;
       if (toggle) {
@@ -1547,6 +1595,7 @@ function tabDropIndex(centers, x) {
     }
     function activate(id, { focusTab = false, remember = true } = {}) {
       if (!store.focus(id)) return;
+      if (id !== "files") currentExplorer()?.cancelBranchOpen();
       if (id === "files") ensureExplorer();  // the agent may have changed since it was last shown
       if (id !== "files" && !panels.has(id)) buildDocPanel(store.get(id));
       if (remember) rememberFocus(id);
@@ -1693,6 +1742,7 @@ function tabDropIndex(centers, x) {
         button.setAttribute("aria-label", t("Files of {name}", { name: agentName(id) }));
         button.append(agentAvatar(id));
         button.addEventListener("click", () => {
+          if (id !== shared.sel.selected) currentExplorer()?.cancelBranchOpen();
           shared.sel = { selected: id, manual: true, focus: shared.sel.focus };
           paintShared();
           if (isOpen() && store.active === "files") ensureExplorer();
@@ -1741,7 +1791,10 @@ function tabDropIndex(centers, x) {
       for (const id of [...shared.sections.keys()]) if (!list.includes(id)) { shared.sections.get(id).explorer.dispose(); shared.sections.delete(id); }
       for (const id of list) if (!shared.sections.has(id)) shared.sections.set(id, buildSection(id));
       shared.agents = list;
-      shared.sel = pickAgent(shared.sel, list, focusAgent);
+      const selection = pickAgent(shared.sel, list, focusAgent);
+      if (!was) main.cancelBranchOpen();
+      else if (selection.selected !== shared.sel.selected) currentExplorer()?.cancelBranchOpen();
+      shared.sel = selection;
       filesBody.replaceChildren(switcher, ...list.map((id) => shared.sections.get(id).mount));
       paintShared();
       if (!was) {
@@ -2121,6 +2174,7 @@ function tabDropIndex(centers, x) {
     // ---- opening documents
     function openCard(card, { focus = true, preview = false } = {}) {
       if (IS_PANE_PAGE) { splitApi()?.filesCard?.({ ...card, agent: card.agent || currentAgent() }, false); return null; }
+      if (focus) currentExplorer()?.cancelBranchOpen();
       if (!isOpen()) setOpen(true);
       const { tab, replaced } = store.open({ ...card, agent: card.agent || currentAgent() }, { focus, preview });
       if (replaced) dropPanel(replaced);
@@ -2224,8 +2278,9 @@ function tabDropIndex(centers, x) {
         const section = shared.sections.get(agent);
         if (!section) return { ok: false, reason: "agent" };
         target = section.explorer;
+        if (agent !== shared.sel.selected) currentExplorer()?.cancelBranchOpen();
         shared.sel.selected = agent;
-        paintSwitcher();
+        paintShared();
       } else if (currentAgent() !== agent) return { ok: false, reason: "agent" };
       setOpen(true);
       activate("files");
@@ -2236,7 +2291,7 @@ function tabDropIndex(centers, x) {
     const ADDRESS_MESSAGES = {
       invalid: "This link is not valid.", root: "Unknown location: {root}", outside: "That path is outside the folder this location shows.",
       declined: "Browsing was not allowed.", protected: "This path is protected and cannot be opened.", agent: "These files belong to another agent.",
-      panel: "The file panel is not available.", failed: "Could not open this link.",
+      panel: "The file panel is not available.", superseded: "This link was superseded by another action.", failed: "Could not open this link.",
     };
     const addressFailure = (reason, values = {}) => ({ ok: false, reason, message: t(ADDRESS_MESSAGES[reason] || ADDRESS_MESSAGES.failed, values) });
     // The explorer that shows `agent`'s files, made ready for it (the panel opened on its Files tab); a failure result otherwise.
@@ -2247,8 +2302,9 @@ function tabDropIndex(centers, x) {
         const section = shared.sections.get(agent);
         if (!section) return addressFailure("agent");
         target = section.explorer;
+        if (agent !== shared.sel.selected) currentExplorer()?.cancelBranchOpen();
         shared.sel.selected = agent;
-        paintSwitcher();
+        paintShared();
       } else if (currentAgent() !== agent) return addressFailure("agent");
       return { target };
     }
@@ -2258,9 +2314,10 @@ function tabDropIndex(centers, x) {
     // `message` a short translated text for the link tooltip. A missing target opens its nearest existing parent in the Explorer
     // (with a notice there) and answers `missing`. A split pane forwards the request to the page that owns the panel.
     api.openAddress = async (request) => {
-      const { agent, root: token, path, folder = false, line = null } = request || {};
+      const { agent, root: token, path, folder = false, line = null, branch } = request || {};
       if (typeof agent !== "string" || !agent || typeof token !== "string" || !token || typeof path !== "string") return addressFailure("invalid");
-      const want = { agent, root: token, path, folder: folder === true, line: Number.isInteger(line) && line >= 1 ? line : null };
+      const want = { agent, root: token, path, ...(branch !== undefined ? { branch } : { folder: folder === true, line: Number.isInteger(line) && line >= 1 ? line : null }) };
+      if (branch !== undefined && !root.ExplorerLinks?.validBranchAddress(want)) return addressFailure("invalid");
       if (IS_PANE_PAGE) {
         const ask = splitApi()?.addressOpen;
         return ask ? ask(want) : addressFailure("panel");
@@ -2268,7 +2325,12 @@ function tabDropIndex(centers, x) {
       const found = addressExplorer(agent);
       if (!found.target) return found;
       const explorer = found.target;
+      explorer.cancelBranchOpen();
       setOpen(true);
+      if (branch !== undefined) {
+        activate("files");
+        return explorer.openBranchHistory(agent, token, path, branch);
+      }
       try {
         const picked = await explorer.pickRoot(agent, token);
         if (!picked.ok) return addressFailure(picked.reason, { root: token });

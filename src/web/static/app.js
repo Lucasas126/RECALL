@@ -13138,7 +13138,7 @@ function syncExplorerLinkFailures(message) {
   for (const node of message.querySelectorAll(EXPLORER_LINK_SELECTOR)) {
     const link = globalThis.ExplorerLinks.read(node);
     if (!link) continue;
-    const tip = entries.get(globalThis.ExplorerLinks.address(link))?.tip;
+    const tip = entries.get(globalThis.ExplorerLinks.keyOf(link))?.tip;
     if (tip) {
       if (!explorerLinkTitles.has(node)) explorerLinkTitles.set(node, node.getAttribute("title"));
       node.removeAttribute("title");
@@ -13161,7 +13161,7 @@ async function openExplorerLink(node) {
   if (!link || !message) return;
   let entries = explorerLinkFailures.get(message);
   if (!entries) explorerLinkFailures.set(message, entries = new Map());
-  const key = links.address(link);
+  const key = links.keyOf(link);
   const clickId = ++explorerLinkClickId;
   const attempt = { tip: entries.get(key)?.tip };
   entries.set(key, attempt);

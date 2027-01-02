@@ -37,6 +37,7 @@
     no_common_history: "This branch shares no history with the one to compare with.",
     ambiguous_merge_base: "The common base with this branch is not unique.",
     shallow_unsupported: "A shallow repository cannot be compared.",
+    invalid_history_tip: "The history could not be read.",
     stale_history: "The branch moved while you were reading.",
     unexpected_answer: "The answer was not the diff that was asked for.",
   };
@@ -350,7 +351,8 @@
       element.removeAttribute("aria-busy");
       viewer.element.hidden = true;
       wantViewer = false;
-      const known = FAILURES[error?.reason] || FAILURES[error?.code];
+      const reason = error?.reason || error?.code;
+      const known = tab.diff.history_branch && reason === "reference_not_found" ? "That branch no longer exists. Choose another." : FAILURES[reason];
       const text = error?.code === "declined" ? t("Browsing was not allowed.") : known ? t(known) : t("The diff could not be shown.");
       paint(null, note(text, true));
     }
