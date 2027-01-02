@@ -8,6 +8,8 @@ Each process writes one JSON-lines file `logs/<run>.jsonl` where `<run>` is `web
 
 ## Error cards in the web chat
 
+For quota, rate limits and transient provider failures, **Retry** (Spanish: **Reintentar**) manually resumes just the failed model call with the currently selected chat model. This neither adds a message nor reruns completed tools. The sender can use it in normal or split view, including after reopening the chat, only while the original reply is still in memory and has not been superseded. **Dismiss** hides the card. Restarting the web server keeps the card but loses Retry.
+
 | Code | Meaning | The user should |
 | --- | --- | --- |
 | `no_agents` | the user has no agents | create an agent in the Agents tab |

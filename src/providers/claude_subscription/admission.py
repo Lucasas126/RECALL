@@ -177,6 +177,7 @@ class Admission:
         self.denied = 0
         self.status: int | None = None
         self.failure: str | None = None
+        self.connection_failed = False
         self.capture = Capture()
         self.error_body = b""
         self.prefix = "/admit/" + secrets.token_urlsafe(32)
@@ -320,6 +321,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self.wfile.flush()
         except (OSError, http.client.HTTPException, ValueError, KeyError, IndexError, TypeError) as exc:
             gate.failure = type(exc).__name__
+            gate.connection_failed = isinstance(exc, (ConnectionError, TimeoutError, socket.gaierror, http.client.IncompleteRead))
         finally:
             with gate.lock:
                 gate.sockets.discard(upstream_socket)

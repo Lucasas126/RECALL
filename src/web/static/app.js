@@ -1491,6 +1491,8 @@ function errorInfo(code) {
       return { title: tr("The ChatGPT usage limit is reached"), hint: tr("Wait for the limit to reset, or choose another model."), ...chooseModel };
     case "chatgpt_unreachable":
       return { title: tr("ChatGPT is not reachable"), hint: tr("Wait a moment and try again, or choose another model."), ...chooseModel };
+    case "provider_temporary_failure":
+      return { title: tr("The model provider could not complete the request"), ...chooseModel };
     case "provider_unavailable":
       return { title: tr("The model's provider is not available"),
         hint: tr("Check the provider's status in the model picker, or use another model."), ...chooseModel };
@@ -7984,24 +7986,35 @@ function groupErrorTurns(turns) {
   for (const turn of turns) {
     if (turn.role !== "error" || turn.dismissed || !turn.error) continue;
     const key = turn.error.code ? `code:${turn.error.code}` : `text:${turn.error.message ?? ""}`;
-    const group = groups.get(key) ?? { error: turn.error, count: 0, ids: [] };
+    const group = groups.get(key) ?? { error: turn.error, count: 0, ids: [], retryId: null };
     group.count += 1;
-    if (turn.error_id) group.ids.push(turn.error_id);
+    if (turn.error_id) {
+      group.ids.push(turn.error_id);
+      if (turn.retryable === true) group.retryId = turn.error_id;
+    }
     groups.set(key, group);
   }
   return [...groups.values()];
 }
 
+function chatErrorUrl({ agentId, chatId }, suffix) {
+  return `/api/agents/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(chatId)}/errors/${suffix}`;
+}
+
+function dismissReplyErrors(target, ids) {
+  if (!ids.length || !isCurrent(target)) return;
+  api(chatErrorUrl(target, "dismiss"), { method: "POST", body: JSON.stringify({ ids }) }).catch(() => {});
+}
+
 function drawStoredErrors(container, turns) {
+  const target = { agentId: state.agentId, chatId: state.chatId, session: state.session, userId: state.user?.id };
   for (const group of groupErrorTurns(turns)) {
-    const card = errorCard(group.error, () => {
-      card.remove();
-      if (state.agentId && state.chatId && group.ids.length) {
-        api(chatsUrl(`/${encodeURIComponent(state.chatId)}/errors/dismiss`), { method: "POST", body: JSON.stringify({ ids: group.ids }) }).catch(() => {});
-      }
-    }, group.count);
     const holder = document.createElement("div");
     holder.className = "msg assistant error-only stored-error";
+    const card = errorCard(group.error, () => {
+      holder.remove();
+      dismissReplyErrors(target, group.ids);
+    }, group.count, group.retryId ? () => retryChatError(target, group.retryId, () => holder.remove()) : null);
     holder.append(card);
     container.append(holder);
   }
@@ -11070,17 +11083,22 @@ function addMessage(role, parent = state.view ?? $("messages"), author = null) {
       el.dataset.author = author.name;
       setPicture(payload?.avatar ?? author.avatar);
     },
-    error(source) {
+    error(source, target = null) {
       if (workingLine) { workingLine.remove(); workingLine = null; }
       this.settleMemory();
       this.settleSteps();
       // with nothing streamed yet the card replaces the reply bubble; otherwise it follows the partial reply
       const bare = !raw && !el.querySelector(".action, .thinking, .approval-card");
       if (bare) el.classList.add("error-only");
-      const card = errorCard(source, () => {
+      const remove = () => {
         card.remove();
         if (bare) el.remove();
-      });
+      };
+      const id = target && source?.error_id;
+      const card = errorCard(source, () => {
+        remove();
+        if (id) dismissReplyErrors(target, [id]);
+      }, 1, id && source.retryable === true ? () => retryChatError(target, id, remove) : null);
       el.append(card);
     },
   };
@@ -11127,7 +11145,7 @@ function openProvidersSection() {
   section.addEventListener("animationend", () => section.classList.remove("section-flash"), { once: true });
 }
 
-function errorCard(source, onDismiss, count = 1) {
+function errorCard(source, onDismiss, count = 1, onRetry = null) {
   const { message, code } = normalizeError(source);
   const info = errorInfo(code);
   const card = document.createElement("div");
@@ -11151,8 +11169,21 @@ function errorCard(source, onDismiss, count = 1) {
   }
   const actions = document.createElement("div");
   actions.className = "error-card-actions";
+  if (onRetry) {
+    const retry = Object.assign(document.createElement("button"), { type: "button", className: "primary", textContent: tr("Retry") });
+    retry.addEventListener("click", async () => {
+      if (retry.disabled) return;
+      retry.disabled = true;
+      try {
+        if ((await onRetry()) === "unavailable") retry.remove();
+      } finally {
+        retry.disabled = false;
+      }
+    });
+    actions.append(retry);
+  }
   if (info?.action) {
-    const act = Object.assign(document.createElement("button"), { type: "button", className: "primary", textContent: info.label });
+    const act = Object.assign(document.createElement("button"), { type: "button", className: onRetry ? "secondary" : "primary", textContent: info.label });
     act.addEventListener("click", () => runErrorAction(info.action));
     actions.append(act);
   }
@@ -12588,12 +12619,19 @@ function afterFollow({ outcome, current, generating, active, attempt }) {
   return active && attempt < 5 ? "follow" : "reload";
 }
 
+function retryChatError(target, id, accepted) {
+  if (!isCurrent(target)) return "unavailable";
+  if (state.modelBusy || isGenerating(target.agentId, target.chatId)) return;
+  return followReply(target.agentId, target.chatId, 0, { retry: { id, accepted } });
+}
+
 // Attaches to a reply that runs without a request of this page (another tab, a page load, a reload): the server
 // replays what it produced so far and then streams the rest. Leaving the chat never stops the reply or this reader.
 // With `sendNow` the reply is the SSE answer of POST /queue/send instead of GET /stream: the server sends the whole
 // queue as one turn and interrupts the running reply. `sendNow` (the queued items) draws the merged turn above the new
 // reply at once, removed again if the request fails; when the stream ends the saved chat replaces it with the real turn.
-async function followReply(agentId, chatId, attempt = 0, { sendNow = null } = {}) {
+// With `retry`, POST only the error id and redraw from saved history even after a second provider failure.
+async function followReply(agentId, chatId, attempt = 0, { sendNow = null, retry = null } = {}) {
   const key = chatKey(agentId, chatId);
   let sent = null;
   if (sendNow) {
@@ -12620,20 +12658,23 @@ async function followReply(agentId, chatId, attempt = 0, { sendNow = null } = {}
     const options = { headers: { "Accept-Language": state.preferences?.language ?? "en" }, signal: request.controller.signal };
     const res = sendNow
       ? await queueAcceptance(request, () => fetch(`${queueUrl(agentId, chatId)}/send`, { ...options, method: "POST" }))
-      : await fetch(`/api/agents/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(chatId)}/stream`, options);
+      : retry
+        ? await fetch(chatErrorUrl(request, `${encodeURIComponent(retry.id)}/retry`), { ...options, method: "POST" })
+        : await fetch(`/api/agents/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(chatId)}/stream`, options);
     if (res.status === 401) {
       if (sameSession(request)) showLogin();
       throw new Error(tr("not logged in"));
     }
     if (!res.ok) throw httpError(await res.json().catch(() => ({})), res.status);
     request.accepted = true;
+    retry?.accepted();
     if (sendNow && isCurrent(request)) void refreshMessageQueue();
     if (res.status !== 204) await readEvents(res, request);
   } catch (err) {
     request.controller.abort();
     if (err.name === "AbortError") outcome = "aborted";
     else {
-      outcome = "failed";
+      outcome = retry && err.code === "reply_retry_unavailable" ? "unavailable" : "failed";
       if (sendNow && !request.accepted) { sent?.el.remove(); if (isCurrent(request)) unhideSentQueueItems(); }
       if (sameSession(request)) reply.error(err);
     }
@@ -12650,11 +12691,15 @@ async function followReply(agentId, chatId, attempt = 0, { sendNow = null } = {}
     state.contexts.delete(key);
   }
   updateBusy();
+  if (outcome === "unavailable") {
+    void liveSyncCheck(true);
+    return outcome;
+  }
   try {
     // the row stops working and, off the open chat, shows its unread dot now; the request below reconciles
     finishChatRow(agentId, chatId, !request.errored && !isCurrent(request));
     await refreshChats();
-    if (request.errored) return; // keep the error card visible
+    if (request.errored && !retry) return; // keep the live error card visible
     if (afterFollow({ outcome, current: isCurrent(request), generating: false, active: false, attempt }) === "stop") return;
     // the run is over: show the saved chat, or follow the next run when a new message steered this one
     const data = await api(chatsUrl(`/${chatId}${chatQuery(state.view?.historyLimit)}`));
@@ -12773,7 +12818,7 @@ function handleEvent(raw, request) {
   else if (event === "unavailable") request.unavailable = true;  // a task's live view: another process runs it
   else if (event === "error") {
     request.errored = true;
-    reply.error(payload);
+    reply.error(payload, request);
   }
   else if (event === "done") {
     reply.settleMemory();

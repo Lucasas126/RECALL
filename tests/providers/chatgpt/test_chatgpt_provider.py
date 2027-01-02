@@ -164,7 +164,9 @@ class ProviderTests(unittest.TestCase):
                 self.assertIsInstance(ctx.exception, ProviderUnavailable)
 
     def test_failed_and_incomplete(self):
-        with self.assertRaises(ResponseFailed):
+        from src.providers.reply_retry import TransientReplyError
+
+        with self.assertRaises(TransientReplyError):
             self.run_chat(sse({"type": "response.failed", "response": {"error": {"code": "server_error", "message": "boom"}}}))
         with self.assertRaises(ResponseFailed) as ctx:
             self.run_chat(sse({"type": "response.incomplete", "response": {"incomplete_details": {"reason": "max_output_tokens"}}}))

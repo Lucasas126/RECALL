@@ -10,6 +10,7 @@ from typing import Any, ClassVar, Iterator
 import httpx
 
 from src.config.model_refs import chatgpt_model
+from src.providers.reply_retry import TransientReplyError
 from src.providers.cancellation import CancellationToken
 from src.providers.chatgpt_subscription import catalog
 from src.providers.chatgpt_subscription.convert import (
@@ -69,10 +70,12 @@ def raise_for_status(status: int, body: str) -> None:
         )
     if status == 429 or code in _LIMIT_CODES:
         raise UsageLimitReached(_LIMIT_HINT + _reset_hint(body))
+    if status == 408 or 500 <= status < 600:
+        raise TransientReplyError(f"ChatGPT backend error {status}")
     raise ChatGPTSubscriptionError(f"ChatGPT backend error {status}" + (f": {message}" if message else ""))
 
 
-def _failure(response: dict | None, event: dict) -> ChatGPTSubscriptionError:
+def _failure(response: dict | None, event: dict) -> ChatGPTSubscriptionError | TransientReplyError:
     """The error for a `response.failed`, `response.incomplete` or `error` event."""
     kind = event.get("type", "")
     if kind == "response.incomplete":
@@ -85,6 +88,8 @@ def _failure(response: dict | None, event: dict) -> ChatGPTSubscriptionError:
     code, message = _error_fields((response or {}).get("error") or event)
     if code in _LIMIT_CODES:
         return UsageLimitReached(_LIMIT_HINT)
+    if code in {"server_error", "overloaded_error", "request_timeout"}:
+        return TransientReplyError(f"ChatGPT could not finish the answer ({code})")
     return ResponseFailed(f"ChatGPT could not finish the answer{f' ({code})' if code else ''}: {message or 'no detail given'}")
 
 

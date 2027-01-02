@@ -63,7 +63,7 @@ class RuntimeErrorCodeTests(unittest.TestCase):
         from collections import deque
         from types import SimpleNamespace
         from src.providers.claude_subscription.provider import ClaudeSubscriptionProvider as P
-        admission = SimpleNamespace(used=True, status=429, capture=SimpleNamespace(complete=False), failure=None, error_text=lambda: "slow down")
+        admission = SimpleNamespace(used=True, status=429, capture=SimpleNamespace(complete=False), failure=None, connection_failed=False, error_text=lambda: "slow down")
         with self.assertRaises(ClaudeSubscriptionError) as caught:
             P._answer(admission, [], None, None, None, deque())
         self.assertEqual(error_code(caught.exception), "rate_limited")
@@ -71,6 +71,19 @@ class RuntimeErrorCodeTests(unittest.TestCase):
         with self.assertRaises(ClaudeCodeLoggedOut) as caught:
             P._answer(admission, [], None, None, None, deque())
         self.assertEqual(error_code(caught.exception), "claude_not_logged_in")
+
+    def test_retry_classification_is_limited_to_transient_provider_failures(self) -> None:
+        import httpx
+        from src.providers.reply_retry import retryable_model_error
+
+        request = httpx.Request("POST", "https://example.invalid")
+        for status in (400, 401, 403, 404, 408, 429, 500, 503):
+            with self.subTest(status=status):
+                exc = httpx.HTTPStatusError("example", request=request, response=httpx.Response(status))
+                self.assertEqual(retryable_model_error(exc), status in (408, 429, 500, 503))
+        self.assertTrue(retryable_model_error(httpx.ReadTimeout("example")))
+        self.assertTrue(retryable_model_error(httpx.ConnectError("example")))
+        self.assertFalse(retryable_model_error(RuntimeError("429 or timeout")))
 
 
 if __name__ == "__main__":
