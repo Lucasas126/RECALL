@@ -1998,8 +1998,9 @@ html.pane body { background: var(--bg); }
 #split-view { display: none; flex: 1; min-height: 0; flex-direction: column; }
 html.split-on #split-view { display: flex; }
 #split-row { flex: 1; min-height: 0; display: flex; position: relative; }
-/* while a chat is dragged its pane already loads, unseen: the frames sit over the row and the drop adopts them */
-html.split-warm:not(.split-on) #split-view { display: flex; position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
+/* keep frames laid out but unseen while a pane warms up or the split is behind another tab */
+html.split-warm:not(.split-on) #split-view,
+#split-view[inert] { display: flex; position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
 .split-pane.warm { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
 #split-footer { position: relative; z-index: 2; flex: none; display: flex; align-items: center; justify-content: flex-end; padding: 2px 16px calc(2px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--bg); }   /* a fixed edge: --gutter centres the single-chat column and would grow with the window */
 #split-footer:not(:has(> :not([hidden]))) { display: none; }

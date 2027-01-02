@@ -695,7 +695,9 @@
         }
         if (want && !mounted) mounted = true;
         document.documentElement.classList.toggle("split-on", visible);
-        view.hidden = !visible;
+        // Firefox loses iframe scroll positions when an ancestor switches to display:none.
+        view.hidden = !mounted;
+        view.inert = mounted && !visible;
         chatView.style.display = visible ? "none" : "";
         // the subscription usage and the dreams indicator are one block each: they move to the strip under all columns and goes back when the split closes
         if (visible && usageBox.parentNode !== footer) footer.append(usageBox);
@@ -894,7 +896,7 @@
           if (marks.active !== null) li.classList.toggle("active", marks.active);
         }
       }
-      const visibleSplit = () => mounted && !view.hidden;
+      const visibleSplit = () => mounted && !view.inert;
 
       list.addEventListener("click", (event) => {
         if (!visibleSplit() || event.target.closest("button")) return;
@@ -1109,6 +1111,7 @@
         restored = false;
         document.documentElement.classList.remove("split-on");
         view.hidden = true;
+        view.inert = false;
         chatView.style.display = "";
         root.FilePanel?.setShared?.([], { panes: 0 });
       };

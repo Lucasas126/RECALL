@@ -8,6 +8,8 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 - Web: HTML previews in the file panel now say that JavaScript is disabled. The sandbox is unchanged.
 
+- Web: Firefox now keeps each split chat's scroll position when you switch to Agents or Dashboard and back to Chats.
+
 - Docker: the web healthcheck uses public `GET /health` (HTTP 200, plain-text `OK`) instead of loading the page. Health probes no longer count toward traffic metrics.
 - Delegation: an agent can opt into model selection by incoming task complexity under **Model and reasoning**. The editor previews the active profile's effective low, medium and high models. Direct chats and automations are unchanged.
 
