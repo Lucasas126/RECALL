@@ -78,6 +78,16 @@ class CheckpointTests(unittest.TestCase):
         self.assertEqual([m["role"] for m in retry_context], ["system", "user", "assistant", "tool"])
         self.assertEqual(retry_context[-1]["content"], "done")
 
+    def test_failure_after_an_injected_message_has_no_retry_for_the_original_sender(self) -> None:
+        from src.providers.chatgpt_subscription.errors import UsageLimitReached
+
+        self.provider.invoke.side_effect = [(item for item in [("content", "first answer")]), UsageLimitReached("temporary limit")]
+        steer = Mock(side_effect=[{"text": "new input", "channel": "web", "author": "user-b"}, None])
+        with self.assertRaises(UsageLimitReached):
+            list(self.agent.invoke("original input", stream=True, allow_retry=True, steer=steer))
+        self.assertFalse(self.agent.can_retry_reply)
+        self.assertEqual([turn["role"] for turn in self.turns()], ["user", "assistant", "user"])
+
     def test_generic_model_failure_is_not_retriable(self) -> None:
         self.provider.invoke.side_effect = RuntimeError("unknown")
         with self.assertRaises(RuntimeError):

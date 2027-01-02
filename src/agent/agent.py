@@ -711,7 +711,7 @@ class Agent:
             return self._stream(cancellation, allow_retry=allow_retry)
         if cancellation is not None:
             # Keep internal streaming for cancellation and partial history, regardless of channel.
-            for _ in self._stream(cancellation):
+            for _ in self._stream(cancellation, allow_retry=allow_retry):
                 pass
             return self.messages[-1]["content"]
         return self._complete()
@@ -783,6 +783,7 @@ class Agent:
         if hop is None:
             raise ValueError("no model call to retry")
         self._steer = None
+        self.last_reply = ""
         self._cancellation = cancellation
         self._turn_started_at = perf_counter()
         self._model_spans, self._assoc_span, self._first_token_at = [], None, None
@@ -830,6 +831,7 @@ class Agent:
             cancellation.raise_if_cancelled()
             is_last = hop == max_hops
             if hop and (item := self._take_steer()) is not None:  # after the tools of a round, before the next call
+                allow_retry = False  # the queued input may have a different author
                 self._flush_round()
                 yield from self._steer_in(item)
             tools = None if is_last or self._no_tools else (self._tool_specs or None)
@@ -933,6 +935,7 @@ class Agent:
                 continue
             self.last_reasoning = reasoning
             if not is_last and (item := self._take_steer()) is not None:
+                allow_retry = False
                 # the call ended without tool calls: this segment is a finished turn and the reply goes on
                 usage_report = self._format_usage_report(context, reply, reasoning, api_usage)
                 with cancellation._commit():

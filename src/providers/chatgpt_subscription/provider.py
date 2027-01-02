@@ -75,7 +75,7 @@ def raise_for_status(status: int, body: str) -> None:
     raise ChatGPTSubscriptionError(f"ChatGPT backend error {status}" + (f": {message}" if message else ""))
 
 
-def _failure(response: dict | None, event: dict) -> ChatGPTSubscriptionError:
+def _failure(response: dict | None, event: dict) -> ChatGPTSubscriptionError | TransientReplyError:
     """The error for a `response.failed`, `response.incomplete` or `error` event."""
     kind = event.get("type", "")
     if kind == "response.incomplete":
@@ -88,6 +88,8 @@ def _failure(response: dict | None, event: dict) -> ChatGPTSubscriptionError:
     code, message = _error_fields((response or {}).get("error") or event)
     if code in _LIMIT_CODES:
         return UsageLimitReached(_LIMIT_HINT)
+    if code in {"server_error", "overloaded_error", "request_timeout"}:
+        return TransientReplyError(f"ChatGPT could not finish the answer ({code})")
     return ResponseFailed(f"ChatGPT could not finish the answer{f' ({code})' if code else ''}: {message or 'no detail given'}")
 
 

@@ -19,7 +19,7 @@ from typing import ClassVar, Iterator
 from pydantic import PrivateAttr
 
 from src.config.model_refs import claude_model
-from src.providers.reply_retry import TransientReplyError
+from src.providers.reply_retry import TransientReplyError, transient_status
 from src.providers.cancellation import CancellationToken
 from src.providers.claude_subscription import native
 from src.providers.claude_subscription.admission import Admission
@@ -312,6 +312,10 @@ class ClaudeSubscriptionProvider(LLMProvider):
                 raise ClaudeCodeTooOld(f"{detail[:300]} {native.UPDATE_HINT}")
             if admission.status == 429:
                 raise ClaudeSubscriptionError(f"Claude plan limit or rate limit reached: {detail[:300]}", **native.PLAN_LIMIT)
+            if (admission.status is not None and transient_status(admission.status)) or (
+                admission.status in (None, 200) and admission.connection_failed
+            ):
+                raise TransientReplyError(f"Claude request failed (status {admission.status}): {detail[:500]}")
             raise ClaudeSubscriptionError(f"Claude request failed (status {admission.status}): {detail[:500]}")
         result_text = str((result or {}).get("result") or "")
         problem = native_error or (result_text if (result or {}).get("is_error") else "")
@@ -319,6 +323,8 @@ class ClaudeSubscriptionProvider(LLMProvider):
             raise ClaudeCodeLoggedOut(f"{native.LOGGED_OUT_HINT} (Claude Code: {problem[:300]}){native.stderr_tail(stderr)}")
         if "does not support this model" in problem:
             raise ClaudeCodeTooOld(f"{problem[:300]} {native.UPDATE_HINT}")
+        if native_code in {"server_error", "overloaded_error", "request_timeout"}:
+            raise TransientReplyError(f"Claude Code request failed ({native_code})")
         if native_error:
             prefix = "Claude plan limit reached" if native_code == "rate_limit" else "Claude Code error"
             raise ClaudeSubscriptionError(f"{prefix}: {native_error[:500]}", **(native.PLAN_LIMIT if native_code == "rate_limit" else {}))

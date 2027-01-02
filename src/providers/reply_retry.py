@@ -13,7 +13,7 @@ class TransientReplyError(CodedError, RuntimeError):
 def retryable_model_error(exc: Exception) -> bool:
     if error_code(exc) in {"rate_limited", "chatgpt_quota", "chatgpt_unreachable", "provider_unreachable"}:
         return True
-    if isinstance(exc, (TransientReplyError, httpx.TimeoutException, httpx.NetworkError)):
+    if isinstance(exc, (TransientReplyError, httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError)):
         return True
     return isinstance(exc, httpx.HTTPStatusError) and transient_status(exc.response.status_code)
 
