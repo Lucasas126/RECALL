@@ -184,21 +184,25 @@ class FilePanel:
 
         return compare(self, root, path, ref)
 
-    def git_history(self, root: str, path: str, count: str = "", skip: str = "", tip: str = "") -> dict:
+    def git_history(self, root: str, path: str, count: str = "", skip: str = "", tip: str = "", *,
+                    history_branch: str | None = None) -> dict:
         from src.service.git_projects import history
 
-        return history(self, root, path, count, skip, tip)
+        return history(self, root, path, count, skip, tip, history_branch=history_branch)
 
-    def git_commit(self, root: str, path: str, commit: str, parent: str = "") -> dict:
+    def git_commit(self, root: str, path: str, commit: str, parent: str = "", *,
+                   history_branch: str | None = None, history_tip: str | None = None) -> dict:
         from src.service.git_projects import commit_detail
 
-        return commit_detail(self, root, path, commit, parent)
+        return commit_detail(self, root, path, commit, parent, history_branch=history_branch, history_tip=history_tip)
 
     def git_file_diff(self, root: str, path: str, file: str, kind: str, ref: str = "", commit: str = "", parent: str = "",
-                      baseline: bool = False) -> dict | tuple[dict, str | None]:
+                      baseline: bool = False, *, history_branch: str | None = None,
+                      history_tip: str | None = None) -> dict | tuple[dict, str | None]:
         from src.service.git_projects import file_diff
 
-        return file_diff(self, root, path, file, kind, ref, commit, parent, baseline)
+        return file_diff(self, root, path, file, kind, ref, commit, parent, baseline,
+                         history_branch=history_branch, history_tip=history_tip)
 
     def list(self, root: str, path: str) -> dict:
         path = clean_path(path)

@@ -34,7 +34,7 @@ class CompareTooLarge(GitCompareError):
 class CompareHeader:
     ref: str  # branch name without `refs/heads/`
     ref_oid: str
-    head_oid: str
+    head_oid: str | None
     base_oid: str  # the unique merge base the files are compared from
     detached: bool
 
