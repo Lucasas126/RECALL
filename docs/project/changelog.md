@@ -6,6 +6,8 @@ sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases b
 
 ## Unreleased
 
+- Web chat: Retry on eligible quota, rate-limit and temporary provider errors resumes the failed model call with the currently selected model, without resending the message or rerunning finished tools. Available in both normal and split view while the original reply context is still in memory.
+
 - Docker: the web healthcheck uses public `GET /health` (HTTP 200, plain-text `OK`) instead of loading the page. Health probes no longer count toward traffic metrics.
 - Delegation: an agent can opt into model selection by incoming task complexity under **Model and reasoning**. The editor previews the active profile's effective low, medium and high models. Direct chats and automations are unchanged.
 
