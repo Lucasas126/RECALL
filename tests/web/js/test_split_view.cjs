@@ -428,3 +428,22 @@ test("the pane side matches an address-result to its call and times out", async 
   assert.equal((await second).reason, "failed");
   assert.equal((await calls.open({ agent: "", root: "r", path: "p" })).reason, "invalid");
 });
+
+
+test("a split pane forwards a validated branch address and the owner preserves typed errors", async () => {
+  const want = { agent: "nova", root: "atlas", path: ".", branch: "topic@one#two" };
+  let posted;
+  const calls = sv.addressCalls((m) => { posted = m; });
+  const pending = calls.open(want);
+  const message = { type: sv.MESSAGE_TYPE, ...posted };
+  const request = sv.addressRequest(message);
+  assert.deepEqual(request, { id: posted.id, ...want });
+  for (const bad of ["", "refs/heads/topic", "../topic", "topic\n"]) assert.equal(sv.addressRequest({ ...message, branch: bad }), null);
+  const error = { ok: false, reason: "reference_not_found", message: "That branch no longer exists. Choose another." };
+  const result = await sv.answerAddress(request, { agentId: "nova" }, true, { openAddress: async (address) => {
+    assert.deepEqual(address, want);
+    return error;
+  } });
+  calls.receive({ type: sv.MESSAGE_TYPE, action: "address-result", id: posted.id, ...result });
+  assert.deepEqual(await pending, error);
+});

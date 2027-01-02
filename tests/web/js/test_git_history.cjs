@@ -333,7 +333,7 @@ test("every new interface string of the history files has a Spanish translation"
 test("the panel offers History next to Files and Changes and loads it only on that action", () => {
   const src = fs.readFileSync(path.join(STATIC, "filepanel.js"), "utf8");
   assert.match(src, /\["history", t\("History"\)\]/);
-  assert.match(src, /gitHistory: \(agent, rootId, path, \{ skip, tip \}/);
+  assert.match(src, /gitHistory: \(agent, rootId, path, \{ skip, tip, history_branch \}/);
   const open = src.slice(src.indexOf("function showSection(id)"), src.indexOf("function gitSection()"));
   assert.match(open, /id === "history"\) loadHistory\(\)/);
   assert.match(open, /id !== "history"\) gitHistory\?\.forget\(\)/);
@@ -357,4 +357,23 @@ test("while a page loads, the load more slot stays a focus target with the same 
   assert.ok(slot, "a node with the focus key exists while loading");
   assert.notEqual(slot.tag, "button");
   assert.equal(slot.attrs.tabindex, "-1");
+});
+
+
+test("scoped pages and retries keep the exact local branch and reject HEAD answers", async () => {
+  const branch = "topic@one#two", tip = oid(999), calls = [];
+  const scoped = (result) => ({ ...result, history_branch: branch, history_tip: tip });
+  const { ctl } = make({ gitHistory: async (a, r, p, q) => {
+    calls.push(q);
+    if (calls.length === 2) throw fail(409, "x", "stale_history");
+    if (calls.length === 4) return page(1, 1);
+    return scoped(page(1, 1));
+  } });
+  assert.ok(await ctl.open("backend:orion", "app", branch));
+  await ctl.loadMore();
+  assert.equal(ctl.state.stale, true);
+  assert.ok(await ctl.restart());
+  assert.equal(await ctl.restart(), null);
+  assert.equal(ctl.state.error.kind, "unreadable");
+  assert.deepEqual(calls, [{ history_branch: branch }, { skip: 1, tip, history_branch: branch }, { history_branch: branch }, { history_branch: branch }]);
 });

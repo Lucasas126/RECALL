@@ -1349,8 +1349,8 @@ test("the panel wires the check through hooks.shown (panel open, this tab active
 });
 
 // ---- revalidation of a commit file diff: a kept answer is shown only after the server said 304 to its validator
-function commitRig(script, { parent = 1 } = {}) {
-  const tab = { agent: "example_agent", root: "backend:orion", path: "app", diff: { file: "src/a.py", kind: "commit", mixed: false, commit: "a".repeat(40), parent } };
+function commitRig(script, { parent = 1, scope = {} } = {}) {
+  const tab = { agent: "example_agent", root: "backend:orion", path: "app", diff: { file: "src/a.py", kind: "commit", mixed: false, commit: "a".repeat(40), parent, ...scope } };
   const calls = [];
   const client = { gitDiffConditional: (agent, root, repo, request, opts = {}) => { calls.push({ request, validator: opts.validator || null, signal: opts.signal }); return script(calls.length, request); } };
   const viewer = fakeViewer();
@@ -1456,4 +1456,38 @@ test("commit diff: the byte budget counts UTF-8 bytes, not UTF-16 code units", a
   narrow.ctl.load(); await settle();
   narrow.ctl.load(); await settle();
   assert.equal(narrow.calls[1].validator, 'W/"gd1-1"');
+});
+
+
+test("scoped commit diff rejects HEAD, retries its exact pin, and never reuses a validator across tips", async () => {
+  const scope = { history_branch: "topic", history_tip: "c".repeat(40) };
+  const { ctl, tab, calls } = commitRig((n, request) => {
+    if (n === 1) return okReply(commitAnswer(), 'W/"wrong"');
+    return okReply(commitAnswer({ history_branch: request.history_branch, history_tip: request.history_tip }), 'W/"right"');
+  }, { scope });
+  ctl.load(); await settle();
+  assert.equal(ctl.state.status, "error");
+  ctl.load(); await settle();
+  assert.equal(ctl.state.status, "ready");
+  assert.equal(calls[1].validator, null);
+  assert.deepEqual(calls[1].request, { file: "src/a.py", kind: "commit", commit: tab.diff.commit, parent: 1, ...scope });
+  ctl.load(); await settle();
+  assert.equal(calls[2].validator, 'W/"right"');
+  tab.diff.history_tip = "d".repeat(40);
+  ctl.load(); await settle();
+  assert.equal(calls[3].validator, null);
+});
+
+
+test("scoped diff descriptors round-trip and cannot alias HEAD or another branch tip", () => {
+  const storage = memory(), store = fp.createTabStore(storage);
+  const commit = "a".repeat(40), history_tip = "b".repeat(40);
+  const file = { path: "a.py", status: "modified" };
+  const card = (scope) => gd.card({ agent: "example_agent", root: "backend:orion", repo: "app", plan: gd.commitPlan(file, { commit, parent: null, ...scope }) });
+  for (const scope of [{}, { history_branch: "topic", history_tip }, { history_branch: "topic", history_tip: "c".repeat(40) }, { history_branch: "other", history_tip }]) store.open(card(scope));
+  assert.equal(store.tabs.length, 4);
+  const restored = fp.createTabStore(storage);
+  restored.load();
+  assert.deepEqual(restored.tabs.map((tab) => tab.diff), store.tabs.map((tab) => tab.diff));
+  assert.equal(gd.commitPlan(file, { commit, parent: null, history_branch: "topic" }), null);
 });

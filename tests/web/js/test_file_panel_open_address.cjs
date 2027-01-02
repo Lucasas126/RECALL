@@ -9,7 +9,8 @@ const vm = require("node:vm");
 const lib = (name) => readFileSync(path.join(__dirname, "..", "..", "..", "src", "web", "static", name), "utf8");
 
 function fakeElement(created = []) {
-  const target = { hidden: true, dataset: {}, style: { removeProperty() {}, setProperty() {} }, children: [], classList: { contains: () => false, toggle() {}, add() {}, remove() {} } };
+  const listeners = new Map(), classes = new Set();
+  const target = { listeners, addEventListener: (type, cb) => listeners.set(type, cb), getAttribute: () => null, hidden: true, dataset: {}, style: { removeProperty() {}, setProperty() {} }, children: [], classList: { contains: (cls) => classes.has(cls), toggle: (cls, on) => on ? classes.add(cls) : classes.delete(cls), add() {}, remove() {} } };
   const node = new Proxy(target, {
     get(obj, key) {
       if (key in obj) return obj[key];
@@ -30,22 +31,25 @@ const ROOTS = [{ id: "notes", label: "notes", kind: "source", open: true, grante
 const FOLDERS = { notes: ["", "docs"], "backend:atlas": ["", "src", "src/deep"] };
 const FILES = { notes: ["docs/a.md", "b.py"], "backend:atlas": ["src/x.py"] };
 
-function load(agentId, { pane = false, splitView = undefined, declined = false, protectedPath = "", unreadablePath = "" } = {}) {
+function load(agentId, { pane = false, splitView = undefined, declined = false, protectedPath = "", unreadablePath = "", historyError = "", historyGate, locked = false } = {}) {
   const created = [];
   const document = {
-    readyState: "complete", documentElement: pane ? Object.assign(fakeElement(), { classList: { contains: (c) => c === "pane", toggle() {}, add() {}, remove() {} } }) : fakeElement(),
+    body: fakeElement(), readyState: "complete", documentElement: pane ? Object.assign(fakeElement(), { classList: { contains: (c) => c === "pane", toggle() {}, add() {}, remove() {} } }) : fakeElement(),
     getElementById: () => fakeElement(), createElement: () => fakeElement(created), createElementNS: () => fakeElement(), createTextNode: () => fakeElement(),
-    querySelector: () => fakeElement(), querySelectorAll: () => [], addEventListener() {},
+    querySelector: () => fakeElement(), querySelectorAll: () => [], addEventListener() {}, removeEventListener() {},
   };
   const urls = [];
   const storage = { getItem: () => null, setItem() {} };
   const window = { localStorage: storage, sessionStorage: { getItem: () => null, setItem() {} }, matchMedia: () => ({ matches: false }), addEventListener() {}, confirm: () => !declined };
   const reply = (status, body) => Promise.resolve({ ok: status < 400, status, headers: { get: () => null }, json: () => Promise.resolve(body) });
-  const fetch = (url) => {
-    const text = decodeURIComponent(String(url));
+  let granted = false;
+  const fetch = (url, opts = {}) => {
+    const raw = String(url);
+    const text = decodeURIComponent(raw);
     urls.push(text);
-    const params = new URLSearchParams(text.split("?")[1]);
+    const params = new URL(raw, "https://example.com").searchParams;
     const root = params.get("root"), p = params.get("path") || "";
+    if (text.startsWith("/api/files/grant?") && opts.method === "POST") { granted = true; return reply(200, {}); }
     if (text.startsWith("/api/files/roots")) return reply(200, { roots: ROOTS });
     if (text.startsWith("/api/files/resolve")) {
       if (root === "backend:atlas") {
@@ -54,7 +58,15 @@ function load(agentId, { pane = false, splitView = undefined, declined = false, 
       }
       return reply(200, { root, path: p.replace(/\/$/, "") });
     }
-    if (declined && root === "backend:atlas") return reply(403, { error: "approval_required", backend: "atlas" });
+    if ((declined || (locked && !granted)) && /^backend:(atlas|notes)$/.test(root || "")) return reply(403, { error: "approval_required", backend: "atlas" });
+    if (text.startsWith("/api/files/git/project")) return reply(200, { root, path: p, head: { branch: "main", state: "branch" }, branches: [{ name: "topic" }], worktrees: [] });
+    if (text.startsWith("/api/files/git/status")) return reply(200, { entries: [] });
+    if (text.startsWith("/api/files/git/history")) {
+      const history_branch = params.get("history_branch"), tip = "a".repeat(40);
+      if (historyError && history_branch) return reply(historyError === "stale_history" ? 409 : 404, { error: "raw error", code: historyError });
+      const response = () => reply(200, { tip, commits: [], ...(history_branch ? { history_branch, history_tip: tip } : {}) });
+      return historyGate && history_branch === "slow" ? historyGate.then(response) : response();
+    }
     if (protectedPath && p === protectedPath) return reply(403, { error: "protected path" });
     if (unreadablePath && p === unreadablePath) return reply(404, { error: "cannot list" });
     if (text.startsWith("/api/files/list")) return FOLDERS[root]?.includes(p) ? reply(200, { root, path: p, entries: [], truncated: false }) : reply(404, { error: "not found" });
@@ -64,13 +76,13 @@ function load(agentId, { pane = false, splitView = undefined, declined = false, 
     }
     return reply(200, "x");
   };
-  const context = vm.createContext({ document, window, console, fetch, getComputedStyle: () => ({ getPropertyValue: () => "400" }), module: { exports: {} }, SplitView: splitView, state: { agentId }, URLSearchParams, encodeURIComponent });
+  const context = vm.createContext({ document, window, console, fetch, URL, getComputedStyle: () => ({ getPropertyValue: () => "400" }), module: { exports: {} }, SplitView: splitView, state: { agentId }, URLSearchParams, encodeURIComponent });
   context.globalThis = context;
   context.module = undefined;
-  for (const name of ["gitprojects.js", "gitchanges.js", "gitchangesview.js"]) vm.runInContext(lib(name), context);
+  for (const name of ["explorerlinks.js", "gitprojects.js", "gitchanges.js", "gitchangesview.js", "githistory.js", "githistoryview.js", "gitcommit.js", "gitcommitview.js"]) vm.runInContext(lib(name), context);
   context.module = { exports: {} };
   vm.runInContext(lib("filepanel.js"), context);
-  return { api: context.module.exports, urls, notices: () => created.filter((n) => typeof n.className === "string" && n.className.includes("fp-notice")).map((n) => n.textContent) };
+  return { api: context.module.exports, urls, created, context, notices: () => created.filter((n) => typeof n.className === "string" && n.className.includes("fp-notice")).map((n) => n.textContent) };
 }
 const plain = (value) => JSON.parse(JSON.stringify(value));
 const listed = (page) => page.urls.filter((u) => u.startsWith("/api/files/list")).map((u) => new URLSearchParams(u.split("?")[1]).get("path"));
@@ -212,4 +224,76 @@ test("reopening an open file with a line keeps one tab and takes the new line; a
   assert.equal(page.api.store.tabs[0].line, 9);
   page.api.openCard({ root: "notes", path: "docs/a.md", agent: "example_agent" });
   assert.equal(page.api.store.tabs[0].line, 9);
+});
+
+
+const branchOpen = (page, branch = "topic", extra = {}) => page.api.openAddress({ agent: "example_agent", root: "atlas", path: "/work/src", branch, ...extra });
+const historyCalls = (page) => page.urls.filter((url) => url.startsWith("/api/files/git/history?"));
+const lastNode = (page, fn) => page.created.findLast(fn);
+
+test("branch links resolve the explicit backend even when a source has the same name; grants are unchanged", async () => {
+  const page = load("example_agent", { locked: true });
+  assert.deepEqual(plain(await branchOpen(page, "topic@one#two", { root: "notes", path: "." })), { ok: true });
+  assert.ok(page.urls.some((url) => url.startsWith("/api/files/resolve?") && url.includes("root=backend:notes&path=.")));
+  assert.equal(page.urls.filter((url) => url.startsWith("/api/files/grant?")).length, 1);
+  assert.match(historyCalls(page)[0], /history_branch=topic@one#two$/);
+  assert.ok(lastNode(page, (n) => n.textContent === "Read-only history: topic@one#two"));
+  assert.ok(!page.urls.some((u) => /checkout|fetch|\/info\?/.test(u)));
+});
+
+test("a branch-only picker row opens the same scoped History; Files or Changes clears the scope", async () => {
+  const page = load("example_agent");
+  assert.equal(await page.api.openGitProject("example_agent", "backend:atlas", "src"), true);
+  assert.equal(historyCalls(page).length, 0);
+  const original = page.api.openAddress, called = [];
+  page.api.openAddress = (want) => { const result = original(want); called.push([plain(want), result]); return result; };
+  lastNode(page, (n) => n.dataset.gp === "branch").listeners.get("click")();
+  lastNode(page, (n) => n.className === "fp-menuitem").listeners.get("click")();
+  assert.deepEqual(called[0][0], { agent: "example_agent", root: "atlas", path: "src", branch: "topic" });
+  assert.ok((await called[0][1]).ok);
+  for (const section of ["files", "changes"]) {
+    if (section === "changes") assert.ok((await branchOpen(page)).ok);
+    lastNode(page, (n) => n.dataset.gp === `section:${section}`).listeners.get("click")();
+    lastNode(page, (n) => n.dataset.gp === "section:history").listeners.get("click")();
+    assert.doesNotMatch(historyCalls(page).at(-1), /history_branch/);
+  }
+});
+
+test("typed missing or stale branches do not fall back to HEAD; refused and outside links never read History", async () => {
+  for (const historyError of ["reference_not_found", "stale_history"]) {
+    const page = load("example_agent", { historyError });
+    const out = await branchOpen(page);
+    assert.equal(out.ok, false);
+    assert.equal(out.reason, historyError);
+    assert.notEqual(out.message, "raw error");
+    assert.equal(historyCalls(page).length, 1);
+    assert.match(historyCalls(page)[0], /history_branch=topic$/);
+  }
+  const denied = load("example_agent", { declined: true });
+  assert.equal((await branchOpen(denied)).reason, "declined");
+  assert.equal(historyCalls(denied).length, 0);
+  const outside = load("example_agent");
+  assert.equal((await branchOpen(outside, "topic", { path: "/outside/example" })).reason, "outside");
+  assert.equal(historyCalls(outside).length, 0);
+});
+
+test("a late history result cannot claim success after another branch opens or Files takes over", async () => {
+  for (const replace of ["branch", "files"]) {
+    let release;
+    const page = load("example_agent", { historyGate: new Promise((resolve) => { release = resolve; }) });
+    const pending = branchOpen(page, "slow");
+    while (!historyCalls(page).length) await new Promise(setImmediate);
+    if (replace === "branch") assert.ok((await branchOpen(page)).ok);
+    else lastNode(page, (n) => n.dataset.gp === "section:files").listeners.get("click")();
+    release();
+    assert.equal((await pending).reason, "superseded");
+  }
+});
+
+test("a shared panel opens the requesting agent's branch, not the previously selected agent's", async () => {
+  const page = load("example_agent");
+  page.api.setShared(["example_agent", "nova"], { panes: 2, focusAgent: "example_agent" });
+  assert.ok((await branchOpen(page, "topic", { agent: "nova" })).ok);
+  assert.match(historyCalls(page)[0], /agent=nova/);
+  assert.equal((await branchOpen(page, "topic", { agent: "other" })).reason, "agent");
 });
