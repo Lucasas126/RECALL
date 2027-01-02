@@ -4,7 +4,7 @@ The notes of each release are on the GitHub Releases page. This file groups what
 
 sums up everything since 0.2.0 (5 November 2026): 0.2.x and 0.3.x, 34 releases between 5 and 15 November.
 
-## Unreleased
+## 0.15.2 (2 January 2027)
 
 - Web: HTML previews in the file panel now say that JavaScript is disabled. The sandbox is unchanged.
 
