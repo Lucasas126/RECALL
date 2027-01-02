@@ -39,7 +39,7 @@ class HistoryRequestError(ValueError):
 
 @dataclass(frozen=True)
 class HistoryHeader:
-    head_oid: str
+    head_oid: str | None
     tip_oid: str  # the anchor of every page of one listing
     skip: int
     detached: bool
@@ -86,8 +86,31 @@ def history_request(count: int | None = None, skip: int | None = None, tip: str 
     return count, skip, tip
 
 
+def unpack_history_scope(text: str, branch: str, tip: str) -> tuple[str, str]:
+    """Verify the scoped wire prefix and return the pinned tip and endpoint frame."""
+    if not branch:
+        return "", text
+    if not isinstance(text, str):
+        raise _fail("scope")
+    ref_line, _, tail = text.partition("\n")
+    tip_line, _, frame = tail.partition("\n")
+    actual = tip_line.removeprefix("@HISTORYTIP ")
+    if (ref_line != f"@HISTORYBRANCH {branch}" or not tip_line.startswith("@HISTORYTIP ")
+            or not _OID.fullmatch(actual) or not actual.strip("0") or (tip and tip != actual)):
+        raise _fail("scope")
+    return actual, frame
+
+
+def history_head_valid(head: str, detached: str, anchor: str, *, scoped: bool) -> bool:
+    """A scoped read can have an unborn (but never detached and unborn) HEAD."""
+    return detached in ("0", "1") and (
+        (not head and scoped and detached == "0")
+        or bool(_OID.fullmatch(head) and len(head) == len(anchor) and (not scoped or head.strip("0")))
+    )
+
+
 def decode_history(text: str, max_bytes: int, want_skip: int | None = None,
-                   want_tip: str | None = None) -> tuple[HistoryHeader, bytes]:
+                   want_tip: str | None = None, *, history_branch: str = "") -> tuple[HistoryHeader, bytes]:
     """The header and raw bytes (at most `max_bytes`) of a `@HISTORY 1` envelope.
 
     With `want_skip` and `want_tip` (the validated request; tip empty for a first page) the answer must echo them: same skip and, for
@@ -97,6 +120,7 @@ def decode_history(text: str, max_bytes: int, want_skip: int | None = None,
         raise _fail("envelope")
     if len(text) > ((max_bytes + 2) // 3) * 4 + 1024:
         raise _fail("too large")
+    scoped_tip, text = unpack_history_scope(text, history_branch, want_tip or "")
     lines = text.split("\n")
     if len(lines) != _LINES or lines[-1] != "" or lines[0] != "@HISTORY 1" or lines[6] != "@DATA" or lines[8] != "@END":
         raise _fail("envelope")
@@ -107,12 +131,11 @@ def decode_history(text: str, max_bytes: int, want_skip: int | None = None,
             raise _fail("envelope")
         values.append(lines[index][len(prefix):])
     head_oid, tip_oid, skip, detached, size = values
-    if not (_OID.fullmatch(head_oid) and _OID.fullmatch(tip_oid) and len(head_oid) == len(tip_oid)):
+    if (not _OID.fullmatch(tip_oid) or (history_branch and tip_oid != scoped_tip)
+            or not history_head_valid(head_oid, detached, tip_oid, scoped=bool(history_branch))):
         raise _fail("object id")
     if not _COUNT.fullmatch(skip) or int(skip) > MAX_SKIP:
         raise _fail("skip")
-    if detached not in ("0", "1"):
-        raise _fail("detached")
     if not _COUNT.fullmatch(size):
         raise _fail("length")
     count = int(size)
@@ -129,9 +152,9 @@ def decode_history(text: str, max_bytes: int, want_skip: int | None = None,
         raise _fail("data")
     if want_skip is not None and (int(skip) != want_skip or (want_tip and tip_oid != want_tip)):
         raise _fail("request")
-    if want_skip is not None and not want_tip and tip_oid != head_oid:
+    if want_skip is not None and not history_branch and not want_tip and tip_oid != head_oid:
         raise _fail("request")
-    return HistoryHeader(head_oid, tip_oid, int(skip), detached == "1"), raw
+    return HistoryHeader(head_oid or None, tip_oid, int(skip), detached == "1"), raw
 
 
 def _text(raw: bytes, *, allow_tab: bool) -> str:
@@ -152,7 +175,7 @@ def parse_history(raw: bytes, header: HistoryHeader, count: int) -> HistoryPage:
     tokens = raw.split(b"\0")
     if tokens.pop() != b"" or len(tokens) % _FIELDS or len(tokens) // _FIELDS > count + 1:
         raise _fail("record")
-    width = len(header.head_oid)
+    width = len(header.tip_oid)
     commits = []
     for i in range(0, len(tokens), _FIELDS):
         oid_raw, parents_raw, name_raw, time_raw, subject_raw = tokens[i:i + _FIELDS]

@@ -309,6 +309,36 @@ printf '@COMPARE 1\n@REF refs/heads/%s\n@REFOID %s\n@HEADOID %s\n@BASEOID %s\n@D
   "$ref" "$refoid" "$headoid" "$baseoid" "$detached" "$size" "$enc"
 """
 
+# Resolve the exact local ref once; use immutable commit ids for the rest of this read.
+_HISTORY_HEAD = r"""
+history_branch=${history_branch:-}
+if headref=$(git symbolic-ref -q HEAD 2>/dev/null); then detached=0; else detached=1; fi
+headoid=$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)
+if ! oid "$headoid"; then
+  [ "$detached" = 0 ] || exit 11
+  [ -n "$history_branch" ] || exit 16
+  if git show-ref --verify -q "$headref" 2>/dev/null; then exit 11; fi
+  headoid=
+fi
+anchor=$headoid
+if [ -n "$history_branch" ]; then
+  case "$history_branch" in -*|refs/*) exit 14;; esac
+  bad "$history_branch" && exit 14
+  [ "$(printf '%s' "$history_branch" | wc -c | tr -d ' ')" -le 255 ] || exit 14
+  branchref="refs/heads/$history_branch"
+  git check-ref-format "$branchref" >/dev/null 2>&1 || exit 14
+  anchor=$(git show-ref --verify --hash "$branchref" 2>/dev/null) || exit 15
+  oid "$anchor" && [ "$(git cat-file -t "$anchor" 2>/dev/null)" = commit ] || exit 11
+fi
+[ -e "$common/shallow" ] && exit 17
+pin_tip() {
+  oid "$1" && [ "${#1}" = "${#anchor}" ] || exit 20
+  [ "$(git rev-parse -q --verify "$1^{commit}" 2>/dev/null)" = "$1" ] || exit "$2"
+  git merge-base --is-ancestor "$1" "$anchor" >/dev/null 2>&1
+  case "$?" in 0) ;; 1) exit "$2";; *) exit 11;; esac
+}
+"""
+
 # needs: base, root, gitdir, common, count (digits, 1 to 200 commits per page), skip (digits, at most 7), tip (empty for the
 # first page, else a full object id returned by an earlier page), limit (digits: maximum raw bytes), all validated by the
 # caller except as checked here. Same preflight, pinned Git and partial clone refusal as STATUS. Lists the commits reachable
@@ -317,6 +347,8 @@ printf '@COMPARE 1\n@REF refs/heads/%s\n@REFOID %s\n@HEADOID %s\n@BASEOID %s\n@D
 # id, parent ids, author display name, author time (seconds) and subject are read: no email, body, patch, note, signature
 # or mailmap. Raw output is five NUL terminated fields per commit. Exit codes of `_COMPARE_RESOLVE` that apply (9, 10, 11, 12,
 # 13, 16, 17) plus 20 `tip` is not an object id of the repository's width, 21 `tip` is not a commit reachable from HEAD.
+# Scoped reads resolve `history_branch` in refs/heads and pin against it instead. The extra frame prefix is
+# @HISTORYBRANCH and @HISTORYTIP; HEAD remains real and may be empty when unborn. Codes 14/15: invalid/missing branch; 27: stale tip.
 # Wire contract on success, every line ending with LF:
 #   @HISTORY 1 / @HEADOID <oid> / @TIPOID <oid> / @SKIP <n> / @DETACHED <0|1> / @BYTES <n> / @DATA / <one base64 line> / @END
 HISTORY = _HELPERS + _GIT_READY + r"""
@@ -325,20 +357,13 @@ case "$count" in ''|*[!0-9]*) exit 9;; esac
 case "$skip" in ''|*[!0-9]*) exit 9;; esac
 [ "${#count}" -le 3 ] && [ "$count" -ge 1 ] && [ "$count" -le 200 ] || exit 9
 [ "${#skip}" -le 7 ] || exit 9
-if git symbolic-ref -q HEAD >/dev/null 2>&1; then detached=0; else detached=1; fi
-headoid=$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)
-if ! oid "$headoid"; then
-  [ "$detached" = 0 ] && exit 16
-  exit 11
-fi
-[ -e "$common/shallow" ] && exit 17
-if [ -n "$tip" ]; then
-  oid "$tip" && [ "${#tip}" = "${#headoid}" ] || exit 20
-  [ "$(git rev-parse -q --verify "$tip^{commit}" 2>/dev/null)" = "$tip" ] || exit 21
-  git merge-base --is-ancestor "$tip" "$headoid" >/dev/null 2>&1
-  case "$?" in 0) ;; 1) exit 21;; *) exit 11;; esac
+""" + _HISTORY_HEAD + r"""
+if [ -z "$tip" ]; then
+  tip=$anchor
+elif [ -n "$history_branch" ]; then
+  pin_tip "$tip" 27
 else
-  tip=$headoid
+  pin_tip "$tip" 21
 fi
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/recall-history.XXXXXX") || exit 11
 trap 'rm -rf "$tmp"' EXIT
@@ -350,6 +375,7 @@ trap 'rm -rf "$tmp"' EXIT
 } | head -c "$((limit + 1))" > "$tmp/out"
 [ "$?" = 0 ] || exit 11
 """ + _FRAME_CHECK + r"""
+if [ -n "$history_branch" ]; then printf '@HISTORYBRANCH %s\n@HISTORYTIP %s\n' "$history_branch" "$tip"; fi
 printf '@HISTORY 1\n@HEADOID %s\n@TIPOID %s\n@SKIP %s\n@DETACHED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
   "$headoid" "$tip" "$skip" "$detached" "$size" "$enc"
 """
@@ -365,24 +391,21 @@ printf '@HISTORY 1\n@HEADOID %s\n@TIPOID %s\n@SKIP %s\n@DETACHED %s\n@BYTES %s\n
 #   @COMMIT 1 / @HEADOID <oid> / @COMMITOID <oid> / @PARENTS <oids separated by space, empty for a root> /
 #   @PARENT <index, empty for a root> / @BASEOID <oid of the parent, or of the empty tree> / @DETACHED <0|1> /
 #   @META <one base64 line: the five NUL terminated fields of one `HISTORY` record> / @BYTES <n> / @DATA / <base64> / @END
-# Shared by `COMMIT_DIFF` and `COMMIT_FILE_DIFF`: validates `limit` and `parent`, resolves HEAD, checks that `commit` is a full
-# commit id that HEAD reaches, reads its record (`$tmp/meta`, bounded, verified) and selects the parent. Sets headoid, detached,
+# Shared by `COMMIT_DIFF` and `COMMIT_FILE_DIFF`: validates `limit` and `parent`, resolves HEAD and checks that `commit` is a full
+# commit id reachable from HEAD, or from the required `history_tip` of a scoped read. Exit 26 is an invalid scoped tip. Reads its record (`$tmp/meta`, bounded, verified) and selects the parent. Sets headoid, detached,
 # meta, parents, count, index and baseoid (the selected parent, or the empty tree for a root commit); needs `tmp` unset.
 _COMMIT_RESOLVE = r"""
 case "$limit" in ''|*[!0-9]*) exit 9;; esac
 case "$parent" in *[!0-9]*) exit 22;; esac
 [ "${#parent}" -le 3 ] || exit 22
-if git symbolic-ref -q HEAD >/dev/null 2>&1; then detached=0; else detached=1; fi
-headoid=$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)
-if ! oid "$headoid"; then
-  [ "$detached" = 0 ] && exit 16
-  exit 11
+""" + _HISTORY_HEAD + r"""
+if [ -n "$history_branch" ]; then
+  [ -n "$history_tip" ] || exit 26
+  oid "$history_tip" && [ "${#history_tip}" = "${#anchor}" ] || exit 26
+  pin_tip "$history_tip" 27
+  anchor=$history_tip
 fi
-[ -e "$common/shallow" ] && exit 17
-oid "$commit" && [ "${#commit}" = "${#headoid}" ] || exit 20
-[ "$(git rev-parse -q --verify "$commit^{commit}" 2>/dev/null)" = "$commit" ] || exit 21
-git merge-base --is-ancestor "$commit" "$headoid" >/dev/null 2>&1
-case "$?" in 0) ;; 1) exit 21;; *) exit 11;; esac
+pin_tip "$commit" 21
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/recall-commit.XXXXXX") || exit 11
 trap 'rm -rf "$tmp"' EXIT
 {
@@ -404,7 +427,7 @@ printf '%s' "$meta" | base64 -d | cmp -s - "$tmp/meta" || exit 11
 [ "$(tr -cd '\000' < "$tmp/meta" | wc -c | tr -d ' ')" = 5 ] || exit 11
 parents=$(tr '\000' '\n' < "$tmp/meta" | sed -n 2p) || exit 11
 [ "$(tr '\000' '\n' < "$tmp/meta" | sed -n 1p)" = "$commit" ] || exit 11
-for p in $parents; do oid "$p" && [ "${#p}" = "${#headoid}" ] || exit 11; done
+for p in $parents; do oid "$p" && [ "${#p}" = "${#commit}" ] || exit 11; done
 set -- $parents
 count=$#
 if [ "$count" = 0 ]; then
@@ -432,6 +455,7 @@ COMMIT_DIFF = _HELPERS + _GIT_READY + _COMMIT_RESOLVE + r"""{
 } | head -c "$((limit + 1))" > "$tmp/out"
 [ "$?" = 0 ] || exit 11
 """ + _FRAME_CHECK + r"""
+if [ -n "$history_branch" ]; then printf '@HISTORYBRANCH %s\n@HISTORYTIP %s\n' "$history_branch" "$history_tip"; fi
 printf '@COMMIT 1\n@HEADOID %s\n@COMMITOID %s\n@PARENTS %s\n@PARENT %s\n@BASEOID %s\n@DETACHED %s\n@META %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
   "$headoid" "$commit" "$parents" "$index" "$baseoid" "$detached" "$meta" "$size" "$enc"
 """
@@ -1055,8 +1079,14 @@ printf '@BRANCHDIFF 1\n@REF refs/heads/%s\n@REFOID %s\n@HEADOID %s\n@BASEOID %s\
 COMMIT_FILE_DIFF = _HELPERS + _GIT_READY + _FILE_DIFF_PATH + _COMMIT_RESOLVE + r"""
 target=$commit
 if [ "$count" = 0 ]; then allow_add=1; else allow_add=0; fi
-if [ -n "${want:-}" ]; then [ "${xhead:-}" = "$headoid" ] && [ "${xbase:-}" = "$baseoid" ] || exit 25; fi
+if [ -n "${want:-}" ]; then
+  [ "${xhead:-}" = "$headoid" ] && [ "${xbase:-}" = "$baseoid" ] || exit 25
+  [ -z "$history_branch" ] || [ "${xdetached:-}" = "$detached" ] || exit 25
+fi
 """ + _COMMITTED_FILE_DIFF + r"""
-printf '@COMMITFILEDIFF 1\n@HEADOID %s\n@COMMITOID %s\n@PARENTS %s\n@PARENT %s\n@BASEOID %s\n@OLDMODE %s\n@NEWMODE %s\n@OLDOID %s\n@NEWOID %s\n@OLDPATH %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
+if [ -n "$history_branch" ]; then printf '@HISTORYBRANCH %s\n@HISTORYTIP %s\n' "$history_branch" "$history_tip"; fi
+printf '@COMMITFILEDIFF 1\n'
+if [ -n "$history_branch" ]; then printf '@DETACHED %s\n' "$detached"; fi
+printf '@HEADOID %s\n@COMMITOID %s\n@PARENTS %s\n@PARENT %s\n@BASEOID %s\n@OLDMODE %s\n@NEWMODE %s\n@OLDOID %s\n@NEWOID %s\n@OLDPATH %s\n@CHANGED %s\n@BYTES %s\n@DATA\n%s\n@END\n' \
   "$headoid" "$commit" "$parents" "$index" "$baseoid" "$oldmode" "$newmode" "$oldoid" "$newoid" "$([ "$rn" = 1 ] && printf '%s' "$oldpath")" "$changed" "$size" "$enc"
 """

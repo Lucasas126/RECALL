@@ -22,6 +22,7 @@ from dataclasses import dataclass
 
 from src.service.git_commit import EMPTY_TREES, MAX_PARENT, commit_request
 from src.service.git_diff import MAX_PATCH_BYTES, DiffTooLarge, FileDiff, GitDiffError, parse_file_diff
+from src.service.git_history import GitHistoryError, history_head_valid, unpack_history_scope
 from src.service.git_status import _B64, _COUNT, _MODE, _OID, GitStatusError
 
 _ZERO = re.compile(r"0+")
@@ -63,6 +64,7 @@ class GitFileDiff:
     parent: int | None = None  # 1-based index of the parent compared against, None for a root commit
     change: str | None = None  # "A", "D" or "R" when the caller classified the file as an addition, deletion or rename, else None
     old_path: str | None = None  # the rename origin the frame and the patch confirmed (`change` "R"), else None
+    detached: bool | None = None  # reported only for branch-scoped commit diffs
 
 
 def _fail(what: str) -> GitFileDiffError:
@@ -96,7 +98,8 @@ def _payload(data: str, count: int) -> bytes:
 
 def decode_file_diff(text: str, kind: str, *, ref: str | None = None, commit: str | None = None, parent: int | None = None,
                      head_oid: str | None = None, max_bytes: int = MAX_PATCH_BYTES, change: str | None = None,
-                     old_path: str | None = None, path: str | None = None) -> GitFileDiff:
+                     old_path: str | None = None, path: str | None = None, history_branch: str = "",
+                     history_tip: str = "", pinned_detached: bool | None = None) -> GitFileDiff:
     """The decoded frame of `kind`. `ref` (branch) and `commit` (commit) are required for their kind and rejected for the
     others; `parent` is the 1-based selector of a commit (None: the default); `head_oid` is the pinned HEAD when the caller
     knows it (`net`, `branch`, `commit`); `max_bytes` bounds the raw patch (at most `MAX_PATCH_BYTES`); `change` (`"A"`, `"D"` or
@@ -126,7 +129,15 @@ def decode_file_diff(text: str, kind: str, *, ref: str | None = None, commit: st
         raise _fail("envelope")
     if len(text) > ((max_bytes + 2) // 3) * 4 + _TEXT_MARGIN:
         raise FileDiffTooLarge("git file diff is too large")
+    try:
+        scoped_tip, text = unpack_history_scope(text, history_branch, history_tip)
+    except GitHistoryError:
+        raise _fail("scope") from None
+    if history_branch and (kind != "commit" or not history_tip or len(scoped_tip) != len(commit)):
+        raise _fail("scope")
     first, keys = _FRAMES[kind]
+    if history_branch:
+        keys = ("DETACHED", *keys)
     lines = text.split("\n")
     if len(lines) != len(keys) + 7 or lines[-1] != "" or lines[0] != first or lines[-2] != "@END" or lines[-4] != "@DATA":
         raise _fail("envelope")
@@ -151,7 +162,15 @@ def decode_file_diff(text: str, kind: str, *, ref: str | None = None, commit: st
         raise _fail("old path")
     if added:
         change = None
-    result = dataclasses.replace(_fields(kind, values, ref, commit, parent, head_oid, change), change=change, old_path=origin)
+    detached = None
+    if history_branch:
+        if not history_head_valid(values["HEADOID"], values["DETACHED"], commit, scoped=True):
+            raise _fail("head")
+        detached = values["DETACHED"] == "1"
+        if pinned_detached is not None and (detached != pinned_detached or (values["HEADOID"] or None) != head_oid):
+            raise _fail("head")
+    result = dataclasses.replace(_fields(kind, values, ref, commit, parent, head_oid, change),
+                                 change=change, old_path=origin, detached=detached)
     raw = _payload(lines[-3], count)
     two_sided = kind in ("staged", "branch", "commit")
     if change is not None and not changed and not (kind == "net" and change == "A"):  # an addition removed from disk is empty
@@ -298,7 +317,9 @@ def _fields(kind: str, v: dict[str, str], ref: str | None, commit: str | None, p
                            v["HEADOID"], ref, v["REFOID"], v["BASEOID"])
     # commit
     width = len(commit)
-    _oids(v["HEADOID"], v["COMMITOID"], width=width)
+    if v["HEADOID"] or "DETACHED" not in v:
+        _oids(v["HEADOID"], width=width)
+    _oids(v["COMMITOID"], width=width)
     if v["COMMITOID"] != commit:
         raise _fail("commit")
     if head_oid is not None and v["HEADOID"] != head_oid:
@@ -329,7 +350,7 @@ def _fields(kind: str, v: dict[str, str], ref: str | None, commit: str | None, p
             _oids(old_oid, width=width)
     if new_oid is not None:
         _oids(new_oid, width=width)
-    return GitFileDiff(kind, v["CHANGED"] == "1", None, old_mode, new_mode, old_oid, new_oid, v["HEADOID"],
+    return GitFileDiff(kind, v["CHANGED"] == "1", None, old_mode, new_mode, old_oid, new_oid, v["HEADOID"] or None,
                        None, None, v["BASEOID"], commit, chosen)
 
 

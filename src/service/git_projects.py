@@ -482,13 +482,41 @@ def _number(value: str, name: str) -> int | None:
     return int(value)
 
 
-def history(panel, root: str, path: str, count: str = "", skip: str = "", tip: str = "") -> dict:
+_SCOPED_HISTORY_ERRORS = {
+    14: _COMPARE_ERRORS[14],
+    15: _COMPARE_ERRORS[15],
+    26: (400, "invalid history tip", "invalid_history_tip"),
+    27: (409, "the history position is no longer part of the local branch", "stale_history"),
+}
+
+
+def _history_branch(branch: str | None) -> str:
+    if branch is None:
+        return ""
+    # Reject revision syntax and noncanonical ref names before reaching the backend; Git checks again at lookup.
+    if (not isinstance(branch, str) or not branch or branch == "@" or branch.startswith(("-", "refs/")) or branch.endswith(".")
+            or ".." in branch or "@{" in branch or any(c in branch for c in " ~^:?*[\\")
+            or any(not part or part.startswith(".") or part.endswith(".lock") for part in branch.split("/"))):
+        raise FileError(400, "invalid reference", code="invalid_reference")
+    return compare_ref(branch)
+
+
+def _commit_history_scope(branch: str | None, tip: str | None) -> tuple[str, str]:
+    name = _history_branch(branch)
+    if (name and (not isinstance(tip, str) or not _SHA.fullmatch(tip))) or (not name and tip is not None):
+        raise FileError(400, "invalid history tip", code="invalid_history_tip")
+    return name, tip or ""
+
+
+def history(panel, root: str, path: str, count: str = "", skip: str = "", tip: str = "", *,
+            history_branch: str | None = None) -> dict:
     """One page of the commits reachable from HEAD, newest first in topological order (id, parents, author name, time, subject).
 
     Reads Git history under the same backend access, scope checks, protected paths and audit as `status`. The first page has no
     `tip` and anchors the listing at HEAD; the next pages send back that `tip` with `skip`, so commits made meanwhile do not
     shift them. A `tip` HEAD no longer reaches is `stale_history`. No patches, bodies or emails.
     """
+    branch = _history_branch(history_branch)
     try:
         n, offset, tip = history_request(_number(count, "count"), _number(skip, "skip"), tip or "")
     except HistoryRequestError as exc:
@@ -496,15 +524,17 @@ def history(panel, root: str, path: str, count: str = "", skip: str = "", tip: s
         raise FileError(400, str(exc), code=f"invalid_{name}") from None
     path, session, base, project, _, common, _, scope = _scope(panel, root, path)
     result = panel._run(session, "file_panel_git_history", "git commit history",
-                        scope + assign(common=common, count=n, skip=offset, tip=tip, limit=HISTORY_RAW_LIMIT) + HISTORY)
+                        scope + assign(common=common, count=n, skip=offset, tip=tip, history_branch=branch,
+                                       limit=HISTORY_RAW_LIMIT) + HISTORY)
     if result.exit_code != 0:
-        status_code, message, code = _HISTORY_ERRORS.get(result.exit_code) or _ERRORS.get(
+        scoped_error = _SCOPED_HISTORY_ERRORS.get(result.exit_code) if branch else None
+        status_code, message, code = scoped_error or _HISTORY_ERRORS.get(result.exit_code) or _ERRORS.get(
             result.exit_code, (400, "cannot read the project", "git_failed"))
         raise FileError(status_code, message, code=code)
     if getattr(result, "truncated", False):
         raise _unsupported()
     try:
-        header, raw = decode_history(result.stdout, HISTORY_RAW_LIMIT, offset, tip)
+        header, raw = decode_history(result.stdout, HISTORY_RAW_LIMIT, offset, tip, history_branch=branch)
         page = parse_history(raw, header, n)
     except HistoryTooDeep:
         raise FileError(413, "the history is too deep to page further", code="history_too_deep") from None
@@ -512,6 +542,7 @@ def history(panel, root: str, path: str, count: str = "", skip: str = "", tip: s
         raise FileError(502, "cannot read the history", code="history_unreadable") from None
     return {
         "root": root, "path": path, "head": {"commit": header.head_oid, "detached": header.detached}, "tip": header.tip_oid,
+        **({"history_branch": branch, "history_tip": header.tip_oid} if branch else {}),
         "skip": header.skip, "count": n,
         "commits": [{"commit": c.oid, "parents": list(c.parents), "author": c.author, "time": c.time, "subject": c.subject}
                     for c in page.commits],
@@ -519,12 +550,14 @@ def history(panel, root: str, path: str, count: str = "", skip: str = "", tip: s
     }
 
 
-def commit_detail(panel, root: str, path: str, commit: str, parent: str = "") -> dict:
+def commit_detail(panel, root: str, path: str, commit: str, parent: str = "", *,
+                  history_branch: str | None = None, history_tip: str | None = None) -> dict:
     """One commit reachable from HEAD and its changed files against a parent (1-based index, default the first).
 
     Same access, scope, protected paths (either rename side, before the totals) and audit as `compare`. A root commit is
     compared with the empty tree and takes no parent. The parent is chosen by index in the commit's own parent list, never by id.
     """
+    branch, tip = _commit_history_scope(history_branch, history_tip)
     try:
         commit, index = commit_request(commit, _number(parent, "parent") if parent not in ("", None) else None)
     except CommitRequestError as exc:
@@ -533,15 +566,16 @@ def commit_detail(panel, root: str, path: str, commit: str, parent: str = "") ->
     path, session, base, project, _, common, _, scope = _scope(panel, root, path)
     result = panel._run(session, "file_panel_git_commit", "git commit detail",
                         scope + assign(common=common, commit=commit, parent="" if index is None else index,
-                                       limit=COMPARE_RAW_LIMIT) + COMMIT_DIFF)
+                                       history_branch=branch, history_tip=tip, limit=COMPARE_RAW_LIMIT) + COMMIT_DIFF)
     if result.exit_code != 0:
-        status_code, message, code = _COMMIT_ERRORS.get(result.exit_code) or _ERRORS.get(
+        status_code, message, code = _SCOPED_HISTORY_ERRORS.get(result.exit_code) or _COMMIT_ERRORS.get(result.exit_code) or _ERRORS.get(
             result.exit_code, (400, "cannot read the project", "git_failed"))
         raise FileError(status_code, message, code=code)
     if getattr(result, "truncated", False):
         raise _unsupported()
     try:
-        detail = decode_commit(result.stdout, COMPARE_RAW_LIMIT, commit, index, _hider(session, project, base), COMPARE_MAX_FILES)
+        detail = decode_commit(result.stdout, COMPARE_RAW_LIMIT, commit, index, _hider(session, project, base),
+                               COMPARE_MAX_FILES, history_branch=branch, history_tip=tip)
     except CompareTooLarge:
         raise FileError(*_COMPARE_ERRORS[12][:2], code=_COMPARE_ERRORS[12][2]) from None
     except GitCommitError:
@@ -549,6 +583,7 @@ def commit_detail(panel, root: str, path: str, commit: str, parent: str = "") ->
     c, cmp_, t = detail.commit, detail.comparison, detail.comparison.totals
     return {
         "root": root, "path": path, "head": {"commit": detail.head_oid, "detached": detail.detached},
+        **({"history_branch": branch, "history_tip": tip} if branch else {}),
         "commit": {"commit": c.oid, "parents": list(c.parents), "author": c.author, "time": c.time, "subject": c.subject},
         "parent": detail.parent, "base": detail.base_oid,
         "files": [{"path": f.path, "status": f.status, "old_path": f.old_path, "old_mode": f.old_mode, "new_mode": f.new_mode,
@@ -600,7 +635,7 @@ def file_diff_path(file) -> str:
     return file
 
 
-def file_diff_request(file, kind, ref, commit, parent) -> tuple[str, str, str, str, int | None]:
+def file_diff_request(file, kind, ref, commit, parent, history_branch=None, history_tip=None) -> tuple[str, str, str, str, int | None]:
     """(file, kind, ref, commit, parent index) validated independently of each other and of the backend, or FileError 400."""
     file = file_diff_path(file)
     if not isinstance(kind, str) or kind not in FILE_DIFF_KINDS:
@@ -608,6 +643,9 @@ def file_diff_request(file, kind, ref, commit, parent) -> tuple[str, str, str, s
     ref, commit, parent = (None if v in ("", None) else v for v in (ref, commit, parent))
     if kind != "branch" and ref is not None or kind != "commit" and (commit is not None or parent is not None):
         raise _invalid_diff()
+    if kind != "commit" and (history_branch is not None or history_tip is not None):
+        raise _invalid_diff()
+    _commit_history_scope(history_branch, history_tip)
     index = None
     if kind == "branch":
         ref = compare_ref(ref or "")
@@ -635,7 +673,8 @@ _RENAME_LIMIT = 1000  # `diff.renameLimit` of COMPARE_DIFF and COMMIT_DIFF
 
 
 def _classify(panel, session, scope: str, common: str, project: str, base: str, kind: str, ref: str, commit: str,
-              index: int | None, file: str, only: str | None = None, rename: bool = False) -> tuple[str, dict]:
+              index: int | None, file: str, only: str | None = None, rename: bool = False, *,
+              history_branch: str = "", history_tip: str = "") -> tuple[str, dict]:
     """("A", "D" or "R", the pinned ids) when `file` is a genuine regular-file addition, deletion or (`rename`) rename of a
     committed comparison. For "R" the pins also hold `oldpath`, the origin Git paired with `file` in this very comparison
     (never a client value).
@@ -657,7 +696,10 @@ def _classify(panel, session, scope: str, common: str, project: str, base: str, 
     else:
         result = panel._run(session, "file_panel_git_commit", "git commit detail",
                             scope + assign(common=common, commit=commit, parent="" if index is None else index,
-                                           limit=COMPARE_RAW_LIMIT) + COMMIT_DIFF)
+                                           history_branch=history_branch, history_tip=history_tip, limit=COMPARE_RAW_LIMIT) + COMMIT_DIFF)
+    if history_branch and result.exit_code in _SCOPED_HISTORY_ERRORS:
+        status_code, message, code = _SCOPED_HISTORY_ERRORS[result.exit_code]
+        raise FileError(status_code, message, code=code)
     if result.exit_code != 0 or getattr(result, "truncated", False):
         raise _unsupported_diff()
     try:
@@ -672,9 +714,12 @@ def _classify(panel, session, scope: str, common: str, project: str, base: str, 
             files, partial = parsed.files, parsed.partial
             pins = dict(xhead=header.head_oid, xref=header.ref_oid, xbase=header.base_oid)
         else:
-            detail = decode_commit(result.stdout, COMPARE_RAW_LIMIT, commit, index, hide, COMPARE_MAX_FILES)
+            detail = decode_commit(result.stdout, COMPARE_RAW_LIMIT, commit, index, hide, COMPARE_MAX_FILES,
+                                   history_branch=history_branch, history_tip=history_tip)
             files, partial = detail.comparison.files, detail.comparison.partial
-            pins = dict(xhead=detail.head_oid, xbase=detail.base_oid)
+            pins = dict(xhead=detail.head_oid or "", xbase=detail.base_oid)
+            if history_branch:
+                pins["xdetached"] = int(detail.detached)
     except (GitCompareError, GitCommitError):
         raise _unsupported_diff() from None
     # a hidden entry could be the other side of a rename Git did not pair, and past the rename limit Git stops pairing at all
@@ -720,7 +765,8 @@ def _unsupported_diff() -> FileError:
 
 
 def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", commit: str = "", parent: str = "",
-              baseline: bool = False) -> dict | tuple[dict, str | None]:
+              baseline: bool = False, *, history_branch: str | None = None,
+              history_tip: str | None = None) -> dict | tuple[dict, str | None]:
     """The diff of ONE regular tracked file of the project folder `path`, of one `kind` (behind `GET /api/files/git/diff`).
 
     `staged` (HEAD to index), `unstaged` (index to working tree), `net` (HEAD to working tree), `branch` (unique merge base with
@@ -740,7 +786,8 @@ def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", 
     file state (see `_FILE_STATE`) after every guard and before it reads the diff, in the SAME backend run, so a local diff costs no
     extra run. An edit after that point shows as a change at the next poll, never as a miss; a refused request has no state.
     """
-    file, kind, ref, commit, index = file_diff_request(file, kind, ref, commit, parent)
+    file, kind, ref, commit, index = file_diff_request(file, kind, ref, commit, parent, history_branch, history_tip)
+    branch, tip = history_branch or "", history_tip or ""
     path, session, base, project, _, common, _, scope = _scope(panel, root, path)
     if _hider(session, project, base)(file):
         raise FileError(403, "protected path", code="protected_path")
@@ -748,7 +795,7 @@ def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", 
     if kind == "branch":
         values["ref"] = ref
     if kind == "commit":
-        values.update(commit=commit, parent="" if index is None else index)
+        values.update(commit=commit, parent="" if index is None else index, history_branch=branch, history_tip=tip)
     base_kind = kind if baseline and kind in FILE_STATE_KINDS else None
     if base_kind:
         values["statekind"] = base_kind
@@ -782,14 +829,15 @@ def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", 
                                 scope + assign(**values, want=change, **pins) + FILE_DIFF_KINDS[kind])
     elif result.exit_code == 23 and kind in ("staged", "branch", "commit"):
         change, pins = _classify(panel, session, scope, common, project, base, kind, ref, commit, index, file,
-                                 rename=True)
+                                 rename=True, history_branch=branch, history_tip=tip)
         _recheck_rename(session, project, base, file, change, pins)
         result = panel._run(session, "file_panel_git_file_diff", "git file diff",
                             scope + assign(**values, want=change, **pins) + FILE_DIFF_KINDS[kind])
     if result.exit_code != 0:
         if result.exit_code == 22:
             raise _invalid_diff("invalid_parent", "invalid parent") if kind == "commit" else _invalid_diff("invalid_path", "invalid path")
-        status_code, message, code = _FILE_DIFF_ERRORS.get(result.exit_code) or _FILE_DIFF_KIND_ERRORS.get(kind, {}).get(
+        scoped_error = _SCOPED_HISTORY_ERRORS.get(result.exit_code) if branch else None
+        status_code, message, code = scoped_error or _FILE_DIFF_ERRORS.get(result.exit_code) or _FILE_DIFF_KIND_ERRORS.get(kind, {}).get(
             result.exit_code) or _ERRORS.get(result.exit_code, (400, "cannot read the project", "git_failed"))
         if kind == "commit" and result.exit_code == 12:
             status_code, message, code = _FILE_DIFF_ERRORS[12]
@@ -802,7 +850,8 @@ def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", 
         state, stdout = _split_file_state(stdout, file, base_kind)
     try:
         got = decode_file_diff(stdout, kind, ref=ref or None, commit=commit or None, parent=index, max_bytes=FILE_DIFF_RAW_LIMIT,
-                               head_oid=pins.get("xhead"), change=change,
+                               head_oid=pins.get("xhead") or None, change=change, history_branch=branch, history_tip=tip,
+                               pinned_detached=bool(pins["xdetached"]) if "xdetached" in pins else None,
                                old_path=pins.get("oldpath"), path=file if change == "R" else None)
     except FileDiffTooLarge:
         raise FileError(*_FILE_DIFF_ERRORS[12][:2], code=_FILE_DIFF_ERRORS[12][2]) from None
@@ -816,4 +865,6 @@ def file_diff(panel, root: str, path: str, file: str, kind: str, ref: str = "", 
         "parent": got.parent, "base": got.base_oid if kind == "commit" else None, "change": got.change,
         "old_path": got.old_path,
     }
+    if branch:
+        answer.update(history_branch=branch, history_tip=tip, head={"commit": got.head_oid, "detached": got.detached})
     return (answer, state) if baseline else answer
