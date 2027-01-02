@@ -58,9 +58,30 @@ class ServiceTurnTests(SteeringFixture):
         self.assertNotIn("hello", repr(self.rows))
 
     def test_failed_turn_is_an_error(self) -> None:
-        with self.assertRaises(RuntimeError):
+        with self.assertRaisesRegex(RuntimeError, "provider unavailable"):
             self.send("fail", "web")
         self.assertEqual(self.pairs(), [("web", "error")])
+        (card,) = self.sources["user-one", "agent-one"].undismissed_errors(self.chat)
+        self.assertEqual(card["error"], {"code": None, "message": "provider unavailable"})
+
+    def test_retry_attempts_each_record_their_own_outcome(self) -> None:
+        from src.providers.chatgpt_subscription.errors import UsageLimitReached
+
+        provider = self.providers["user-one", "agent-one"]
+        normal = provider.invoke.side_effect
+        provider.invoke.side_effect = UsageLimitReached("temporary limit")
+        with self.assertRaises(UsageLimitReached):
+            self.send("example", "web")
+        source = self.sources["user-one", "agent-one"]
+        (card,) = source.undismissed_errors(self.chat)
+        retry = ("user-one", "agent-one", self.chat, card["error_id"])
+        with self.assertRaises(UsageLimitReached):
+            list(self.service.retry_reply(*retry, requester="user-one"))
+        (replacement,) = source.undismissed_errors(self.chat)
+        provider.invoke.side_effect = normal
+        list(self.service.retry_reply(*retry[:3], replacement["error_id"], requester="user-one"))
+        self.assertEqual(self.pairs(), [("web", "error"), ("web", "error"), ("web", "ok")])
+        self.assertEqual(source.undismissed_errors(self.chat), [])
 
     def test_replaced_turn_is_interrupted(self) -> None:
         started, release = self._gate("Original")

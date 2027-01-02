@@ -138,7 +138,11 @@ class WebSteeringTests(steering.SteeringFixture):
             response = self.client.post(self.messages_url, json={"content": "fail"})
         events = _events(response)
         self.assertEqual([e["event"] for e in events], ["error", "done"])
-        self.assertIn("provider unavailable", events[0]["data"])
+        self.assertEqual(events[0]["data"], "provider unavailable")
+        self.assertFalse(events[-1]["data"]["stored"]["chat"]["active"])
+        card = self.client.get(self.messages_url.removesuffix("/messages")).json()["messages"][-1]
+        self.assertEqual((card["role"], card["error"]["message"]), ("error", "provider unavailable"))
+        self.assertNotIn("retryable", card)
 
     def test_associative_matches_are_sent_and_persisted(self) -> None:
         self.associative_memory = "llm"

@@ -316,9 +316,9 @@ class ParallelRecallTests(unittest.TestCase):
             job_events = []
             original = Agent._stream_reply
 
-            def wait_then_stream(agent, cancellation):
+            def wait_then_stream(agent, cancellation, **kwargs):
                 agent._assoc_job.wait()  # the search wins the race against the model call
-                yield from original(agent, cancellation)
+                yield from original(agent, cancellation, **kwargs)
 
             with patch.object(Agent, "_stream_reply", wait_then_stream):
                 job_events = list(self.agent.invoke("What is my cat called?"))

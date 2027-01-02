@@ -290,6 +290,7 @@ EXPECTED_GROUPS = {
     "/api/agents/{agent_id}/chats/{chat_id}/compaction": RouteGroup.CHATS,
     "/api/agents/{agent_id}/chats/{chat_id}/disposable": RouteGroup.CHATS,
     "/api/agents/{agent_id}/chats/{chat_id}/errors/dismiss": RouteGroup.CHATS,
+    "/api/agents/{agent_id}/chats/{chat_id}/errors/{error_id}/retry": RouteGroup.CHATS,
     "/api/agents/{agent_id}/chats/{chat_id}/events": RouteGroup.CHATS,
     "/api/agents/{agent_id}/chats/{chat_id}/hidden": RouteGroup.CHATS,
     "/api/agents/{agent_id}/chats/{chat_id}/media/{ref}": RouteGroup.CHATS,

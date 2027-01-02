@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 
 from src.core.sources.conversations import ConversationsSource
 from src.providers.chatgpt_subscription.errors import UsageLimitReached
-from src.service.chat import ChatService, ReplyRetryUnavailable, _AgentSlot
+from src.service.chat import ChatService, ReplyRetryUnavailable, RetryableReplyError, _AgentSlot
 from src.utils.i18n import UserMessageError
 from tests.tasks.test_service_steering import SteeringFixture
 
@@ -141,10 +141,10 @@ class ReplyRetryIntegrationTests(SteeringFixture):
             yield "content", "finished answer"
 
         provider.invoke.side_effect = respond
-        first = list(self.service.send(self.owner, self.agent_id, self.chat, "example", channel="web", stream=True))[-1]
-        first_id = first.data["error_id"]
-        self.assertEqual(first.kind, "reply_error")
-        self.assertTrue(first.data["retryable"])
+        with self.assertRaises(RetryableReplyError) as first:
+            list(self.service.send(self.owner, self.agent_id, self.chat, "example", channel="web", stream=True, retry_errors=True))
+        first_id = first.exception.error_id
+        self.assertIsInstance(first.exception.__cause__, UsageLimitReached)
         chat = self.service.get_chat(self.owner, self.agent_id, self.chat, requester=self.owner)
         self.assertTrue(chat["messages"][-1]["retryable"])
         other = self.service.get_chat(self.owner, self.agent_id, self.chat, requester="user-two")
@@ -152,9 +152,11 @@ class ReplyRetryIntegrationTests(SteeringFixture):
 
         with patch.object(self.service, "_check_model", return_value="next-model"):
             self.service.set_chat_model(self.owner, self.agent_id, self.chat, "next-model")
-        second = list(self.service.retry_reply(self.owner, self.agent_id, self.chat, first_id, requester=self.owner))[-1]
-        second_id = second.data["error_id"]
-        self.assertTrue(second.data["retryable"])
+        with self.assertRaises(UsageLimitReached):
+            list(self.service.retry_reply(self.owner, self.agent_id, self.chat, first_id, requester=self.owner))
+        current = self.service.get_chat(self.owner, self.agent_id, self.chat, requester=self.owner)["messages"][-1]
+        self.assertTrue(current["retryable"])
+        second_id = current["error_id"]
         self.assertNotEqual(second_id, first_id)
         source = self.sources[self.owner, self.agent_id]
         self.assertEqual([card["error_id"] for card in source.undismissed_errors(self.chat)], [second_id])
@@ -169,14 +171,26 @@ class ReplyRetryIntegrationTests(SteeringFixture):
         self.assertEqual(sum(turn["role"] == "user" for turn in turns), 1)
         self.assertNotIn("discarded fragment", str(turns))
 
+    def test_error_store_failure_does_not_hide_the_original_provider_error(self) -> None:
+        provider = self.providers[self.owner, self.agent_id]
+        provider.invoke.side_effect = UsageLimitReached("temporary limit")
+        source = self.sources[self.owner, self.agent_id]
+        with patch.object(source, "append_error", side_effect=OSError("storage unavailable")):
+            with self.assertLogs("recall.service", level="WARNING") as logs:
+                with self.assertRaises(UsageLimitReached):
+                    list(self.service.send(self.owner, self.agent_id, self.chat, "example", channel="web", retry_errors=True))
+        self.assertIn("service.reply.error_store_failed", [record.getMessage() for record in logs.records])
+        self.assertEqual(source.undismissed_errors(self.chat), [])
+
     def test_retry_claim_is_exclusive_while_running_and_a_new_send_steers_it(self) -> None:
         started, release = Event(), Event()
         self.addCleanup(release.set)
         provider = self.providers[self.owner, self.agent_id]
         normal = provider.invoke.side_effect
         provider.invoke.side_effect = UsageLimitReached("temporary limit")
-        first = list(self.service.send(self.owner, self.agent_id, self.chat, "example", channel="web", stream=True))[-1]
-        error_id = first.data["error_id"]
+        with self.assertRaises(UsageLimitReached):
+            list(self.service.send(self.owner, self.agent_id, self.chat, "example", channel="web", stream=True))
+        error_id = self.sources[self.owner, self.agent_id].undismissed_errors(self.chat)[0]["error_id"]
 
         def respond(context, model, *, cancellation, **kwargs):
             if "replacement" in str(context[-1]["content"]):
