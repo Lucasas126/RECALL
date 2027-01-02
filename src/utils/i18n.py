@@ -1656,6 +1656,7 @@ _SPANISH = {
     "Branches and worktrees": "Ramas y worktrees",
     "Worktrees": "Worktrees",
     "Branches without an accessible worktree": "Ramas sin worktree accesible",
+    "Read-only history: {branch}": "Historial de solo lectura: {branch}",
     "Their files cannot be shown yet.": "Sus archivos aún no se pueden mostrar.",
     "Files of {name}": "Archivos de {name}",
     "{name} no longer exists": "{name} ya no existe",

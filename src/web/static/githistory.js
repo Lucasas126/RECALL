@@ -35,7 +35,11 @@
     const blank = () => ({ key: "", place: null, status: "idle", error: null, commits: [], tip: "", skip: 0, nextSkip: null, more: false, loadingMore: false, moreError: null, stale: false });
     const state = { agent: "", ...blank() };
     const emit = () => onChange(state);
-    const keyOf = (rootId, path) => `${rootId}|${GitProjects.cleanPath(path)}`;
+    const positionError = () => Object.assign(new Error("position"), { reason: "history_unreadable", status: 502 });
+    function checkScope(data, branch) {
+      if ((data?.history_branch ?? null) !== branch || (branch !== null &&
+          (data.tip !== data.history_tip || typeof data.tip !== "string" || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(data.tip)))) throw positionError();
+    }
     const wipe = () => { token.page++; Object.assign(state, blank()); };
 
     // Forget everything (another agent): a late answer of the old state is dropped.
@@ -44,17 +48,19 @@
     function forget() { wipe(); emit(); }
 
     // First page: explicit open or restart. Another project starts empty; the same one keeps what it shows until the answer.
-    async function open(rootId, path) {
+    async function open(rootId, path, branch = null) {
+      path = GitProjects.cleanPath(path);
       const agent = state.agent;
-      const key = keyOf(rootId, path);
+      const key = JSON.stringify([rootId, path, branch]);
       const mine = ++token.page;
       if (state.key !== key) Object.assign(state, blank());
-      Object.assign(state, { key, place: { root: rootId, path: GitProjects.cleanPath(path) }, status: "loading", error: null, loadingMore: false, moreError: null, stale: false });
+      Object.assign(state, { key, place: { root: rootId, path, branch }, status: "loading", error: null, loadingMore: false, moreError: null, stale: false });
       emit();
       const live = () => token.page === mine && state.agent === agent && state.key === key;
       try {
-        const data = await client.gitHistory(agent, rootId, state.place.path, {});
+        const data = await client.gitHistory(agent, rootId, path, branch === null ? {} : { history_branch: branch });
         if (!live()) return null;
+        checkScope(data, branch);
         Object.assign(state, { status: "ready", error: null, commits: data.commits || [], tip: data.tip || "", skip: data.skip || 0, nextSkip: data.next_skip ?? null, more: Boolean(data.more) && data.next_skip != null, moreError: null, stale: false });
         emit();
         return data;
@@ -66,7 +72,7 @@
         return null;
       }
     }
-    function restart() { return state.place ? open(state.place.root, state.place.path) : Promise.resolve(null); }
+    function restart() { return state.place ? open(state.place.root, state.place.path, state.place.branch) : Promise.resolve(null); }
 
     // Next page, at the position the last answer announced. Paging is stopped while stale; a read in flight is not repeated.
     async function loadMore() {
@@ -77,9 +83,10 @@
       emit();
       const live = () => token.page === mine && state.agent === agent && state.key === key;
       try {
-        const data = await client.gitHistory(agent, place.root, place.path, { skip, tip });
+        const data = await client.gitHistory(agent, place.root, place.path, { skip, tip, ...(place.branch === null ? {} : { history_branch: place.branch }) });
         if (!live()) return null;
-        if (data.tip !== tip || data.skip !== skip) throw Object.assign(new Error("position"), { reason: "history_unreadable", status: 502 });
+        checkScope(data, place.branch);
+        if (data.tip !== tip || data.skip !== skip) throw positionError();
         Object.assign(state, { commits: state.commits.concat(data.commits || []), nextSkip: data.next_skip ?? null, more: Boolean(data.more) && data.next_skip != null, loadingMore: false });
         emit();
         return data;
@@ -108,7 +115,7 @@
       return { id: c.commit, parents: (c.parents || []).slice(), short, subject, author, when, merge, mergeLabel: merge ? t("merge") : "", label };
     }) : [];
     const empty = ready && rows.length === 0;
-    const unborn = state.status === "error" && state.error?.kind === "unborn";
+    const unborn = state.place?.branch == null && state.status === "error" && state.error?.kind === "unborn";
     const out = {
       status: state.status, rows, count: rows.length, more: ready && state.more && !state.stale, loadingMore: state.loadingMore,
       stale: state.stale, moreError: state.moreError, error: state.status === "error" && !unborn ? state.error : null,

@@ -387,7 +387,7 @@ test("the sources use no markup injection and no timers", () => {
 
 test("the files client has gitCommit; the panel wires it in modules, not in app.js, and loads the scripts before filepanel.js", () => {
   const src = fs.readFileSync(path.join(STATIC, "filepanel.js"), "utf8");
-  assert.match(src, /gitCommit: \(agent, rootId, path, commit, parent\) => request\("git\/commit", \{ agent, root: rootId, path, commit, parent \}\)/);
+  assert.match(src, /gitCommit: \(agent, rootId, path, commit, parent, \{ history_branch, history_tip \} = \{\}\) => request\("git\/commit", \{ agent, root: rootId, path, commit, parent, history_branch, history_tip \}\)/);
   assert.match(src, /GitCommit\.createGitCommit/);
   assert.match(src, /GitCommitView\.draw/);
   assert.equal(/git\/commit|GitCommit/.test(fs.readFileSync(path.join(STATIC, "app.js"), "utf8")), false);

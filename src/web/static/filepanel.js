@@ -185,7 +185,7 @@
   function tabKey(card) {
     if (isDiffCard(card)) {
       const d = card.diff;
-      return JSON.stringify(["diff", card.agent || "", card.root || "", normalizePath(card.path), String(d.file ?? ""), String(d.kind ?? ""), String(d.ref ?? ""), String(d.commit ?? ""), String(d.parent ?? "")]);
+      return JSON.stringify(["diff", card.agent || "", card.root || "", normalizePath(card.path), String(d.file ?? ""), String(d.kind ?? ""), String(d.ref ?? ""), String(d.commit ?? ""), String(d.parent ?? ""), String(d.history_branch ?? ""), String(d.history_tip ?? "")]);
     }
     return [card.agent || "", card.root || "", normalizePath(card.path)].join("|");
   }
@@ -242,7 +242,12 @@ function tabDropIndex(centers, x) {
     if (typeof d.file !== "string" || !d.file || d.file.startsWith("/") || d.file.split("/").some((part) => part === "" || part === "..")) return null;
     if (!DIFF_KINDS.includes(d.kind)) return null;
     const base = { root: item.root, path: item.path, agent: item.agent, preview: item.preview === true };
-    if (d.kind === "commit") return validCommitParent(d) ? { ...base, diff: { file: d.file, kind: "commit", mixed: false, commit: d.commit, parent: d.parent } } : null;
+    if (d.kind === "commit") {
+      const { history_branch, history_tip } = d;
+      const scoped = history_branch !== undefined || history_tip !== undefined;
+      if (!validCommitParent(d) || (scoped && (!validRef(history_branch) || typeof history_tip !== "string" || !FULL_OID.test(history_tip)))) return null;
+      return { ...base, diff: { file: d.file, kind: "commit", mixed: false, commit: d.commit, parent: d.parent, ...(scoped ? { history_branch, history_tip } : {}) } };
+    }
     if (d.kind === "branch") return validRef(d.ref) ? { ...base, diff: { file: d.file, kind: "branch", mixed: false, ref: d.ref } } : null;
     return { ...base, diff: { file: d.file, kind: d.kind, mixed: d.mixed === true } };
   }
@@ -347,7 +352,7 @@ function tabDropIndex(centers, x) {
           storage?.setItem(TABS_KEY, JSON.stringify({
             // a diff tab stores its descriptor only (never the answer, patch, old path or a translated name)
             tabs: store.tabs.map(({ root, path, name, kind, agent, preview, diff }) => (diff
-              ? { root, path, name: baseName(diff.file), kind: "diff", agent, preview: Boolean(preview), diff: diff.kind === "commit" ? { file: diff.file, kind: "commit", mixed: false, commit: diff.commit, parent: diff.parent } : diff.kind === "branch" ? { file: diff.file, kind: "branch", mixed: false, ref: diff.ref } : { file: diff.file, kind: diff.kind, mixed: Boolean(diff.mixed) } }
+              ? { root, path, name: baseName(diff.file), kind: "diff", agent, preview: Boolean(preview), diff: diff.kind === "commit" ? { file: diff.file, kind: "commit", mixed: false, commit: diff.commit, parent: diff.parent, history_branch: diff.history_branch, history_tip: diff.history_tip } : diff.kind === "branch" ? { file: diff.file, kind: "branch", mixed: false, ref: diff.ref } : { file: diff.file, kind: diff.kind, mixed: Boolean(diff.mixed) } }
               : { root, path, name, kind, agent, preview: Boolean(preview) })),
             active: store.active === "files" ? -1 : store.tabs.findIndex((tab) => tab.id === store.active),
           }));
@@ -413,7 +418,7 @@ function tabDropIndex(centers, x) {
   }
   // The row a diff tab was opened from, kept in memory only: { agent, root, repo, view, mode, ref, commit, parent, key, scroll }.
   // It is used again only while the explorer shows exactly that context (same agent, project, section, mode, branch, commit and parent).
-  const ORIGIN_FIELDS = ["agent", "root", "repo", "view", "mode", "ref", "commit", "parent"];
+  const ORIGIN_FIELDS = ["agent", "root", "repo", "view", "mode", "ref", "commit", "parent", "history_branch", "history_tip"];
   const originMatches = (origin, now) => Boolean(origin && now && origin.key && ORIGIN_FIELDS.every((f) => (origin[f] ?? null) === (now[f] ?? null)));
   // Up / Down in a list of rows that can open: the neighbour of the focused one, null at the ends or for anything else.
   function nextOpenRow(rows, current, key, mods = {}) {
@@ -504,19 +509,19 @@ function tabDropIndex(centers, x) {
       addGitPin: (agent, rootId, path) => request("git/pins", { agent }, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ root: rootId, path }),
       }).then((r) => r.json()),
-      gitHistory: (agent, rootId, path, { skip, tip } = {}) => request("git/history", { agent, root: rootId, path, skip, tip }).then((r) => r.json()),
-      gitCommit: (agent, rootId, path, commit, parent) => request("git/commit", { agent, root: rootId, path, commit, parent }).then((r) => r.json()),
+      gitHistory: (agent, rootId, path, { skip, tip, history_branch } = {}) => request("git/history", { agent, root: rootId, path, skip, tip, history_branch }).then((r) => r.json()),
+      gitCommit: (agent, rootId, path, commit, parent, { history_branch, history_tip } = {}) => request("git/commit", { agent, root: rootId, path, commit, parent, history_branch, history_tip }).then((r) => r.json()),
       // The conditional reads of immutable-looking answers (commit detail, commit file diff): `validator` (the ETag of an earlier
       // answer of the same request) makes an unchanged answer a 304 without a body. An explicit read (the default) asks for the
       // approval like any other and retries once WITHOUT the old validator (the grant changed, so nothing kept is vouched for);
       // `ask: false` never opens the dialog. Resolves {notModified, data, validator}.
-      gitCommitConditional: (agent, rootId, path, commit, parent, opts = {}) => conditional("git/commit", { agent, root: rootId, path, commit, parent }, opts),
-      gitDiffConditional: (agent, rootId, path, { file, kind, ref, commit, parent }, opts = {}) =>
-        conditional("git/diff", { agent, root: rootId, path, file, kind, ...(kind === "branch" ? { ref } : {}), ...(kind === "commit" ? { commit, ...(parent == null ? {} : { parent }) } : {}) }, opts),
+      gitCommitConditional: (agent, rootId, path, commit, parent, { history_branch, history_tip, ...opts } = {}) => conditional("git/commit", { agent, root: rootId, path, commit, parent, history_branch, history_tip }, opts),
+      gitDiffConditional: (agent, rootId, path, { file, kind, ref, commit, parent, history_branch, history_tip }, opts = {}) =>
+        conditional("git/diff", { agent, root: rootId, path, file, kind, ...(kind === "branch" ? { ref } : {}), ...(kind === "commit" ? { commit, history_branch, history_tip, ...(parent == null ? {} : { parent }) } : {}) }, opts),
       gitCompare: (agent, rootId, path, ref) => request("git/compare", { agent, root: rootId, path, ref }).then((r) => r.json()),
       // the diff of ONE tracked file (GET only); `signal` aborts it
       // `onFileState(value)` is called with the X-Git-File-State header of a local kind's answer (the baseline of the background check)
-      gitDiff: (agent, rootId, path, { file, kind, ref, commit, parent }, { signal, onFileState } = {}) => request("git/diff", { agent, root: rootId, path, file, kind, ...(kind === "branch" ? { ref } : {}), ...(kind === "commit" ? { commit, ...(parent == null ? {} : { parent }) } : {}) }, { signal }).then((r) => { const state = r.headers?.get?.("X-Git-File-State"); if (state && onFileState) onFileState(state); return r.json(); }),
+      gitDiff: (agent, rootId, path, { file, kind, ref, commit, parent, history_branch, history_tip }, { signal, onFileState } = {}) => request("git/diff", { agent, root: rootId, path, file, kind, ...(kind === "branch" ? { ref } : {}), ...(kind === "commit" ? { commit, history_branch, history_tip, ...(parent == null ? {} : { parent }) } : {}) }, { signal }).then((r) => { const state = r.headers?.get?.("X-Git-File-State"); if (state && onFileState) onFileState(state); return r.json(); }),
       gitStatus: (agent, rootId, path) => request("git/status", { agent, root: rootId, path }).then((r) => r.json()),
       // The conditional status read of the background refresh: `validator` (the ETag of an earlier answer) makes an unchanged status
       // a 304 without a body; `file` and `kind` ask for the state of one file's diff inputs, sent on a 200 and on a 304. Never asks for
